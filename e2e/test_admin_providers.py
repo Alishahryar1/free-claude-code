@@ -40,6 +40,27 @@ def _open_admin(
     expect(page.locator("#messageArea")).to_have_text("")
 
 
+def test_provider_dialog_recovers_when_an_admin_script_fails_to_load(
+    page: Page, admin_base_url: str
+) -> None:
+    attempts = []
+
+    def drop_first_editor_script(route: Route) -> None:
+        attempts.append(route.request.url)
+        if len(attempts) == 1:
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/api_key_editor.js", drop_first_editor_script)
+    page.goto(f"{admin_base_url}/admin")
+    dialog = open_provider(page, "open_router")
+    expect(
+        dialog.locator(".api-key-editor input:not([type=hidden])").first
+    ).to_be_visible()
+    assert len(attempts) == 2
+
+
 @pytest.mark.parametrize(
     ("viewport", "desktop"),
     (
