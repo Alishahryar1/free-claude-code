@@ -123,6 +123,7 @@ def test_optional_model_capabilities_are_normalized_and_copied_to_aliases() -> N
         input_modalities=frozenset({ModelInputModality.TEXT, ModelInputModality.IMAGE}),
         context_window_tokens=131072,
         max_output_tokens=16384,
+        capabilities=("chat", "thinking"),
     )
     assert model_infos == frozenset(
         {
@@ -133,6 +134,7 @@ def test_optional_model_capabilities_are_normalized_and_copied_to_aliases() -> N
                 input_modalities=vision.input_modalities,
                 context_window_tokens=131072,
                 max_output_tokens=16384,
+                capabilities=("chat", "thinking"),
             ),
             ProviderModelInfo(
                 "text-only",
@@ -276,6 +278,7 @@ def test_tool_capable_parser_retains_exact_input_modalities() -> None:
                 ),
                 context_window_tokens=262144,
                 max_output_tokens=32768,
+                capabilities=("chat", "thinking"),
             ),
             ProviderModelInfo("unknown-media", supports_thinking=False),
         }

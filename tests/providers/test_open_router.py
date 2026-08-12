@@ -514,6 +514,7 @@ async def test_model_infos_filter_tool_models_and_thinking_metadata(
                 ),
                 context_window_tokens=262144,
                 max_output_tokens=32768,
+                capabilities=("chat", "thinking"),
             ),
             ProviderModelInfo(
                 "tool-model-with-malformed-capabilities",

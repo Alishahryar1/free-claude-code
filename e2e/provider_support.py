@@ -1,9 +1,28 @@
 """Interactions with provider settings through the rendered Admin UI."""
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import (
+    Locator,
+    Page,
+    expect,
+)
+from playwright.sync_api import (
+    TimeoutError as PlaywrightTimeoutError,
+)
+
+
+def ensure_admin_scripts(page: Page) -> None:
+    """Reload once when the browser drops an admin script with a network error."""
+    try:
+        page.wait_for_function(
+            "() => typeof window.FccApiKeyEditor === 'function'", timeout=2_000
+        )
+    except PlaywrightTimeoutError:
+        page.reload()
+        page.wait_for_function("() => typeof window.FccApiKeyEditor === 'function'")
 
 
 def open_provider(page: Page, provider_id: str) -> Locator:
+    ensure_admin_scripts(page)
     page.locator(f'[data-provider="{provider_id}"] [data-provider-settings]').click()
     dialog = page.locator("#providerDialog")
     expect(dialog).to_be_visible()

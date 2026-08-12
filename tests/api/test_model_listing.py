@@ -5,7 +5,10 @@ from fastapi.applications import FastAPI
 from fastapi.testclient import TestClient
 
 from free_claude_code.api.dependencies import app_services
-from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.model_metadata import (
+    ProviderModelInfo,
+    ProviderModelPricing,
+)
 from free_claude_code.application.routing import ModelRouter
 from free_claude_code.config.custom_providers import CustomProviderDefinition
 from free_claude_code.config.model_refs import ModelFallback
@@ -724,3 +727,96 @@ def test_real_json_catalog_agrees_with_application_identity_and_known_metadata(
     expected = read_model_catalog(app_services(app).requests)
     payload = response_payload(TestClient(app).get(f"/v1/models?view={view}"))
     assert model_catalog_from_response(object_payload(payload)) == expected
+
+
+def test_models_list_surfaces_cached_model_metadata():
+    """Optional pricing/capability metadata appears when cached."""
+    app = create_test_app(_settings(model_opus=None, model_haiku=None))
+    provider_manager_for_app(app).cache_model_infos(
+        "deepseek",
+        {
+            ProviderModelInfo(
+                "deepseek-chat",
+                supports_thinking=True,
+                context_window_tokens=128000,
+                max_output_tokens=8192,
+                capabilities=("chat", "thinking", "tools"),
+                pricing=ProviderModelPricing(input=0.0001, output=0.0002),
+            )
+        },
+    )
+
+    response = TestClient(app).get("/v1/models")
+
+    assert response.status_code == 200
+    by_id = {
+        object_payload(item)["id"]: object_payload(item)
+        for item in array_payload(response_object(response)["data"])
+    }
+    rich = by_id["anthropic/deepseek/deepseek-chat"]
+    assert rich["capabilities"] == ["chat", "thinking", "tools"]
+    assert rich["pricing"] == {"input": 0.0001, "output": 0.0002}
+    # The no-thinking route forces reasoning off, so it must never
+    # advertise thinking even though the upstream model supports it.
+    no_thinking = by_id["claude-3-freecc-no-thinking/deepseek/deepseek-chat"]
+    assert no_thinking["capabilities"] == ["chat", "tools"]
+    assert no_thinking["pricing"] == {"input": 0.0001, "output": 0.0002}
+
+
+def test_models_list_omits_metadata_when_upstream_does_not_provide_it():
+    """Models without metadata omit the optional fields entirely."""
+    app = create_test_app(_settings(model_opus=None, model_haiku=None))
+    _cache_models(app, "deepseek", "deepseek-chat")
+
+    response = TestClient(app).get("/v1/models")
+
+    assert response.status_code == 200
+    by_id = {
+        object_payload(item)["id"]: object_payload(item)
+        for item in array_payload(response_object(response)["data"])
+    }
+    plain = by_id["anthropic/deepseek/deepseek-chat"]
+    assert "capabilities" not in plain
+    assert "pricing" not in plain
+
+
+def test_direct_model_views_surface_optional_metadata():
+    """messages/responses views expose the same optional metadata."""
+    app = create_test_app(_settings(model_opus=None, model_haiku=None))
+    provider_manager_for_app(app).cache_model_infos(
+        "deepseek",
+        {
+            ProviderModelInfo(
+                "deepseek-chat",
+                supports_thinking=True,
+                capabilities=("chat", "thinking", "tools"),
+                pricing=ProviderModelPricing(input=0.0001, output=0.0002),
+            ),
+            ProviderModelInfo(
+                "plain-chat",
+                supports_thinking=False,
+                capabilities=("chat", "thinking"),
+            ),
+            ProviderModelInfo("unknown-model"),
+        },
+    )
+    client = TestClient(app)
+
+    for view in ("messages", "responses"):
+        rows = {
+            object_payload(item)["id"]: object_payload(item)
+            for item in array_payload(
+                response_object(client.get(f"/v1/models?view={view}"))["data"]
+            )
+        }
+        rich = rows["deepseek/deepseek-chat"]
+        assert rich["capabilities"] == ["chat", "thinking", "tools"]
+        assert rich["pricing"] == {"input": 0.0001, "output": 0.0002}
+        # supports_thinking=False routes through the no-thinking gateway id,
+        # which must not advertise thinking.
+        plain = rows["claude-3-freecc-no-thinking/deepseek/plain-chat"]
+        assert plain["capabilities"] == ["chat"]
+        assert "pricing" not in plain
+        unknown = rows["deepseek/unknown-model"]
+        assert "capabilities" not in unknown
+        assert "pricing" not in unknown
