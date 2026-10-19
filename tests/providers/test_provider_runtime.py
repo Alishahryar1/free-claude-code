@@ -20,6 +20,7 @@ from free_claude_code.config.provider_catalog import (
     CLINE_DEFAULT_BASE,
     COHERE_DEFAULT_BASE,
     DEEPINFRA_DEFAULT_BASE,
+    EMPIRIOLABS_DEFAULT_BASE,
     EXPERIENTIAL_DEFAULT_BASE,
     FEATHERLESS_DEFAULT_BASE,
     HUGGINGFACE_DEFAULT_BASE,
@@ -127,6 +128,7 @@ _BASE_ENV: dict[str, object] = {
     "ORCAROUTER_API_KEY": "test_orcarouter_key",
     "ATLASCLOUD_API_KEY": "test_atlascloud_key",
     "XKIRO_API_KEY": "test_xkiro_key",
+    "EMPIRIOLABS_API_KEY": "test_empiriolabs_key",
     "KIMI_API_KEY": "test_kimi_key",
     "KIMI_CODE_API_KEY": "test_kimi_code_key",
     "FIREWORKS_API_KEY": "test_fireworks_key",
@@ -146,7 +148,6 @@ _BASE_ENV: dict[str, object] = {
     "LOG_RAW_SSE_EVENTS": False,
     "LOG_API_ERROR_TRACEBACKS": False,
 }
-
 
 def _make_settings(**overrides: object) -> Settings:
     return settings_from_env(_BASE_ENV | overrides)
@@ -1136,6 +1137,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "orcarouter": OpenAIChatProvider,
         "atlascloud": OpenAIChatProvider,
         "xkiro": OpenAIChatProvider,
+        "empiriolabs": OpenAIChatProvider,
         "opencode_go": OpenCodeProvider,
         "vercel": OpenAIChatProvider,
         "bedrock": OpenAIChatProvider,
@@ -1690,4 +1692,45 @@ def test_xkiro_requires_key_despite_public_catalog() -> None:
     with pytest.raises(ApplicationUnavailableError, match="XKIRO_API_KEY is not set"):
         build_provider_config(
             PROVIDER_CATALOG["xkiro"], _make_settings(XKIRO_API_KEY=None)
+        )
+
+
+@pytest.mark.asyncio
+async def test_empiriolabs_provider_config_uses_key_base_and_proxy() -> None:
+    descriptor = PROVIDER_CATALOG["empiriolabs"]
+    settings = _make_settings(
+        EMPIRIOLABS_API_KEY="empiriolabs-token",
+        EMPIRIOLABS_PROXY="http://proxy.test:8080",
+    )
+
+    config = build_provider_config(descriptor, settings)
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+        provider = await create_provider(
+            "empiriolabs",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+
+    assert descriptor.display_name == "EmpirioLabs AI"
+    assert descriptor.credential_env == "EMPIRIOLABS_API_KEY"
+    assert (
+        descriptor.credential_url
+        == "https://platform.empiriolabs.ai/dashboard/api-keys"
+    )
+    assert descriptor.default_base_url == EMPIRIOLABS_DEFAULT_BASE
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "EMPIRIOLABS_PROXY"
+    assert config.api_key == "empiriolabs-token"
+    assert config.base_url == EMPIRIOLABS_DEFAULT_BASE
+    assert config.proxy == "http://proxy.test:8080"
+    assert isinstance(provider, OpenAIChatProvider)
+
+
+def test_empiriolabs_requires_key_despite_public_catalog() -> None:
+    with pytest.raises(
+        ApplicationUnavailableError, match="EMPIRIOLABS_API_KEY is not set"
+    ):
+        build_provider_config(
+            PROVIDER_CATALOG["empiriolabs"],
+            _make_settings(EMPIRIOLABS_API_KEY=None),
         )
