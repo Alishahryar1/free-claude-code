@@ -14,7 +14,7 @@ from tests.wire_payload import array_payload, object_payload, string_payload
 def _error(
     message: str,
     *,
-    code: str = "invalid_request_error",
+    code: str | None = "invalid_request_error",
     param: str | None = None,
     status: int = 400,
 ) -> BadRequestError:
@@ -74,6 +74,40 @@ def test_legacy_invalid_id_then_ciphertext_rejection_keeps_original() -> None:
         "content": "look up 17",
     }
     assert array_payload(cleaned["input"])[2:] == original["input"][2:]
+    assert body == original
+
+
+@pytest.mark.parametrize("code", [None, "invalid_request_error"])
+def test_named_ciphertext_rejection_without_specific_error_code(
+    code: str | None,
+) -> None:
+    body = {
+        "input": [
+            {"type": "reasoning", "id": "rs_other", "encrypted_content": "keep"},
+            {
+                "type": "reasoning",
+                "id": "rs_rejected",
+                "encrypted_content": "rejected",
+                "summary": [{"type": "summary_text", "text": "Saved context"}],
+            },
+            {"role": "assistant", "content": "Answer"},
+        ]
+    }
+    original = deepcopy(body)
+    corrected = history_retry_body(
+        _error(
+            "The encrypted content for item rs_rejected could not be verified. "
+            "Reason: Encrypted content could not be decrypted or parsed.",
+            code=code,
+        ),
+        body,
+        "responses",
+    )
+    assert corrected is not None
+    items = array_payload(corrected["input"])
+    assert items[0] == original["input"][0]
+    assert items[1] == {"role": "assistant", "content": "Saved context"}
+    assert items[2] == original["input"][2]
     assert body == original
 
 
