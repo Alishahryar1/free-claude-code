@@ -1,7 +1,7 @@
 """Messaging workflow coordinator for Discord and Telegram prompts."""
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 from loguru import logger
@@ -100,12 +100,14 @@ class MessagingWorkflow:
         debug_subagent_stack: bool = False,
         log_raw_cli_diagnostics: bool = False,
         log_messaging_error_details: bool = False,
+        file_roots: Callable[[], list[str]] | None = None,
     ) -> None:
         self.platform_name = platform_name or "messaging"
         self.outbound = outbound
         self.voice_cancellation = voice_cancellation
         self.cli_manager = cli_manager
         self.session_store = session_store
+        self._file_roots = file_roots
         self._log_messaging_error_details = log_messaging_error_details
         self._rendering_profile = build_rendering_profile(self.platform_name)
         self._state_lock = asyncio.Lock()
@@ -164,6 +166,12 @@ class MessagingWorkflow:
 
     def format_status(self, emoji: str, label: str, suffix: str | None = None) -> str:
         return self._rendering_profile.format_status(emoji, label, suffix)
+
+    def file_roots(self) -> list[str]:
+        """Return host directories the chat may upload files from."""
+        if self._file_roots is None:
+            return []
+        return self._file_roots()
 
     def _parse_mode(self) -> str | None:
         return self._rendering_profile.parse_mode

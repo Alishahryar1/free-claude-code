@@ -1,4 +1,4 @@
-"""Command handlers for messaging platform commands (/stop, /stats, /clear).
+"""Command handlers for messaging platform commands (/stop, /stats, /clear, /send).
 
 Commands depend on MessagingCommandContext instead of the concrete workflow.
 """
@@ -7,6 +7,11 @@ from loguru import logger
 
 from .command_context import MessagingCommandContext
 from .models import IncomingMessage
+from .platforms.file_delivery import (
+    FileDeliveryError,
+    default_file_roots,
+    resolve_outbound_file,
+)
 
 
 async def _send_stop_feedback(
@@ -65,6 +70,82 @@ async def handle_stop_command(
             incoming,
             f"Cancelled {outcome.cancelled_count} pending or active {noun}.",
         )
+
+
+def get_file_roots(handler: MessagingCommandContext, workspace: str) -> list[str]:
+    """Return upload roots, letting the workflow supply its configuration."""
+    supplied = getattr(handler, "file_roots", None)
+    if callable(supplied):
+        roots = list(supplied())
+        if roots:
+            return roots
+    return default_file_roots("~", workspace)
+
+
+async def handle_send_command(
+    handler: MessagingCommandContext, incoming: IncomingMessage
+) -> None:
+    """Handle /send <path> by uploading a host file to the chat."""
+    parts = (incoming.text or "").strip().split(maxsplit=1)
+    raw_path = parts[1].strip() if len(parts) > 1 else ""
+
+    def _failure(message: str) -> str:
+        return handler.format_status("⚠️", "Could not send file.", message)
+
+    if not raw_path:
+        await _respond(handler, incoming, _failure("Usage: /send <path>"))
+        return
+
+    if not hasattr(handler.outbound, "queue_send_file"):
+        await _respond(handler, incoming, _failure("Not supported on this platform."))
+        return
+
+    workspace = str(getattr(handler.cli_manager, "workspace", "") or "")
+    roots = get_file_roots(handler, workspace)
+    try:
+        resolved = resolve_outbound_file(raw_path, roots=roots)
+    except FileDeliveryError as exc:
+        await _respond(handler, incoming, _failure(exc.user_message))
+        return
+
+    caption = handler.format_status("📎", resolved.name, None)
+    try:
+        msg_id = await handler.outbound.queue_send_file(
+            incoming.chat_id,
+            resolved.path,
+            caption=caption,
+            reply_to=incoming.message_id,
+            fire_and_forget=False,
+            message_thread_id=incoming.message_thread_id,
+        )
+    except Exception as exc:
+        logger.warning(
+            "File delivery failed for chat {}: {}", incoming.chat_id, type(exc).__name__
+        )
+        await _respond(handler, incoming, _failure("The platform rejected the upload."))
+        return
+
+    await handler.record_outgoing_message(
+        incoming.platform, incoming.chat_id, msg_id, "file"
+    )
+
+
+async def _respond(
+    handler: MessagingCommandContext,
+    incoming: IncomingMessage,
+    text: str,
+) -> None:
+    """Send a command response and record it as outgoing chat history."""
+    msg_id = await handler.outbound.queue_send_message(
+        incoming.chat_id,
+        text,
+        reply_to=incoming.message_id,
+        fire_and_forget=False,
+        message_thread_id=incoming.message_thread_id,
+    )
+    await handler.record_outgoing_message(
+        incoming.platform, incoming.chat_id, msg_id, "command"
+    )
 
 
 async def handle_stats_command(

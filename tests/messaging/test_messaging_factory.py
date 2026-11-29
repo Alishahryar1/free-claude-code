@@ -65,6 +65,8 @@ class TestCreateMessagingComponents:
             transcriber=transcriber,
             log_raw_messaging_content=False,
             log_api_error_tracebacks=False,
+            file_allowed_roots=None,
+            file_max_bytes=10485760,
         )
 
     def test_telegram_without_token(self) -> None:
@@ -127,6 +129,8 @@ class TestCreateMessagingComponents:
             transcriber=transcriber,
             log_raw_messaging_content=False,
             log_api_error_tracebacks=False,
+            file_allowed_roots=None,
+            file_max_bytes=10485760,
         )
 
     def test_discord_without_token(self) -> None:
@@ -189,3 +193,49 @@ class TestCreateMessagingComponents:
         assert first_limiter is not second_limiter
         assert runtime_cls.call_args_list[0].kwargs["transcriber"] is None
         assert runtime_cls.call_args_list[1].kwargs["transcriber"] is None
+
+
+class TestFileDeliveryOptions:
+    """File delivery options must reach both platform runtimes."""
+
+    def _runtime_kwargs(
+        self, platform_type: str
+    ) -> tuple[dict, MessagingPlatformOptions]:
+        module = f"free_claude_code.messaging.platforms.{platform_type}"
+        available = (
+            "TELEGRAM_AVAILABLE" if platform_type == "telegram" else "DISCORD_AVAILABLE"
+        )
+        runtime_cls = (
+            "TelegramRuntime" if platform_type == "telegram" else "DiscordRuntime"
+        )
+        mock_runtime = MagicMock()
+        mock_runtime.name = platform_type
+        mock_runtime.outbound = MagicMock()
+        roots = ["/home/user/Documents"]
+        options = MessagingPlatformOptions(
+            telegram_bot_token="t",
+            discord_bot_token="d",
+            allowed_discord_channels="1",
+            file_allowed_roots=lambda: roots,
+            file_max_bytes=2048,
+        )
+        with (
+            patch(f"{module}.{available}", True),
+            patch(f"{module}.{runtime_cls}", return_value=mock_runtime) as ctor,
+        ):
+            create_messaging_components(platform_type, options)
+        return ctor.call_args.kwargs, options
+
+    def test_discord_receives_file_options(self) -> None:
+        kwargs, options = self._runtime_kwargs("discord")
+        assert kwargs["file_allowed_roots"] is options.file_allowed_roots
+        assert kwargs["file_max_bytes"] == 2048
+
+    def test_telegram_receives_file_options(self) -> None:
+        kwargs, options = self._runtime_kwargs("telegram")
+        assert kwargs["file_allowed_roots"] is options.file_allowed_roots
+        assert kwargs["file_max_bytes"] == 2048
+
+    def test_defaults_are_ten_mebibytes(self) -> None:
+        assert MessagingPlatformOptions().file_max_bytes == 10 * 1024 * 1024
+        assert MessagingPlatformOptions().file_allowed_roots is None

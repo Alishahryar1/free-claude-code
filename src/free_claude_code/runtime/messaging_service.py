@@ -20,6 +20,7 @@ from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.messaging.platforms import factory as messaging_platform_factory
 from free_claude_code.messaging.platforms.factory import MessagingPlatformOptions
+from free_claude_code.messaging.platforms.file_delivery import default_file_roots
 from free_claude_code.messaging.platforms.ports import (
     MessagingPlatformComponents,
     MessagingRuntime,
@@ -195,7 +196,23 @@ class MessagingService:
             log_raw_messaging_content=settings.log_raw_messaging_content,
             log_messaging_error_details=settings.log_messaging_error_details,
             log_api_error_tracebacks=settings.log_api_error_tracebacks,
+            file_allowed_roots=self._file_allowed_roots,
+            file_max_bytes=int(settings.messaging_file_max_mb * 1024 * 1024),
         )
+
+    def _file_allowed_roots(self) -> list[str]:
+        """Return the host directories the chat may upload files from.
+
+        Defaults to the user's home directory; ``MESSAGING_FILE_ROOTS`` can
+        narrow this to, for example, just the agent workspace.
+        """
+        settings = self.settings
+        workspace = (
+            os.path.abspath(settings.allowed_dir)
+            if settings.allowed_dir
+            else os.getcwd()
+        )
+        return default_file_roots(settings.messaging_file_roots, workspace)
 
     async def _initialize_messaging_storage(self) -> None:
         if self._database is None:
@@ -266,6 +283,7 @@ class MessagingService:
             debug_subagent_stack=settings.debug_subagent_stack,
             log_raw_cli_diagnostics=settings.log_raw_cli_diagnostics,
             log_messaging_error_details=settings.log_messaging_error_details,
+            file_roots=self._file_allowed_roots,
         )
         self._messaging_workflow = workflow
         await workflow.restore()

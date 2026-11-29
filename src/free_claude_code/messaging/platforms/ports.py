@@ -43,6 +43,16 @@ class OutboundMessenger(Protocol):
         message_thread_id: str | None = None,
     ) -> str | None: ...
 
+    async def queue_send_file(
+        self,
+        chat_id: str,
+        path: str,
+        caption: str | None = None,
+        reply_to: str | None = None,
+        fire_and_forget: bool = True,
+        message_thread_id: str | None = None,
+    ) -> str | None: ...
+
     async def queue_edit_message(
         self,
         chat_id: str,

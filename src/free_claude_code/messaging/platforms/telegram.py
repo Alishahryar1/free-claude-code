@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 
 # Opt-in to future behavior for python-telegram-bot (retry_after as timedelta).
 os.environ["PTB_TIMEDELTA"] = "1"
@@ -16,6 +16,7 @@ from ..limiter import MessagingRateLimiter
 from ..models import IncomingMessage, MessageScope
 from ..rendering.telegram_markdown import escape_md_v2
 from ..voice import Transcriber, VoiceCancellationResult
+from .file_delivery import DEFAULT_MAX_FILE_BYTES
 from .ports import InboundMessageHandler
 from .telegram_inbound import (
     telegram_text_message_from_update,
@@ -57,6 +58,8 @@ class TelegramRuntime:
         transcriber: Transcriber | None,
         log_raw_messaging_content: bool = False,
         log_api_error_tracebacks: bool = False,
+        file_allowed_roots: Callable[[], Iterable[str]] | None = None,
+        file_max_bytes: int = DEFAULT_MAX_FILE_BYTES,
     ) -> None:
         if not TELEGRAM_AVAILABLE:
             raise ImportError(
@@ -86,6 +89,8 @@ class TelegramRuntime:
         self.outbound = TelegramMessenger(
             get_application=lambda: self._application,
             limiter=limiter,
+            allowed_roots=file_allowed_roots,
+            max_file_bytes=file_max_bytes,
         )
         self._voice_flow = VoiceNoteFlow(
             transcriber=transcriber,

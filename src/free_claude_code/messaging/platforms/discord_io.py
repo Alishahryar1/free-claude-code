@@ -1,8 +1,9 @@
 """Discord outbound delivery."""
 
 import asyncio
+import os
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Protocol, cast
 
 import aiohttp
@@ -17,6 +18,10 @@ from ..delivery_failures import (
     decide,
 )
 from ..limiter import MessagingRateLimiter
+from .file_delivery import (
+    DEFAULT_MAX_FILE_BYTES,
+    resolve_outbound_file,
+)
 from .outbox import PlatformOutbox
 
 DISCORD_MESSAGE_LIMIT = 2000
@@ -31,6 +36,7 @@ class DiscordLibrary(Protocol):
     MessageReference: type[MessageReference]
     NotFound: type[NotFound]
     Forbidden: type[Forbidden]
+    File: Callable[..., object]
 
 
 type ClientGetter = Callable[[], Client]
@@ -71,14 +77,19 @@ class DiscordMessenger:
         get_client: ClientGetter,
         get_discord: DiscordGetter,
         limiter: MessagingRateLimiter,
+        allowed_roots: Callable[[], Iterable[str]] | None = None,
+        max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     ) -> None:
         self._get_client = get_client
         self._get_discord = get_discord
+        self._allowed_roots = allowed_roots or (lambda: ())
+        self._max_file_bytes = max_file_bytes
         self._outbox = PlatformOutbox(
             limiter=limiter,
             send=self.send_message,
             edit=self.edit_message,
             delete_many=self.delete_messages,
+            send_file=self.send_file,
         )
 
     async def _with_retry[T](self, func: Callable[[], Awaitable[T]]) -> T:
@@ -150,6 +161,83 @@ class DiscordMessenger:
 
         msg = await self._with_retry(_send)
         return str(msg.id)
+
+    async def send_file(
+        self,
+        chat_id: str,
+        path: str,
+        caption: str | None = None,
+        reply_to: str | None = None,
+        message_thread_id: str | None = None,
+    ) -> str:
+        """Upload one validated host file to a Discord channel."""
+        client = self._get_client()
+        channel = client.get_channel(int(chat_id))
+        if not channel or not hasattr(channel, "send"):
+            raise RuntimeError(f"Channel {chat_id} not found")
+
+        resolved = resolve_outbound_file(
+            path,
+            roots=self._allowed_roots(),
+            max_bytes=self._max_file_bytes,
+        )
+
+        discord = self._get_discord()
+        message_channel = cast("Messageable", channel)
+        nonce = secrets.token_hex(12)
+        content = truncate_discord_message(caption) if caption else None
+
+        # Upload the descriptor that was just validated, not the path again.
+        fd, _size = resolved.open()
+        try:
+            file = discord.File(os.fdopen(fd, "rb"), filename=resolved.name)
+        except BaseException:
+            os.close(fd)
+            raise
+
+        try:
+            reference = (
+                discord.MessageReference(
+                    message_id=int(reply_to),
+                    channel_id=int(chat_id),
+                )
+                if reply_to
+                else None
+            )
+
+            async def _send_file() -> Message:
+                kwargs: dict[str, object] = {
+                    "content": content or "",
+                    "file": file,
+                    "nonce": nonce,
+                }
+                if reference is not None:
+                    kwargs["reference"] = reference
+                return await message_channel.send(**kwargs)  # type: ignore[arg-type]
+
+            msg = await self._with_retry(_send_file)
+        finally:
+            file.close()
+        return str(msg.id)
+
+    async def queue_send_file(
+        self,
+        chat_id: str,
+        path: str,
+        caption: str | None = None,
+        reply_to: str | None = None,
+        fire_and_forget: bool = True,
+        message_thread_id: str | None = None,
+    ) -> str | None:
+        """Queue a Discord file upload."""
+        return await self._outbox.queue_send_file(
+            chat_id,
+            path,
+            caption,
+            reply_to,
+            fire_and_forget,
+            message_thread_id,
+        )
 
     async def edit_message(
         self,

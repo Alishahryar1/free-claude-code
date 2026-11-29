@@ -13,6 +13,10 @@ SendOperation = Callable[
     [str, str, str | None, str | None, str | None],
     Awaitable[str | None],
 ]
+SendFileOperation = Callable[
+    [str, str, str | None, str | None, str | None],
+    Awaitable[str],
+]
 EditOperation = Callable[[str, str, str, str | None], Awaitable[None]]
 DeleteManyOperation = Callable[[str, list[str]], Awaitable[None]]
 
@@ -27,11 +31,13 @@ class PlatformOutbox:
         send: SendOperation,
         edit: EditOperation,
         delete_many: DeleteManyOperation,
+        send_file: SendFileOperation | None = None,
     ) -> None:
         self._limiter = limiter
         self._send = send
         self._edit = edit
         self._delete_many = delete_many
+        self._send_file = send_file
         self._background_tasks: set[asyncio.Future[Any]] = set()
         self._closed = False
 
@@ -62,6 +68,38 @@ class PlatformOutbox:
         message_id = await self._limiter.enqueue(_send)
         if message_id is not None and not isinstance(message_id, str):
             raise TypeError("Message delivery returned an invalid ID.")
+        return message_id
+
+    async def queue_send_file(
+        self,
+        chat_id: str,
+        path: str,
+        caption: str | None = None,
+        reply_to: str | None = None,
+        fire_and_forget: bool = True,
+        message_thread_id: str | None = None,
+    ) -> str | None:
+        """Queue or immediately send a host file as a platform attachment."""
+        self._require_open()
+        send_file = self._send_file
+        if send_file is None:
+            raise RuntimeError("File delivery is not supported by this platform.")
+
+        async def _upload() -> str | None:
+            return await send_file(
+                chat_id,
+                path,
+                caption,
+                reply_to,
+                message_thread_id,
+            )
+
+        if fire_and_forget:
+            self._limiter.fire_and_forget(_upload)
+            return None
+        message_id = await self._limiter.enqueue(_upload)
+        if message_id is not None and not isinstance(message_id, str):
+            raise TypeError("File delivery returned an invalid ID.")
         return message_id
 
     async def queue_edit_message(

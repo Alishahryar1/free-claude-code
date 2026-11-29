@@ -742,6 +742,16 @@ class Settings(BaseModel):
         default=None,
         validation_alias="ALLOWED_DIR",
     )
+    # Max size of a file the bot may upload to the chat (MB). Discord bots are
+    # capped at 10 MB per file on unboosted servers and 25 MB on boosted ones.
+    messaging_file_max_mb: float = Field(
+        default=10.0, validation_alias="MESSAGING_FILE_MAX_MB"
+    )
+    # Upload roots for /send, os.pathsep-separated. "~" means the home directory.
+    # Defaults to the home directory; set to the agent workspace to lock it down.
+    messaging_file_roots: OptionalNonEmptyString = Field(
+        default="~", validation_alias="MESSAGING_FILE_ROOTS"
+    )
     max_message_log_entries_per_chat: int | None = Field(
         default=None, validation_alias="MAX_MESSAGE_LOG_ENTRIES_PER_CHAT"
     )
@@ -808,6 +818,13 @@ class Settings(BaseModel):
         if v <= 0:
             raise ValueError("messaging_rate_limit must be > 0")
         return v
+
+    @field_validator("messaging_file_max_mb")
+    @classmethod
+    def validate_messaging_file_max_mb(cls, v: float) -> float:
+        if v <= 0:
+            raise ValueError("MESSAGING_FILE_MAX_MB must be > 0")
+        return float(v)
 
     @field_validator("messaging_rate_window")
     @classmethod

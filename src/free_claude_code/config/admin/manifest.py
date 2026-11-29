@@ -350,6 +350,27 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         "messaging",
         settings_attr="allowed_dir",
         session_sensitive=True,
+        description="Directory the bot may read and upload files from.",
+    ),
+    ConfigFieldSpec(
+        "MESSAGING_FILE_MAX_MB",
+        "Max Upload Size (MB)",
+        "messaging",
+        "number",
+        settings_attr="messaging_file_max_mb",
+        session_sensitive=True,
+        description="Discord allows 10 MB per file unboosted and 25 MB with boosts.",
+    ),
+    ConfigFieldSpec(
+        "MESSAGING_FILE_ROOTS",
+        "Upload Roots",
+        "messaging",
+        settings_attr="messaging_file_roots",
+        session_sensitive=True,
+        description=(
+            "Colon-separated directories the chat may upload files from. "
+            "Defaults to the home directory (~)."
+        ),
     ),
     ConfigFieldSpec(
         "MAX_MESSAGE_LOG_ENTRIES_PER_CHAT",

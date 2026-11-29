@@ -2,7 +2,7 @@
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -20,6 +20,7 @@ from .discord_inbound import (
     parse_allowed_channels,
 )
 from .discord_io import DiscordLibrary, DiscordMessenger
+from .file_delivery import DEFAULT_MAX_FILE_BYTES
 from .ports import InboundMessageHandler
 from .voice_flow import VoiceNoteFlow
 
@@ -82,6 +83,8 @@ class DiscordRuntime:
         transcriber: Transcriber | None,
         log_raw_messaging_content: bool = False,
         log_api_error_tracebacks: bool = False,
+        file_allowed_roots: Callable[[], Iterable[str]] | None = None,
+        file_max_bytes: int = DEFAULT_MAX_FILE_BYTES,
     ) -> None:
         if not DISCORD_AVAILABLE:
             raise ImportError(
@@ -110,6 +113,8 @@ class DiscordRuntime:
             get_client=lambda: self._client,
             get_discord=_get_discord,
             limiter=limiter,
+            allowed_roots=file_allowed_roots,
+            max_file_bytes=file_max_bytes,
         )
         self._voice_flow = VoiceNoteFlow(
             transcriber=transcriber,

@@ -1,12 +1,17 @@
 """Messaging platform component factory."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
 from ..limiter import MessagingRateLimiter
 from ..voice import Transcriber
+from .file_delivery import DEFAULT_MAX_FILE_BYTES
 from .ports import MessagingPlatformComponents, MessagingStartupNotice
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +29,8 @@ class MessagingPlatformOptions:
     log_raw_messaging_content: bool = False
     log_messaging_error_details: bool = False
     log_api_error_tracebacks: bool = False
+    file_allowed_roots: Callable[[], Iterable[str]] | None = field(default=None)
+    file_max_bytes: int = DEFAULT_MAX_FILE_BYTES
 
 
 def create_messaging_components(
@@ -57,6 +64,8 @@ def create_messaging_components(
             transcriber=opts.transcriber,
             log_raw_messaging_content=opts.log_raw_messaging_content,
             log_api_error_tracebacks=opts.log_api_error_tracebacks,
+            file_allowed_roots=opts.file_allowed_roots,
+            file_max_bytes=opts.file_max_bytes,
         )
         startup_notice = (
             MessagingStartupNotice(
@@ -94,6 +103,8 @@ def create_messaging_components(
             transcriber=opts.transcriber,
             log_raw_messaging_content=opts.log_raw_messaging_content,
             log_api_error_tracebacks=opts.log_api_error_tracebacks,
+            file_allowed_roots=opts.file_allowed_roots,
+            file_max_bytes=opts.file_max_bytes,
         )
         return MessagingPlatformComponents(
             name=runtime.name,

@@ -1,7 +1,8 @@
 """Telegram outbound delivery."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import os
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -21,6 +22,11 @@ from ..delivery_failures import (
     decide,
 )
 from ..limiter import MessagingRateLimiter
+from .file_delivery import (
+    DEFAULT_MAX_FILE_BYTES,
+    FileDeliveryError,
+    resolve_outbound_file,
+)
 from .outbox import PlatformOutbox
 
 TELEGRAM_DELETE_MESSAGES_BATCH_SIZE = 100
@@ -128,13 +134,18 @@ class TelegramMessenger:
         *,
         get_application: ApplicationGetter,
         limiter: MessagingRateLimiter,
+        allowed_roots: Callable[[], Iterable[str]] | None = None,
+        max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     ) -> None:
         self._get_application = get_application
+        self._allowed_roots = allowed_roots or (lambda: ())
+        self._max_file_bytes = max_file_bytes
         self._outbox = PlatformOutbox(
             limiter=limiter,
             send=self.send_message,
             edit=self.edit_message,
             delete_many=self.delete_messages,
+            send_file=self.send_file,
         )
 
     async def _with_retry[T](
@@ -214,6 +225,51 @@ class TelegramMessenger:
             return str(msg.message_id)
 
         return await self._with_retry(_do_send, parse_mode=parse_mode)
+
+    async def send_file(
+        self,
+        chat_id: str,
+        path: str,
+        caption: str | None = None,
+        reply_to: str | None = None,
+        message_thread_id: str | None = None,
+    ) -> str | None:
+        """Send one validated host file as a Telegram document."""
+        app = self._get_application()
+        if not app or not app.bot:
+            raise RuntimeError("Telegram application or bot not initialized")
+
+        resolved = resolve_outbound_file(
+            path,
+            roots=self._allowed_roots(),
+            max_bytes=self._max_file_bytes,
+        )
+        reply_id = int(reply_to) if reply_to else None
+
+        async def _do_send(_parse_mode: str | None) -> str:
+            fd, _size = resolved.open()
+            with os.fdopen(fd, "rb") as handle:
+                kwargs: dict[str, object] = {
+                    "chat_id": chat_id,
+                    "document": handle,
+                    "filename": resolved.name,
+                }
+                if caption:
+                    kwargs["caption"] = caption
+                if reply_id is not None:
+                    kwargs["reply_to_message_id"] = reply_id
+                if message_thread_id is not None:
+                    kwargs["message_thread_id"] = int(message_thread_id)
+                msg = await app.bot.send_document(**kwargs)  # type: ignore[arg-type]
+            return str(msg.message_id)
+
+        try:
+            return await self._with_retry(_do_send, parse_mode=None)
+        except TelegramBaseError as exc:
+            raise FileDeliveryError(
+                "Telegram rejected the upload. The file may exceed Telegram's "
+                "50 MB bot upload limit."
+            ) from exc
 
     async def edit_message(
         self,
@@ -312,6 +368,25 @@ class TelegramMessenger:
             text,
             reply_to,
             parse_mode,
+            fire_and_forget,
+            message_thread_id,
+        )
+
+    async def queue_send_file(
+        self,
+        chat_id: str,
+        path: str,
+        caption: str | None = None,
+        reply_to: str | None = None,
+        fire_and_forget: bool = True,
+        message_thread_id: str | None = None,
+    ) -> str | None:
+        """Queue a Telegram document upload."""
+        return await self._outbox.queue_send_file(
+            chat_id,
+            path,
+            caption,
+            reply_to,
             fire_and_forget,
             message_thread_id,
         )

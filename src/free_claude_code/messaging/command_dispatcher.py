@@ -1,11 +1,17 @@
 """Command parsing and dispatch for messaging handlers."""
 
 from .command_context import MessagingCommandContext
-from .commands import handle_clear_command, handle_stats_command, handle_stop_command
+from .commands import (
+    handle_clear_command,
+    handle_send_command,
+    handle_stats_command,
+    handle_stop_command,
+)
 from .models import IncomingMessage
 
 _COMMAND_HANDLERS = {
     "/clear": handle_clear_command,
+    "/send": handle_send_command,
     "/stop": handle_stop_command,
     "/stats": handle_stats_command,
 }

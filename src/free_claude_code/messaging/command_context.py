@@ -95,5 +95,9 @@ class MessagingCommandContext(Protocol):
         """Record an outgoing platform message ID and report registry ownership."""
         ...
 
+    def file_roots(self) -> list[str]:
+        """Return host directories the chat may upload files from."""
+        ...
+
 
 __all__ = ["MessagingCommandContext", "ReplyClearResult", "StopOutcome"]

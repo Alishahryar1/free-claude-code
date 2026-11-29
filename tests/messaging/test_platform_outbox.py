@@ -191,3 +191,60 @@ async def test_close_rejects_all_later_work() -> None:
     assert not ran
     assert outbox._background_tasks == set()
     limiter.fire_and_forget.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_queue_send_file_awaits_limiter_and_passes_arguments() -> None:
+    limiter = MagicMock()
+    calls: list[tuple[object, ...]] = []
+
+    async def enqueue(
+        operation: Callable[[], Awaitable[object]], dedup_key: object = None
+    ):
+        return await operation()
+
+    async def send_file(
+        chat_id: str,
+        path: str,
+        caption: str | None,
+        reply_to: str | None,
+        message_thread_id: str | None,
+    ) -> str:
+        calls.append((chat_id, path, caption, reply_to, message_thread_id))
+        return "file-id"
+
+    limiter.enqueue = AsyncMock(side_effect=enqueue)
+    outbox = _noop_outbox(limiter=limiter)
+    outbox._send_file = send_file
+
+    result = await outbox.queue_send_file(
+        "chat",
+        "/tmp/doc.pdf",
+        caption="cap",
+        reply_to="reply",
+        fire_and_forget=False,
+        message_thread_id="thread",
+    )
+
+    assert result == "file-id"
+    assert calls == [("chat", "/tmp/doc.pdf", "cap", "reply", "thread")]
+    limiter.enqueue.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_queue_send_file_rejects_unsupported_platform() -> None:
+    outbox = _noop_outbox()
+    with pytest.raises(RuntimeError, match="not supported"):
+        await outbox.queue_send_file("chat", "/tmp/doc.pdf", fire_and_forget=False)
+
+
+@pytest.mark.asyncio
+async def test_queue_send_file_fire_and_forget_returns_none() -> None:
+    limiter = MagicMock()
+    outbox = _noop_outbox(limiter=limiter)
+    outbox._send_file = AsyncMock(return_value="file-id")
+
+    result = await outbox.queue_send_file("chat", "/tmp/doc.pdf")
+
+    assert result is None
+    limiter.fire_and_forget.assert_called_once()
