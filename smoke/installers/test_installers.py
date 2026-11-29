@@ -936,6 +936,7 @@ cp "$source" "$output"
         fixtures / "claude-installer.sh",
         """#!/bin/sh
 echo "claude-install" >> "$CALL_LOG"
+[ -n "${FAKE_CLAUDE_INSTALLER_ECHO:-}" ] && printf '%s\\n' "$FAKE_CLAUDE_INSTALLER_ECHO"
 [ "$FAIL_STEP" = "claude-install" ] && exit 21
 mkdir -p "$HOME/.local/bin"
 cp "$FAKE_FIXTURES/claude-command.sh" "$HOME/.local/bin/claude"
@@ -6308,6 +6309,44 @@ def test_install_sh_piped_failure_retries_downloaded_installer(
         in retry
     )
     assert f"| FCC_INSTALL_VERSION='{RELEASE_VERSION}' sh -s --" in retry
+
+
+def test_install_sh_records_failing_installer_output_in_the_log(
+    posix_harness: PosixHarness,
+) -> None:
+    # Issue #2577: the log recorded only FCC's own steps, so an attached log
+    # showed nothing about why an upstream installer (e.g. 'claude install')
+    # failed, leaving bug reports undiagnosable.
+    posix_harness.env["FAKE_CLAUDE_INSTALLER_ECHO"] = (
+        "claude-installer: simulated failure detail"
+    )
+    result = posix_harness.run(fail_step="claude-install")
+
+    assert result.returncode != 0
+    log_files = list(
+        (Path(posix_harness.env["HOME"]) / ".fcc" / "logs").glob("install-*.log")
+    )
+    assert len(log_files) == 1
+    log_text = log_files[0].read_text(encoding="utf-8")
+    assert "claude-installer: simulated failure detail" in log_text
+    assert "exit code 21" in result.stderr
+    assert str(log_files[0]) in result.stderr
+
+
+def test_install_sh_records_successful_installer_output_in_the_log(
+    posix_harness: PosixHarness,
+) -> None:
+    posix_harness.env["FAKE_CLAUDE_INSTALLER_ECHO"] = "claude-installer: launcher ready"
+    result = posix_harness.run()
+
+    assert result.returncode == 0, result.stderr
+    log_files = list(
+        (Path(posix_harness.env["HOME"]) / ".fcc" / "logs").glob("install-*.log")
+    )
+    assert len(log_files) == 1
+    assert "claude-installer: launcher ready" in log_files[0].read_text(
+        encoding="utf-8"
+    )
 
 
 def _assert_installer_shows_selected_plan_and_next_steps(
