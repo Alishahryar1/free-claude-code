@@ -1992,13 +1992,23 @@ def test_install_sh_leaves_cryptography_unconstrained_elsewhere(
     assert "cryptography<49" not in calls
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [
+        pytest.param("numpy<2\n", id="newline"),
+        pytest.param("numpy<2", id="no-final-newline"),
+        pytest.param("numpy<2\n# end\n", id="trailing-comment"),
+    ],
+)
 def test_install_sh_keeps_caller_constraints_on_intel_macos(
-    posix_harness: PosixHarness, tmp_path: Path
+    posix_harness: PosixHarness, tmp_path: Path, tail: str
 ):
     # A CLI --constraint replaces the UV_CONSTRAINT environment variable, so
     # the installer merges the caller's file instead of silently dropping it.
+    # The cryptography cap must land on its own requirement line even when the
+    # caller's file ends without a newline or with a comment.
     user_constraints = tmp_path / "user-constraints.txt"
-    user_constraints.write_text("numpy<2\n", encoding="utf-8")
+    user_constraints.write_text(tail, encoding="utf-8")
     posix_harness.env["FAKE_UNAME"] = "Darwin"
     posix_harness.env["FAKE_UNAME_MACHINE"] = "x86_64"
     posix_harness.env["UV_CONSTRAINT"] = str(user_constraints)

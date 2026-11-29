@@ -1663,9 +1663,13 @@ intel_macos_constraints_file() {
     # A CLI --constraint replaces the UV_CONSTRAINT environment variable, so
     # keep the caller's constraints effective by merging them into the file.
     if [ -n "${UV_CONSTRAINT:-}" ] && [ -f "$UV_CONSTRAINT" ]; then
-        cat "$UV_CONSTRAINT" >> "$temporary_constraints"
+        cat "$UV_CONSTRAINT" >> "$temporary_constraints" ||
+            fail "Unable to copy caller constraints."
     fi
-    printf 'cryptography<49\n' >> "$temporary_constraints"
+    # The leading newline keeps the cap on its own requirement line even when
+    # the caller's file ends without a newline or with a comment.
+    printf '\ncryptography<49\n' >> "$temporary_constraints" ||
+        fail "Unable to write the cryptography constraint."
 }
 
 install_free_claude_code() {
