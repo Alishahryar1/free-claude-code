@@ -41,6 +41,7 @@ enable_rtk_headroom=0
 torch_backend=""
 temporary_file=""
 temporary_binary=""
+temporary_constraints=""
 tool_bin=""
 pi_available=0
 rtk_path=""
@@ -413,6 +414,9 @@ cleanup() {
     fi
     if [ -n "$temporary_binary" ] && [ -e "$temporary_binary" ]; then
         rm -f "$temporary_binary"
+    fi
+    if [ -n "$temporary_constraints" ] && [ -e "$temporary_constraints" ]; then
+        rm -f "$temporary_constraints"
     fi
 }
 
@@ -1646,6 +1650,24 @@ package_spec() {
     fi
 }
 
+intel_macos_constraints_file() {
+    # cryptography 49+ publishes only arm64 macOS wheels, so on Intel Macs uv
+    # builds it from source and needs pkg-config plus OpenSSL headers a stock
+    # Mac lacks. A failed source build aborts after `uv tool install --force`
+    # already removed the previous install (#2549). 48.x is the newest release
+    # line still shipping universal2 wheels that cover x86_64.
+    [ "$(uname -s)" = "Darwin" ] || return 1
+    [ "$(uname -m)" = "x86_64" ] || return 1
+    temporary_constraints=$(mktemp "${TMPDIR:-/tmp}/fcc-constraints.XXXXXX") ||
+        fail "Unable to create a temporary constraints file."
+    # A CLI --constraint replaces the UV_CONSTRAINT environment variable, so
+    # keep the caller's constraints effective by merging them into the file.
+    if [ -n "${UV_CONSTRAINT:-}" ] && [ -f "$UV_CONSTRAINT" ]; then
+        cat "$UV_CONSTRAINT" >> "$temporary_constraints"
+    fi
+    printf 'cryptography<49\n' >> "$temporary_constraints"
+}
+
 install_free_claude_code() {
     assert_no_fcc_processes_running
     spec=$(package_spec)
@@ -1659,6 +1681,9 @@ install_free_claude_code() {
             run env -u UV_PYTHON_PREFERENCE uv python install --project / --no-bin "$PYTHON_VERSION"
         fi
         set -- env -u UV_PYTHON_PREFERENCE "$@" --managed-python --python "$PYTHON_VERSION+gil"
+        if intel_macos_constraints_file; then
+            set -- "$@" --constraint "$temporary_constraints"
+        fi
     else
         set -- "$@" --python "$PYTHON_VERSION"
     fi

@@ -1932,6 +1932,85 @@ def test_install_sh_macos_python_selection_overrides_only_its_preference(
     assert ("+gil" in install) == (system == "Darwin")
 
 
+def _constraint_recording_uv(posix_harness: PosixHarness) -> None:
+    """Fake uv that also logs the contents of any --constraint file."""
+    _write_executable(
+        posix_harness.bin_dir / "uv",
+        _posix_uv_command(UV_MINIMUM).replace(
+            "#!/bin/sh\n",
+            "#!/bin/sh\n"
+            'previous=""\n'
+            'for argument in "$@"; do\n'
+            '    if [ "$previous" = "--constraint" ]; then\n'
+            '        cat "$argument" >> "$CALL_LOG"\n'
+            "    fi\n"
+            "    previous=$argument\n"
+            "done\n",
+            1,
+        ),
+    )
+
+
+def test_install_sh_constrains_cryptography_on_intel_macos(
+    posix_harness: PosixHarness,
+):
+    # cryptography 49+ ships only arm64 macOS wheels. On Intel Macs uv would
+    # build it from source, and a failed build aborts after --force already
+    # removed the working install (#2549).
+    posix_harness.env["FAKE_UNAME"] = "Darwin"
+    posix_harness.env["FAKE_UNAME_MACHINE"] = "x86_64"
+    _constraint_recording_uv(posix_harness)
+    result = posix_harness.run_functions("install_free_claude_code")
+
+    assert result.returncode == 0, result.stderr
+    calls = posix_harness.calls()
+    install = next(
+        call for call in calls if "--refresh-package free-claude-code" in call
+    )
+    assert "--constraint" in install
+    assert "cryptography<49" in calls
+
+
+@pytest.mark.parametrize(
+    "system,machine",
+    [("Darwin", "arm64"), ("Linux", "x86_64"), ("Linux", "arm64")],
+)
+def test_install_sh_leaves_cryptography_unconstrained_elsewhere(
+    posix_harness: PosixHarness, system: str, machine: str
+):
+    posix_harness.env["FAKE_UNAME"] = system
+    posix_harness.env["FAKE_UNAME_MACHINE"] = machine
+    _constraint_recording_uv(posix_harness)
+    result = posix_harness.run_functions("install_free_claude_code")
+
+    assert result.returncode == 0, result.stderr
+    calls = posix_harness.calls()
+    install = next(
+        call for call in calls if "--refresh-package free-claude-code" in call
+    )
+    assert "--constraint" not in install
+    assert "cryptography<49" not in calls
+
+
+def test_install_sh_keeps_caller_constraints_on_intel_macos(
+    posix_harness: PosixHarness, tmp_path: Path
+):
+    # A CLI --constraint replaces the UV_CONSTRAINT environment variable, so
+    # the installer merges the caller's file instead of silently dropping it.
+    user_constraints = tmp_path / "user-constraints.txt"
+    user_constraints.write_text("numpy<2\n", encoding="utf-8")
+    posix_harness.env["FAKE_UNAME"] = "Darwin"
+    posix_harness.env["FAKE_UNAME_MACHINE"] = "x86_64"
+    posix_harness.env["UV_CONSTRAINT"] = str(user_constraints)
+    _constraint_recording_uv(posix_harness)
+    result = posix_harness.run_functions("install_free_claude_code")
+
+    assert result.returncode == 0, result.stderr
+    calls = posix_harness.calls()
+    assert "numpy<2" in calls
+    assert "cryptography<49" in calls
+
+
 def test_install_sh_stops_before_fcc_when_macos_python_install_fails(
     posix_harness: PosixHarness,
 ):
