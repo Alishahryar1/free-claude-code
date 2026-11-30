@@ -2970,7 +2970,12 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "agy-install"
     }
     foreach ($installer in $installers.GetEnumerator()) {
         if ($Uri.Contains($installer.Key)) {
-            if ($env:FAIL_STEP -eq "$($installer.Value)-download") { throw "simulated download failure" }
+            if ($env:FAIL_STEP -eq "$($installer.Value)-download") {
+                # Fail like irm does: the statement errors, the script continues.
+                $PSCmdlet.ThrowTerminatingError([Management.Automation.ErrorRecord]::new(
+                    [Exception]::new("simulated download failure"), "SimulatedDownloadFailure", "ConnectionError", $Uri
+                ))
+            }
             return [IO.File]::ReadAllText((Join-Path $env:FAKE_FIXTURES "$($installer.Value)-installer.ps1"))
         }
     }
@@ -4911,9 +4916,24 @@ def test_install_ps1_stops_when_hermes_install_fails(
 
     assert result.returncode != 0
     assert "Installer scenario completed." not in result.stdout
+    assert "Hermes Agent was installed, but" not in result.stderr
     calls = powershell_harness.calls()
     assert "hermes:--version" not in calls
     _assert_uv_ready_without_fcc_install(calls)
+
+
+def test_install_ps1_rejects_empty_vendor_download(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+        "", encoding="utf-8"
+    )
+    result = powershell_harness.run_functions(
+        "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code'"
+    )
+
+    assert result.returncode != 0
+    assert "was empty" in result.stderr
 
 
 def test_install_ps1_installs_then_updates_only_selected_agent(
