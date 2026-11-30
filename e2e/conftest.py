@@ -406,7 +406,9 @@ def admin_base_url(
     )
     thread.start()
 
-    deadline = time.monotonic() + 5.0
+    # Each xdist worker's first start is cold (imports, disk cache), and busy
+    # macOS runners have taken over 5s; the limit only catches a hung startup.
+    deadline = time.monotonic() + 30.0
     try:
         while not server.started:
             if not thread.is_alive():
