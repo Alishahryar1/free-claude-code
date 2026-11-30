@@ -314,6 +314,45 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("wire", ["messages", "responses"])
+async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
+    wire: WireProtocol,
+) -> None:
+    upstream = _chunks(
+        [
+            (
+                {
+                    "reasoning_content": "Plan.",
+                    "reasoning_details": [
+                        {
+                            "type": "reasoning.encrypted",
+                            "data": "partial-cipher",
+                            "index": 0,
+                        }
+                    ],
+                },
+                None,
+            ),
+            ({"content": "Partial answer."}, None),
+        ]
+    )
+    async with _harness("chat", lambda _: (200, upstream), max_attempts=1) as (
+        send,
+        bodies,
+        _,
+    ):
+        raw = await delivered(send(wire, [{"role": "user", "content": "hi"}]), wire)
+    events = parse_sse_text(raw)
+    assert len(bodies) == 1
+    assert "Partial answer." in raw
+    assert "partial-cipher" not in raw
+    assert [event.event for event in events].count(
+        "error" if wire == "messages" else "response.failed"
+    ) == 1
+    assert events[-1].event == ("error" if wire == "messages" else "response.failed")
+
+
+@pytest.mark.asyncio
 async def test_responses_late_cipher_preserves_thinking_and_final_answer() -> None:
     original = _events_for("responses")
     message = {

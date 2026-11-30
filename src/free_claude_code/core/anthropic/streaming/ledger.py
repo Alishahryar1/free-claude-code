@@ -81,12 +81,9 @@ class AnthropicStreamLedger:
         self._text_parts: list[str] = []
         self._thinking_parts: list[str] = []
         self._content_blocks: dict[int, StreamBlockState] = {}
-        self.message_started = False
-        self.message_stopped = False
         self.stop_reason: str | None = None
 
     def message_start(self) -> str:
-        self.message_started = True
         safe_input = _safe_usage_int(self.input_tokens)
         return self._emitter.event(
             "message_start",
@@ -137,7 +134,6 @@ class AnthropicStreamLedger:
         )
 
     def message_stop(self) -> str:
-        self.message_stopped = True
         return self._emitter.event("message_stop", {"type": "message_stop"})
 
     def content_block_start(

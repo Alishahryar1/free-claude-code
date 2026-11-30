@@ -119,7 +119,6 @@ class AnthropicToResponsesStream:
         self._events = ResponseEventBuilder()
         self._usage = _NativeUsage()
         self._terminal = False
-        self._started = False
         self._completer = ResponseBlockCompleter(
             self._ledger,
             events=self._events,
@@ -180,7 +179,6 @@ class AnthropicToResponsesStream:
             if not isinstance(message, Mapping):
                 raise AssertionError("Validated message_start must contain a message.")
             self._usage.update(message.get("usage"))
-            self._started = True
             return [self._events.response_created(self._payload("in_progress"))]
         if event_type == "message_delta":
             delta = payload.get("delta")

@@ -55,7 +55,6 @@ def test_message_lifecycle() -> None:
     assert object_payload(delta["delta"])["stop_reason"] == "end_turn"
     assert object_payload(delta["usage"])["output_tokens"] == 3
     assert stop == {"type": "message_stop"}
-    assert ledger.message_stopped
 
 
 def test_text_and_thinking_blocks_accumulate_content() -> None:
