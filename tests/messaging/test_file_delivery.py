@@ -324,12 +324,16 @@ class _FakeContext:
         self.cli_manager.workspace = str(workspace)  # type: ignore[attr-defined]
         self.recorded: list[tuple[str | None, str]] = []
         self._roots = roots
+        self._parse_mode: str | None = "MarkdownV2"
 
     def file_roots(self) -> list[str]:
         return list(self._roots or [])
 
     def format_status(self, emoji: str, label: str, suffix: str | None = None) -> str:
         return " ".join(part for part in (emoji, label, suffix) if part)
+
+    def parse_mode(self) -> str | None:
+        return self._parse_mode
 
     async def record_outgoing_message(
         self,
@@ -418,11 +422,13 @@ class TestSendCommand:
         assert any("too large" in text for text in ctx.outbound.sent)
 
     async def test_passes_platform_parse_mode_for_caption(self, tmp_path: Path) -> None:
+        # parse_mode() is a method: assigning an attribute over it used to
+        # hand the bound method to the messenger instead of the string.
         _write(tmp_path)
         ctx = _FakeContext(tmp_path, roots=[str(tmp_path)])
-        ctx.parse_mode = "MarkdownV2"  # type: ignore[attr-defined]
         await handle_send_command(ctx, _incoming("/send doc.pdf"))  # type: ignore[arg-type]
         assert ctx.outbound.parse_modes == ["MarkdownV2"]
+        assert isinstance(ctx.outbound.parse_modes[0], str)
 
     async def test_platform_failure_is_reported(self, tmp_path: Path) -> None:
         _write(tmp_path)

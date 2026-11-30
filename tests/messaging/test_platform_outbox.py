@@ -235,6 +235,41 @@ async def test_queue_send_file_awaits_limiter_and_passes_arguments() -> None:
 
 
 @pytest.mark.asyncio
+async def test_queue_send_file_omits_parse_mode_for_plain_uploaders() -> None:
+    # Discord's uploader does not accept caption_parse_mode; a None profile
+    # must not be forwarded as a keyword argument (regressed in live testing).
+    limiter = MagicMock()
+
+    async def enqueue(
+        operation: Callable[[], Awaitable[object]], dedup_key: object = None
+    ):
+        return await operation()
+
+    received: list[tuple[str, ...]] = []
+
+    async def send_file(
+        chat_id: str,
+        path: str,
+        caption: str | None,
+        reply_to: str | None,
+        message_thread_id: str | None,
+    ) -> str:
+        received.append((chat_id, caption or ""))
+        return "file-id"
+
+    limiter.enqueue = AsyncMock(side_effect=enqueue)
+    outbox = _noop_outbox(limiter=limiter)
+    outbox._send_file = send_file
+
+    result = await outbox.queue_send_file(
+        "chat", "/tmp/doc.pdf", caption="cap", fire_and_forget=False
+    )
+
+    assert result == "file-id"
+    assert received == [("chat", "cap")]
+
+
+@pytest.mark.asyncio
 async def test_queue_send_file_rejects_unsupported_platform() -> None:
     outbox = _noop_outbox()
     with pytest.raises(RuntimeError, match="not supported"):

@@ -119,7 +119,7 @@ async def handle_send_command(
             reply_to=incoming.message_id,
             fire_and_forget=False,
             message_thread_id=incoming.message_thread_id,
-            caption_parse_mode=getattr(handler, "parse_mode", None),
+            caption_parse_mode=_caption_parse_mode(handler),
         )
     except FileDeliveryError as exc:
         await _respond(handler, incoming, _failure(exc.user_message))
@@ -136,6 +136,15 @@ async def handle_send_command(
     await handler.record_outgoing_message(
         incoming.platform, incoming.chat_id, msg_id, "file"
     )
+
+
+def _caption_parse_mode(handler: MessagingCommandContext) -> str | None:
+    """Return the platform's caption markup profile, if it exposes one."""
+    supplied = getattr(handler, "parse_mode", None)
+    if callable(supplied):
+        mode = supplied()
+        return mode if isinstance(mode, str) else None
+    return None
 
 
 async def _respond(

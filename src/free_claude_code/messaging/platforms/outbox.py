@@ -88,6 +88,16 @@ class PlatformOutbox:
             raise RuntimeError("File delivery is not supported by this platform.")
 
         async def _upload() -> str | None:
+            # Only pass the caption parse mode when set: Discord's uploader
+            # does not accept it, so the keyword must be omitted entirely.
+            if caption_parse_mode is None:
+                return await send_file(
+                    chat_id,
+                    path,
+                    caption,
+                    reply_to,
+                    message_thread_id,
+                )
             return await send_file(
                 chat_id,
                 path,
