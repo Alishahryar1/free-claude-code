@@ -147,21 +147,36 @@ def event_index(event: SSEEvent) -> int:
     return value
 
 
-def thinking_frames(ledger: AnthropicStreamLedger, text: str) -> list[str]:
-    """Switch a ledger to one open thinking block and append ``text`` to it."""
-    frames = [ledger.stop_text_block()] if ledger.blocks.text_started else []
-    if not ledger.blocks.thinking_started:
-        index = ledger.blocks.allocate_index()
-        frames.append(ledger.content_block_start(index, "thinking"))
-    frames.append(
-        ledger.content_block_delta(ledger.blocks.thinking_index, "thinking_delta", text)
-    )
-    return frames
+class ScriptedLedger(AnthropicStreamLedger):
+    """Ledger that switches between one thinking and one text block, like a provider."""
 
+    _open_thinking: int | None = None
 
-def close_frames(ledger: AnthropicStreamLedger) -> list[str]:
-    """Stop a ledger's open thinking and text blocks."""
-    frames = [ledger.stop_thinking_block()] if ledger.blocks.thinking_started else []
-    if ledger.blocks.text_started:
-        frames.append(ledger.stop_text_block())
-    return frames
+    def thinking(self, text: str) -> list[str]:
+        frames = [self.stop_text_block()] if self.blocks.text_started else []
+        if self._open_thinking is None:
+            self._open_thinking = self.blocks.allocate_index()
+            frames.append(self.content_block_start(self._open_thinking, "thinking"))
+        frames.append(
+            self.content_block_delta(self._open_thinking, "thinking_delta", text)
+        )
+        return frames
+
+    def text(self, text: str) -> list[str]:
+        frames = self._stop_thinking()
+        if not self.blocks.text_started:
+            frames.append(self.start_text_block())
+        frames.append(self.emit_text_delta(text))
+        return frames
+
+    def close(self) -> list[str]:
+        frames = self._stop_thinking()
+        if self.blocks.text_started:
+            frames.append(self.stop_text_block())
+        return frames
+
+    def _stop_thinking(self) -> list[str]:
+        if self._open_thinking is None:
+            return []
+        index, self._open_thinking = self._open_thinking, None
+        return [self.content_block_stop(index)]

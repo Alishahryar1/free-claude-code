@@ -354,18 +354,26 @@ async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
     events = parse_sse_text(raw)
     names = [event.event for event in events]
     failure = "error" if wire == "messages" else "response.failed"
-    text_delta = (
-        "content_block_delta" if wire == "messages" else "response.output_text.delta"
-    )
+    text_deltas = [
+        event.data["delta"]
+        for event in events
+        if event.event == "response.output_text.delta"
+    ] + [
+        delta.get("text")
+        for event in events
+        if event.event == "content_block_delta"
+        and (delta := object_payload(event.data["delta"])).get("type") == "text_delta"
+    ]
     assert len(bodies) == 1
+    # FCC replay records are base64, so check their prefix as well as the raw cipher.
     assert "partial-cipher" not in raw
+    assert "fcc:history" not in raw
     assert names[-1] == failure
     assert names.count(failure) == 1
-    assert not {"message_stop", "response.completed"} & set(names)
-    assert any(
-        event.event == text_delta and "Partial answer." in json.dumps(event.data)
-        for event in events[:-1]
+    assert not {"message_stop", "response.completed", "response.incomplete"} & set(
+        names
     )
+    assert text_deltas == ["Partial answer."]
 
 
 @pytest.mark.asyncio

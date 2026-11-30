@@ -11,7 +11,7 @@ from free_claude_code.core.anthropic.streaming import (
     map_stop_reason,
 )
 from free_claude_code.core.json_types import JsonObject
-from tests.stream_contracts import thinking_frames
+from tests.stream_contracts import ScriptedLedger
 from tests.wire_payload import object_payload
 
 
@@ -58,39 +58,21 @@ def test_message_lifecycle() -> None:
 
 
 def test_text_and_thinking_blocks_accumulate_content() -> None:
-    ledger = AnthropicStreamLedger("msg_1", "model")
+    ledger = ScriptedLedger("msg_1", "model")
 
-    thinking_frames(ledger, "step")
-    ledger.stop_thinking_block()
-    ledger.start_text_block()
-    ledger.emit_text_delta("answer")
-    ledger.stop_text_block()
+    ledger.thinking("step")
+    ledger.text("answer")
+    ledger.close()
 
     assert ledger.accumulated_reasoning == "step"
     assert ledger.accumulated_text == "answer"
 
 
-def test_ensure_block_switches_close_the_previous_kind() -> None:
-    ledger = AnthropicStreamLedger("msg_1", "model")
-    thinking_frames(ledger, "")
-
-    events = list(ledger.ensure_text_block())
-
-    assert [_payload(event)["type"] for event in events] == [
-        "content_block_stop",
-        "content_block_start",
-    ]
-    assert not ledger.blocks.thinking_started
-    assert ledger.blocks.text_started
-
-
 def test_output_token_estimate_combines_shared_estimates_and_block_overhead() -> None:
-    ledger = AnthropicStreamLedger("msg_1", "model")
-    thinking_frames(ledger, "why")
-    ledger.stop_thinking_block()
-    ledger.start_text_block()
-    ledger.emit_text_delta("abcd")
-    ledger.stop_text_block()
+    ledger = ScriptedLedger("msg_1", "model")
+    ledger.thinking("why")
+    ledger.text("abcd")
+    ledger.close()
     ledger.start_tool_block(0, "toolu_1", "Read")
     ledger.emit_tool_delta(0, "{}")
 

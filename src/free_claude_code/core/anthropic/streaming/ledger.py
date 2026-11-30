@@ -16,16 +16,6 @@ def _safe_usage_int(value: object) -> int:
 
 
 @dataclass
-class ToolBlockState:
-    """State for one streamed tool call."""
-
-    block_index: int
-    tool_id: str
-    name: str
-    extra_content: dict[str, Any] | None = None
-
-
-@dataclass
 class StreamBlockState:
     """Tracked downstream Anthropic content block."""
 
@@ -46,11 +36,9 @@ class StreamBlockLedger:
     """Allocate and track Anthropic content block indexes."""
 
     next_index: int = 0
-    thinking_index: int = -1
     text_index: int = -1
-    thinking_started: bool = False
     text_started: bool = False
-    tool_states: dict[int, ToolBlockState] = field(default_factory=dict)
+    tool_block_indexes: dict[int, int] = field(default_factory=dict)
 
     def allocate_index(self) -> int:
         idx = self.next_index
@@ -193,10 +181,6 @@ class AnthropicStreamLedger:
             {"type": "content_block_stop", "index": index},
         )
 
-    def stop_thinking_block(self) -> str:
-        self.blocks.thinking_started = False
-        return self.content_block_stop(self.blocks.thinking_index)
-
     def start_text_block(self) -> str:
         self.blocks.text_index = self.blocks.allocate_index()
         self.blocks.text_started = True
@@ -218,20 +202,7 @@ class AnthropicStreamLedger:
         extra_content: dict[str, Any] | None = None,
     ) -> str:
         block_idx = self.blocks.allocate_index()
-        if tool_index in self.blocks.tool_states:
-            state = self.blocks.tool_states[tool_index]
-            state.block_index = block_idx
-            state.tool_id = tool_id
-            state.name = name
-            if extra_content:
-                state.extra_content = extra_content
-        else:
-            self.blocks.tool_states[tool_index] = ToolBlockState(
-                block_index=block_idx,
-                tool_id=tool_id,
-                name=name,
-                extra_content=extra_content,
-            )
+        self.blocks.tool_block_indexes[tool_index] = block_idx
         return self.content_block_start(
             block_idx,
             "tool_use",
@@ -241,19 +212,12 @@ class AnthropicStreamLedger:
         )
 
     def emit_tool_delta(self, tool_index: int, partial_json: str) -> str:
-        state = self.blocks.tool_states[tool_index]
         return self.content_block_delta(
-            state.block_index, "input_json_delta", partial_json
+            self.blocks.tool_block_indexes[tool_index], "input_json_delta", partial_json
         )
 
     def stop_tool_block(self, tool_index: int) -> str:
-        return self.content_block_stop(self.blocks.tool_states[tool_index].block_index)
-
-    def ensure_text_block(self) -> Iterator[str]:
-        if self.blocks.thinking_started:
-            yield self.stop_thinking_block()
-        if not self.blocks.text_started:
-            yield self.start_text_block()
+        return self.content_block_stop(self.blocks.tool_block_indexes[tool_index])
 
     def tool_blocks(self) -> list[StreamBlockState]:
         return [
@@ -324,8 +288,6 @@ class AnthropicStreamLedger:
                 state.parts.append(text)
                 self._text_parts.append(text)
         elif block_type == "thinking":
-            self.blocks.thinking_index = index
-            self.blocks.thinking_started = True
             thinking = block.get("thinking")
             if isinstance(thinking, str) and thinking:
                 state.parts.append(thinking)
@@ -359,7 +321,3 @@ class AnthropicStreamLedger:
     def _clear_active_content_block(self, state: StreamBlockState) -> None:
         if state.block_type == "text" and self.blocks.text_index == state.index:
             self.blocks.text_started = False
-        elif (
-            state.block_type == "thinking" and self.blocks.thinking_index == state.index
-        ):
-            self.blocks.thinking_started = False
