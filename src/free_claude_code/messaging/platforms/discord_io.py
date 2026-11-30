@@ -187,25 +187,21 @@ class DiscordMessenger:
         nonce = secrets.token_hex(12)
         content = truncate_discord_message(caption) if caption else None
 
-        # Upload the descriptor that was just validated, not the path again.
-        fd, _size = resolved.open()
-        try:
-            file = discord.File(os.fdopen(fd, "rb"), filename=resolved.name)
-        except BaseException:
-            os.close(fd)
-            raise
-
-        try:
-            reference = (
-                discord.MessageReference(
-                    message_id=int(reply_to),
-                    channel_id=int(chat_id),
-                )
-                if reply_to
-                else None
+        # Upload the descriptor that was validated. It stays open for every
+        # retry attempt, and each attempt rewinds it to the start.
+        reference = (
+            discord.MessageReference(
+                message_id=int(reply_to),
+                channel_id=int(chat_id),
             )
+            if reply_to
+            else None
+        )
 
-            async def _send_file() -> Message:
+        async def _send_file() -> Message:
+            fd, _size = resolved.open()
+            file = discord.File(os.fdopen(fd, "rb"), filename=resolved.name)
+            try:
                 kwargs: dict[str, object] = {
                     "content": content or "",
                     "file": file,
@@ -214,10 +210,13 @@ class DiscordMessenger:
                 if reference is not None:
                     kwargs["reference"] = reference
                 return await message_channel.send(**kwargs)  # type: ignore[arg-type]
+            finally:
+                file.close()
 
+        try:
             msg = await self._with_retry(_send_file)
         finally:
-            file.close()
+            resolved.close()
         return str(msg.id)
 
     async def queue_send_file(
@@ -228,6 +227,7 @@ class DiscordMessenger:
         reply_to: str | None = None,
         fire_and_forget: bool = True,
         message_thread_id: str | None = None,
+        caption_parse_mode: str | None = None,
     ) -> str | None:
         """Queue a Discord file upload."""
         return await self._outbox.queue_send_file(
@@ -237,6 +237,7 @@ class DiscordMessenger:
             reply_to,
             fire_and_forget,
             message_thread_id,
+            caption_parse_mode=caption_parse_mode,
         )
 
     async def edit_message(

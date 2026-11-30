@@ -173,6 +173,10 @@ class MessagingWorkflow:
             return []
         return self._file_roots()
 
+    def parse_mode(self) -> str | None:
+        """Return the markup profile used to format messages for this platform."""
+        return self._rendering_profile.parse_mode
+
     def _parse_mode(self) -> str | None:
         return self._rendering_profile.parse_mode
 

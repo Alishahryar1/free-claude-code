@@ -103,7 +103,9 @@ async def handle_send_command(
     workspace = str(getattr(handler.cli_manager, "workspace", "") or "")
     roots = get_file_roots(handler, workspace)
     try:
-        resolved = resolve_outbound_file(raw_path, roots=roots)
+        # Size is enforced once, by the messenger using MESSAGING_FILE_MAX_MB,
+        # so checking it here too would ignore a configured higher limit.
+        resolved = resolve_outbound_file(raw_path, roots=roots, max_bytes=None)
     except FileDeliveryError as exc:
         await _respond(handler, incoming, _failure(exc.user_message))
         return
@@ -117,13 +119,19 @@ async def handle_send_command(
             reply_to=incoming.message_id,
             fire_and_forget=False,
             message_thread_id=incoming.message_thread_id,
+            caption_parse_mode=getattr(handler, "parse_mode", None),
         )
+    except FileDeliveryError as exc:
+        await _respond(handler, incoming, _failure(exc.user_message))
+        return
     except Exception as exc:
         logger.warning(
             "File delivery failed for chat {}: {}", incoming.chat_id, type(exc).__name__
         )
         await _respond(handler, incoming, _failure("The platform rejected the upload."))
         return
+    finally:
+        resolved.close()
 
     await handler.record_outgoing_message(
         incoming.platform, incoming.chat_id, msg_id, "file"

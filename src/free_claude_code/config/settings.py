@@ -1,5 +1,6 @@
 """Pure, validated application settings schema."""
 
+import math
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Annotated
@@ -822,8 +823,10 @@ class Settings(BaseModel):
     @field_validator("messaging_file_max_mb")
     @classmethod
     def validate_messaging_file_max_mb(cls, v: float) -> float:
-        if v <= 0:
-            raise ValueError("MESSAGING_FILE_MAX_MB must be > 0")
+        # Reject nan/inf here: they pass a ``<= 0`` check but later fail
+        # int() conversion, which would stop the messaging runtime.
+        if not math.isfinite(v) or v <= 0:
+            raise ValueError("MESSAGING_FILE_MAX_MB must be a finite number > 0")
         return float(v)
 
     @field_validator("messaging_rate_window")

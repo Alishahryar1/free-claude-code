@@ -233,8 +233,13 @@ class TelegramMessenger:
         caption: str | None = None,
         reply_to: str | None = None,
         message_thread_id: str | None = None,
+        caption_parse_mode: str | None = "MarkdownV2",
     ) -> str | None:
-        """Send one validated host file as a Telegram document."""
+        """Send one validated host file as a Telegram document.
+
+        ``caption_parse_mode`` matches the formatting used to build the
+        caption; when Telegram rejects it the file is retried without it.
+        """
         app = self._get_application()
         if not app or not app.bot:
             raise RuntimeError("Telegram application or bot not initialized")
@@ -247,6 +252,7 @@ class TelegramMessenger:
         reply_id = int(reply_to) if reply_to else None
 
         async def _do_send(_parse_mode: str | None) -> str:
+            # Reuse the validated descriptor; open() rewinds it for each retry.
             fd, _size = resolved.open()
             with os.fdopen(fd, "rb") as handle:
                 kwargs: dict[str, object] = {
@@ -256,6 +262,7 @@ class TelegramMessenger:
                 }
                 if caption:
                     kwargs["caption"] = caption
+                    kwargs["parse_mode"] = _parse_mode
                 if reply_id is not None:
                     kwargs["reply_to_message_id"] = reply_id
                 if message_thread_id is not None:
@@ -264,12 +271,21 @@ class TelegramMessenger:
             return str(msg.message_id)
 
         try:
-            return await self._with_retry(_do_send, parse_mode=None)
+            # Captions are rendered by the same profile as messages, so send
+            # their parse mode; the retry policy re-sends plain on failure.
+            msg_id = await self._with_retry(
+                _do_send, parse_mode=caption_parse_mode if caption else None
+            )
         except TelegramBaseError as exc:
             raise FileDeliveryError(
                 "Telegram rejected the upload. The file may exceed Telegram's "
                 "50 MB bot upload limit."
             ) from exc
+        finally:
+            resolved.close()
+        if msg_id is None:
+            raise FileDeliveryError("Telegram did not accept the upload.")
+        return msg_id
 
     async def edit_message(
         self,
@@ -380,6 +396,7 @@ class TelegramMessenger:
         reply_to: str | None = None,
         fire_and_forget: bool = True,
         message_thread_id: str | None = None,
+        caption_parse_mode: str | None = None,
     ) -> str | None:
         """Queue a Telegram document upload."""
         return await self._outbox.queue_send_file(
@@ -389,6 +406,7 @@ class TelegramMessenger:
             reply_to,
             fire_and_forget,
             message_thread_id,
+            caption_parse_mode=caption_parse_mode,
         )
 
     async def queue_edit_message(

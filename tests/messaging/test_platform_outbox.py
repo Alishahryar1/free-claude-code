@@ -209,8 +209,10 @@ async def test_queue_send_file_awaits_limiter_and_passes_arguments() -> None:
         caption: str | None,
         reply_to: str | None,
         message_thread_id: str | None,
+        caption_parse_mode: str | None = None,
     ) -> str:
         calls.append((chat_id, path, caption, reply_to, message_thread_id))
+        assert caption_parse_mode == "MarkdownV2"
         return "file-id"
 
     limiter.enqueue = AsyncMock(side_effect=enqueue)
@@ -224,6 +226,7 @@ async def test_queue_send_file_awaits_limiter_and_passes_arguments() -> None:
         reply_to="reply",
         fire_and_forget=False,
         message_thread_id="thread",
+        caption_parse_mode="MarkdownV2",
     )
 
     assert result == "file-id"

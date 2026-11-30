@@ -101,30 +101,121 @@ class TestResolveOutboundFile:
 
 
 class TestResolvedFileOpen:
-    def test_open_returns_validated_descriptor(self, tmp_path: Path) -> None:
+    def test_returns_open_descriptor_immediately(self, tmp_path: Path) -> None:
         target = _write(tmp_path, size=10)
+        with resolve_outbound_file("doc.pdf", roots=[str(tmp_path)]) as resolved:
+            assert resolved.is_open()
+            fd, size = resolved.open()
+            try:
+                assert size == target.stat().st_size
+                assert os.read(fd, 4) == b"%PDF"
+            finally:
+                os.close(fd)
+
+    def test_open_rewinds_for_each_attempt(self, tmp_path: Path) -> None:
+        _write(tmp_path)
         resolved = resolve_outbound_file("doc.pdf", roots=[str(tmp_path)])
-        fd, size = resolved.open()
-        try:
-            assert size == target.stat().st_size
+        with resolved:
+            for _ in range(2):
+                fd, _ = resolved.open()
+                with os.fdopen(fd, "rb") as handle:
+                    assert handle.read(4) == b"%PDF"
+            assert resolved.is_open()
+
+    def test_open_returns_independent_duplicates(self, tmp_path: Path) -> None:
+        _write(tmp_path)
+        resolved = resolve_outbound_file("doc.pdf", roots=[str(tmp_path)])
+        with resolved:
+            first, _ = resolved.open()
+            assert os.read(first, 6) == b"%PDF-1"
+            second, _ = resolved.open()
+            try:
+                # Each call starts at byte 0 and yields a distinct descriptor.
+                assert first != second
+                assert os.read(second, 6) == b"%PDF-1"
+            finally:
+                os.close(first)
+                os.close(second)
+
+    def test_swapped_path_does_not_change_upload(self, tmp_path: Path) -> None:
+        _write(tmp_path, size=10)
+        resolved = resolve_outbound_file("doc.pdf", roots=[str(tmp_path)])
+        with resolved:
+            # Replace the validated file (and its path) after validation.
+            (tmp_path / "doc.pdf").rename(tmp_path / "old.pdf")
+            (tmp_path / "doc.pdf").write_bytes(b"SECRET-OUTSIDE-ROOT")
+            fd, size = resolved.open()
+            assert size == (tmp_path / "old.pdf").stat().st_size
+            assert os.read(fd, 6) == b"%PDF-1"
+
+    def test_swapped_symlink_does_not_change_upload(self, tmp_path: Path) -> None:
+        root = tmp_path / "allowed"
+        root.mkdir()
+        _write(root, size=10)
+        outside = _write(tmp_path / "outside", "secret.pdf")
+        resolved = resolve_outbound_file("doc.pdf", roots=[str(root)])
+        with resolved:
+            (root / "doc.pdf").unlink()
+            (root / "doc.pdf").symlink_to(outside)
+            fd, _ = resolved.open()
+            assert os.read(fd, 6) == b"%PDF-1"
+
+    def test_growth_after_validation_is_rejected(self, tmp_path: Path) -> None:
+        target = _write(tmp_path)
+        resolved = resolve_outbound_file("doc.pdf", roots=[str(tmp_path)])
+        with resolved:
+            with open(target, "ab") as handle:
+                handle.write(b"x" * 1024)
+            # The held descriptor sees the same inode, not a second open.
+            with pytest.raises(FileDeliveryError, match="changed"):
+                resolved.open()
+
+    def test_vanished_file_still_reads_held_descriptor(self, tmp_path: Path) -> None:
+        _write(tmp_path)
+        resolved = resolve_outbound_file("doc.pdf", roots=[str(tmp_path)])
+        with resolved:
+            (tmp_path / "doc.pdf").unlink()
+            fd, _ = resolved.open()
             assert os.read(fd, 4) == b"%PDF"
-        finally:
-            os.close(fd)
 
-    def test_open_rejects_file_that_grew(self, tmp_path: Path) -> None:
+    def test_open_rejects_vanished_file_without_descriptor(
+        self, tmp_path: Path
+    ) -> None:
         target = _write(tmp_path)
         resolved = resolve_outbound_file("doc.pdf", roots=[str(tmp_path)])
-        with open(target, "ab") as handle:
-            handle.write(b"x" * 1024)
-        with pytest.raises(FileDeliveryError, match="changed"):
-            resolved.open()
-
-    def test_open_rejects_vanished_file(self, tmp_path: Path) -> None:
-        target = _write(tmp_path)
-        resolved = resolve_outbound_file("doc.pdf", roots=[str(tmp_path)])
+        resolved.close()
         target.unlink()
         with pytest.raises(FileDeliveryError, match="could not be read"):
             resolved.open()
+
+    def test_close_is_idempotent_and_rejects_reopen(self, tmp_path: Path) -> None:
+        _write(tmp_path)
+        resolved = resolve_outbound_file("doc.pdf", roots=[str(tmp_path)])
+        resolved.close()
+        assert not resolved.is_open()
+        resolved.close()  # idempotent
+        # Once released, the held descriptor is gone: no path re-open.
+        (tmp_path / "doc.pdf").unlink()
+        with pytest.raises(FileDeliveryError, match="could not be read"):
+            resolved.open()
+
+    def test_regular_files_only(self, tmp_path: Path) -> None:
+        fifo = tmp_path / "pipe"
+        os.mkfifo(fifo)
+        with pytest.raises(FileDeliveryError, match="not found"):
+            resolve_outbound_file("pipe", roots=[str(tmp_path)])
+
+
+class TestDeferredSizeCheck:
+    def test_none_skips_the_size_check(self, tmp_path: Path) -> None:
+        _write(tmp_path, size=2048)
+        with resolve_outbound_file("doc.pdf", roots=[str(tmp_path)], max_bytes=None):
+            pass
+
+    def test_limit_is_still_enforced_when_given(self, tmp_path: Path) -> None:
+        _write(tmp_path, size=2048)
+        with pytest.raises(FileDeliveryError, match="too large"):
+            resolve_outbound_file("doc.pdf", roots=[str(tmp_path)], max_bytes=64)
 
 
 class TestSafeAttachmentName:
@@ -187,7 +278,9 @@ class _FakeOutbound:
     def __init__(self) -> None:
         self.sent: list[str] = []
         self.files: list[tuple[str, str, str | None]] = []
+        self.parse_modes: list[str | None] = []
         self.fail_files = False
+        self.max_bytes: int | None = None
 
     async def queue_send_message(
         self,
@@ -209,10 +302,14 @@ class _FakeOutbound:
         reply_to: str | None = None,
         fire_and_forget: bool = True,
         message_thread_id: str | None = None,
+        caption_parse_mode: str | None = None,
     ) -> str | None:
         if self.fail_files:
             raise RuntimeError("boom")
+        if self.max_bytes is not None and os.path.getsize(path) > self.max_bytes:
+            raise FileDeliveryError("File is too large (limit reached).")
         self.files.append((path, caption or "", reply_to))
+        self.parse_modes.append(caption_parse_mode)
         return "2"
 
 
@@ -302,6 +399,30 @@ class TestSendCommand:
             _incoming("/send my report.pdf"),  # type: ignore[arg-type]
         )
         assert ctx.outbound.files[0][0].endswith("my report.pdf")
+
+    async def test_higher_configured_limit_is_honoured(self, tmp_path: Path) -> None:
+        # 12 MB would be rejected by the old hard-coded 10 MB check in /send.
+        _write(tmp_path, name="big.pdf", size=12 * 1024 * 1024)
+        ctx = _FakeContext(tmp_path, roots=[str(tmp_path)])
+        ctx.outbound.max_bytes = 25 * 1024 * 1024
+        await handle_send_command(ctx, _incoming("/send big.pdf"))  # type: ignore[arg-type]
+        assert ctx.outbound.files, ctx.outbound.sent
+        assert any(kind == "file" for _, kind in ctx.recorded)
+
+    async def test_messenger_size_rejection_is_reported(self, tmp_path: Path) -> None:
+        _write(tmp_path, name="big.pdf", size=12 * 1024 * 1024)
+        ctx = _FakeContext(tmp_path, roots=[str(tmp_path)])
+        ctx.outbound.max_bytes = 10 * 1024 * 1024
+        await handle_send_command(ctx, _incoming("/send big.pdf"))  # type: ignore[arg-type]
+        assert ctx.outbound.files == []
+        assert any("too large" in text for text in ctx.outbound.sent)
+
+    async def test_passes_platform_parse_mode_for_caption(self, tmp_path: Path) -> None:
+        _write(tmp_path)
+        ctx = _FakeContext(tmp_path, roots=[str(tmp_path)])
+        ctx.parse_mode = "MarkdownV2"  # type: ignore[attr-defined]
+        await handle_send_command(ctx, _incoming("/send doc.pdf"))  # type: ignore[arg-type]
+        assert ctx.outbound.parse_modes == ["MarkdownV2"]
 
     async def test_platform_failure_is_reported(self, tmp_path: Path) -> None:
         _write(tmp_path)
@@ -395,3 +516,92 @@ class TestDiscordSendFile:
         with pytest.raises(FileDeliveryError, match="outside"):
             await messenger.send_file("42", str(outside), caption="x")
         assert sent == {}
+
+
+class _FakeBot:
+    """Telegram bot double recording document uploads."""
+
+    def __init__(self, fail_first: int = 0) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.payloads: list[bytes] = []
+        self.fail_first = fail_first
+
+    async def send_document(self, **kwargs: Any) -> Any:
+        handle = kwargs["document"]
+        self.calls.append({k: v for k, v in kwargs.items() if k != "document"})
+        self.payloads.append(handle.read())
+        if len(self.calls) <= self.fail_first:
+            raise TimeoutError("network")
+        return type("Msg", (), {"message_id": 777})()
+
+
+@pytest.mark.asyncio
+class TestTelegramSendFile:
+    def _messenger(self, tmp_path: Path, bot: _FakeBot) -> Any:
+        from free_claude_code.messaging.limiter import MessagingRateLimiter
+        from free_claude_code.messaging.platforms.telegram_io import TelegramMessenger
+
+        app = type("App", (), {"bot": bot})()
+        return TelegramMessenger(
+            get_application=lambda: app,  # type: ignore[arg-type,return-value]
+            limiter=MessagingRateLimiter(rate_limit=10, rate_window=1.0),
+            allowed_roots=lambda: [str(tmp_path)],
+        )
+
+    async def test_forwards_caption_parse_mode(self, tmp_path: Path) -> None:
+        _write(tmp_path, name="a.pdf")
+        bot = _FakeBot()
+        messenger = self._messenger(tmp_path, bot)
+
+        msg_id = await messenger.send_file(
+            "42", "a.pdf", caption="📎 *a\\.pdf*", caption_parse_mode="MarkdownV2"
+        )
+
+        assert msg_id == "777"
+        assert bot.calls[0]["parse_mode"] == "MarkdownV2"
+        assert bot.calls[0]["caption"] == "📎 *a\\.pdf*"
+        assert bot.payloads == [(tmp_path / "a.pdf").read_bytes()]
+
+    async def test_discord_style_profile_sends_no_parse_mode(
+        self, tmp_path: Path
+    ) -> None:
+        _write(tmp_path, name="a.pdf")
+        bot = _FakeBot()
+        messenger = self._messenger(tmp_path, bot)
+        await messenger.send_file(
+            "42", "a.pdf", caption="a.pdf", caption_parse_mode=None
+        )
+        assert bot.calls[0].get("parse_mode") is None
+        assert bot.payloads == [(tmp_path / "a.pdf").read_bytes()]
+
+    async def test_retry_reuses_descriptor_and_rewinds(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        _write(tmp_path, name="a.pdf")
+        bot = _FakeBot(fail_first=1)
+        messenger = self._messenger(tmp_path, bot)
+        delays: list[float] = []
+
+        async def _fake_sleep(delay: float) -> None:
+            delays.append(delay)
+
+        monkeypatch.setattr(
+            "free_claude_code.messaging.platforms.telegram_io.asyncio.sleep",
+            _fake_sleep,
+        )
+
+        await messenger.send_file("42", "a.pdf", caption="a.pdf")
+
+        assert len(bot.calls) == 2
+        # Both attempts uploaded the complete file, not a half-read stream.
+        assert bot.payloads[0] == bot.payloads[1] == (tmp_path / "a.pdf").read_bytes()
+
+    async def test_size_limit_is_enforced_by_messenger(self, tmp_path: Path) -> None:
+        _write(tmp_path, name="big.pdf", size=2048)
+        bot = _FakeBot()
+        messenger = self._messenger(tmp_path, bot)
+        messenger._max_file_bytes = 64
+
+        with pytest.raises(FileDeliveryError, match="too large"):
+            await messenger.send_file("42", "big.pdf")
+        assert bot.calls == []

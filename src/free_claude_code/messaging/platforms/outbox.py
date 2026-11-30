@@ -13,10 +13,7 @@ SendOperation = Callable[
     [str, str, str | None, str | None, str | None],
     Awaitable[str | None],
 ]
-SendFileOperation = Callable[
-    [str, str, str | None, str | None, str | None],
-    Awaitable[str],
-]
+SendFileOperation = Callable[..., Awaitable[str]]
 EditOperation = Callable[[str, str, str, str | None], Awaitable[None]]
 DeleteManyOperation = Callable[[str, list[str]], Awaitable[None]]
 
@@ -78,8 +75,13 @@ class PlatformOutbox:
         reply_to: str | None = None,
         fire_and_forget: bool = True,
         message_thread_id: str | None = None,
+        caption_parse_mode: str | None = None,
     ) -> str | None:
-        """Queue or immediately send a host file as a platform attachment."""
+        """Queue or immediately send a host file as a platform attachment.
+
+        ``caption_parse_mode`` is only used by platforms that support captions
+        formatting (Telegram); others ignore it.
+        """
         self._require_open()
         send_file = self._send_file
         if send_file is None:
@@ -92,6 +94,7 @@ class PlatformOutbox:
                 caption,
                 reply_to,
                 message_thread_id,
+                caption_parse_mode=caption_parse_mode,
             )
 
         if fire_and_forget:

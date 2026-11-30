@@ -51,6 +51,7 @@ class OutboundMessenger(Protocol):
         reply_to: str | None = None,
         fire_and_forget: bool = True,
         message_thread_id: str | None = None,
+        caption_parse_mode: str | None = None,
     ) -> str | None: ...
 
     async def queue_edit_message(

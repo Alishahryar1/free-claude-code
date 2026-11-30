@@ -99,5 +99,9 @@ class MessagingCommandContext(Protocol):
         """Return host directories the chat may upload files from."""
         ...
 
+    def parse_mode(self) -> str | None:
+        """Return the markup profile used to format messages for this platform."""
+        ...
+
 
 __all__ = ["MessagingCommandContext", "ReplyClearResult", "StopOutcome"]

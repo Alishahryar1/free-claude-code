@@ -30,8 +30,22 @@ class TestMessagingFileSettings:
         import pytest
         from pydantic import ValidationError
 
-        with pytest.raises(ValidationError):
-            _settings(MESSAGING_FILE_MAX_MB="0")
+        for bad in ("0", "-5"):
+            with pytest.raises(ValidationError):
+                _settings(MESSAGING_FILE_MAX_MB=bad)
+
+    def test_rejects_non_finite_limit(self) -> None:
+        # nan/inf used to pass the "> 0" check and then break int() at runtime.
+        import pytest
+        from pydantic import ValidationError
+
+        for bad in ("nan", "inf", "-inf", "Infinity"):
+            with pytest.raises(ValidationError):
+                _settings(MESSAGING_FILE_MAX_MB=bad)
+
+    def test_runtime_can_convert_valid_limit_to_bytes(self) -> None:
+        service = _service(_settings(MESSAGING_FILE_MAX_MB="25.5"))
+        assert service._messaging_options().file_max_bytes == int(25.5 * 1024 * 1024)
 
 
 def _service(settings: Settings) -> MessagingService:
