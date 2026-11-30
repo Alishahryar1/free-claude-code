@@ -565,7 +565,11 @@ function Invoke-DownloadedPowerShellInstaller {
 
     # Run the script from memory, as each vendor's `irm | iex` does: no temporary
     # file and no execution-policy bypass. The child keeps a vendor `exit` from ending ours.
-    $command = "& ([scriptblock]::Create((irm $(Format-Argument $Url))))"
+    # Stop before running anything if the download failed, was empty or isn't PowerShell.
+    $command = "try { `$fccInstallerText = irm $(Format-Argument $Url) -ErrorAction Stop; " +
+        "if ([string]::IsNullOrWhiteSpace(`$fccInstallerText)) { throw 'The downloaded $Name installer was empty.' }; " +
+        "`$fccInstaller = [scriptblock]::Create(`$fccInstallerText) } " +
+        "catch { [Console]::Error.WriteLine(`$_); exit 1 }; & `$fccInstaller"
     if ($ScriptArguments.Count -gt 0) {
         $command += " " + (($ScriptArguments | ForEach-Object { Format-Argument $_ }) -join " ")
     }

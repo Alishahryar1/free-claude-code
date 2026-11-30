@@ -2954,8 +2954,9 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "agy-install"
         encoding="utf-8",
     )
     (fixtures / "child-irm.ps1").write_text(
-        r"""function Invoke-RestMethod {
-    param([string] $Uri)
+        r"""function Invoke-FakeVendorDownload {
+    [CmdletBinding()]
+    param([Parameter(Position = 0)] [string] $Uri)
     Add-Content -LiteralPath $env:CALL_LOG -Value "download:$Uri"
     $installers = [ordered] @{
         "claude.ai" = "claude"
@@ -2969,7 +2970,12 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "agy-install"
     }
     foreach ($installer in $installers.GetEnumerator()) {
         if ($Uri.Contains($installer.Key)) {
-            if ($env:FAIL_STEP -eq "$($installer.Value)-download") { throw "simulated download failure" }
+            if ($env:FAIL_STEP -eq "$($installer.Value)-download") {
+                # Fail like irm does: the statement errors, the script continues.
+                $PSCmdlet.ThrowTerminatingError([Management.Automation.ErrorRecord]::new(
+                    [Exception]::new("simulated download failure"), "SimulatedDownloadFailure", "ConnectionError", $Uri
+                ))
+            }
             return [IO.File]::ReadAllText((Join-Path $env:FAKE_FIXTURES "$($installer.Value)-installer.ps1"))
         }
     }
@@ -3140,12 +3146,17 @@ if ($env:FCC_INSTALLER_SCENARIO) {
     $installerSource = $installerSource.Substring(0, $definitions[-1].Extent.EndOffset) +
         [Environment]::NewLine + [IO.File]::ReadAllText($env:FCC_INSTALLER_SCENARIO)
 }
-$childDownload = '"& ([scriptblock]::Create((irm '
-if (-not $installerSource.Contains($childDownload)) { throw "Vendor installer download not found" }
-$childIrm = (Join-Path $env:FAKE_FIXTURES "child-irm.ps1").Replace("'", "''")
+# The child calls a command only the fake defines: if the fake fails to load, nothing is downloaded.
+$vendorDownload = 'irm $(Format-Argument $Url)'
+$vendorChild = '"-Command", $command)'
+foreach ($seam in $vendorDownload, $vendorChild) {
+    if ([regex]::Matches($installerSource, [regex]::Escape($seam)).Count -ne 1) { throw "Vendor installer seam not found once: $seam" }
+}
 $installerSource = $installerSource.Replace(
-    $childDownload,
-    '". ([scriptblock]::Create([IO.File]::ReadAllText(''' + $childIrm + '''))); & ([scriptblock]::Create((irm '
+    $vendorDownload, 'Invoke-FakeVendorDownload $(Format-Argument $Url)'
+).Replace(
+    $vendorChild,
+    '"-Command", (". ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path `$env:FAKE_FIXTURES ''child-irm.ps1'')))); " + $command))'
 )
 $installer = [scriptblock]::Create($installerSource)
 & $installer @args
@@ -4870,7 +4881,7 @@ def test_install_ps1_runs_vendor_installer_from_memory_without_policy_bypass(
         encoding="utf-8",
     )
     result = powershell_harness.run_functions(
-        f"$env:TEMP = $env:TMP = '{temp}'\n"
+        "$env:TEMP = $env:TMP = '" + str(temp).replace("'", "''") + "'\n"
         "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code'"
     )
 
@@ -4879,6 +4890,18 @@ def test_install_ps1_runs_vendor_installer_from_memory_without_policy_bypass(
     assert "claude-install:0" in calls
     launched = next(call for call in calls if call.startswith("launched:"))
     assert "ExecutionPolicy" not in launched
+
+
+def test_install_ps1_vendor_download_fake_fails_closed(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.fixtures / "child-irm.ps1").unlink()
+    result = powershell_harness.run_functions(
+        "Invoke-DownloadedPowerShellInstaller -Url 'http://127.0.0.1:9/never' -Name 'Probe'"
+    )
+
+    assert result.returncode != 0
+    assert "Invoke-FakeVendorDownload" in result.stderr
 
 
 @pytest.mark.parametrize("failure", ["hermes-download", "hermes-install"])
@@ -4893,9 +4916,24 @@ def test_install_ps1_stops_when_hermes_install_fails(
 
     assert result.returncode != 0
     assert "Installer scenario completed." not in result.stdout
+    assert "Hermes Agent was installed, but" not in result.stderr
     calls = powershell_harness.calls()
     assert "hermes:--version" not in calls
     _assert_uv_ready_without_fcc_install(calls)
+
+
+def test_install_ps1_rejects_empty_vendor_download(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+        "", encoding="utf-8"
+    )
+    result = powershell_harness.run_functions(
+        "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code'"
+    )
+
+    assert result.returncode != 0
+    assert "was empty" in result.stderr
 
 
 def test_install_ps1_installs_then_updates_only_selected_agent(
