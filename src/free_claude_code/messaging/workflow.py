@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from dataclasses import replace
 from typing import Any
 
 from loguru import logger
@@ -10,9 +11,15 @@ from free_claude_code.core.trace import trace_event
 
 from .command_context import ReplyClearResult, StopOutcome
 from .command_dispatcher import parse_command_base
+from .file_requests import agent_instructions
 from .managed_protocols import ManagedClaudeSessionManagerProtocol
 from .models import AdmissionToken, IncomingMessage, MessageScope
 from .node_runner import MessagingNodeRunner
+from .platforms.file_delivery import (
+    DEFAULT_MAX_FILE_BYTES,
+    FileDeliveryError,
+    resolve_outbound_file,
+)
 from .platforms.ports import (
     MessagingStartupNotice,
     OutboundMessenger,
@@ -101,6 +108,7 @@ class MessagingWorkflow:
         log_raw_cli_diagnostics: bool = False,
         log_messaging_error_details: bool = False,
         file_roots: Callable[[], list[str]] | None = None,
+        agent_file_send: bool = True,
     ) -> None:
         self.platform_name = platform_name or "messaging"
         self.outbound = outbound
@@ -108,6 +116,8 @@ class MessagingWorkflow:
         self.cli_manager = cli_manager
         self.session_store = session_store
         self._file_roots = file_roots
+        self._agent_file_send = agent_file_send
+        self._file_max_bytes = DEFAULT_MAX_FILE_BYTES
         self._log_messaging_error_details = log_messaging_error_details
         self._rendering_profile = build_rendering_profile(self.platform_name)
         self._state_lock = asyncio.Lock()
@@ -129,6 +139,7 @@ class MessagingWorkflow:
             debug_subagent_stack=debug_subagent_stack,
             log_raw_cli_diagnostics=log_raw_cli_diagnostics,
             log_messaging_error_details=log_messaging_error_details,
+            deliver_files=self._deliver_requested_files,
         )
         self.turn_intake = MessagingTurnIntake(
             platform_name=self.platform_name,
@@ -431,12 +442,77 @@ class MessagingWorkflow:
             await self.record_outgoing_message(
                 incoming.platform, incoming.chat_id, status_message_id, "status"
             )
+            incoming = self._with_agent_instructions(incoming)
             decision = await self._tree_queue.admit(
                 incoming,
                 status_message_id,
                 parent_reference_id=parent_reference_id,
             )
             return decision
+
+    def _with_agent_instructions(self, incoming: IncomingMessage) -> IncomingMessage:
+        """Append the file-delivery instructions the agent needs for this turn."""
+        if not self._agent_file_send or not incoming.text:
+            return incoming
+        instructions = agent_instructions(
+            self.file_roots(), self._file_max_bytes / (1024 * 1024)
+        )
+        return replace(incoming, text=f"{instructions}\n\n{incoming.text}")
+
+    async def _deliver_requested_files(
+        self,
+        paths: list[str],
+        scope: MessageScope,
+        *,
+        message_thread_id: str | None = None,
+    ) -> None:
+        """Upload files the agent asked for, one status reply per request."""
+        if not paths:
+            return
+        roots = self.file_roots()
+        for path in paths:
+            resolved = None
+            try:
+                resolved = resolve_outbound_file(
+                    path, roots=roots, max_bytes=self._file_max_bytes
+                )
+                caption = self._rendering_profile.format_status(
+                    "📎", resolved.name, None
+                )
+                await self.outbound.queue_send_file(
+                    scope.chat_id,
+                    resolved.path,
+                    caption=caption,
+                    fire_and_forget=False,
+                    message_thread_id=message_thread_id,
+                    caption_parse_mode=self._parse_mode(),
+                )
+            except FileDeliveryError as exc:
+                await self.outbound.queue_send_message(
+                    scope.chat_id,
+                    self._rendering_profile.format_status(
+                        "⚠️", "Could not send file.", exc.user_message
+                    ),
+                    fire_and_forget=False,
+                    message_thread_id=message_thread_id,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Agent file delivery failed for chat {}: {}",
+                    scope.chat_id,
+                    type(exc).__name__,
+                )
+                await self.outbound.queue_send_message(
+                    scope.chat_id,
+                    self._rendering_profile.format_status(
+                        "⚠️", "Could not send file.", "The platform rejected the upload."
+                    ),
+                    fire_and_forget=False,
+                    message_thread_id=message_thread_id,
+                )
+            finally:
+                if resolved is not None:
+                    resolved.close()
 
     def get_tree_count(self) -> int:
         return self._tree_queue.get_tree_count()

@@ -46,7 +46,12 @@ async def test_sibling_replies_fork_from_parent_session_id(
     mock_platform.queue_send_message = AsyncMock(
         side_effect=["status_A", "status_R1", "status_R2"]
     )
-    handler = MessagingWorkflow(mock_platform, mock_cli_manager, mock_session_store)
+    handler = MessagingWorkflow(
+        mock_platform,
+        mock_cli_manager,
+        mock_session_store,
+        agent_file_send=False,
+    )
 
     await handler.handle_message(incoming_message_factory(text="A", message_id="A"))
     await _wait_for_idle(handler)
@@ -80,7 +85,12 @@ async def test_grandchild_reply_forks_from_branch_session(
     mock_platform.queue_send_message = AsyncMock(
         side_effect=["status_A", "status_R1", "status_C1"]
     )
-    handler = MessagingWorkflow(mock_platform, mock_cli_manager, mock_session_store)
+    handler = MessagingWorkflow(
+        mock_platform,
+        mock_cli_manager,
+        mock_session_store,
+        agent_file_send=False,
+    )
 
     await handler.handle_message(incoming_message_factory(text="A", message_id="A"))
     await _wait_for_idle(handler)

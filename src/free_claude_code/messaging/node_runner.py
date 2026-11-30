@@ -1,7 +1,7 @@
 """Run queued messaging nodes through a managed CLI session."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from loguru import logger
 
@@ -13,6 +13,7 @@ from free_claude_code.core.trace import trace_event
 
 from .event_parser import parse_cli_event
 from .managed_protocols import ManagedClaudeSessionManagerProtocol
+from .models import MessageScope
 from .node_event_pipeline import handle_session_info_event, process_parsed_cli_event
 from .platforms.ports import OutboundMessenger
 from .safe_diagnostics import format_exception_for_log
@@ -44,6 +45,8 @@ class MessagingNodeRunner:
         debug_subagent_stack: bool = False,
         log_raw_cli_diagnostics: bool = False,
         log_messaging_error_details: bool = False,
+        deliver_files: Callable[[list[str], MessageScope, str | None], Awaitable[None]]
+        | None = None,
     ) -> None:
         self.platform_name = platform_name
         self.outbound = outbound
@@ -57,6 +60,7 @@ class MessagingNodeRunner:
         self._debug_subagent_stack = debug_subagent_stack
         self._log_raw_cli_diagnostics = log_raw_cli_diagnostics
         self._log_messaging_error_details = log_messaging_error_details
+        self._deliver_files = deliver_files
 
     def _create_transcript_and_render_ctx(
         self,
@@ -75,8 +79,15 @@ class MessagingNodeRunner:
         self,
         claim: NodeClaim,
         session_id: str | None,
+        transcript: TranscriptBuffer | None = None,
     ) -> None:
         await self._get_tree_queue().complete_claim(claim, session_id)
+        if transcript is None or not transcript.requested_files:
+            return
+        paths, transcript.requested_files = list(transcript.requested_files), []
+        if self._deliver_files is None:
+            return
+        await self._deliver_files(paths, claim.identity.scope, None)
 
     async def _fail_claim(
         self,
@@ -293,7 +304,7 @@ class MessagingNodeRunner:
                         captured_session_id,
                         format_status=self._format_status,
                         complete_claim=lambda session_id: self._complete_claim(
-                            claim, session_id
+                            claim, session_id, transcript
                         ),
                         fail_claim=fail_parsed_event,
                         log_messaging_error_details=self._log_messaging_error_details,

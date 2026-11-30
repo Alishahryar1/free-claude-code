@@ -2,6 +2,11 @@
 
 from collections.abc import Mapping
 
+from ..file_requests import (
+    MARKER,
+    extract_file_requests,
+    split_incomplete_marker,
+)
 from .context import RenderCtx
 from .renderer import render_segments
 from .segments import (
@@ -42,6 +47,9 @@ class TranscriptBuffer:
         self._open_tools_by_index: dict[int, ToolCallSegment] = {}
         self._tool_name_by_id: dict[str, str] = {}
         self._show_tool_results = show_tool_results
+        # Paths the agent asked to deliver; markers are stripped from text.
+        self.requested_files: list[str] = []
+        self._pending_marker_text = ""
         self._subagents = SubagentState(debug=debug_subagent_stack)
 
     def apply(self, event: Mapping[str, object]) -> None:
@@ -69,7 +77,10 @@ class TranscriptBuffer:
             self._append_text(_event_index(event), str(event.get("text", "")))
             return
         if event_type == "text_stop":
-            self._open_text_by_index.pop(_event_index(event), None)
+            index = _event_index(event)
+            self._flush_pending_marker(index)
+            self._open_text_by_index.pop(index, None)
+            self._discard_pending_marker()
             return
 
         if event_type == "tool_use_start":
@@ -120,6 +131,15 @@ class TranscriptBuffer:
                 self._open_thinking_by_index[index] = segment
         segment.append(text)
 
+    def _discard_pending_marker(self) -> None:
+        fragment, self._pending_marker_text = self._pending_marker_text, ""
+        if fragment:
+            segment = self._open_text_by_index.get(-1)
+            if segment is None:
+                segment = TextSegment()
+                self._segments.append(segment)
+            segment.append(fragment)
+
     def _start_text(self, index: int) -> None:
         if index >= 0:
             self._close_block(index)
@@ -129,13 +149,35 @@ class TranscriptBuffer:
             self._open_text_by_index[index] = segment
 
     def _append_text(self, index: int, text: str) -> None:
+        if not text:
+            return
+        buffered = self._pending_marker_text + text
+        self._pending_marker_text = ""
+        renderable, pending = split_incomplete_marker(buffered)
+        self._pending_marker_text = pending
+        if MARKER in renderable:
+            extracted = extract_file_requests(renderable)
+            self.requested_files.extend(extracted.paths)
+            renderable = extracted.text
+        if not renderable:
+            return
         segment = self._open_text_by_index.get(index)
         if segment is None:
             segment = TextSegment()
             self._segments.append(segment)
             if index >= 0:
                 self._open_text_by_index[index] = segment
-        segment.append(text)
+        segment.append(renderable)
+
+    def _flush_pending_marker(self, index: int) -> None:
+        """Deliver a marker line that ended without a trailing newline."""
+        pending, self._pending_marker_text = self._pending_marker_text, ""
+        if not pending:
+            return
+        extracted = extract_file_requests(pending + "\n")
+        self.requested_files.extend(extracted.paths)
+        if extracted.text:
+            self._append_text(index, extracted.text)
 
     def _start_tool_use(self, event: Mapping[str, object]) -> None:
         index = _event_index(event)

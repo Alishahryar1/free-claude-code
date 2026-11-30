@@ -284,6 +284,7 @@ class MessagingService:
             log_raw_cli_diagnostics=settings.log_raw_cli_diagnostics,
             log_messaging_error_details=settings.log_messaging_error_details,
             file_roots=self._file_allowed_roots,
+            agent_file_send=settings.messaging_agent_file_send,
         )
         self._messaging_workflow = workflow
         await workflow.restore()

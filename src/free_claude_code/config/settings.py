@@ -748,7 +748,12 @@ class Settings(BaseModel):
     messaging_file_max_mb: float = Field(
         default=10.0, validation_alias="MESSAGING_FILE_MAX_MB"
     )
-    # Upload roots for /send, os.pathsep-separated. "~" means the home directory.
+    # Lets the agent deliver a file to the chat by printing a marker line.
+    messaging_agent_file_send: bool = Field(
+        default=True, validation_alias="MESSAGING_AGENT_FILE_SEND"
+    )
+    # Upload roots for /send and agent delivery, os.pathsep-separated.
+    # "~" means the home directory.
     # Defaults to the home directory; set to the agent workspace to lock it down.
     messaging_file_roots: OptionalNonEmptyString = Field(
         default="~", validation_alias="MESSAGING_FILE_ROOTS"

@@ -17,7 +17,12 @@ _SCOPE = MessageScope(platform="telegram", chat_id="chat_1")
 def handler_integration(
     mock_platform: MagicMock, mock_cli_manager: MagicMock, mock_session_store: AsyncMock
 ):
-    return MessagingWorkflow(mock_platform, mock_cli_manager, mock_session_store)
+    return MessagingWorkflow(
+        mock_platform,
+        mock_cli_manager,
+        mock_session_store,
+        agent_file_send=False,
+    )
 
 
 async def _events(events: Sequence[JsonObject]):
