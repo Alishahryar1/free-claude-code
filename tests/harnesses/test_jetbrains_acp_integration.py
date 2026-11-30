@@ -125,6 +125,9 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
     object_payload(object_payload(entry)["env"])["KEEP"] = "yes"
     object_payload(object_payload(entry)["env"])["CLAUDE_CODE_MAX_RETRIES"] = "10"
     object_payload(object_payload(entry)["env"])["API_TIMEOUT_MS"] = "1000"
+    object_payload(object_payload(entry)["env"])[
+        "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
+    ] = "1"
     object_payload(entry)["use_idea_mcp"] = False
     write(config, saved)
     _, updated = install(registry, systems, version="0.80.0")
@@ -138,6 +141,10 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
         == "rotated"
     )
     assert object_payload(object_payload(refreshed)["env"])["KEEP"] == "yes"
+    # Older FCC wrote it; Claude then drops credentials from background agents.
+    assert "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" not in object_payload(
+        object_payload(refreshed)["env"]
+    )
     assert (
         object_payload(object_payload(refreshed)["env"])["CLAUDE_CODE_MAX_RETRIES"]
         == "10"
