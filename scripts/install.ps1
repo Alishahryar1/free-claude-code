@@ -559,69 +559,44 @@ function Invoke-DownloadedPowerShellInstaller {
         [string] $Url,
         [string] $Name,
         [switch] $NonInteractive,
+        [switch] $ReportsFailureInLastExitCode,
         [string[]] $ScriptArguments = @()
     )
 
+    # Run the script from memory, as each vendor's `irm | iex` does: no temporary
+    # file and no execution-policy bypass. The child keeps a vendor `exit` from ending ours.
+    $command = "& ([scriptblock]::Create((irm $(Format-Argument $Url))))"
+    if ($ScriptArguments.Count -gt 0) {
+        $command += " " + (($ScriptArguments | ForEach-Object { Format-Argument $_ }) -join " ")
+    }
+    if ($ReportsFailureInLastExitCode) {
+        # Run as text, the script sets $LASTEXITCODE on failure instead of exiting.
+        $command += "; exit `$LASTEXITCODE"
+    }
+
     if ($DryRun) {
-        Write-Host "+ irm $Url -OutFile <temporary-script>"
         $prefix = if ($NonInteractive) { "CODEX_NON_INTERACTIVE=1 " } else { "" }
-        $suffix = if ($ScriptArguments.Count -gt 0) {
-            " " + (($ScriptArguments | ForEach-Object { Format-Argument $_ }) -join " ")
-        }
-        else {
-            ""
-        }
-        Write-Host "+ ${prefix}powershell -NoProfile -ExecutionPolicy Bypass -File <temporary-script>$suffix"
+        Write-Host "+ ${prefix}powershell -NoProfile -Command $(Format-Argument $command)"
         return
     }
 
-    $temporaryScript = Join-Path ([IO.Path]::GetTempPath()) ("fcc-install-" + [guid]::NewGuid().ToString("N") + ".ps1")
+    $powerShellPath = Get-PowerShellExecutable
+
+    $hadNonInteractive = Test-Path Env:CODEX_NON_INTERACTIVE
+    $previousNonInteractive = $env:CODEX_NON_INTERACTIVE
     try {
-        Write-Host "+ irm $Url -OutFile $(Format-Argument $temporaryScript)"
-        Invoke-RestMethod -Uri $Url -OutFile $temporaryScript -ErrorAction Stop
-        if ((-not (Test-Path -LiteralPath $temporaryScript)) -or ((Get-Item -LiteralPath $temporaryScript).Length -eq 0)) {
-            throw "The downloaded $Name installer was empty."
+        if ($NonInteractive) {
+            $env:CODEX_NON_INTERACTIVE = "1"
         }
-
-        $tokens = $null
-        $parseErrors = $null
-        [System.Management.Automation.Language.Parser]::ParseFile(
-            $temporaryScript,
-            [ref] $tokens,
-            [ref] $parseErrors
-        ) | Out-Null
-        if ($parseErrors.Count -gt 0) {
-            throw "The downloaded $Name installer from '$Url' is not valid PowerShell. A network proxy or filter may have replaced it with an HTML response."
-        }
-
-        $powerShellPath = Get-PowerShellExecutable
-
-        $hadNonInteractive = Test-Path Env:CODEX_NON_INTERACTIVE
-        $previousNonInteractive = $env:CODEX_NON_INTERACTIVE
-        try {
-            if ($NonInteractive) {
-                $env:CODEX_NON_INTERACTIVE = "1"
-            }
-            $installerArguments = @(
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                $temporaryScript
-            ) + $ScriptArguments
-            Invoke-NativeCommand -FilePath $powerShellPath -Arguments $installerArguments
-        }
-        finally {
-            if ($hadNonInteractive) {
-                $env:CODEX_NON_INTERACTIVE = $previousNonInteractive
-            }
-            else {
-                Remove-Item Env:CODEX_NON_INTERACTIVE -ErrorAction SilentlyContinue
-            }
-        }
+        Invoke-NativeCommand -FilePath $powerShellPath -Arguments @("-NoProfile", "-Command", $command)
     }
     finally {
-        Remove-Item -LiteralPath $temporaryScript -Force -ErrorAction SilentlyContinue
+        if ($hadNonInteractive) {
+            $env:CODEX_NON_INTERACTIVE = $previousNonInteractive
+        }
+        else {
+            Remove-Item Env:CODEX_NON_INTERACTIVE -ErrorAction SilentlyContinue
+        }
     }
 }
 
@@ -1298,6 +1273,7 @@ function Install-Hermes {
     Invoke-DownloadedPowerShellInstaller `
         -Url $HermesInstallUrl `
         -Name "Hermes Agent" `
+        -ReportsFailureInLastExitCode `
         -ScriptArguments @("-NonInteractive")
     Add-KnownBinDirectories
 }
