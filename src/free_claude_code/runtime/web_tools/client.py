@@ -53,11 +53,6 @@ async def _iter_response_body_under_cap(
             break
 
 
-async def _drain_response_body_capped(response: httpx.Response, max_bytes: int) -> None:
-    async for _ in _iter_response_body_under_cap(response, max_bytes):
-        pass
-
-
 async def _read_response_body_capped(response: httpx.Response, max_bytes: int) -> bytes:
     return b"".join(
         [piece async for piece in _iter_response_body_under_cap(response, max_bytes)]

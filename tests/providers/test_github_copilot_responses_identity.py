@@ -15,10 +15,7 @@ import pytest
 
 from free_claude_code.application.response_collection import collect_response
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -29,6 +26,7 @@ from tests.providers.test_openai_responses_transport import (
     _text_delta,
 )
 from tests.public_stream import delivered
+from tests.stream_contracts import assert_anthropic_stream_contract
 from tests.wire_payload import (
     array_payload,
     decode_object,

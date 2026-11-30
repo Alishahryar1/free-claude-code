@@ -34,11 +34,6 @@ class ThinkTagParser:
         self._buffer: str = ""
         self._in_think_tag: bool = False
 
-    @property
-    def in_think_mode(self) -> bool:
-        """Whether currently inside a think tag."""
-        return self._in_think_tag
-
     def feed(self, content: str) -> Iterator[ContentChunk]:
         """Feed content and yield parsed chunks."""
         self._buffer += content

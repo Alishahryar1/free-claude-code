@@ -12,8 +12,7 @@ import pytest
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
-from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import ReplayOrigin, decode_replay
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses.chat_request import (
@@ -30,12 +29,6 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.google_openai import GoogleOpenAIProvider
 from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
-from free_claude_code.providers.openai_chat.reasoning_details import (
-    StructuredReasoningStream,
-)
-from free_claude_code.providers.openai_chat.stream_output import (
-    AnthropicChatStreamOutput,
-)
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.test_hidden_stream_retries import delivered
 from tests.providers.support import immediate_admission, make_provider_config
@@ -320,38 +313,67 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
     assert "response.failed" not in raw
 
 
-def test_failure_does_not_publish_unfinished_opaque_state() -> None:
-    output = AnthropicChatStreamOutput(
-        message_id="msg_test", model="public", input_tokens=1
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", ["messages", "responses"])
+@pytest.mark.parametrize("provider_kind", ["google", "structured"])
+async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
+    wire: WireProtocol, provider_kind: str
+) -> None:
+    opaque: JsonObject = (
+        {"extra_content": {"google": {"thought_signature": "partial-cipher"}}}
+        if provider_kind == "google"
+        else {
+            "reasoning_details": [
+                {"type": "reasoning.encrypted", "data": "partial-cipher", "index": 0}
+            ]
+        }
     )
-    reasoning = StructuredReasoningStream()
-    output.reasoning_replay = reasoning
-    frames = output.start_events()
-    frames += list(
-        reasoning.events(
-            {
-                "reasoning_details": [
-                    {
-                        "type": "reasoning.encrypted",
-                        "data": "partial-cipher",
-                        "index": 0,
-                    }
-                ]
-            },
-            output,
-            native_reasoning="Plan.",
+    upstream = _chunks(
+        [
+            ({"reasoning_content": "Plan.", **opaque}, None),
+            ({"content": "Partial answer."}, None),
+        ]
+    )
+
+    def factory():
+        return GoogleOpenAIProvider(
+            make_provider_config(
+                api_key="test-key", base_url="https://provider.invalid/v1"
+            ),
+            profile=GOOGLE_PROFILE,
+            admission=immediate_admission(max_attempts=1),
         )
+
+    async with _harness(
+        "chat",
+        lambda _: (200, upstream),
+        chat_provider_factory=factory if provider_kind == "google" else None,
+        max_attempts=1,
+    ) as (send, bodies, _):
+        raw = await delivered(send(wire, [{"role": "user", "content": "hi"}]), wire)
+    events = parse_sse_text(raw)
+    names = [event.event for event in events]
+    failure = "error" if wire == "messages" else "response.failed"
+    text_deltas = [
+        event.data["delta"]
+        for event in events
+        if event.event == "response.output_text.delta"
+    ] + [
+        delta.get("text")
+        for event in events
+        if event.event == "content_block_delta"
+        and (delta := object_payload(event.data["delta"])).get("type") == "text_delta"
+    ]
+    assert len(bodies) == 1
+    # FCC replay records are base64, so check their prefix as well as the raw cipher.
+    assert "partial-cipher" not in raw
+    assert "fcc:history" not in raw
+    assert names[-1] == failure
+    assert names.count(failure) == 1
+    assert not {"message_stop", "response.completed", "response.incomplete"} & set(
+        names
     )
-    frames += output.ensure_text_block()
-    frames.append(output.emit_text_delta("Partial answer."))
-    output.defer_opaque_reasoning("pending-message-signature")
-    frames += output.finish_failure(
-        ExecutionFailure(FailureKind.UPSTREAM, 502, "Disconnected", True)
-    )
-    stream = "".join(frames)
-    assert "partial-cipher" not in stream
-    assert "pending-message-signature" not in stream
-    assert "message_stop" not in stream
+    assert text_deltas == ["Partial answer."]
 
 
 @pytest.mark.asyncio

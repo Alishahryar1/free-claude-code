@@ -125,11 +125,6 @@ class NativeResponsesRelay:
             self._terminal_type = event_type
         return data
 
-    def synthesize_failure(self, failure: ExecutionFailure) -> str:
-        return format_response_sse_event(
-            "response.failed", self.failure_payload(failure)
-        )
-
     def failure_payload(self, failure: ExecutionFailure) -> JsonObject:
         """Terminate one already-public truncated stream with a safe failure."""
 

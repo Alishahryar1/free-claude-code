@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import SSEEvent, parse_sse_text
+from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.history_replay import (
     ReplayOrigin,
     ReplayRecord,

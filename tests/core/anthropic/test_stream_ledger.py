@@ -11,6 +11,7 @@ from free_claude_code.core.anthropic.streaming import (
     map_stop_reason,
 )
 from free_claude_code.core.json_types import JsonObject
+from tests.stream_contracts import ScriptedLedger
 from tests.wire_payload import object_payload
 
 
@@ -54,58 +55,24 @@ def test_message_lifecycle() -> None:
     assert object_payload(delta["delta"])["stop_reason"] == "end_turn"
     assert object_payload(delta["usage"])["output_tokens"] == 3
     assert stop == {"type": "message_stop"}
-    assert ledger.has_terminal_message()
 
 
 def test_text_and_thinking_blocks_accumulate_content() -> None:
-    ledger = AnthropicStreamLedger("msg_1", "model")
+    ledger = ScriptedLedger("msg_1", "model")
 
-    ledger.start_thinking_block()
-    ledger.emit_thinking_delta("step")
-    ledger.stop_thinking_block()
-    ledger.start_text_block()
-    ledger.emit_text_delta("answer")
-    ledger.stop_text_block()
+    ledger.thinking("step")
+    ledger.text("answer")
+    ledger.close()
 
     assert ledger.accumulated_reasoning == "step"
     assert ledger.accumulated_text == "answer"
 
 
-def test_ensure_block_switches_close_the_previous_kind() -> None:
-    ledger = AnthropicStreamLedger("msg_1", "model")
-    ledger.start_thinking_block()
-
-    events = list(ledger.ensure_text_block())
-
-    assert [_payload(event)["type"] for event in events] == [
-        "content_block_stop",
-        "content_block_start",
-    ]
-    assert not ledger.blocks.thinking_started
-    assert ledger.blocks.text_started
-
-
-def test_failure_cleanup_closes_text_without_completing_unfinished_tool() -> None:
-    ledger = AnthropicStreamLedger("msg_1", "model")
-    ledger.start_text_block()
-    ledger.start_tool_block(0, "toolu_1", "Read")
-
-    events = list(ledger.close_unclosed_blocks())
-
-    assert [_payload(event) for event in events] == [
-        {"type": "content_block_stop", "index": 0}
-    ]
-    assert list(ledger.close_unclosed_blocks()) == []
-
-
 def test_output_token_estimate_combines_shared_estimates_and_block_overhead() -> None:
-    ledger = AnthropicStreamLedger("msg_1", "model")
-    ledger.start_thinking_block()
-    ledger.emit_thinking_delta("why")
-    ledger.stop_thinking_block()
-    ledger.start_text_block()
-    ledger.emit_text_delta("abcd")
-    ledger.stop_text_block()
+    ledger = ScriptedLedger("msg_1", "model")
+    ledger.thinking("why")
+    ledger.text("abcd")
+    ledger.close()
     ledger.start_tool_block(0, "toolu_1", "Read")
     ledger.emit_tool_delta(0, "{}")
 

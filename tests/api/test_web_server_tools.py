@@ -27,7 +27,7 @@ from free_claude_code.application.web_tools.ports import (
 )
 from free_claude_code.application.web_tools.request import (
     HIDDEN_WEB_SEARCH_NAME,
-    is_web_server_tool_request,
+    forced_server_tool_name,
     plan_automatic_web_search,
     unsupported_server_tool_error,
 )
@@ -46,13 +46,9 @@ from free_claude_code.core.anthropic.native import (
     NativeMessagesOptions,
     build_native_messages_request,
 )
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.sse_aggregation import (
     aggregate_anthropic_sse_to_message,
-)
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    text_content,
 )
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
@@ -77,11 +73,13 @@ from free_claude_code.providers.openai_chat.stream_output import (
 from free_claude_code.runtime.web_tools import egress as web_egress
 from free_claude_code.runtime.web_tools.client import (
     HTTPWebToolsClient,
-    _drain_response_body_capped,
     _read_response_body_capped,
 )
-from free_claude_code.runtime.web_tools.egress import enforce_web_fetch_egress
+from free_claude_code.runtime.web_tools.egress import (
+    get_validated_stream_addrinfos_for_egress,
+)
 from tests.mock_calls import positional_arguments
+from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import (
     array_payload,
@@ -444,7 +442,7 @@ def test_web_server_tool_not_detected_when_tool_only_listed() -> None:
         tools=[Tool(name="web_search", type="web_search_20250305")],
     )
 
-    assert not is_web_server_tool_request(request)
+    assert forced_server_tool_name(request) is None
 
 
 def test_web_server_tool_detected_when_tool_choice_forces_it() -> None:
@@ -456,7 +454,7 @@ def test_web_server_tool_detected_when_tool_choice_forces_it() -> None:
         tool_choice={"type": "tool", "name": "web_search"},
     )
 
-    assert is_web_server_tool_request(request)
+    assert forced_server_tool_name(request) is not None
 
 
 def test_web_server_tool_not_detected_when_forced_name_missing_from_tools() -> None:
@@ -468,7 +466,7 @@ def test_web_server_tool_not_detected_when_forced_name_missing_from_tools() -> N
         tool_choice={"type": "tool", "name": "web_search"},
     )
 
-    assert not is_web_server_tool_request(request)
+    assert forced_server_tool_name(request) is None
 
 
 @pytest.mark.parametrize(
@@ -531,7 +529,7 @@ def test_ordinary_function_named_web_search_remains_a_client_tool() -> None:
 
     assert plan_automatic_web_search(request, web_tools_enabled=True) is None
     assert unsupported_server_tool_error(request, web_tools_enabled=True) is None
-    assert not is_web_server_tool_request(request)
+    assert forced_server_tool_name(request) is None
 
 
 @pytest.mark.parametrize(
@@ -1960,17 +1958,17 @@ async def test_automatic_web_search_cancellation_closes_provider_stream() -> Non
         "http://169.254.169.254/latest/meta-data/",
     ],
 )
-def test_enforce_web_fetch_egress_blocks_internal_or_disallowed(url: str) -> None:
+def test_web_fetch_egress_blocks_internal_or_disallowed(url: str) -> None:
     with pytest.raises(WebFetchEgressViolation):
-        enforce_web_fetch_egress(url, _STRICT_EGRESS)
+        get_validated_stream_addrinfos_for_egress(url, _STRICT_EGRESS)
 
 
-def test_enforce_web_fetch_egress_allows_global_literal_ip() -> None:
-    enforce_web_fetch_egress("http://8.8.8.8/", _STRICT_EGRESS)
+def test_web_fetch_egress_allows_global_literal_ip() -> None:
+    get_validated_stream_addrinfos_for_egress("http://8.8.8.8/", _STRICT_EGRESS)
 
 
-def test_enforce_web_fetch_egress_skips_private_checks_when_opted_in() -> None:
-    enforce_web_fetch_egress(
+def test_web_fetch_egress_skips_private_checks_when_opted_in() -> None:
+    get_validated_stream_addrinfos_for_egress(
         "http://127.0.0.1/",
         WebFetchEgressPolicy(
             allow_private_network_targets=True,
@@ -2674,7 +2672,7 @@ async def test_read_response_body_capped_truncates_single_oversized_chunk() -> N
 
 
 @pytest.mark.asyncio
-async def test_drain_response_body_capped_stops_after_first_chunk_when_oversized() -> (
+async def test_read_response_body_capped_stops_after_first_chunk_when_oversized() -> (
     None
 ):
     cap = 300
@@ -2687,7 +2685,7 @@ async def test_drain_response_body_capped_stops_after_first_chunk_when_oversized
     response = MagicMock()
     response.aiter_bytes = aiter_bytes
 
-    await _drain_response_body_capped(response, cap)
+    assert await _read_response_body_capped(response, cap) == b"y" * cap
     assert chunk_calls["n"] == 1
 
 
@@ -2886,6 +2884,6 @@ def test_forced_tools_keep_permissive_matching(tool_name: str) -> None:
         ],
         tool_choice={"type": "tool", "name": tool_name, "extra": True},
     )
-    assert is_web_server_tool_request(request)
+    assert forced_server_tool_name(request) is not None
     assert plan_automatic_web_search(request, web_tools_enabled=True) is None
     assert unsupported_server_tool_error(request, web_tools_enabled=True) is None

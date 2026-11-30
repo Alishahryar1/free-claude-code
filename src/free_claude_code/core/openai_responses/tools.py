@@ -91,11 +91,6 @@ def optional_str(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def custom_tool_source(tool: Mapping[str, Any]) -> Mapping[str, Any]:
-    custom = tool.get("custom")
-    return custom if isinstance(custom, Mapping) else tool
-
-
 def custom_tool_description(source: Mapping[str, Any]) -> str | None:
     parts: list[str] = []
     if description := optional_str(source.get("description")):

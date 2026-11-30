@@ -7,7 +7,7 @@ import pytest
 
 from free_claude_code.api.request_outcomes import _observe_event
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.anthropic.stream_contracts import SSEEvent, parse_sse_text
+from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.continuation_stream import ContinuationStream
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.request_outcomes import (

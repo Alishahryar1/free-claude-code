@@ -1,20 +1,12 @@
-"""Neutral SSE parsing and Anthropic stream shape assertions.
+"""Anthropic stream shape assertions shared by contract tests and live smoke."""
 
-Used by default CI contract tests and by opt-in live smoke scenarios.
-"""
-
-import json
-import re
-from collections.abc import Iterable
-from dataclasses import dataclass
-
-from free_claude_code.core.json_types import JsonObject, load_json_value
-
-from .server_tool_types import (
+from free_claude_code.core.anthropic.server_tool_types import (
     SERVER_TOOL_USE,
     WEB_FETCH_TOOL_RESULT,
     WEB_SEARCH_TOOL_RESULT,
 )
+from free_claude_code.core.anthropic.sse import SSEEvent
+from free_claude_code.core.anthropic.streaming import AnthropicStreamLedger
 
 # Content blocks that only use content_block_start/stop (no deltas), including
 # Anthropic server tools and eager text emitted in a single start event.
@@ -39,68 +31,6 @@ _ALLOWED_BLOCK_START_TYPES = frozenset(
         WEB_FETCH_TOOL_RESULT,
     }
 )
-
-
-@dataclass(frozen=True, slots=True)
-class SSEEvent:
-    event: str
-    data: JsonObject
-    raw: str
-
-
-def parse_sse_lines(
-    lines: Iterable[str], *, event_names: frozenset[str] | None = None
-) -> list[SSEEvent]:
-    """Decode selected named events and all unnamed events when a filter is supplied."""
-    events: list[SSEEvent] = []
-    current_event = ""
-    data_parts: list[str] = []
-    raw_parts: list[str] = []
-
-    for line in lines:
-        stripped = line.rstrip("\r\n")
-        if stripped == "":
-            _append_event(events, current_event, data_parts, raw_parts, event_names)
-            current_event = ""
-            data_parts = []
-            raw_parts = []
-            continue
-        raw_parts.append(stripped)
-        if stripped.startswith("event:"):
-            current_event = stripped.split(":", 1)[1].strip()
-        elif stripped.startswith("data:"):
-            data_parts.append(stripped.split(":", 1)[1].strip())
-
-    _append_event(events, current_event, data_parts, raw_parts, event_names)
-    return events
-
-
-def parse_sse_text(
-    text: str, *, event_names: frozenset[str] | None = None
-) -> list[SSEEvent]:
-    # SSE uses CR/LF framing; Unicode line separators can occur inside JSON text.
-    return parse_sse_lines(re.split(r"\r\n|\r|\n", text), event_names=event_names)
-
-
-def _append_event(
-    events: list[SSEEvent],
-    current_event: str,
-    data_parts: list[str],
-    raw_parts: list[str],
-    event_names: frozenset[str] | None,
-) -> None:
-    if not current_event and not data_parts:
-        return
-    if event_names is not None and current_event and current_event not in event_names:
-        return
-    data_text = "\n".join(data_parts)
-    data: JsonObject
-    try:
-        parsed = load_json_value(data_text) if data_text else {}
-        data = parsed if isinstance(parsed, dict) else {"value": parsed}
-    except json.JSONDecodeError:
-        data = {"raw": data_text}
-    events.append(SSEEvent(current_event, data, "\n".join(raw_parts)))
 
 
 def assert_anthropic_stream_contract(
@@ -215,3 +145,38 @@ def event_index(event: SSEEvent) -> int:
     value = event.data.get("index")
     assert isinstance(value, int), event.data
     return value
+
+
+class ScriptedLedger(AnthropicStreamLedger):
+    """Ledger that switches between one thinking and one text block, like a provider."""
+
+    _open_thinking: int | None = None
+
+    def thinking(self, text: str) -> list[str]:
+        frames = [self.stop_text_block()] if self.blocks.text_started else []
+        if self._open_thinking is None:
+            self._open_thinking = self.blocks.allocate_index()
+            frames.append(self.content_block_start(self._open_thinking, "thinking"))
+        frames.append(
+            self.content_block_delta(self._open_thinking, "thinking_delta", text)
+        )
+        return frames
+
+    def text(self, text: str) -> list[str]:
+        frames = self._stop_thinking()
+        if not self.blocks.text_started:
+            frames.append(self.start_text_block())
+        frames.append(self.emit_text_delta(text))
+        return frames
+
+    def close(self) -> list[str]:
+        frames = self._stop_thinking()
+        if self.blocks.text_started:
+            frames.append(self.stop_text_block())
+        return frames
+
+    def _stop_thinking(self) -> list[str]:
+        if self._open_thinking is None:
+            return []
+        index, self._open_thinking = self._open_thinking, None
+        return [self.content_block_stop(index)]

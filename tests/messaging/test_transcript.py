@@ -19,7 +19,6 @@ def _ctx() -> RenderCtx:
         escape_text=escape_md_v2,
         render_markdown=render_markdown_to_mdv2,
         thinking_tail_max=1000,
-        tool_input_tail_max=1200,
         tool_output_tail_max=1600,
         text_tail_max=2000,
     )

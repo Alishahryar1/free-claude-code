@@ -6,7 +6,7 @@ from hashlib import sha256
 import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini.errors import GeminiConversionError
 from free_claude_code.core.gemini.replay import (

@@ -220,19 +220,16 @@ class StructuredReasoningStream:
                 replay_owner=group.replay_owner,
             )
 
-    def finish(
-        self, output: ChatStreamOutput, *, completed: bool = True
-    ) -> Iterator[str]:
+    def finish(self, output: ChatStreamOutput) -> Iterator[str]:
         group, self._group = self._group, None
         if group is not None:
             yield from self._remaining_readable(output, group)
             native = _native_record(group)
             captured = bool(native) and output.capture_reasoning_record(
-                native, replay_owner=group.replay_owner, completed=completed
+                native, replay_owner=group.replay_owner
             )
             captured_zero = bool(
-                completed
-                and not captured
+                not captured
                 and output.replay_origin
                 and _native_aliases(group)
                 and any(
@@ -255,9 +252,7 @@ class StructuredReasoningStream:
                 source = group.output_sources.get(key, slot + 1)
                 opaque = (
                     _reasoning_detail_opaque(detail)
-                    if completed
-                    and not captured
-                    and not (captured_zero and source == 0)
+                    if not captured and not (captured_zero and source == 0)
                     else []
                 )
                 if opaque and output.replay_origin is not None:
@@ -288,7 +283,7 @@ class StructuredReasoningStream:
                     if detail.get("type") != "reasoning.text"
                     for value in _reasoning_detail_opaque(detail)
                 ]
-                if completed and not captured and not captured_zero
+                if not captured and not captured_zero
                 else []
             )
 

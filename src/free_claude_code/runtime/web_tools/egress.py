@@ -100,8 +100,3 @@ def get_validated_stream_addrinfos_for_egress(
                 f"Host {host!r} resolves to a non-public address ({resolved})"
             )
     return infos
-
-
-def enforce_web_fetch_egress(url: str, policy: WebFetchEgressPolicy) -> None:
-    """Validate ``url`` (scheme, host, and resolved addresses) for web_fetch."""
-    get_validated_stream_addrinfos_for_egress(url, policy)

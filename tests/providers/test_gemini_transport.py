@@ -10,7 +10,7 @@ import pytest
 from openai import AsyncOpenAI
 
 from free_claude_code.application.response_collection import collected_frames
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.gemini.replay import decode_bundle
