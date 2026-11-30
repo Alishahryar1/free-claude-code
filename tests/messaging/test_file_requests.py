@@ -244,7 +244,8 @@ class TestNodeRunnerHook:
 
     async def test_delivers_once_after_completion(self, tmp_path: Path) -> None:
         target = _write(tmp_path)
-        deliver = AsyncMock()
+        wf = _workflow([str(tmp_path)])
+        deliver = AsyncMock(wraps=wf._deliver_requested_files)
         runner, claim = self._runner(deliver)
         transcript = TranscriptBuffer(show_tool_results=False)
         transcript.requested_files.append(str(target))
@@ -252,7 +253,11 @@ class TestNodeRunnerHook:
         await runner._complete_claim(claim, None, transcript)
         await runner._complete_claim(claim, None, transcript)
 
-        deliver.assert_awaited_once_with([str(target)], claim.identity.scope, None)
+        deliver.assert_awaited_once_with(
+            [str(target)], claim.identity.scope, message_thread_id=None
+        )
+        # The real workflow callback runs, proving the call signature matches.
+        wf.outbound.queue_send_file.assert_awaited_once()
         assert transcript.requested_files == []
 
     async def test_no_request_no_delivery(self) -> None:

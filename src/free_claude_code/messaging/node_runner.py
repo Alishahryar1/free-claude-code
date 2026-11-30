@@ -87,7 +87,7 @@ class MessagingNodeRunner:
         paths, transcript.requested_files = list(transcript.requested_files), []
         if self._deliver_files is None:
             return
-        await self._deliver_files(paths, claim.identity.scope, None)
+        await self._deliver_files(paths, claim.identity.scope, message_thread_id=None)
 
     async def _fail_claim(
         self,
