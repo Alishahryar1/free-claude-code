@@ -13,7 +13,7 @@ from starlette.responses import StreamingResponse
 from free_claude_code.api.response_streams import anthropic_sse_streaming_response
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import DecimalJsonObject, JsonObject
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery

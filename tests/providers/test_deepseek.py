@@ -20,9 +20,8 @@ from free_claude_code.core.anthropic.models import (
     MessagesRequest,
     Tool,
 )
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
-from free_claude_code.core.openai_chat import is_synthetic_chat_tool_turn_boundary
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.deepseek import DeepSeekProvider
@@ -1627,7 +1626,7 @@ def test_preserves_image_and_text_inside_tool_result(
         "tool_call_id": "t1",
         "content": "[Image-bearing tool output follows in user content.]",
     }
-    assert is_synthetic_chat_tool_turn_boundary(array_payload(body["messages"])[2])
+    assert object_payload(array_payload(body["messages"])[2])["content"] == " "
     assert object_payload(array_payload(body["messages"])[3])["content"] == [
         {"type": "text", "text": 'Image-bearing output for tool call "t1":'},
         {"type": "text", "text": "screenshot saved"},
@@ -1693,7 +1692,7 @@ def test_image_only_tool_result_reaches_user_content(
         "tool_call_id": "t1",
         "content": "[Image-bearing tool output follows in user content.]",
     }
-    assert is_synthetic_chat_tool_turn_boundary(array_payload(body["messages"])[2])
+    assert object_payload(array_payload(body["messages"])[2])["content"] == " "
     assert object_payload(array_payload(body["messages"])[3])["content"] == [
         {"type": "text", "text": 'Image-bearing output for tool call "t1":'},
         {
@@ -1958,7 +1957,7 @@ def test_parallel_tool_results_close_before_image_content(
         == "[Image-bearing tool output follows in user content.]"
     )
     assert object_payload(array_payload(messages)[2])["content"] == "text result"
-    assert is_synthetic_chat_tool_turn_boundary(array_payload(messages)[3])
+    assert object_payload(array_payload(messages)[3])["content"] == " "
     assert object_payload(array_payload(messages)[3])["reasoning_content"] == ""
     assert object_payload(array_payload(messages)[4])["content"] == [
         {"type": "text", "text": 'Image-bearing output for tool call "t1":'},

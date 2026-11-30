@@ -15,11 +15,7 @@ import pytest
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.history_replay import (
     ReplayOrigin,
@@ -71,6 +67,7 @@ from tests.providers.test_openai_responses_transport import (
 from tests.providers.test_openai_responses_transport import (
     _sse as responses_sse,
 )
+from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
     array_payload,
     decode_object,

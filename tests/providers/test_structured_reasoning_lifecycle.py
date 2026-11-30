@@ -6,7 +6,7 @@ import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import SSEEvent, parse_sse_text
+from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.history_replay import (
     AssociatedReplayRecord,
     ReplayOrigin,
@@ -275,9 +275,7 @@ def _assert_indexed(events: list[SSEEvent]):
     assert not active
 
 
-@pytest.mark.parametrize(
-    "terminal", ["normal", "length", "failure", "tool", "continuation"]
-)
+@pytest.mark.parametrize("terminal", ["normal", "length", "tool", "continuation"])
 def test_immediate_text_and_late_replay_survive_every_exit(terminal: str) -> None:
     output, reasoning = _messages_writer()
     frames = output.start_events() + _readable(reasoning, output)
@@ -311,21 +309,17 @@ def test_immediate_text_and_late_replay_survive_every_exit(terminal: str) -> Non
         frames.append(output.emit_reasoning_delta("Recovery thought."))
         frames += output.ensure_text_block()
         frames.append(output.emit_text_delta(" Continued."))
-    if terminal == "failure":
-        frames += output.close_unclosed_blocks()
-        assert output.close_unclosed_blocks() == []
-    else:
-        frames += output.finish_success(
-            stop_reason="max_tokens" if terminal == "length" else "end_turn",
+    frames += output.finish_success(
+        stop_reason="max_tokens" if terminal == "length" else "end_turn",
+        usage=ChatStreamUsage(input_tokens=1, output_tokens=4),
+    )
+    assert (
+        output.finish_success(
+            stop_reason="end_turn",
             usage=ChatStreamUsage(input_tokens=1, output_tokens=4),
         )
-        assert (
-            output.finish_success(
-                stop_reason="end_turn",
-                usage=ChatStreamUsage(input_tokens=1, output_tokens=4),
-            )
-            == []
-        )
+        == []
+    )
     events = parse_sse_text("".join(frames))
     _assert_indexed(events)
     signatures = [
@@ -333,7 +327,7 @@ def test_immediate_text_and_late_replay_survive_every_exit(terminal: str) -> Non
         for e in events
         if object_payload(e.data.get("delta", {})).get("type") == "signature_delta"
     ]
-    assert signatures == ([] if terminal == "failure" else ["firstsecond"])
+    assert signatures == ["firstsecond"]
     assert "fcc:history" not in "".join(frames)
 
 

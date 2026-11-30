@@ -225,9 +225,9 @@ def test_build_request_body_replays_documented_reasoning_content(
         "reasoning_content": "Work through it.",
     }
     assert (
-        deepinfra_provider._profile.reasoning_delta(
+        deepinfra_provider._profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
-        )
+        )[1]
         == "next thought"
     )
 

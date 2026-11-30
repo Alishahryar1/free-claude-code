@@ -12,8 +12,7 @@ import pytest
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
-from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import ReplayOrigin, decode_replay
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses.chat_request import (
@@ -30,12 +29,6 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.google_openai import GoogleOpenAIProvider
 from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
-from free_claude_code.providers.openai_chat.reasoning_details import (
-    StructuredReasoningStream,
-)
-from free_claude_code.providers.openai_chat.stream_output import (
-    AnthropicChatStreamOutput,
-)
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.test_hidden_stream_retries import delivered
 from tests.providers.support import immediate_admission, make_provider_config
@@ -318,40 +311,6 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
     assert "Recovered answer." in raw
     assert "abandoned-signature" not in raw
     assert "response.failed" not in raw
-
-
-def test_failure_does_not_publish_unfinished_opaque_state() -> None:
-    output = AnthropicChatStreamOutput(
-        message_id="msg_test", model="public", input_tokens=1
-    )
-    reasoning = StructuredReasoningStream()
-    output.reasoning_replay = reasoning
-    frames = output.start_events()
-    frames += list(
-        reasoning.events(
-            {
-                "reasoning_details": [
-                    {
-                        "type": "reasoning.encrypted",
-                        "data": "partial-cipher",
-                        "index": 0,
-                    }
-                ]
-            },
-            output,
-            native_reasoning="Plan.",
-        )
-    )
-    frames += output.ensure_text_block()
-    frames.append(output.emit_text_delta("Partial answer."))
-    output.defer_opaque_reasoning("pending-message-signature")
-    frames += output.finish_failure(
-        ExecutionFailure(FailureKind.UPSTREAM, 502, "Disconnected", True)
-    )
-    stream = "".join(frames)
-    assert "partial-cipher" not in stream
-    assert "pending-message-signature" not in stream
-    assert "message_stop" not in stream
 
 
 @pytest.mark.asyncio

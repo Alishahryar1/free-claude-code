@@ -10,15 +10,16 @@ from free_claude_code.core.anthropic import (
     ContentType,
     ThinkTagParser,
 )
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    event_names,
-    parse_sse_text,
-    text_content,
-    thinking_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.anthropic.thinking import ContentChunk
+from tests.stream_contracts import (
+    assert_anthropic_stream_contract,
+    event_names,
+    text_content,
+    thinking_content,
+    thinking_frames,
+)
 
 
 def test_interleaved_thinking_text_blocks_are_valid() -> None:
@@ -45,8 +46,7 @@ def test_split_think_tags_preserve_text_and_thinking() -> None:
 def test_mixed_reasoning_content_and_think_tags_keep_order() -> None:
     builder = AnthropicStreamLedger("msg_contract", "contract-model")
     chunks = [builder.message_start()]
-    chunks.extend(builder.ensure_thinking_block())
-    chunks.append(builder.emit_thinking_delta("reasoning field"))
+    chunks.extend(thinking_frames(builder, "reasoning field"))
     chunks.extend(
         _events_from_text_chunks([" visible <think>tagged</think> done"], builder)
     )
@@ -121,12 +121,10 @@ def _interleaved_thinking_text_events(
 ) -> Iterable[str]:
     builder = AnthropicStreamLedger("msg_contract", "contract-model")
     yield builder.message_start()
-    yield from builder.ensure_thinking_block()
-    yield builder.emit_thinking_delta(parts[0])
+    yield from thinking_frames(builder, parts[0])
     yield from builder.ensure_text_block()
     yield builder.emit_text_delta(parts[1])
-    yield from builder.ensure_thinking_block()
-    yield builder.emit_thinking_delta(parts[2])
+    yield from thinking_frames(builder, parts[2])
     yield from builder.ensure_text_block()
     yield builder.emit_text_delta(parts[3])
     yield from builder.close_all_blocks()
@@ -167,8 +165,7 @@ def _emit_parser_parts(
     for part in parts:
         if part.type == ContentType.THINKING:
             if enable_thinking:
-                out.extend(builder.ensure_thinking_block())
-                out.append(builder.emit_thinking_delta(part.content))
+                out.extend(thinking_frames(builder, part.content))
             continue
         out.extend(builder.ensure_text_block())
         out.append(builder.emit_text_delta(part.content))

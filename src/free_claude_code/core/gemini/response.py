@@ -23,7 +23,6 @@ from ..json_types import (
     json_text,
 )
 from ..recovery_limits import RECOVERY_RETENTION_BYTES
-from .errors import gemini_error_payload
 from .replay import CallReplay, ReplayBundle, encode_bundle
 
 
@@ -209,12 +208,6 @@ class GeminiOutput:
                 spans,
             )
         )
-
-    def failure(self, status_code: int, message: str) -> list[str]:
-        if self.completed:
-            return []
-        self.completed = True
-        return [gemini_frame(gemini_error_payload(status_code, message))]
 
 
 class GeminiResponseAccumulator:

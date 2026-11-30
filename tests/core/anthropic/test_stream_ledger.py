@@ -11,6 +11,7 @@ from free_claude_code.core.anthropic.streaming import (
     map_stop_reason,
 )
 from free_claude_code.core.json_types import JsonObject
+from tests.stream_contracts import thinking_frames
 from tests.wire_payload import object_payload
 
 
@@ -54,14 +55,13 @@ def test_message_lifecycle() -> None:
     assert object_payload(delta["delta"])["stop_reason"] == "end_turn"
     assert object_payload(delta["usage"])["output_tokens"] == 3
     assert stop == {"type": "message_stop"}
-    assert ledger.has_terminal_message()
+    assert ledger.message_stopped
 
 
 def test_text_and_thinking_blocks_accumulate_content() -> None:
     ledger = AnthropicStreamLedger("msg_1", "model")
 
-    ledger.start_thinking_block()
-    ledger.emit_thinking_delta("step")
+    thinking_frames(ledger, "step")
     ledger.stop_thinking_block()
     ledger.start_text_block()
     ledger.emit_text_delta("answer")
@@ -73,7 +73,7 @@ def test_text_and_thinking_blocks_accumulate_content() -> None:
 
 def test_ensure_block_switches_close_the_previous_kind() -> None:
     ledger = AnthropicStreamLedger("msg_1", "model")
-    ledger.start_thinking_block()
+    thinking_frames(ledger, "")
 
     events = list(ledger.ensure_text_block())
 
@@ -85,23 +85,9 @@ def test_ensure_block_switches_close_the_previous_kind() -> None:
     assert ledger.blocks.text_started
 
 
-def test_failure_cleanup_closes_text_without_completing_unfinished_tool() -> None:
-    ledger = AnthropicStreamLedger("msg_1", "model")
-    ledger.start_text_block()
-    ledger.start_tool_block(0, "toolu_1", "Read")
-
-    events = list(ledger.close_unclosed_blocks())
-
-    assert [_payload(event) for event in events] == [
-        {"type": "content_block_stop", "index": 0}
-    ]
-    assert list(ledger.close_unclosed_blocks()) == []
-
-
 def test_output_token_estimate_combines_shared_estimates_and_block_overhead() -> None:
     ledger = AnthropicStreamLedger("msg_1", "model")
-    ledger.start_thinking_block()
-    ledger.emit_thinking_delta("why")
+    thinking_frames(ledger, "why")
     ledger.stop_thinking_block()
     ledger.start_text_block()
     ledger.emit_text_delta("abcd")

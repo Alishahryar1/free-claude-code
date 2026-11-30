@@ -15,12 +15,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.response_collection import collect_response
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    text_content,
-    thinking_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import (
@@ -42,6 +37,11 @@ from tests.providers.support import (
     without_empty_reasoning,
 )
 from tests.public_stream import delivered
+from tests.stream_contracts import (
+    assert_anthropic_stream_contract,
+    text_content,
+    thinking_content,
+)
 from tests.wire_payload import (
     array_payload,
     decode_object,

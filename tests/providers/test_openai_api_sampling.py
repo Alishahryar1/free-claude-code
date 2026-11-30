@@ -11,10 +11,7 @@ from free_claude_code.application.response_collection import (
     collect_response,
 )
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    parse_sse_text,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -33,6 +30,7 @@ from tests.providers.test_openai_responses_transport import (
     _collect_native,
     _transport,
 )
+from tests.stream_contracts import text_content
 from tests.wire_payload import array_payload, decode_object
 
 

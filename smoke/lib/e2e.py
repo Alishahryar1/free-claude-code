@@ -17,14 +17,7 @@ import httpx
 import pytest
 
 from free_claude_code.config.provider_catalog import SUPPORTED_PROVIDER_IDS
-from free_claude_code.core.anthropic.stream_contracts import (
-    SSEEvent,
-    assert_anthropic_stream_contract,
-    event_index,
-    has_tool_use,
-    parse_sse_lines,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_lines
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.harnesses.claude import build_claude_proxy_env
 from free_claude_code.messaging.models import IncomingMessage, MessageScope
@@ -37,6 +30,12 @@ from smoke.lib.config import ProviderModel, SmokeConfig, auth_headers
 from smoke.lib.http import conversation_headers
 from smoke.lib.server import RunningServer, start_server
 from smoke.lib.skips import fail_missing_env, skip_if_upstream_unavailable_events
+from tests.stream_contracts import (
+    assert_anthropic_stream_contract,
+    event_index,
+    has_tool_use,
+    text_content,
+)
 
 
 @dataclass(slots=True)

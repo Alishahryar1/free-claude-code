@@ -16,7 +16,7 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 
 from .content import streamed_tool_arguments
-from .stream_contracts import SSEEvent
+from .sse import SSEEvent
 from .streaming.decoder import AnthropicSSEDecoder
 
 __all__ = ["aggregate_anthropic_sse_to_message"]

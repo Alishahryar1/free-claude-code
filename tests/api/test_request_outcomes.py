@@ -442,7 +442,7 @@ async def test_successful_named_events_skip_json_decoding(
         pass
 
     with patch(
-        "free_claude_code.core.anthropic.stream_contracts.json.loads", wraps=json.loads
+        "free_claude_code.core.anthropic.sse.json.loads", wraps=json.loads
     ) as loads:
         await RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))(
             _http_scope("/v1/responses"), receive, send

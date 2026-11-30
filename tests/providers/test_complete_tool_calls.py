@@ -9,7 +9,7 @@ from free_claude_code.api.response_streams import (
     chat_sse_streaming_response,
     gemini_sse_streaming_response,
 )
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.reasoning import ReasoningPolicy

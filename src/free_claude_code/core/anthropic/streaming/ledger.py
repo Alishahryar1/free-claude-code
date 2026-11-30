@@ -2,7 +2,6 @@
 
 import uuid
 from collections.abc import Iterator, Mapping
-from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,7 +32,6 @@ class StreamBlockState:
 
     index: int
     block_type: str
-    open: bool = True
     tool_id: str = ""
     name: str = ""
     parts: list[str] = field(default_factory=list)
@@ -82,7 +80,6 @@ class AnthropicStreamLedger:
         self._emitter = AnthropicSseEmitter(log_raw_events=log_raw_events)
         self._text_parts: list[str] = []
         self._thinking_parts: list[str] = []
-        self._open_stack: list[int] = []
         self._content_blocks: dict[int, StreamBlockState] = {}
         self.message_started = False
         self.message_stopped = False
@@ -201,16 +198,6 @@ class AnthropicStreamLedger:
             {"type": "content_block_stop", "index": index},
         )
 
-    def start_thinking_block(self) -> str:
-        self.blocks.thinking_index = self.blocks.allocate_index()
-        self.blocks.thinking_started = True
-        return self.content_block_start(self.blocks.thinking_index, "thinking")
-
-    def emit_thinking_delta(self, content: str) -> str:
-        return self.content_block_delta(
-            self.blocks.thinking_index, "thinking_delta", content
-        )
-
     def stop_thinking_block(self) -> str:
         self.blocks.thinking_started = False
         return self.content_block_stop(self.blocks.thinking_index)
@@ -269,12 +256,6 @@ class AnthropicStreamLedger:
     def stop_tool_block(self, tool_index: int) -> str:
         return self.content_block_stop(self.blocks.tool_states[tool_index].block_index)
 
-    def ensure_thinking_block(self) -> Iterator[str]:
-        if self.blocks.text_started:
-            yield self.stop_text_block()
-        if not self.blocks.thinking_started:
-            yield self.start_thinking_block()
-
     def ensure_text_block(self) -> Iterator[str]:
         if self.blocks.thinking_started:
             yield self.stop_thinking_block()
@@ -293,35 +274,12 @@ class AnthropicStreamLedger:
             if state.started:
                 yield self.stop_tool_block(tool_index)
 
-    def close_unclosed_blocks(self) -> Iterator[str]:
-        while self._open_stack:
-            idx = self._open_stack.pop()
-            state = self._content_blocks.get(idx)
-            if state is not None:
-                state.open = False
-                self._clear_active_content_block(state)
-                if state.block_type == "tool_use":
-                    continue
-            yield self._emitter.event(
-                "content_block_stop",
-                {"type": "content_block_stop", "index": idx},
-            )
-
     def tool_blocks(self) -> list[StreamBlockState]:
         return [
             block
             for block in self._content_blocks.values()
             if block.block_type == "tool_use"
         ]
-
-    def tool_block_for_tool_index(self, tool_index: int) -> StreamBlockState | None:
-        state = self.blocks.tool_states.get(tool_index)
-        if state is None or state.block_index < 0:
-            return None
-        block = self._content_blocks.get(state.block_index)
-        if block is None or block.block_type != "tool_use":
-            return None
-        return block
 
     def has_emitted_tool_block(self) -> bool:
         return bool(self.tool_blocks())
@@ -333,9 +291,6 @@ class AnthropicStreamLedger:
         if fallback in ("end_turn", "tool_use"):
             return "tool_use" if self.has_emitted_tool_block() else "end_turn"
         return fallback
-
-    def has_terminal_message(self) -> bool:
-        return self.message_stopped
 
     @property
     def accumulated_text(self) -> str:
@@ -395,7 +350,6 @@ class AnthropicStreamLedger:
                 state.parts.append(thinking)
                 self._thinking_parts.append(thinking)
         self._content_blocks[index] = state
-        self._open_stack.append(index)
 
     def _record_block_delta(self, index: int, delta: dict[str, Any]) -> None:
         state = self._content_blocks.get(index)
@@ -417,22 +371,9 @@ class AnthropicStreamLedger:
                 state.parts.append(partial)
 
     def _record_block_stop(self, index: int) -> None:
-        if self._open_stack and self._open_stack[-1] == index:
-            self._open_stack.pop()
-        else:
-            with suppress(ValueError):
-                self._open_stack.remove(index)
         state = self._content_blocks.get(index)
         if state is not None:
-            state.open = False
             self._clear_active_content_block(state)
-
-    def _last_open_block(self, block_type: str) -> StreamBlockState | None:
-        for index in reversed(self._open_stack):
-            block = self._content_blocks.get(index)
-            if block is not None and block.block_type == block_type and block.open:
-                return block
-        return None
 
     def _clear_active_content_block(self, state: StreamBlockState) -> None:
         if state.block_type == "text" and self.blocks.text_index == state.index:

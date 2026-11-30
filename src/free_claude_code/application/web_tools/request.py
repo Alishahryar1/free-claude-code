@@ -88,15 +88,6 @@ def forced_server_tool_name(request: MessagesRequest) -> str | None:
     return None
 
 
-def has_tool_named(request: MessagesRequest, name: str) -> bool:
-    return any(tool.name == name for tool in request.tools or [])
-
-
-def is_web_server_tool_request(request: MessagesRequest) -> bool:
-    """True only when the client forces one supported Anthropic server tool."""
-    return forced_server_tool_name(request) is not None
-
-
 def is_anthropic_server_tool_definition(tool: Tool) -> bool:
     """Whether ``tool.type`` identifies an Anthropic web server-tool family."""
     tool_type = tool.type

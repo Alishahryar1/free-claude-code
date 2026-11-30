@@ -12,8 +12,6 @@ from .response import GeminiOutput, conversion_failure, function_arguments
 
 
 class GeminiResponsesStream:
-    terminal_failure_completes_wire = False
-
     def __init__(
         self,
         *,
@@ -274,11 +272,6 @@ class GeminiResponsesStream:
         return self._output.part(
             {"functionCall": {"id": call_id, "name": name, "args": parsed}}
         )
-
-    def terminal_failure(
-        self, raw_error: Exception, failure: ExecutionFailure
-    ) -> list[str]:
-        return []
 
     def failure_payload(self, raw_error: Exception, failure: ExecutionFailure) -> None:
         return None
