@@ -23,7 +23,6 @@ class ToolBlockState:
     tool_id: str
     name: str
     extra_content: dict[str, Any] | None = None
-    started: bool = False
 
 
 @dataclass
@@ -226,14 +225,12 @@ class AnthropicStreamLedger:
             state.name = name
             if extra_content:
                 state.extra_content = extra_content
-            state.started = True
         else:
             self.blocks.tool_states[tool_index] = ToolBlockState(
                 block_index=block_idx,
                 tool_id=tool_id,
                 name=name,
                 extra_content=extra_content,
-                started=True,
             )
         return self.content_block_start(
             block_idx,
@@ -257,18 +254,6 @@ class AnthropicStreamLedger:
             yield self.stop_thinking_block()
         if not self.blocks.text_started:
             yield self.start_text_block()
-
-    def close_content_blocks(self) -> Iterator[str]:
-        if self.blocks.thinking_started:
-            yield self.stop_thinking_block()
-        if self.blocks.text_started:
-            yield self.stop_text_block()
-
-    def close_all_blocks(self) -> Iterator[str]:
-        yield from self.close_content_blocks()
-        for tool_index, state in list(self.blocks.tool_states.items()):
-            if state.started:
-                yield self.stop_tool_block(tool_index)
 
     def tool_blocks(self) -> list[StreamBlockState]:
         return [

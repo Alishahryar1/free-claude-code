@@ -157,3 +157,11 @@ def thinking_frames(ledger: AnthropicStreamLedger, text: str) -> list[str]:
         ledger.content_block_delta(ledger.blocks.thinking_index, "thinking_delta", text)
     )
     return frames
+
+
+def close_frames(ledger: AnthropicStreamLedger) -> list[str]:
+    """Stop a ledger's open thinking and text blocks."""
+    frames = [ledger.stop_thinking_block()] if ledger.blocks.thinking_started else []
+    if ledger.blocks.text_started:
+        frames.append(ledger.stop_text_block())
+    return frames

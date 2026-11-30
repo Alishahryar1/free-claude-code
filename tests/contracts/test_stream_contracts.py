@@ -15,6 +15,7 @@ from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.anthropic.thinking import ContentChunk
 from tests.stream_contracts import (
     assert_anthropic_stream_contract,
+    close_frames,
     event_names,
     text_content,
     thinking_content,
@@ -50,7 +51,7 @@ def test_mixed_reasoning_content_and_think_tags_keep_order() -> None:
     chunks.extend(
         _events_from_text_chunks([" visible <think>tagged</think> done"], builder)
     )
-    chunks.extend(builder.close_all_blocks())
+    chunks.extend(close_frames(builder))
     chunks.append(builder.message_delta("end_turn", 10))
     chunks.append(builder.message_stop())
 
@@ -127,7 +128,7 @@ def _interleaved_thinking_text_events(
     yield from thinking_frames(builder, parts[2])
     yield from builder.ensure_text_block()
     yield builder.emit_text_delta(parts[3])
-    yield from builder.close_all_blocks()
+    yield from close_frames(builder)
     yield builder.message_delta("end_turn", 20)
     yield builder.message_stop()
 
@@ -150,7 +151,7 @@ def _events_from_text_chunks(
         out.extend(_emit_parser_parts(sse, [remaining], enable_thinking))
 
     if builder is None:
-        out.extend(sse.close_all_blocks())
+        out.extend(close_frames(sse))
         out.append(sse.message_delta("end_turn", 20))
         out.append(sse.message_stop())
     return out

@@ -315,41 +315,57 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
+@pytest.mark.parametrize("provider_kind", ["google", "structured"])
 async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
-    wire: WireProtocol,
+    wire: WireProtocol, provider_kind: str
 ) -> None:
+    opaque: JsonObject = (
+        {"extra_content": {"google": {"thought_signature": "partial-cipher"}}}
+        if provider_kind == "google"
+        else {
+            "reasoning_details": [
+                {"type": "reasoning.encrypted", "data": "partial-cipher", "index": 0}
+            ]
+        }
+    )
     upstream = _chunks(
         [
-            (
-                {
-                    "reasoning_content": "Plan.",
-                    "reasoning_details": [
-                        {
-                            "type": "reasoning.encrypted",
-                            "data": "partial-cipher",
-                            "index": 0,
-                        }
-                    ],
-                },
-                None,
-            ),
+            ({"reasoning_content": "Plan.", **opaque}, None),
             ({"content": "Partial answer."}, None),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream), max_attempts=1) as (
-        send,
-        bodies,
-        _,
-    ):
+
+    def factory():
+        return GoogleOpenAIProvider(
+            make_provider_config(
+                api_key="test-key", base_url="https://provider.invalid/v1"
+            ),
+            profile=GOOGLE_PROFILE,
+            admission=immediate_admission(max_attempts=1),
+        )
+
+    async with _harness(
+        "chat",
+        lambda _: (200, upstream),
+        chat_provider_factory=factory if provider_kind == "google" else None,
+        max_attempts=1,
+    ) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "hi"}]), wire)
     events = parse_sse_text(raw)
+    names = [event.event for event in events]
+    failure = "error" if wire == "messages" else "response.failed"
+    text_delta = (
+        "content_block_delta" if wire == "messages" else "response.output_text.delta"
+    )
     assert len(bodies) == 1
-    assert "Partial answer." in raw
     assert "partial-cipher" not in raw
-    assert [event.event for event in events].count(
-        "error" if wire == "messages" else "response.failed"
-    ) == 1
-    assert events[-1].event == ("error" if wire == "messages" else "response.failed")
+    assert names[-1] == failure
+    assert names.count(failure) == 1
+    assert not {"message_stop", "response.completed"} & set(names)
+    assert any(
+        event.event == text_delta and "Partial answer." in json.dumps(event.data)
+        for event in events[:-1]
+    )
 
 
 @pytest.mark.asyncio
