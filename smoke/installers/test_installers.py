@@ -1349,7 +1349,7 @@ def test_install_sh_fresh_install_is_verified(posix_harness: PosixHarness) -> No
     assert calls.index(aider_install) < calls.index("aider:--version")
     assert any(
         call.startswith(
-            "uv:tool install --force --refresh-package free-claude-code "
+            "uv:tool install --refresh-package free-claude-code "
             f"--python {PYTHON_VERSION} free-claude-code=={RELEASE_VERSION}"
         )
         for call in calls
@@ -3755,7 +3755,7 @@ def test_install_ps1_fresh_install_is_verified(
     assert calls.index(aider_install) < calls.index("aider:--version")
     assert any(
         call.startswith(
-            "uv:tool install --force --refresh-package free-claude-code "
+            "uv:tool install --refresh-package free-claude-code "
             f"--python cpython-{PYTHON_VERSION}-windows-x86_64-none "
             "free-claude-code"
         )

@@ -1812,7 +1812,6 @@ function Install-FreeClaudeCode {
     $arguments = @(
         "tool",
         "install",
-        "--force",
         "--refresh-package",
         "free-claude-code",
         "--python",
