@@ -1,5 +1,6 @@
 """Validate Gemini call associations without changing caller-owned history."""
 
+import base64
 from dataclasses import dataclass
 from hashlib import sha256
 
@@ -7,6 +8,9 @@ from ..history_replay import decode_gemini_replay
 from .errors import GeminiConversionError
 from .models import Content, GeminiRequest, Part
 from .replay import ReplayBundle, decode_bundle
+
+# Google's documented placeholder for a call without a real signature.
+_SKIP_VALIDATOR = base64.b64encode(b"skip_thought_signature_validator").decode()
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +28,10 @@ def normalized_history(request: GeminiRequest) -> tuple[GeminiTurn, ...]:
         parts: list[Part] = []
         replay = []
         for part_index, part in enumerate(original.parts):
-            if part.thought_signature is not None:
+            if (
+                part.thought_signature is not None
+                and part.thought_signature != _SKIP_VALIDATOR
+            ):
                 record = decode_gemini_replay(part.thought_signature)
                 bundle = (
                     ReplayBundle(
