@@ -30,6 +30,8 @@ dependencies = [
     "json5>=0.17.3",
     "tomlkit>=0.15.2",
     "google-auth[requests]>=2.56.3",
+    # cryptography 49+ ships no Intel macOS wheels, so uv would build it from source.
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "requests[socks]>=2.34.2",
     "pystray>=0.19.5; sys_platform == 'win32' or sys_platform == 'darwin'",
     "Pillow>=13.0.0; sys_platform == 'win32' or sys_platform == 'darwin'",
