@@ -77,7 +77,12 @@ def test_claude_refuses_settings_env_that_bypasses_fcc(
 
 
 @pytest.mark.parametrize(
-    "source", ['{"env": {"API_TIMEOUT_MS": "1000"}}', '["not", "settings"]', "{"]
+    "source",
+    [
+        '{"env": {"API_TIMEOUT_MS": "1000", "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"}}',
+        '["not", "settings"]',
+        "{",
+    ],
 )
 def test_claude_starts_when_settings_do_not_route_requests(
     source: str,

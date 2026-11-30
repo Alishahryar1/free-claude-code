@@ -11,7 +11,23 @@ from free_claude_code.harnesses.resources import LaunchResources
 from .runner import HarnessSpec, LaunchContext, LaunchError, launch_harness
 
 # Claude applies settings-file env over FCC's, so these send requests elsewhere.
-_ROUTING_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_")
+_PROVIDER_SWITCHES = {
+    f"CLAUDE_CODE_USE_{name}"
+    for name in (
+        "BEDROCK",
+        "VERTEX",
+        "FOUNDRY",
+        "ANTHROPIC_AWS",
+        "ANTHROPIC_GOOGLE_CLOUD",
+        "MANTLE",
+        "GATEWAY",
+    )
+}
+
+
+def _routes_requests(key: str) -> bool:
+    key = key.upper()
+    return key.startswith("ANTHROPIC_") or key in _PROVIDER_SWITCHES
 
 
 def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
@@ -31,7 +47,7 @@ def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
             continue  # Claude ignores a missing or invalid settings file too.
         env = document.get("env") if isinstance(document, dict) else None
         if isinstance(env, dict):
-            keys = [key for key in env if key.upper().startswith(_ROUTING_PREFIXES)]
+            keys = [key for key in env if _routes_requests(key)]
             if keys:
                 found.append(f"{path}: {', '.join(keys)}")
     return found
