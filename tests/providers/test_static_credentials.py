@@ -20,6 +20,7 @@ from free_claude_code.core.stream_delivery import (
 from free_claude_code.providers.anthropic.provider import AnthropicProvider
 from free_claude_code.providers.custom import CustomProvider
 from free_claude_code.providers.gemini import GeminiProvider
+from tests.provider_calls import provider_call
 from tests.providers import test_anthropic_provider, test_custom_provider
 from tests.providers.support import (
     MockResponse,
@@ -108,7 +109,9 @@ async def test_authentication_rejection_is_sent_once(
         ):
             _ = [
                 frame
-                async for chunk in provider.stream_messages(REQUEST)
+                async for chunk in provider.stream_messages(
+                    REQUEST, provider_call(REQUEST.model)
+                )
                 for frame in chunk.frames
             ]
     finally:

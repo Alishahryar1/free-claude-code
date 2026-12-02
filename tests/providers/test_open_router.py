@@ -21,6 +21,7 @@ from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.failure_reporting import finalize_provider_failure
 from free_claude_code.providers.open_router import OpenRouterProvider
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
@@ -447,7 +448,9 @@ async def test_stream_maps_reasoning_content_and_details(
     ):
         events = [
             frame
-            async for event in open_router_provider.stream_messages(make_request())
+            async for event in open_router_provider.stream_messages(
+                make_request(), provider_call("moonshotai/kimi-k2.6:free")
+            )
             for frame in event.frames
         ]
 

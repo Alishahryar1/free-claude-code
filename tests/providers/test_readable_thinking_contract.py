@@ -25,6 +25,7 @@ from free_claude_code.providers.continuation import SourceRecoveryState
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
+from tests.provider_calls import provider_call
 from tests.providers.test_anthropic_messages_transport import Endpoint
 from tests.providers.test_gemini_transport import collect, gemini_request
 from tests.providers.test_history_transports import (
@@ -81,19 +82,26 @@ async def test_unsigned_thinking_has_only_client_native_history(
             if isinstance(provider, AnthropicMessagesTransport):
                 stream = provider.stream_gemini(
                     request,
+                    provider_call(
+                        request.model, reasoning=ReasoningPolicy.provider_default()
+                    ),
                     endpoint_context=Endpoint(),
-                    reasoning=ReasoningPolicy.provider_default(),
                 )
             elif isinstance(provider, OpenAIResponsesTransport):
                 stream = provider.stream_gemini(
                     request,
-                    input_tokens=0,
-                    request_id="unsigned",
-                    response_model="public",
-                    reasoning=ReasoningPolicy.on(),
+                    provider_call(
+                        "public",
+                        request_id="unsigned",
+                        reasoning=ReasoningPolicy.on(),
+                        input_tokens=0,
+                    ),
                 )
             else:
-                stream = provider.stream_gemini(request, reasoning=ReasoningPolicy.on())
+                stream = provider.stream_gemini(
+                    request,
+                    provider_call(request.model, reasoning=ReasoningPolicy.on()),
+                )
             value, chunks = await collect(stream)
             parts = value["candidates"][0]["content"]["parts"]
             assert (
@@ -229,7 +237,7 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
                     gemini_request(
                         generationConfig={"thinkingConfig": {"includeThoughts": True}}
                     ),
-                    reasoning=ReasoningPolicy.on(),
+                    provider_call("model", reasoning=ReasoningPolicy.on()),
                 )
             )
             content = value["candidates"][0]["content"]
@@ -245,7 +253,7 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
                             {"role": "user", "parts": [{"text": "next"}]},
                         ]
                     ),
-                    reasoning=ReasoningPolicy.on(),
+                    provider_call("model", reasoning=ReasoningPolicy.on()),
                 )
             )
         else:
@@ -324,7 +332,7 @@ async def test_owned_thinking_and_answer_stream_before_late_signature(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}}
                 ),
-                reasoning=ReasoningPolicy.on(),
+                provider_call("model", reasoning=ReasoningPolicy.on()),
             )
             if wire == "gemini"
             else send(wire, [{"role": "user", "content": "hello"}])
@@ -378,7 +386,7 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}}
                 ),
-                reasoning=ReasoningPolicy.on(),
+                provider_call("model", reasoning=ReasoningPolicy.on()),
             )
         )
         content = value["candidates"][0]["content"]
@@ -415,7 +423,7 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
                 gemini_request(
                     contents=[content, {"role": "user", "parts": [{"text": "next"}]}]
                 ),
-                reasoning=ReasoningPolicy.on(),
+                provider_call("model", reasoning=ReasoningPolicy.on()),
             )
         )
     assistant = object_array(bodies[-1]["messages"])[0]

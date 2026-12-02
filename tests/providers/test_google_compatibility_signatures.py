@@ -13,6 +13,7 @@ from free_claude_code.providers.google_openai import (
 from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
 from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.vertex.client import _PROFILE
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -225,7 +226,7 @@ async def test_stream_messages_text(gemini_provider: GoogleOpenAIProvider) -> No
         events = [
             frame
             async for event in gemini_provider.stream_messages(
-                req, reasoning=reasoning_for(req)
+                req, provider_call(req.model, reasoning=reasoning_for(req))
             )
             for frame in event.frames
         ]
@@ -283,7 +284,9 @@ async def test_stream_messages_preserves_tool_call_extra_content(
 
         events = [
             frame
-            async for event in gemini_provider.stream_messages(req)
+            async for event in gemini_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -365,7 +368,9 @@ async def test_colliding_stream_tool_id_rekeys_cached_thought_signature(
     ):
         events = [
             frame
-            async for event in gemini_provider.stream_messages(request)
+            async for event in gemini_provider.stream_messages(
+                request, provider_call(request.model)
+            )
             for frame in event.frames
         ]
 
@@ -455,7 +460,9 @@ async def test_stream_messages_reasoning_content(
 
         events = [
             frame
-            async for event in gemini_provider.stream_messages(req)
+            async for event in gemini_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 

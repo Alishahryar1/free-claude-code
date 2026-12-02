@@ -31,6 +31,7 @@ from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission
 from tests.providers.test_anthropic_messages_transport import (
     Endpoint,
@@ -114,17 +115,14 @@ def gemini_stream(
     if isinstance(transport, AnthropicMessagesTransport):
         return transport.stream_gemini(
             request,
+            provider_call("public", request_id=request_id, reasoning=reasoning),
             endpoint_context=Endpoint(),
-            request_id=request_id,
-            response_model="public",
-            reasoning=reasoning,
         )
     return transport.stream_gemini(
         request,
-        input_tokens=0,
-        request_id=request_id,
-        response_model="public",
-        reasoning=reasoning,
+        provider_call(
+            "public", request_id=request_id, reasoning=reasoning, input_tokens=0
+        ),
     )
 
 
@@ -166,7 +164,7 @@ async def test_chat_gemini_stream_preserves_text_identity_and_reported_usage() -
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         value, chunks = await collect(
-            _transport(client).stream_gemini(gemini_request(), response_model="public")
+            _transport(client).stream_gemini(gemini_request(), provider_call("public"))
         )
     assert value["modelVersion"] == "public"
     assert value["candidates"][0]["content"]["parts"] == [{"text": "hello world"}]
@@ -212,7 +210,9 @@ async def test_chat_gemini_never_releases_invalid_executable_arguments(
     ) as client:
         request = gemini_request(tools=[{"functionDeclarations": [{"name": "read"}]}])
         with pytest.raises(ExecutionFailure):
-            async for chunk in _transport(client).stream_gemini(request):
+            async for chunk in _transport(client).stream_gemini(
+                request, provider_call(request.model)
+            ):
                 assert "functionCall" not in "".join(chunk.frames)
 
 
@@ -250,7 +250,7 @@ async def test_messages_gemini_text_and_native_thinking_replay() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
         value, _ = await collect(
             messages_transport(client).stream_gemini(
-                gemini_request(), endpoint_context=Endpoint(), response_model="public"
+                gemini_request(), provider_call("public"), endpoint_context=Endpoint()
             )
         )
     parts = value["candidates"][0]["content"]["parts"]
@@ -335,10 +335,12 @@ async def test_responses_gemini_text_complete_call_and_late_reasoning_replay() -
         value, _ = await collect(
             responses_transport(client).stream_gemini(
                 request,
-                input_tokens=20,
-                request_id="test",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="test",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=20,
+                ),
             )
         )
     parts = value["candidates"][0]["content"]["parts"]
@@ -397,10 +399,12 @@ async def test_responses_gemini_replay_uses_output_order_not_completion_order(
             return await collect(
                 adapter.stream_gemini(
                     request,
-                    input_tokens=0,
-                    request_id="ordered-replay",
-                    response_model="public",
-                    reasoning=ReasoningPolicy.provider_default(),
+                    provider_call(
+                        "public",
+                        request_id="ordered-replay",
+                        reasoning=ReasoningPolicy.provider_default(),
+                        input_tokens=0,
+                    ),
                 )
             )
 
@@ -481,10 +485,12 @@ async def test_responses_gemini_usage_accounts_for_terminal_only_reasoning(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}}
                 ),
-                input_tokens=0,
-                request_id="terminal-usage",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="terminal-usage",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=0,
+                ),
             )
         )
     assert value["usageMetadata"] == {
@@ -544,7 +550,11 @@ async def test_google_replay_survives_client_replacement_and_preserves_edited_ar
                 log_raw_sse_events=False,
                 log_api_error_tracebacks=False,
             )
-            return (await collect(transport.stream_gemini(request)))[0]
+            return (
+                await collect(
+                    transport.stream_gemini(request, provider_call(request.model))
+                )
+            )[0]
 
     tools = [{"functionDeclarations": [{"name": "read"}]}]
     value = await execute(gemini_request(tools=tools), "first-account")

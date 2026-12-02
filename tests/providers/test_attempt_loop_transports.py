@@ -12,6 +12,7 @@ import httpx
 import pytest
 from loguru import logger
 
+from tests.provider_calls import provider_call
 from tests.wire_payload import object_payload
 
 if TYPE_CHECKING:
@@ -188,9 +189,8 @@ async def test_gemini_endpoint_failure_opens_no_attempt(
         status = await _drain(
             transport.stream(
                 {"model": "gemini-test", "contents": [{"parts": [{"text": "hi"}]}]},
+                provider_call("public", request_id="endpoint"),
                 endpoint_context=context,
-                request_id="endpoint",
-                response_model="public",
                 output_factory=lambda: None,
             )
         )
@@ -301,9 +301,7 @@ async def test_gemini_continuation_drops_a_rejected_reasoning_control() -> None:
     try:
         await delivered(
             provider.stream_messages(
-                request,
-                reasoning=ReasoningPolicy.prefer_off(),
-                response_model="public",
+                request, provider_call("public", reasoning=ReasoningPolicy.prefer_off())
             ),
             "messages",
         )

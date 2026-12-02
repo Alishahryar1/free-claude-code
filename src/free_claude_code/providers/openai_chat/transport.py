@@ -22,6 +22,7 @@ from openai.types.chat.completion_create_params import CompletionCreateParamsStr
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic import (
     ContentBlockToolUse,
     ContentType,
@@ -74,7 +75,6 @@ from free_claude_code.core.reasoning import (
     ReasoningPolicy,
 )
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.core.trace import provider_chat_body_snapshot, trace_event
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
@@ -878,16 +878,12 @@ class OpenAIChatTransport:
     def stream_chat(
         self,
         request: ChatRequest,
-        input_tokens: int = 0,
+        call: ProviderCall,
         *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        model_info: ProviderModelInfo | None = None,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
+        reasoning = call.reasoning
         raw = request.body()
         raw.pop("stream", None)
         if not request.stream:
@@ -908,45 +904,36 @@ class OpenAIChatTransport:
         if reasoning != DEFAULT_REASONING_POLICY:
             self._profile.apply_reasoning_to_body(body, reasoning)
         validate_history(body)
-        public_model = response_model or request.model
         options = body.get("stream_options") or {}
         return _OpenAIChatStreamRunner(
             self,
+            call,
             body=body,
             tool_names=OpenAIToolNameCodec.from_names(()),
             reserved_tool_ids=frozenset(),
             output_factory=lambda: NativeChatStreamOutput(
-                model=public_model,
-                input_tokens=input_tokens,
+                model=call.response_model,
+                input_tokens=call.input_tokens,
                 include_usage=isinstance(options, dict)
                 and bool(options.get("include_usage")),
             ),
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=public_model,
-            reasoning=reasoning,
             endpoint_context=endpoint_context,
             extra_headers=extra_headers,
-            continuation=continuation,
             native_chat=True,
         ).run()
 
     def stream_messages(
         self,
         request: MessagesRequest,
-        input_tokens: int = 0,
+        call: ProviderCall,
         *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        model_info: ProviderModelInfo | None = None,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
         """Stream response in Anthropic SSE format."""
+        reasoning = call.reasoning
         prepared_request, wire_reasoning = self._prepare_messages_reasoning(
-            request, reasoning, model_info
+            request, reasoning, call.model_info
         )
         body = self._build_request_body(prepared_request, reasoning=wire_reasoning)
         off_fields = self._behavior.reasoning_off_fields
@@ -966,41 +953,31 @@ class OpenAIChatTransport:
         message_id = f"msg_{uuid.uuid4()}"
         runner = _OpenAIChatStreamRunner(
             self,
+            call,
             body=body,
             tool_names=tool_names,
             reserved_tool_ids=_reserved_anthropic_tool_ids(request),
             output_factory=lambda: AnthropicChatStreamOutput(
                 message_id=message_id,
-                model=request.model if response_model is None else response_model,
-                input_tokens=input_tokens,
+                model=call.response_model,
+                input_tokens=call.input_tokens,
                 log_raw_events=self._log_raw_sse_events,
             ),
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=(
-                request.model if response_model is None else response_model
-            ),
-            reasoning=reasoning,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers or {},
+            extra_headers=extra_headers,
             reasoning_correction=correction,
-            continuation=continuation,
         )
         return runner.run()
 
     def stream_gemini(
         self,
         request: GeminiRequest,
-        input_tokens: int = 0,
+        call: ProviderCall,
         *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        model_info: ProviderModelInfo | None = None,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
+        reasoning = call.reasoning
         try:
             prepared = build_gemini_chat_request(request)
         except GeminiConversionError as error:
@@ -1018,27 +995,22 @@ class OpenAIChatTransport:
         apply_openai_chat_body_policy(body, policy)
         self._profile.apply_reasoning_to_body(body, reasoning)
         body = self._behavior.finalize_chat_body(body, reasoning=reasoning)
-        public_model = request.model if response_model is None else response_model
         response_id = f"fcc_{uuid.uuid4().hex}"
         runner = _OpenAIChatStreamRunner(
             self,
+            call,
             body=body,
             tool_names=prepared.tool_names,
             reserved_tool_ids=prepared.reserved_tool_ids,
             output_factory=lambda: GeminiChatStreamOutput(
                 response_id=response_id,
-                model=public_model,
+                model=call.response_model,
                 include_thoughts=request.include_thoughts,
                 tool_names=prepared.declared_names,
-                input_tokens=input_tokens,
+                input_tokens=call.input_tokens,
             ),
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=public_model,
-            reasoning=reasoning,
             endpoint_context=endpoint_context,
             extra_headers=extra_headers,
-            continuation=continuation,
             call_replay=prepared.call_replay,
         )
         return runner.run()
@@ -1046,35 +1018,28 @@ class OpenAIChatTransport:
     def stream_responses(
         self,
         request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
+        call: ProviderCall,
         *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
         """Stream a Chat upstream directly as OpenAI Responses SSE."""
-        translated = self._build_responses_request_body(request, reasoning=reasoning)
-        public_model = request.model if response_model is None else response_model
+        translated = self._build_responses_request_body(
+            request, reasoning=call.reasoning
+        )
         runner = _OpenAIChatStreamRunner(
             self,
+            call,
             body=translated.body,
             tool_names=translated.tool_names,
             reserved_tool_ids=translated.reserved_tool_ids,
             output_factory=lambda: ResponsesChatStreamOutput(
                 translated.tool_adapter,
-                input_tokens=input_tokens,
-                response_model=public_model,
+                input_tokens=call.input_tokens,
+                response_model=call.response_model,
             ),
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=public_model,
-            reasoning=reasoning,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers or {},
-            continuation=continuation,
+            extra_headers=extra_headers,
         )
         return runner.run()
 
@@ -1085,35 +1050,31 @@ class _OpenAIChatStreamRunner:
     def __init__(
         self,
         transport: OpenAIChatTransport,
+        call: ProviderCall,
         *,
         body: dict[str, Any],
         tool_names: OpenAIToolNameCodec,
         reserved_tool_ids: frozenset[str],
         output_factory: _ChatOutputFactory,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
         reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
         call_replay: tuple[CallReplay, ...] = (),
         native_chat: bool = False,
     ) -> None:
         self._transport = transport
         self._native_chat = native_chat
         self._body = body
-        self._continuation = continuation
+        self._continuation = call.continuation
         self._call_replay = call_replay
         self._tool_argument_aliases = transport._behavior.tool_argument_aliases(body)
         self._tool_names = tool_names
         self._reserved_tool_ids = reserved_tool_ids
         self._output_factory = output_factory
-        self._input_tokens = input_tokens
-        self._request_id = request_id
-        self._response_model = response_model
-        self._reasoning = reasoning
+        self._input_tokens = call.input_tokens
+        self._request_id = call.request_id
+        self._response_model = call.response_model
+        self._reasoning = call.reasoning
         self._reasoning_correction = reasoning_correction
         self._extra_headers = dict(extra_headers or {})
         self._request_client = OpenAIRequestClient(transport._endpoint_transport)

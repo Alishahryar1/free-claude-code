@@ -25,6 +25,7 @@ from free_claude_code.providers.open_router.client import OpenRouterProvider
 from tests.api.test_native_tool_wire_contract import public_frames
 from tests.core.test_chat_accounting_trailers import accounting, terminal
 from tests.core.test_chat_tool_buffer import call, event
+from tests.provider_calls import provider_call
 from tests.providers.test_history_transports import _harness, _Send
 from tests.wire_payload import (
     array_payload,
@@ -72,7 +73,8 @@ def destination_stream(wire: WireProtocol, send: _Send, provider: OpenRouterProv
                     "messages": [{"role": "user", "content": "hello"}],
                     "stream_options": {"include_usage": True},
                 }
-            )
+            ),
+            provider_call("free"),
         )
     if wire == "gemini":
         return provider.stream_gemini(
@@ -94,7 +96,8 @@ def destination_stream(wire: WireProtocol, send: _Send, provider: OpenRouterProv
                         }
                     ],
                 }
-            )
+            ),
+            provider_call("free"),
         )
     tools = (
         [{"type": "function", "name": "read", "parameters": schema}]

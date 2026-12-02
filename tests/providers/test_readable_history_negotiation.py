@@ -29,6 +29,7 @@ from free_claude_code.providers.history_negotiation import (
     RequestHistory,
     resolve_history_overrides,
 )
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_anthropic_messages_transport import (
     _events,
@@ -143,10 +144,12 @@ async def test_deepseek_tool_history_keeps_empty_reasoning_after_native_filterin
         await _saved_reply(
             provider.stream_messages(
                 request,
-                input_tokens=0,
-                request_id="test",
-                response_model="public",
-                reasoning=ReasoningPolicy.on(),
+                provider_call(
+                    "public",
+                    request_id="test",
+                    reasoning=ReasoningPolicy.on(),
+                    input_tokens=0,
+                ),
             ),
             "messages",
         )
@@ -394,8 +397,8 @@ async def test_auth_refresh_uses_new_endpoint_mode_with_same_attempt_budget(
             MessagesRequest.model_validate(
                 {"model": "route", "messages": readable_history()}
             ),
+            provider_call("route", reasoning=ReasoningPolicy.provider_default()),
             endpoint_context=Endpoint(),
-            reasoning=ReasoningPolicy.provider_default(),
         )
         if new_status == 400:
             with pytest.raises(ExecutionFailure):
@@ -568,10 +571,9 @@ async def test_native_messages_negotiates_stream_and_json_and_reuses_cache(
                         "max_tokens": 100,
                         "stream": streaming,
                     },
+                    provider_call("public", request_id="native-history"),
                     endpoint_context=_NativeEndpoint(),
                     headers={},
-                    public_model="public",
-                    request_id="native-history",
                 )
             ]
             assert result

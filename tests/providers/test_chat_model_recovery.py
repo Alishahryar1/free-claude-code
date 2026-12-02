@@ -8,6 +8,7 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.groq import GroqProvider
 from tests.api.test_delivered_stream_recovery import text_events
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import make_provider_config
 from tests.providers.test_history_transports import _harness
@@ -43,8 +44,9 @@ async def test_allowed_model_override_uses_effective_wire_model_for_recovery() -
                 frame
                 async for event in provider.stream_messages(
                     make_messages_request(model, extra_body={"model": override}),
-                    reasoning=ReasoningPolicy.provider_default(),
-                    response_model=public_model,
+                    provider_call(
+                        public_model, reasoning=ReasoningPolicy.provider_default()
+                    ),
                 )
                 for frame in event.frames
             ]
@@ -75,7 +77,7 @@ async def test_invalid_override_keeps_existing_upstream_rejection(
         with pytest.raises(ExecutionFailure, match="Invalid model"):
             async for _ in provider.stream_messages(
                 make_messages_request("target", extra_body={"model": invalid_model}),
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call("target", reasoning=ReasoningPolicy.provider_default()),
             ):
                 pass
         assert len(bodies) == 1 and bodies[0]["model"] == invalid_model

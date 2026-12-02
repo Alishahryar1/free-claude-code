@@ -23,6 +23,7 @@ from free_claude_code.core.stream_delivery import (
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from tests.api.test_response_streams import _json_error, _serve
+from tests.provider_calls import provider_call
 from tests.providers.test_anthropic_messages_transport import (
     Endpoint,
     _events,
@@ -88,10 +89,9 @@ async def _messages_path(
                         "stream": True,
                         "messages": [{"role": "user", "content": "hi"}],
                     },
+                    provider_call("public", request_id="stopped"),
                     endpoint_context=Endpoint(),
                     headers={},
-                    public_model="public",
-                    request_id="stopped",
                 )
             return _stream(transport, Endpoint(), responses=route == "responses")
 

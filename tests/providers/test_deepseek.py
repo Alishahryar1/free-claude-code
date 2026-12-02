@@ -25,6 +25,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.deepseek import DeepSeekProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
@@ -969,7 +970,9 @@ def test_vision_model_strips_user_document() -> None:
         ),
         admission=immediate_admission(),
     )
-    provider.stream_messages(request, reasoning=REASONING_ON)
+    provider.stream_messages(
+        request, provider_call(request.model, reasoning=REASONING_ON)
+    )
     body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
     content = object_payload(array_payload(body["messages"])[0])["content"]
     assert content
@@ -1005,7 +1008,7 @@ def test_startup_rejects_mcp_servers() -> None:
         admission=immediate_admission(),
     )
     with pytest.raises(InvalidRequestError, match="mcp_servers"):
-        provider.stream_messages(request)
+        provider.stream_messages(request, provider_call(request.model))
 
 
 def test_startup_rejects_listed_server_tools_in_tools_list() -> None:
@@ -1022,7 +1025,7 @@ def test_startup_rejects_listed_server_tools_in_tools_list() -> None:
         admission=immediate_admission(),
     )
     with pytest.raises(InvalidRequestError, match="web_search"):
-        provider.stream_messages(request)
+        provider.stream_messages(request, provider_call(request.model))
 
 
 def test_startup_preserves_completed_server_tool_history() -> None:
@@ -1056,7 +1059,7 @@ def test_startup_preserves_completed_server_tool_history() -> None:
         ),
         admission=immediate_admission(),
     )
-    provider.stream_messages(request)
+    provider.stream_messages(request, provider_call(request.model))
     body = provider._chat._build_request_body(request)
     assert "[Earlier tool record]" in string_payload(
         object_array(body["messages"])[0]["content"]
@@ -1282,7 +1285,7 @@ async def test_stream_uses_chat_completions_and_maps_cache_usage(
         chunks = [
             frame
             async for chunk in deepseek_provider.stream_messages(
-                request, input_tokens=7, request_id="r1"
+                request, provider_call(request.model, request_id="r1", input_tokens=7)
             )
             for frame in chunk.frames
         ]
@@ -1357,7 +1360,7 @@ async def test_responses_stream_maps_deepseek_cache_usage(
         chunks = [
             frame
             async for chunk in deepseek_provider.stream_responses(
-                request, input_tokens=7, request_id="r1"
+                request, provider_call(request.model, request_id="r1", input_tokens=7)
             )
             for frame in chunk.frames
         ]
@@ -2091,7 +2094,9 @@ async def test_upstream_image_rejection_replaces_image_with_a_note(
                 )
             ],
         )
-        stream = deepseek_provider.stream_messages(request, reasoning=REASONING_OFF)
+        stream = deepseek_provider.stream_messages(
+            request, provider_call(request.model, reasoning=REASONING_OFF)
+        )
     else:
         responses_request = OpenAIResponsesRequest.model_validate(
             {
@@ -2110,7 +2115,8 @@ async def test_upstream_image_rejection_replaces_image_with_a_note(
             }
         )
         stream = deepseek_provider.stream_responses(
-            responses_request, reasoning=REASONING_OFF
+            responses_request,
+            provider_call(responses_request.model, reasoning=REASONING_OFF),
         )
     error = BadRequestError(
         "This model does not support image inputs",

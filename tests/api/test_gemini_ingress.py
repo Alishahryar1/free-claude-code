@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from free_claude_code.api.generation_paths import generation_api
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.cli.uvicorn_server import (
     QueryCredentialFilter,
     uvicorn_log_config,
@@ -42,7 +43,7 @@ def test_routed_model_preserves_colons(
         response = client.post(f"{prefix}/groq/{model}:{action}", json=body())
     assert response.status_code == 200, response.text
     assert calls[0][0].model == model.replace("%3A", ":")
-    assert calls[0][1]["response_model"] == "groq/" + model.replace("%3A", ":")
+    assert calls[0][1].response_model == "groq/" + model.replace("%3A", ":")
 
 
 def fixture_provider():
@@ -51,8 +52,8 @@ def fixture_provider():
     provider.list_model_infos = AsyncMock(return_value=frozenset())
     calls = []
 
-    async def stream(request: GeminiRequest, **kwargs: object):
-        calls.append((request, kwargs))
+    async def stream(request: GeminiRequest, call: ProviderCall):
+        calls.append((request, call))
         for part in ({"text": "Hello "}, {"text": "world"}):
             yield (
                 StreamOutput(
@@ -61,7 +62,7 @@ def fixture_provider():
                         + json.dumps(
                             {
                                 "responseId": "fcc_test",
-                                "modelVersion": kwargs["response_model"],
+                                "modelVersion": call.response_model,
                                 "candidates": [
                                     {
                                         "index": 0,
@@ -81,7 +82,7 @@ def fixture_provider():
                     + json.dumps(
                         {
                             "responseId": "fcc_test",
-                            "modelVersion": kwargs["response_model"],
+                            "modelVersion": call.response_model,
                             "candidates": [{"index": 0, "finishReason": "STOP"}],
                             "usageMetadata": {
                                 "promptTokenCount": 3,
@@ -127,7 +128,7 @@ def test_generation_routes_use_the_selected_backend_and_release_lease(
         assert object_payload(value["usageMetadata"])["totalTokenCount"] == 5
     assert len(calls) == 1
     assert calls[0][0].model == "backend"
-    assert calls[0][1]["response_model"] == "public-model"
+    assert calls[0][1].response_model == "public-model"
     assert provider_manager_for_app(app)._current.active_leases == 0
 
 
@@ -158,7 +159,7 @@ def test_gemini_credentials_authenticate_the_proxy_not_the_upstream(
             f"{prefix}/model:generateContent" + query, headers=headers, json=body()
         )
     assert response.status_code == 200, response.text
-    forwarded = calls[0][1].get("request_headers") or {}
+    forwarded = calls[0][1].request_headers
     assert "x-goog-api-key" not in forwarded
     assert "authorization" not in forwarded
 

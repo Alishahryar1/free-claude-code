@@ -17,6 +17,7 @@ from free_claude_code.providers.canonical_failures import overloaded_provider_fa
 from free_claude_code.providers.failure_classification import classify
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.open_router import OpenRouterProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -136,7 +137,8 @@ async def test_degraded_function_retries_unchanged_request_then_succeeds() -> No
         events = [
             frame
             async for event in provider.stream_messages(
-                make_messages_request(), request_id="req_recovered"
+                make_messages_request(),
+                provider_call("test-model", request_id="req_recovered"),
             )
             for frame in event.frames
         ]
@@ -173,7 +175,8 @@ async def test_degraded_function_exhaustion_is_detailed_redacted_overload() -> N
         [
             frame
             async for event in provider.stream_messages(
-                make_messages_request(), request_id="req_degraded"
+                make_messages_request(),
+                provider_call("test-model", request_id="req_degraded"),
             )
             for frame in event.frames
         ]
@@ -221,7 +224,8 @@ async def test_negative_derived_max_tokens_is_context_window_failure(
         [
             frame
             async for event in provider.stream_messages(
-                make_messages_request(), request_id="req_context"
+                make_messages_request(),
+                provider_call("test-model", request_id="req_context"),
             )
             for frame in event.frames
         ]
@@ -258,7 +262,8 @@ async def test_negative_derived_max_tokens_is_context_window_failure_on_500(
         [
             frame
             async for event in provider.stream_messages(
-                make_messages_request(), request_id="req_context_500"
+                make_messages_request(),
+                provider_call("test-model", request_id="req_context_500"),
             )
             for frame in event.frames
         ]
@@ -302,7 +307,9 @@ async def test_other_nim_max_token_errors_remain_invalid_requests(
     ):
         [
             frame
-            async for event in provider.stream_messages(make_messages_request())
+            async for event in provider.stream_messages(
+                make_messages_request(), provider_call("test-model")
+            )
             for frame in event.frames
         ]
 
@@ -337,7 +344,9 @@ async def test_unrelated_nim_bad_request_is_not_retried(detail: str) -> None:
     ):
         [
             frame
-            async for event in provider.stream_messages(make_messages_request())
+            async for event in provider.stream_messages(
+                make_messages_request(), provider_call("test-model")
+            )
             for frame in event.frames
         ]
 
@@ -368,7 +377,9 @@ async def test_degraded_wording_remains_non_retryable_for_other_providers() -> N
     ):
         [
             frame
-            async for event in provider.stream_messages(make_messages_request())
+            async for event in provider.stream_messages(
+                make_messages_request(), provider_call("test-model")
+            )
             for frame in event.frames
         ]
 

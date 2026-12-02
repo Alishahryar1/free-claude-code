@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from typing import Any, cast, override
 from unittest.mock import MagicMock, patch
 
@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
-from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.loader import compose_settings_snapshot
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import ReasoningReplayMode
@@ -23,9 +23,7 @@ from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     openai_error_from_failure,
 )
-from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.openai_chat import (
     NO_REASONING,
     OpenAIChatProfile,
@@ -59,18 +57,17 @@ class CanonicalFailureProvider:
         self._message = message
         self._retryable = retryable
         self._grouped = grouped
-        self.stream_kwargs: list[dict[str, Any]] = []
+        self.stream_calls: list[ProviderCall] = []
 
     async def stream_messages(
         self,
         _request: object,
-        **kwargs: Any,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
-        self.stream_kwargs.append(kwargs)
+        self.stream_calls.append(call)
         for chunk in self._chunks:
             yield StreamOutput((chunk,))
-        request_id: str = kwargs["request_id"]
-        failure = self._failure(request_id)
+        failure = self._failure(call.request_id)
         if self._grouped:
             raise self._grouped_failure(failure)
         raise failure
@@ -78,11 +75,10 @@ class CanonicalFailureProvider:
     async def stream_responses(
         self,
         _request: OpenAIResponsesRequest,
-        **kwargs: Any,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
-        self.stream_kwargs.append(kwargs)
-        request_id: str = kwargs["request_id"]
-        failure = self._failure(request_id)
+        self.stream_calls.append(call)
+        failure = self._failure(call.request_id)
         if not self._chunks:
             if self._grouped:
                 raise self._grouped_failure(failure)
@@ -117,25 +113,16 @@ class ResponsesFailureProvider:
         self.close_calls = 0
 
     async def stream_responses(
-        self,
-        _request: OpenAIResponsesRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, _request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        del input_tokens, response_model, reasoning
+        pass
         try:
             for chunk in self._responses_chunks:
                 yield StreamOutput((chunk,))
             raise ExecutionFailure(
                 FailureKind.TIMEOUT,
                 504,
-                f"Provider read timed out.\n\nRequest ID: {request_id}",
+                f"Provider read timed out.\n\nRequest ID: {call.request_id}",
                 False,
             )
         finally:
@@ -600,7 +587,7 @@ def test_messages_pre_start_execution_failure_is_correlated_terminal_json() -> N
         },
         "request_id": request_id,
     }
-    assert provider.stream_kwargs[0]["request_id"] == request_id
+    assert provider.stream_calls[0].request_id == request_id
 
 
 @pytest.mark.parametrize(
@@ -780,7 +767,7 @@ def test_responses_pre_start_execution_failure_is_correlated_terminal_json() -> 
             "code": None,
         }
     }
-    assert provider.stream_kwargs[0]["request_id"] == request_id
+    assert provider.stream_calls[0].request_id == request_id
 
 
 def test_messages_post_start_execution_failure_follows_closed_block() -> None:

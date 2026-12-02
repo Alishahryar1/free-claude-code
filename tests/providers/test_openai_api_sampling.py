@@ -18,6 +18,7 @@ from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.openai_api.provider import OpenAIAPIProvider
 from tests.api.test_hidden_stream_retries import delivered
+from tests.provider_calls import provider_call
 from tests.providers.support import without_empty_reasoning
 from tests.providers.test_openai_api_provider import (
     _collect,
@@ -65,8 +66,12 @@ def _stream(
     reasoning: ReasoningPolicy = ReasoningPolicy.provider_default(),
 ):
     if isinstance(request, MessagesRequest):
-        return provider.stream_messages(request, reasoning=reasoning)
-    return provider.stream_responses(request, reasoning=reasoning)
+        return provider.stream_messages(
+            request, provider_call(request.model, reasoning=reasoning)
+        )
+    return provider.stream_responses(
+        request, provider_call(request.model, reasoning=reasoning)
+    )
 
 
 def _rejection(param: str, *, default_only: bool = False) -> dict[str, str]:

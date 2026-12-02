@@ -31,6 +31,7 @@ from free_claude_code.providers.google_openai import GoogleOpenAIProvider
 from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.test_hidden_stream_retries import delivered
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_history_transports import (
     _events_for,
@@ -299,12 +300,12 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
                 MessagesRequest(
                     model="requested", messages=[{"role": "user", "content": "hello"}]
                 ),
-                reasoning=ReasoningPolicy.off(),
+                provider_call("requested", reasoning=ReasoningPolicy.off()),
             )
         else:
             stream = provider.stream_responses(
                 OpenAIResponsesRequest(model="requested", input="hello"),
-                reasoning=ReasoningPolicy.off(),
+                provider_call("requested", reasoning=ReasoningPolicy.off()),
             )
         raw = await delivered(stream, wire)
     assert len(bodies) == 2
@@ -502,14 +503,16 @@ async def test_hiding_readable_thinking_preserves_opaque_replay_state(
                 MessagesRequest(
                     model="requested", messages=[{"role": "user", "content": "hello"}]
                 ),
-                input_tokens=0,
-                reasoning=ReasoningPolicy.off(),
+                provider_call(
+                    "requested", reasoning=ReasoningPolicy.off(), input_tokens=0
+                ),
             )
         else:
             stream = provider.stream_responses(
                 OpenAIResponsesRequest(model="requested", input="hello"),
-                input_tokens=0,
-                reasoning=ReasoningPolicy.off(),
+                provider_call(
+                    "requested", reasoning=ReasoningPolicy.off(), input_tokens=0
+                ),
             )
         output = "".join([frame async for chunk in stream for frame in chunk.frames])
     assert "Hidden thought." not in output
@@ -706,7 +709,7 @@ async def test_hidden_readable_only_cutoff_retries_without_delivered_content() -
     ) as (_, bodies, provider):
         stream = provider.stream_responses(
             OpenAIResponsesRequest(model="requested", input="hello"),
-            reasoning=ReasoningPolicy.off(),
+            provider_call("requested", reasoning=ReasoningPolicy.off()),
         )
         raw = await delivered(stream, "responses")
     assert len(bodies) == 2

@@ -10,6 +10,7 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.providers.anthropic import AnthropicProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
@@ -76,14 +77,17 @@ async def test_native_json_preserves_body_and_owns_auth() -> None:
             frame
             async for x in p.stream_native_messages(
                 NativeMessagesRequest(body),
-                request_id="r",
-                response_model="public",
-                request_headers={
-                    "Authorization": "Bearer client",
-                    "Cookie": "secret",
-                    "anthropic-workspace-id": "foreign",
-                    "anthropic-beta": "test-beta,test-beta",
-                },
+                provider_call(
+                    "public",
+                    request_id="r",
+                    request_headers={
+                        "Authorization": "Bearer client",
+                        "Cookie": "secret",
+                        "anthropic-workspace-id": "foreign",
+                        "anthropic-beta": "test-beta,test-beta",
+                    },
+                ),
+                reasoning_override=None,
             )
             for frame in x.frames
         ]
@@ -147,8 +151,8 @@ async def test_native_sse_relays_unknown_tool_events_without_replay() -> None:
         with pytest.raises(ExecutionFailure):
             async for chunk in p.stream_native_messages(
                 NativeMessagesRequest(native_body(True)),
-                request_id="r",
-                response_model="public",
+                provider_call("public", request_id="r"),
+                reasoning_override=None,
             ):
                 output.extend(chunk.frames)
                 if "server_tool_use" in "".join(chunk.frames):

@@ -29,6 +29,7 @@ from tests.api.test_delivered_stream_recovery import (
 )
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_tool_call_buffer_transports import _tools
+from tests.provider_calls import provider_call
 from tests.providers.test_anthropic_messages_transport import Endpoint, _sse
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.providers.test_history_transports import _events_for, _harness
@@ -75,17 +76,19 @@ def responses_stream(
     if isinstance(transport, AnthropicMessagesTransport):
         return transport.stream_responses(
             request,
+            provider_call(
+                "public-alias", request_id="text-contract", reasoning=reasoning
+            ),
             endpoint_context=Endpoint(),
-            response_model="public-alias",
-            request_id="text-contract",
-            reasoning=reasoning,
         )
     return transport.stream_responses(
         request,
-        input_tokens=0,
-        response_model="public-alias",
-        request_id="text-contract",
-        reasoning=reasoning,
+        provider_call(
+            "public-alias",
+            request_id="text-contract",
+            reasoning=reasoning,
+            input_tokens=0,
+        ),
     )
 
 
@@ -232,7 +235,9 @@ async def test_messages_structured_request_does_not_resume_partial_json(
         try:
             raw = await delivered(
                 p.stream_native_messages(
-                    NativeMessagesRequest({**native_body(True), **body})
+                    NativeMessagesRequest({**native_body(True), **body}),
+                    provider_call("claude-test"),
+                    reasoning_override=None,
                 ),
                 "messages",
             )
@@ -250,18 +255,20 @@ async def test_messages_structured_request_does_not_resume_partial_json(
             if isinstance(transport, AnthropicMessagesTransport):
                 stream = transport.stream_messages(
                     request,
+                    provider_call(
+                        "public-alias", request_id="text-contract", reasoning=reasoning
+                    ),
                     endpoint_context=Endpoint(),
-                    response_model="public-alias",
-                    request_id="text-contract",
-                    reasoning=reasoning,
                 )
             else:
                 stream = transport.stream_messages(
                     request,
-                    input_tokens=0,
-                    response_model="public-alias",
-                    request_id="text-contract",
-                    reasoning=reasoning,
+                    provider_call(
+                        "public-alias",
+                        request_id="text-contract",
+                        reasoning=reasoning,
+                        input_tokens=0,
+                    ),
                 )
             raw = await delivered(stream, "messages")
     assert len(bodies) == 1

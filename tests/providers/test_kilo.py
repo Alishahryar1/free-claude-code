@@ -21,6 +21,7 @@ from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.kilo import KiloProvider
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
@@ -289,7 +290,9 @@ async def test_stream_uses_reasoning_field_without_duplicating_plain_details(
         event_text = "".join(
             [
                 frame
-                async for event in kilo_provider.stream_messages(request)
+                async for event in kilo_provider.stream_messages(
+                    request, provider_call(request.model)
+                )
                 for frame in event.frames
             ]
         )
@@ -351,7 +354,8 @@ async def test_stream_restarts_reasoning_reconciliation_after_early_retry(
     ) as create:
         event_text = "".join(
             await collect_response(
-                kilo_provider.stream_messages(request), protocol="messages"
+                kilo_provider.stream_messages(request, provider_call(request.model)),
+                protocol="messages",
             )
         )
 
@@ -396,7 +400,7 @@ async def test_stream_hides_readable_reasoning_and_preserves_opaque_when_disable
                 frame
                 async for event in kilo_provider.stream_messages(
                     request,
-                    reasoning=ReasoningPolicy.off(),
+                    provider_call(request.model, reasoning=ReasoningPolicy.off()),
                 )
                 for frame in event.frames
             ]

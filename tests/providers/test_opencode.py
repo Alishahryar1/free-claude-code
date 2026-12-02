@@ -47,6 +47,7 @@ from free_claude_code.providers.opencode.catalog import (
 )
 from tests.api.test_response_streams import _serve
 from tests.api.test_tool_call_buffer import _response
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     capture_openai_chat_wire_body,
     immediate_admission,
@@ -292,8 +293,7 @@ async def _collect(provider: OpenCodeProvider, model: str, **overrides: object) 
             frame
             async for chunk in provider.stream_messages(
                 _request(model, **overrides),
-                input_tokens=2,
-                request_id="req_opencode",
+                provider_call(model, request_id="req_opencode", input_tokens=2),
             )
             for frame in chunk.frames
         ]
@@ -310,8 +310,9 @@ async def _collect_responses(
             frame
             async for chunk in provider.stream_responses(
                 _responses_request(model, **overrides),
-                input_tokens=2,
-                request_id="req_opencode_responses",
+                provider_call(
+                    model, request_id="req_opencode_responses", input_tokens=2
+                ),
             )
             for frame in chunk.frames
         ]
@@ -740,7 +741,9 @@ async def test_responses_tool_search_accepts_optional_codex_arguments() -> None:
         body = "".join(
             [
                 frame
-                async for chunk in provider.stream_responses(request)
+                async for chunk in provider.stream_responses(
+                    request, provider_call(request.model)
+                )
                 for frame in chunk.frames
             ]
         )

@@ -25,6 +25,7 @@ from free_claude_code.providers.groq.client import (
     _parse_reasoning_vocabulary,
     _rewrite_reasoning_effort,
 )
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -112,10 +113,11 @@ async def _drain(
     reasoning: ReasoningPolicy,
     request: MessagesRequest | None = None,
 ):
+    request = request or _request()
     _ = [
         frame
         async for event in provider.stream_messages(
-            request or _request(), reasoning=reasoning
+            request, provider_call(request.model, reasoning=reasoning)
         )
         for frame in event.frames
     ]
@@ -153,9 +155,13 @@ async def test_classifier_correction_does_not_change_later_requests(
                     frame
                     async for event in provider.stream_messages(
                         make_messages_request(_MODEL, max_tokens=64),
-                        reasoning=ReasoningPolicy.prefer_off(),
-                        model_info=ProviderModelInfo(
-                            _MODEL, reasoning_capability=ReasoningCapability.OPTIONAL
+                        provider_call(
+                            "opaque-model-a",
+                            reasoning=ReasoningPolicy.prefer_off(),
+                            model_info=ProviderModelInfo(
+                                _MODEL,
+                                reasoning_capability=ReasoningCapability.OPTIONAL,
+                            ),
                         ),
                     )
                     for frame in event.frames
@@ -166,7 +172,10 @@ async def test_classifier_correction_does_not_change_later_requests(
                     frame
                     async for event in provider.stream_messages(
                         _request(),
-                        reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                        provider_call(
+                            "opaque-model-a",
+                            reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                        ),
                     )
                     for frame in event.frames
                 ]
@@ -721,8 +730,7 @@ async def test_reasoning_correction_emits_one_downstream_lifecycle() -> None:
             [
                 frame
                 async for event in provider.stream_messages(
-                    request,
-                    reasoning=policy,
+                    request, provider_call(request.model, reasoning=policy)
                 )
                 for frame in event.frames
             ]

@@ -22,6 +22,7 @@ from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.gemini import GeminiProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
@@ -376,7 +377,7 @@ async def test_prefer_off_uses_normal_allowance_without_unavailable_disable_cont
                     messages=[{"role": "user", "content": "classify"}],
                     max_tokens=64,
                 ),
-                reasoning=ReasoningPolicy.prefer_off(),
+                provider_call(model, reasoning=ReasoningPolicy.prefer_off()),
             ),
         )
         assert len(bodies) == 1
@@ -441,7 +442,8 @@ async def test_explicit_off_rejection_does_not_relax_caller_control() -> None:
             await _collect(
                 "messages",
                 provider.stream_messages(
-                    _request("messages"), reasoning=ReasoningPolicy.off()
+                    _request("messages"),
+                    provider_call("models/test-model", reasoning=ReasoningPolicy.off()),
                 ),
             )
         assert len(bodies) == 1
@@ -558,7 +560,10 @@ async def test_native_reasoning_uses_one_computation_control(
     try:
         await _collect(
             "messages",
-            provider.stream_messages(_request("messages"), reasoning=reasoning),
+            provider.stream_messages(
+                _request("messages"),
+                provider_call("models/test-model", reasoning=reasoning),
+            ),
         )
         assert bodies[0]["generationConfig"]["thinkingConfig"] == expected
     finally:
@@ -581,7 +586,9 @@ async def test_native_empty_signed_part_does_not_emit_empty_text_block() -> None
             "".join(
                 [
                     frame
-                    async for chunk in provider.stream_messages(_request("messages"))
+                    async for chunk in provider.stream_messages(
+                        _request("messages"), provider_call("models/test-model")
+                    )
                     for frame in chunk.frames
                 ]
             )
@@ -640,7 +647,8 @@ async def test_native_inband_error_preserves_retry_semantics_without_history_pro
                             },
                             {"role": "user", "content": "next"},
                         ],
-                    )
+                    ),
+                    provider_call("models/test-model"),
                 ),
             )
         assert caught.value.status_code == code
@@ -684,7 +692,12 @@ async def test_native_history_modes_share_attempt_budget_and_restore_source() ->
     ]
     original = deepcopy(history)
     try:
-        await _collect("gemini", provider.stream_gemini(_request("gemini", history)))
+        await _collect(
+            "gemini",
+            provider.stream_gemini(
+                _request("gemini", history), provider_call("models/test-model")
+            ),
+        )
     finally:
         await provider.cleanup()
     assert history == original

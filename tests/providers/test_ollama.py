@@ -11,6 +11,7 @@ from free_claude_code.config.provider_catalog import (
 )
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
@@ -204,7 +205,7 @@ async def test_stream_messages_uses_shared_openai_chat_provider() -> None:
             [
                 frame
                 async for event in provider.stream_messages(
-                    make_messages_request(OLLAMA_MODEL)
+                    make_messages_request(OLLAMA_MODEL), provider_call("llama3.1:8b")
                 )
                 for frame in event.frames
             ]
@@ -245,7 +246,8 @@ async def test_cloud_stream_maps_ollama_reasoning_delta_to_anthropic_thinking() 
             [
                 frame
                 async for event in client.stream_messages(
-                    make_messages_request(OLLAMA_CLOUD_MODEL)
+                    make_messages_request(OLLAMA_CLOUD_MODEL),
+                    provider_call("qwen3-coder:480b"),
                 )
                 for frame in event.frames
             ]

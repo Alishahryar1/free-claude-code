@@ -33,6 +33,7 @@ from free_claude_code.providers.nvidia_nim.client import _PROFILE as NIM_PROFILE
 from free_claude_code.providers.nvidia_nim.tool_schema import (
     NIM_TOOL_ARGUMENT_ALIASES_KEY,
 )
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
@@ -220,9 +221,13 @@ async def test_argument_aliases_survive_request_corrections(
     ):
         reasoning = ReasoningPolicy.on(budget_tokens=4096)
         stream = (
-            provider.stream_messages(request, reasoning=reasoning)
+            provider.stream_messages(
+                request, provider_call(request.model, reasoning=reasoning)
+            )
             if isinstance(request, MessagesRequest)
-            else provider.stream_responses(request, reasoning=reasoning)
+            else provider.stream_responses(
+                request, provider_call(request.model, reasoning=reasoning)
+            )
         )
         saved = await _saved_reply(stream, wire)
     if wire == "messages":
@@ -288,7 +293,9 @@ async def test_argument_aliases_survive_shared_history_correction(
         bodies,
         provider,
     ):
-        saved = await _saved_reply(provider.stream_messages(request), "messages")
+        saved = await _saved_reply(
+            provider.stream_messages(request, provider_call(request.model)), "messages"
+        )
     call = next(
         block
         for block in object_array(saved[0]["content"])
@@ -543,7 +550,10 @@ async def test_reasoning_rejection_preserves_normal_output_allowance() -> None:
         provider,
     ):
         await _saved_reply(
-            provider.stream_messages(request, reasoning=ReasoningPolicy.prefer_off()),
+            provider.stream_messages(
+                request,
+                provider_call(request.model, reasoning=ReasoningPolicy.prefer_off()),
+            ),
             "messages",
         )
 
@@ -623,7 +633,7 @@ def test_startup_and_build_request_issue_206_post_tool_text(
             ),
         ],
     )
-    nim_provider.stream_messages(req, reasoning=REASONING_OFF)
+    nim_provider.stream_messages(req, provider_call(req.model, reasoning=REASONING_OFF))
     body = nim_provider._chat._build_request_body(req, reasoning=REASONING_OFF)
     assert "messages" in body
     assert any(
@@ -664,7 +674,9 @@ async def test_stream_messages_text(nim_provider: NvidiaNimProvider) -> None:
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
-            frame async for e in nim_provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
         assert len(events) > 0
@@ -718,7 +730,9 @@ async def test_stream_messages_thinking_reasoning_content(
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
-            frame async for e in nim_provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
         # Check for thinking_delta
@@ -764,7 +778,9 @@ async def test_stream_messages_suppresses_thinking_when_disabled(
 
         events = [
             frame
-            async for e in provider.stream_messages(req, reasoning=REASONING_OFF)
+            async for e in provider.stream_messages(
+                req, provider_call(req.model, reasoning=REASONING_OFF)
+            )
             for frame in e.frames
         ]
 
@@ -817,7 +833,9 @@ async def test_stream_messages_retries_without_chat_template(
 
         events = [
             frame
-            async for e in provider.stream_messages(req, reasoning=REASONING_ON)
+            async for e in provider.stream_messages(
+                req, provider_call(req.model, reasoning=REASONING_ON)
+            )
             for frame in e.frames
         ]
 
@@ -877,7 +895,9 @@ async def test_stream_messages_retries_without_chat_template_kwargs_issue_993(
 
         events = [
             frame
-            async for e in provider.stream_messages(req, reasoning=REASONING_ON)
+            async for e in provider.stream_messages(
+                req, provider_call(req.model, reasoning=REASONING_ON)
+            )
             for frame in e.frames
         ]
 
@@ -913,7 +933,11 @@ async def test_stream_messages_does_not_retry_unrelated_bad_request(
         mock_create.side_effect = _make_bad_request_error("unrelated bad request")
 
         with pytest.raises(ExecutionFailure) as exc_info:
-            [frame async for e in provider.stream_messages(req) for frame in e.frames]
+            [
+                frame
+                async for e in provider.stream_messages(req, provider_call(req.model))
+                for frame in e.frames
+            ]
 
     assert mock_create.await_count == 1
     assert "Invalid request sent to provider" in exc_info.value.message
@@ -950,7 +974,9 @@ async def test_tool_call_stream(nim_provider: NvidiaNimProvider) -> None:
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
-            frame async for e in nim_provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
         starts = [
@@ -1194,7 +1220,9 @@ async def test_stream_messages_restores_aliased_tool_arguments(
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
-            frame async for e in nim_provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
     await_args = mock_create.await_args
@@ -1259,7 +1287,9 @@ async def test_stream_messages_buffers_chunked_aliased_tool_arguments(
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
-            frame async for e in nim_provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
     deltas = _input_json_deltas(events)
@@ -1311,7 +1341,9 @@ async def test_stream_messages_restores_nested_aliased_tool_arguments(
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
-            frame async for e in nim_provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
     deltas = _input_json_deltas(events)
@@ -1365,7 +1397,9 @@ async def test_stream_messages_task_tool_preserves_background_true(
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
-            frame async for e in nim_provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
     deltas = _input_json_deltas(events)
@@ -1425,7 +1459,9 @@ async def test_stream_messages_retries_without_reasoning_content(
         mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
 
         events = [
-            frame async for e in nim_provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
     assert mock_create.await_count == 2
@@ -1454,7 +1490,9 @@ async def test_stream_messages_bad_request_without_reasoning_budget_does_not_ret
         with pytest.raises(ExecutionFailure) as exc_info:
             [
                 frame
-                async for e in nim_provider.stream_messages(req)
+                async for e in nim_provider.stream_messages(
+                    req, provider_call(req.model)
+                )
                 for frame in e.frames
             ]
 
@@ -1477,7 +1515,9 @@ async def test_stream_messages_unrelated_internal_error_does_not_downgrade(
         with pytest.raises(ExecutionFailure) as exc_info:
             [
                 frame
-                async for e in nim_provider.stream_messages(req)
+                async for e in nim_provider.stream_messages(
+                    req, provider_call(req.model)
+                )
                 for frame in e.frames
             ]
 
@@ -1506,7 +1546,9 @@ async def test_stream_messages_internal_reasoning_content_error_does_not_downgra
         with pytest.raises(ExecutionFailure) as exc_info:
             [
                 frame
-                async for e in nim_provider.stream_messages(req)
+                async for e in nim_provider.stream_messages(
+                    req, provider_call(req.model)
+                )
                 for frame in e.frames
             ]
 

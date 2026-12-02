@@ -24,6 +24,7 @@ from free_claude_code.providers.openai_chat import (
     OPENAI_CHAT_PROFILES,
     OpenAIChatProvider,
 )
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
@@ -434,7 +435,8 @@ async def test_chat_stream_preserves_reasoning_tools_and_usage(wire: str) -> Non
                     max_tokens=2048,
                     messages=[{"role": "user", "content": "Inspect the README."}],
                     tools=[{"name": "inspect", "input_schema": schema}],
-                )
+                ),
+                provider_call(_MODEL),
             )
             if wire == "messages"
             else provider.stream_responses(
@@ -445,7 +447,8 @@ async def test_chat_stream_preserves_reasoning_tools_and_usage(wire: str) -> Non
                     tools=[
                         {"type": "function", "name": "inspect", "parameters": schema}
                     ],
-                )
+                ),
+                provider_call(_MODEL),
             )
         )
         output = "".join([frame async for event in stream for frame in event.frames])

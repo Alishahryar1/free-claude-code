@@ -17,6 +17,7 @@ from free_claude_code.core.reasoning import (
 )
 from free_claude_code.providers.anthropic.models import model_record
 from free_claude_code.providers.model_listing import ModelListResponseError
+from tests.provider_calls import provider_call
 from tests.providers.test_anthropic_messages_transport import _events, _sse
 from tests.providers.test_anthropic_provider import provider
 from tests.wire_payload import decode_object, object_payload
@@ -169,7 +170,10 @@ async def test_concurrent_models_use_independent_conversion_capabilities() -> No
                         messages=[{"role": "user", "content": "hello"}],
                         max_tokens=16000,
                     ),
-                    reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                    provider_call(
+                        "manual",
+                        reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                    ),
                 )
                 for frame in event.frames
             ]
@@ -179,7 +183,10 @@ async def test_concurrent_models_use_independent_conversion_capabilities() -> No
                 frame
                 async for event in p.stream_responses(
                     OpenAIResponsesRequest(model="adaptive", input="hello"),
-                    reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                    provider_call(
+                        "adaptive",
+                        reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                    ),
                 )
                 for frame in event.frames
             ]
@@ -234,7 +241,7 @@ async def test_refresh_does_not_mutate_an_inflight_model_record() -> None:
                 MessagesRequest(
                     model="same", messages=[{"role": "user", "content": "hi"}]
                 ),
-                reasoning=ReasoningPolicy.on(),
+                provider_call("same", reasoning=ReasoningPolicy.on()),
             )
             for frame in event.frames
         ]
@@ -279,10 +286,13 @@ async def test_fresh_owner_does_not_trust_stale_generic_capabilities() -> None:
                     MessagesRequest(
                         model="alias", messages=[{"role": "user", "content": "hi"}]
                     ),
-                    model_info=ProviderModelInfo(
-                        "alias", supports_thinking=True, max_output_tokens=8000
+                    provider_call(
+                        "alias",
+                        reasoning=ReasoningPolicy.on(),
+                        model_info=ProviderModelInfo(
+                            "alias", supports_thinking=True, max_output_tokens=8000
+                        ),
                     ),
-                    reasoning=ReasoningPolicy.on(),
                 )
                 for frame in event.frames
             ]

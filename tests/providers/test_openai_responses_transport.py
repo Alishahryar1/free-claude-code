@@ -31,6 +31,7 @@ from free_claude_code.providers.openai_chat.stream_output import (
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from tests.core.openai_responses.test_client_tool_discovery import AGENTS, SEARCH
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_ON,
     immediate_admission,
@@ -96,10 +97,12 @@ async def test_tolerant_classifier_corrects_required_reasoning(
             frame
             async for event in _transport(client).stream_messages(
                 _request(max_tokens=64, thinking={"type": "disabled"}),
-                input_tokens=11,
-                request_id="classifier",
-                response_model="public",
-                reasoning=ReasoningPolicy.prefer_off(),
+                provider_call(
+                    "public",
+                    request_id="classifier",
+                    reasoning=ReasoningPolicy.prefer_off(),
+                    input_tokens=11,
+                ),
             )
             for frame in event.frames
         ]
@@ -235,10 +238,12 @@ async def _collect(
 ) -> list[str]:
     stream = transport.stream_messages(
         request or _request(),
-        input_tokens=11,
-        request_id="req_responses",
-        response_model="public-model",
-        reasoning=REASONING_ON,
+        provider_call(
+            "public-model",
+            request_id="req_responses",
+            reasoning=REASONING_ON,
+            input_tokens=11,
+        ),
     )
     if public:
         return [await delivered(stream, "messages")]
@@ -254,10 +259,12 @@ async def _collect_native(
 ) -> list[str]:
     stream = transport.stream_responses(
         request,
-        input_tokens=11,
-        request_id="req_native_responses",
-        response_model="public-model",
-        reasoning=reasoning,
+        provider_call(
+            "public-model",
+            request_id="req_native_responses",
+            reasoning=reasoning,
+            input_tokens=11,
+        ),
     )
     if public:
         return [await delivered(stream, "responses")]
@@ -1599,10 +1606,11 @@ async def test_startup_rejects_fields_responses_cannot_represent() -> None:
         with pytest.raises(InvalidRequestError, match="stop_sequences"):
             transport.stream_messages(
                 request,
-                input_tokens=0,
-                request_id=None,
-                response_model=request.model,
-                reasoning=REASONING_ON,
+                provider_call(
+                    request.model,
+                    reasoning=REASONING_ON,
+                    input_tokens=0,
+                ),
             )
     finally:
         await client.close()

@@ -10,6 +10,7 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -190,7 +191,9 @@ async def test_stream_messages_text(codestral_provider: OpenAIChatProvider) -> N
 
         events = [
             frame
-            async for event in codestral_provider.stream_messages(req)
+            async for event in codestral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -229,7 +232,9 @@ async def test_stream_messages_reasoning_content(
 
         events = [
             frame
-            async for event in codestral_provider.stream_messages(req)
+            async for event in codestral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 

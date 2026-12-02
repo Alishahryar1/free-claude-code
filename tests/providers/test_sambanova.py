@@ -9,6 +9,7 @@ from free_claude_code.config.provider_catalog import SAMBANOVA_DEFAULT_BASE
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -140,7 +141,9 @@ async def test_stream_messages_text(sambanova_provider: OpenAIChatProvider) -> N
 
         events = [
             frame
-            async for event in sambanova_provider.stream_messages(make_request())
+            async for event in sambanova_provider.stream_messages(
+                make_request(), provider_call("Meta-Llama-3.3-70B-Instruct")
+            )
             for frame in event.frames
         ]
 
@@ -179,7 +182,9 @@ async def test_stream_messages_tool_call(
 
         events = [
             frame
-            async for event in sambanova_provider.stream_messages(make_request())
+            async for event in sambanova_provider.stream_messages(
+                make_request(), provider_call("Meta-Llama-3.3-70B-Instruct")
+            )
             for frame in event.frames
         ]
 
@@ -219,7 +224,9 @@ async def test_stream_messages_reasoning_content(
 
         events = [
             frame
-            async for event in sambanova_provider.stream_messages(make_request())
+            async for event in sambanova_provider.stream_messages(
+                make_request(), provider_call("Meta-Llama-3.3-70B-Instruct")
+            )
             for frame in event.frames
         ]
 
