@@ -32,6 +32,7 @@ from free_claude_code.core.reasoning import ReasoningCapability, ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
 from tests.assertions import record_extra, require_exception_info
+from tests.provider_calls import provider_call
 
 
 class FakeProvider:
@@ -1161,3 +1162,9 @@ async def test_empty_chunks_allow_caller_cancellation() -> None:
         with pytest.raises(asyncio.CancelledError):
             await task
     assert provider.stream_close_calls == 1
+
+
+def test_provider_call_repr_omits_client_headers() -> None:
+    call = provider_call("model", request_headers={"x-api-key": "client-secret"})
+
+    assert "client-secret" not in repr(call)

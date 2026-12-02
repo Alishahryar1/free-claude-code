@@ -16,7 +16,9 @@ from free_claude_code.application.response_collection import collect_response
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
+from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
@@ -1663,3 +1665,54 @@ async def test_claude_artifact_pattern_is_portable_on_the_sdk_wire() -> None:
     assert request.tools is not None
     assert request.tools[0].input_schema is not None
     assert request.tools[0].input_schema["properties"]["name"]["pattern"] == pattern
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["messages", "responses", "chat", "gemini"])
+async def test_stream_sends_headers_as_they_were_when_created(entry: str) -> None:
+    sent: list[str | None] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.headers.get("x-session"))
+        return httpx2.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=_sse(_completed_event()),
+        )
+
+    transport = _transport(_client(handler))
+    call = provider_call("public-model")
+    headers = {"x-session": "request-a"}
+    if entry == "messages":
+        stream = transport.stream_messages(_request(), call, extra_headers=headers)
+    elif entry == "responses":
+        stream = transport.stream_responses(
+            OpenAIResponsesRequest(model="upstream-model", input="hello"),
+            call,
+            extra_headers=headers,
+        )
+    elif entry == "chat":
+        stream = transport.stream_chat(
+            ChatRequest(
+                model="upstream-model", messages=[{"role": "user", "content": "hello"}]
+            ),
+            call,
+            extra_headers=headers,
+        )
+    else:
+        stream = transport.stream_gemini(
+            GeminiRequest.model_validate(
+                {
+                    "model": "upstream-model",
+                    "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+                }
+            ),
+            call,
+            extra_headers=headers,
+        )
+    headers["x-session"] = "request-b"
+
+    async for _ in stream:
+        pass
+
+    assert sent == ["request-a"]

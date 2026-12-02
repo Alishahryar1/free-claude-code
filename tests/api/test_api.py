@@ -425,6 +425,34 @@ def test_system_role_rejection_names_the_claude_code_version(
     assert _stream_messages_calls == []
 
 
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/v1/messages",
+            {"messages": [{"role": "user", "content": "Hi"}], "max_tokens": 10},
+        ),
+        (
+            "/v1/messages/count_tokens",
+            {"messages": [{"role": "user", "content": "Hi"}]},
+        ),
+        ("/v1/responses", {"input": "Hi"}),
+    ],
+    ids=["messages", "count-tokens", "responses"],
+)
+def test_empty_model_is_rejected(
+    client: TestClient, path: str, body: JsonObject
+) -> None:
+    """Every response names a model, so an empty one cannot be accepted."""
+    _stream_messages_calls.clear()
+
+    response = client.post(path, json={"model": " ", **body})
+
+    assert response.status_code == 400
+    assert "model must not be empty" in response.text
+    assert _stream_messages_calls == []
+
+
 def test_count_tokens_rejects_system_role_messages_with_update_hint(
     client: TestClient,
 ) -> None:

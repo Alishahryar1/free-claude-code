@@ -27,7 +27,8 @@ class ProviderCall:
     reasoning: ReasoningPolicy
     input_tokens: int
     # The client's own request headers; providers choose what, if anything, goes upstream.
-    request_headers: Mapping[str, str] = field(default_factory=dict)
+    # They carry the client's credentials, so they stay out of the repr.
+    request_headers: Mapping[str, str] = field(default_factory=dict, repr=False)
     model_info: ProviderModelInfo | None = None
     continuation: ContinuationSeed | None = None
 

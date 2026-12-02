@@ -174,7 +174,7 @@ class OpenAIResponsesTransport:
             call,
             reasoning_correction=correction,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers,
+            extra_headers=dict(extra_headers or {}),
             presenter_factory=lambda pad_empty, origin: MessagesResponsesPresenter(
                 ResponsesProviderStream(
                     message_id=message_id,
@@ -210,7 +210,7 @@ class OpenAIResponsesTransport:
             self._prepare_body(prepared.body),
             call,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers,
+            extra_headers=dict(extra_headers or {}),
             presenter_factory=lambda _pad_empty, origin: GeminiResponsesStream(
                 response_id=response_id,
                 model=call.response_model,
@@ -235,7 +235,7 @@ class OpenAIResponsesTransport:
             body,
             call,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers,
+            extra_headers=dict(extra_headers or {}),
             presenter_factory=lambda _pad_empty, _origin: NativeResponsesPresenter(
                 public_model=call.response_model, tool_events=tools.event_adapter()
             ),
@@ -266,7 +266,7 @@ class OpenAIResponsesTransport:
             body,
             call,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers,
+            extra_headers=dict(extra_headers or {}),
             presenter_factory=lambda _pad_empty, origin: ChatResponsesStream(
                 model=call.response_model,
                 origin=origin,
@@ -341,7 +341,8 @@ class OpenAIResponsesTransport:
         *,
         presenter_factory: ResponsesPresenterFactory,
         endpoint_context: EndpointContext | None = None,
-        extra_headers: Mapping[str, str] | None = None,
+        # Copied by the caller: this generator only runs when first iterated.
+        extra_headers: Mapping[str, str],
         reasoning_correction: ReasoningCorrection | None = None,
     ) -> AsyncIterator[StreamOutput]:
         execution = self._admission.start_execution(
@@ -360,7 +361,7 @@ class OpenAIResponsesTransport:
             execution=execution,
             endpoint=endpoint,
             request_client=request_client,
-            extra_headers=dict(extra_headers or {}),
+            extra_headers=extra_headers,
             continuation=call.continuation,
         )
         try:
