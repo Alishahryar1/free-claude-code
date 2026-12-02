@@ -16,9 +16,10 @@ from tests.wire_payload import object_payload
 
 
 def _payload(event: str) -> JsonObject:
-    return json.loads(
+    payload: JsonObject = json.loads(
         next(line[6:] for line in event.splitlines() if line.startswith("data:"))
     )
+    return payload
 
 
 @pytest.mark.parametrize(

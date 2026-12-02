@@ -124,7 +124,8 @@ console.log(JSON.stringify(results));
         timeout=10,
     )
     assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    outcomes: list[dict[str, object]] = json.loads(result.stdout)
+    return outcomes
 
 
 def test_pi_sends_selected_effort_without_an_exact_budget_or_native_thinking_mode() -> (

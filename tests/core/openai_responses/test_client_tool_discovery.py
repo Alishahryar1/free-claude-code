@@ -2084,7 +2084,8 @@ def test_argument_numbers_survive_sse_serialization(
     assert len(items) == 2
 
     def load_decimal_arguments(raw: str) -> DecimalJsonValue:
-        return json.loads(raw, parse_float=Decimal)
+        arguments: DecimalJsonValue = json.loads(raw, parse_float=Decimal)
+        return arguments
 
     for numeric_item in items:
         actual = (

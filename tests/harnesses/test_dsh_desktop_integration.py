@@ -29,7 +29,8 @@ type YamlMapping = dict[str, YamlValue]
 
 
 def read(path: Path) -> YamlValue:
-    return YAML(typ="rt").load(path.read_text(encoding="utf-8"))
+    value: YamlValue = YAML(typ="rt").load(path.read_text(encoding="utf-8"))
+    return value
 
 
 def write(path: Path, value: YamlValue):

@@ -34,7 +34,8 @@ class MockTranscriber:
 
     async def transcribe(self, file_path: Path) -> str:
         self.paths.append(file_path)
-        return await self.run(file_path)
+        text: str = await self.run(file_path)
+        return text
 
     async def close(self) -> None:
         await self.close_run()

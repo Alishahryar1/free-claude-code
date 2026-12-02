@@ -15,7 +15,7 @@ class PystrayDesktopTray:
 
     def __init__(self, controller: DesktopController) -> None:
         self._controller = controller
-        self._icon = Icon(
+        self._icon: Icon = Icon(
             "free-claude-code",
             _create_icon(),
             "Free Claude Code",
