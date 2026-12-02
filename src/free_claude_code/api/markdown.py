@@ -70,4 +70,5 @@ _MARKDOWN = MarkdownIt(
 def render_markdown(value: str) -> str:
     """Render model text without raw HTML or active remote images."""
 
-    return _MARKDOWN.render(value)
+    html: str = _MARKDOWN.render(value)
+    return html

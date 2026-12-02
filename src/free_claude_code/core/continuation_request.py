@@ -181,9 +181,12 @@ class ContinuationRequest:
                     messages, structured_reasoning_details=True
                 )
             request = MessagesRequest(model=model, messages=messages)
-            return build_responses_provider_request(
-                request, reasoning=ReasoningPolicy()
-            )["input"]
+            return cast(
+                list[Any],
+                build_responses_provider_request(request, reasoning=ReasoningPolicy())[
+                    "input"
+                ],
+            )
         if seed.wire_api == "responses":
             # A partially published item is local context, not a stored item lookup.
             for item in items:

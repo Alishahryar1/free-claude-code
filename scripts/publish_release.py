@@ -76,9 +76,10 @@ class Publisher:
         self, suffix: int | Literal["", "/generate-notes"], *args: str
     ) -> _Release | _ReleaseNotes:
         path = f"/{suffix}" if isinstance(suffix, int) else suffix
-        return json.loads(
+        release: _Release | _ReleaseNotes = json.loads(
             command(["gh", "api", f"repos/{self.repository}/releases{path}", *args])
         )
+        return release
 
     def releases(self) -> dict[str, _Release]:
         pages: list[list[_Release]] = json.loads(

@@ -193,3 +193,6 @@ ignore-missing-imports = [
 
 [tool.pyrefly.errors]
 explicit-any-use = "error"
+no-any-return = "error"
+unknown-return-type = "error"
+unknown-attribute-type = "error"

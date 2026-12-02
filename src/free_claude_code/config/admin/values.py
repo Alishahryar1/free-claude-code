@@ -51,7 +51,8 @@ def normalize_for_env(value: object, *, key: str | None = None) -> str | None:
     if isinstance(value, Enum):
         return str(value.value)
     if isinstance(value, tuple) and all(isinstance(item, str) for item in value):
-        return ",".join(value)
+        items: tuple[str, ...] = value
+        return ",".join(items)
     return str(value).strip()
 
 

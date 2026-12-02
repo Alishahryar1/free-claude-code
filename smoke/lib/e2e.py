@@ -156,7 +156,8 @@ class ConversationDriver:
             timeout=self.config.timeout_s,
         )
         assert response.status_code == expected_status, response.text
-        return response.json()
+        body: dict[str, Any] = response.json()
+        return body
 
 
 class ProviderMatrixDriver:
