@@ -10,6 +10,7 @@ from httpx2 import Request, Response
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -75,7 +76,9 @@ async def test_nim_stream_retries_on_openai_5xx_then_streams(status_code: int) -
             SDKStreamDouble(mock_stream()),
         ]
         events = [
-            frame async for e in provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
     assert mock_create.await_count == 2
@@ -118,7 +121,9 @@ async def test_nim_stream_retries_on_pre_stream_connection_error_then_streams() 
     ):
         mock_create.side_effect = [_connection_error(), SDKStreamDouble(mock_stream())]
         events = [
-            frame async for e in provider.stream_messages(req) for frame in e.frames
+            frame
+            async for e in provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
         ]
 
     assert mock_create.await_count == 2
@@ -153,7 +158,9 @@ async def test_nim_stream_connection_error_exhausted_emits_cause_chain() -> None
     ):
         [
             frame
-            async for e in provider.stream_messages(req, request_id="req_conn")
+            async for e in provider.stream_messages(
+                req, provider_call(req.model, request_id="req_conn")
+            )
             for frame in e.frames
         ]
 
@@ -205,7 +212,11 @@ async def test_nim_stream_openai_5xx_exhausted_emits_user_message(
     ):
         mock_create.side_effect = _internal_5xx(status_code)
         with pytest.raises(ExecutionFailure) as exc_info:
-            [frame async for e in provider.stream_messages(req) for frame in e.frames]
+            [
+                frame
+                async for e in provider.stream_messages(req, provider_call(req.model))
+                for frame in e.frames
+            ]
 
     assert mock_create.await_count == PROVIDER_MAX_ATTEMPTS_DEFAULT
     assert expect_substr in exc_info.value.message.lower()

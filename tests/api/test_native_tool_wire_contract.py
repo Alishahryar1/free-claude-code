@@ -23,6 +23,7 @@ from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
 from tests.api.test_tool_call_buffer import _response
+from tests.provider_calls import provider_call
 from tests.providers.test_anthropic_messages_transport import Wire, _sse
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.providers.test_history_transports import _harness
@@ -100,7 +101,9 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
         try:
             frames = await consume(
                 p.stream_native_messages(
-                    NativeMessagesRequest({**native_body(), "stream": True})
+                    NativeMessagesRequest({**native_body(), "stream": True}),
+                    provider_call("claude-test"),
+                    reasoning_override=None,
                 )
             )
         finally:
@@ -224,7 +227,8 @@ async def test_native_chat_never_releases_calls_without_unambiguous_ids(
                     "messages": [{"role": "user", "content": "read"}],
                     "stream": True,
                 }
-            )
+            ),
+            provider_call("native"),
         )
         frames = await public_frames(body, "chat")
     output = [event.data for event in parse_sse_text("".join(frames))]
@@ -265,7 +269,9 @@ async def test_native_complete_calls_require_execution_identity(
         try:
             frames = await public_frames(
                 p.stream_native_messages(
-                    NativeMessagesRequest({**native_body(), "stream": True})
+                    NativeMessagesRequest({**native_body(), "stream": True}),
+                    provider_call("claude-test"),
+                    reasoning_override=None,
                 ),
                 "messages",
             )
@@ -318,7 +324,11 @@ async def test_native_json_messages_validate_the_same_complete_call_identity(
 
         with pytest.raises(ExecutionFailure):
             await collect_response(
-                p.stream_native_messages(NativeMessagesRequest(native_body())),
+                p.stream_native_messages(
+                    NativeMessagesRequest(native_body()),
+                    provider_call("claude-test"),
+                    reasoning_override=None,
+                ),
                 protocol="messages",
                 native_json=True,
             )
@@ -440,7 +450,8 @@ async def test_chat_fragment_placeholders_preserve_the_resolved_execution_id(
                         "messages": [{"role": "user", "content": "read"}],
                         "stream": True,
                     }
-                )
+                ),
+                provider_call("native"),
             )
             if wire == "chat"
             else send(wire, [{"role": "user", "content": "read"}])

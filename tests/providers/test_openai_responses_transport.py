@@ -16,7 +16,9 @@ from free_claude_code.application.response_collection import collect_response
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
+from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
@@ -31,6 +33,7 @@ from free_claude_code.providers.openai_chat.stream_output import (
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from tests.core.openai_responses.test_client_tool_discovery import AGENTS, SEARCH
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_ON,
     immediate_admission,
@@ -96,10 +99,12 @@ async def test_tolerant_classifier_corrects_required_reasoning(
             frame
             async for event in _transport(client).stream_messages(
                 _request(max_tokens=64, thinking={"type": "disabled"}),
-                input_tokens=11,
-                request_id="classifier",
-                response_model="public",
-                reasoning=ReasoningPolicy.prefer_off(),
+                provider_call(
+                    "public",
+                    request_id="classifier",
+                    reasoning=ReasoningPolicy.prefer_off(),
+                    input_tokens=11,
+                ),
             )
             for frame in event.frames
         ]
@@ -235,10 +240,12 @@ async def _collect(
 ) -> list[str]:
     stream = transport.stream_messages(
         request or _request(),
-        input_tokens=11,
-        request_id="req_responses",
-        response_model="public-model",
-        reasoning=REASONING_ON,
+        provider_call(
+            "public-model",
+            request_id="req_responses",
+            reasoning=REASONING_ON,
+            input_tokens=11,
+        ),
     )
     if public:
         return [await delivered(stream, "messages")]
@@ -254,10 +261,12 @@ async def _collect_native(
 ) -> list[str]:
     stream = transport.stream_responses(
         request,
-        input_tokens=11,
-        request_id="req_native_responses",
-        response_model="public-model",
-        reasoning=reasoning,
+        provider_call(
+            "public-model",
+            request_id="req_native_responses",
+            reasoning=reasoning,
+            input_tokens=11,
+        ),
     )
     if public:
         return [await delivered(stream, "responses")]
@@ -1599,10 +1608,11 @@ async def test_startup_rejects_fields_responses_cannot_represent() -> None:
         with pytest.raises(InvalidRequestError, match="stop_sequences"):
             transport.stream_messages(
                 request,
-                input_tokens=0,
-                request_id=None,
-                response_model=request.model,
-                reasoning=REASONING_ON,
+                provider_call(
+                    request.model,
+                    reasoning=REASONING_ON,
+                    input_tokens=0,
+                ),
             )
     finally:
         await client.close()
@@ -1655,3 +1665,54 @@ async def test_claude_artifact_pattern_is_portable_on_the_sdk_wire() -> None:
     assert request.tools is not None
     assert request.tools[0].input_schema is not None
     assert request.tools[0].input_schema["properties"]["name"]["pattern"] == pattern
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["messages", "responses", "chat", "gemini"])
+async def test_stream_sends_headers_as_they_were_when_created(entry: str) -> None:
+    sent: list[str | None] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.headers.get("x-session"))
+        return httpx2.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=_sse(_completed_event()),
+        )
+
+    transport = _transport(_client(handler))
+    call = provider_call("public-model")
+    headers = {"x-session": "request-a"}
+    if entry == "messages":
+        stream = transport.stream_messages(_request(), call, extra_headers=headers)
+    elif entry == "responses":
+        stream = transport.stream_responses(
+            OpenAIResponsesRequest(model="upstream-model", input="hello"),
+            call,
+            extra_headers=headers,
+        )
+    elif entry == "chat":
+        stream = transport.stream_chat(
+            ChatRequest(
+                model="upstream-model", messages=[{"role": "user", "content": "hello"}]
+            ),
+            call,
+            extra_headers=headers,
+        )
+    else:
+        stream = transport.stream_gemini(
+            GeminiRequest.model_validate(
+                {
+                    "model": "upstream-model",
+                    "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+                }
+            ),
+            call,
+            extra_headers=headers,
+        )
+    headers["x-session"] = "request-b"
+
+    async for _ in stream:
+        pass
+
+    assert sent == ["request-a"]

@@ -16,6 +16,7 @@ from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.runtime import build_provider_config
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission
 from tests.wire_payload import decode_object, object_array, object_payload
 
@@ -354,7 +355,8 @@ async def test_chat_stream_preserves_reasoning_tools_and_usage(wire: str) -> Non
                     max_tokens=2048,
                     messages=[{"role": "user", "content": "Inspect the README."}],
                     tools=[{"name": "inspect", "input_schema": schema}],
-                )
+                ),
+                provider_call("qwen-coder"),
             )
             if wire == "messages"
             else provider.stream_responses(
@@ -365,7 +367,8 @@ async def test_chat_stream_preserves_reasoning_tools_and_usage(wire: str) -> Non
                     tools=[
                         {"type": "function", "name": "inspect", "parameters": schema}
                     ],
-                )
+                ),
+                provider_call("qwen-coder"),
             )
         )
         output = "".join([frame async for event in stream for frame in event.frames])

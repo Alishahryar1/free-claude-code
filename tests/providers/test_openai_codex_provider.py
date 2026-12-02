@@ -30,6 +30,7 @@ from free_claude_code.providers.openai_codex.auth import (
 )
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
 from tests.mock_calls import keyword_arguments
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
@@ -220,9 +221,9 @@ async def test_completion_followed_by_ping_stays_successful(
         transport=pool,
     )
     stream = (
-        provider.stream_responses(_responses_request())
+        provider.stream_responses(_responses_request(), provider_call("gpt-test"))
         if responses_ingress
-        else provider.stream_messages(_request())
+        else provider.stream_messages(_request(), provider_call("gpt-test"))
     )
     events = parse_sse_text(await _collect(stream))
     await provider.cleanup()
@@ -257,9 +258,9 @@ async def test_streamed_authentication_error_has_authentication_status(
         transport=pool,
     )
     stream = (
-        provider.stream_responses(_responses_request())
+        provider.stream_responses(_responses_request(), provider_call("gpt-test"))
         if responses_ingress
-        else provider.stream_messages(_request())
+        else provider.stream_messages(_request(), provider_call("gpt-test"))
     )
     with pytest.raises(ExecutionFailure) as failure:
         await _collect(stream)
@@ -365,10 +366,12 @@ async def test_provider_uses_subscription_headers_and_visible_model_catalog() ->
     body = await _collect(
         provider.stream_messages(
             _request(),
-            input_tokens=3,
-            request_id="req_test",
-            response_model="claude-opus-4",
-            reasoning=ReasoningPolicy.provider_default(),
+            provider_call(
+                "claude-opus-4",
+                request_id="req_test",
+                reasoning=ReasoningPolicy.provider_default(),
+                input_tokens=3,
+            ),
         )
     )
 
@@ -425,11 +428,11 @@ async def test_generation_close_failure_preserves_success_and_permit() -> None:
     )
 
     first = await asyncio.wait_for(
-        _collect(provider.stream_messages(_request(), response_model="claude-opus-4")),
+        _collect(provider.stream_messages(_request(), provider_call("claude-opus-4"))),
         timeout=1,
     )
     second = await asyncio.wait_for(
-        _collect(provider.stream_messages(_request(), response_model="claude-opus-4")),
+        _collect(provider.stream_messages(_request(), provider_call("claude-opus-4"))),
         timeout=1,
     )
 
@@ -462,8 +465,7 @@ async def test_generation_close_failure_preserves_provider_failure() -> None:
         await _collect(
             provider.stream_messages(
                 _request(),
-                request_id="req_close_failure",
-                response_model="claude-opus-4",
+                provider_call("claude-opus-4", request_id="req_close_failure"),
             )
         )
 
@@ -497,9 +499,9 @@ async def test_provider_accepts_claude_client_controls_before_upstream_io() -> N
 
     stream = provider.stream_messages(
         request,
-        request_id="req_client_controls",
-        response_model="claude-opus-4",
-        reasoning=reasoning,
+        provider_call(
+            "claude-opus-4", request_id="req_client_controls", reasoning=reasoning
+        ),
     )
     assert requests == []
     body = await _collect(stream)
@@ -540,9 +542,7 @@ async def test_provider_relays_native_responses_with_private_field_policy() -> N
     original = request.model_dump()
 
     stream = provider.stream_responses(
-        request,
-        request_id="req_native_responses",
-        response_model="openai/gpt-test",
+        request, provider_call("openai/gpt-test", request_id="req_native_responses")
     )
     assert requests == []
     body = await _collect(stream)
@@ -617,7 +617,9 @@ async def test_provider_validation_rejects_unrepresentable_client_controls(
     }
 
     with pytest.raises(InvalidRequestError, match=error_path):
-        provider.stream_messages(MessagesRequest.model_validate(payload))
+        provider.stream_messages(
+            MessagesRequest.model_validate(payload), provider_call("gpt-test")
+        )
 
     assert requests == []
     await provider.cleanup()
@@ -697,7 +699,9 @@ async def test_provider_round_trips_portable_tool_name_alias() -> None:
         _config(), auth=_FakeAuth(), admission=_admission(), transport=pool
     )
 
-    body = await _collect(provider.stream_messages(request))
+    body = await _collect(
+        provider.stream_messages(request, provider_call(request.model))
+    )
 
     payload: JsonObject = payloads[0]
     alias = string_payload(object_array(payload["tools"])[0]["name"])
@@ -738,9 +742,7 @@ async def test_non_streaming_success_cannot_complete_generation() -> None:
     with pytest.raises(ExecutionFailure) as exc_info:
         await _collect(
             provider.stream_messages(
-                _request(),
-                request_id="req_non_stream",
-                response_model="claude-opus-4",
+                _request(), provider_call("claude-opus-4", request_id="req_non_stream")
             )
         )
 
@@ -799,9 +801,13 @@ async def test_unauthorized_response_forces_one_auth_refresh(
     )
 
     body = await _collect(
-        provider.stream_responses(_responses_request(), request_id="req_auth")
+        provider.stream_responses(
+            _responses_request(), provider_call("gpt-test", request_id="req_auth")
+        )
         if responses_ingress
-        else provider.stream_messages(_request(), request_id="req_auth")
+        else provider.stream_messages(
+            _request(), provider_call("gpt-test", request_id="req_auth")
+        )
     )
 
     assert authorizations == ["Bearer access_1", "Bearer access_2"]
@@ -872,8 +878,12 @@ async def test_concurrent_credentials_keep_request_identity_and_pool_ownership()
     try:
         results = await asyncio.wait_for(
             asyncio.gather(
-                _collect(provider.stream_messages(_request())),
-                _collect(provider.stream_messages(_request())),
+                _collect(
+                    provider.stream_messages(_request(), provider_call("gpt-test"))
+                ),
+                _collect(
+                    provider.stream_messages(_request(), provider_call("gpt-test"))
+                ),
             ),
             timeout=3,
         )
@@ -949,9 +959,9 @@ async def test_nested_authentication_error_keeps_its_type(
     )
     try:
         stream = (
-            provider.stream_responses(_responses_request())
+            provider.stream_responses(_responses_request(), provider_call("gpt-test"))
             if responses_ingress
-            else provider.stream_messages(_request())
+            else provider.stream_messages(_request(), provider_call("gpt-test"))
         )
         with pytest.raises(ExecutionFailure) as failure:
             await _collect(stream)
@@ -989,9 +999,15 @@ async def test_disconnected_account_never_opens_or_refreshes_a_request(
             if operation == "catalog":
                 await provider.list_model_infos()
             elif operation == "responses":
-                await _collect(provider.stream_responses(_responses_request()))
+                await _collect(
+                    provider.stream_responses(
+                        _responses_request(), provider_call("gpt-test")
+                    )
+                )
             else:
-                await _collect(provider.stream_messages(_request()))
+                await _collect(
+                    provider.stream_messages(_request(), provider_call("gpt-test"))
+                )
         assert failure.value.kind is FailureKind.AUTHENTICATION
         assert auth.access_calls == 1
         assert auth.recovery_calls == 0
@@ -1098,8 +1114,7 @@ async def test_auth_refresh_failure_does_not_repeat_rejected_provider_call() -> 
         await _collect(
             provider.stream_messages(
                 _request(),
-                request_id="req_auth_transient",
-                response_model="claude-opus-4",
+                provider_call("claude-opus-4", request_id="req_auth_transient"),
             )
         )
 
@@ -1131,8 +1146,7 @@ async def test_second_unauthorized_response_is_terminal_without_refresh_loop() -
         await _collect(
             provider.stream_messages(
                 _request(),
-                request_id="req_auth_terminal",
-                response_model="claude-opus-4",
+                provider_call("claude-opus-4", request_id="req_auth_terminal"),
             )
         )
 
@@ -1165,9 +1179,7 @@ async def test_final_attempt_unauthorized_preserves_the_provider_401() -> None:
     with pytest.raises(ExecutionFailure) as exc_info:
         await _collect(
             provider.stream_messages(
-                _request(),
-                request_id="req_final_401",
-                response_model="claude-opus-4",
+                _request(), provider_call("claude-opus-4", request_id="req_final_401")
             )
         )
 
@@ -1214,9 +1226,7 @@ async def test_stream_failure_redacts_credentials_from_customer_diagnostic() -> 
     with pytest.raises(ExecutionFailure) as exc_info:
         await _collect(
             provider.stream_messages(
-                _request(),
-                request_id="req_redaction",
-                response_model="claude-opus-4",
+                _request(), provider_call("claude-opus-4", request_id="req_redaction")
             )
         )
 

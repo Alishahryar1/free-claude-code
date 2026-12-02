@@ -33,6 +33,7 @@ from free_claude_code.providers.openai_chat.usage import (
     request_stream_usage,
     usage_int,
 )
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -399,7 +400,9 @@ async def test_openai_chat_stream_requests_usage_and_uses_provider_prompt_tokens
     with patch.object(provider._client.chat.completions, "create", create):
         events = [
             frame
-            async for event in provider.stream_messages(request, input_tokens=7)
+            async for event in provider.stream_messages(
+                request, provider_call(request.model, input_tokens=7)
+            )
             for frame in event.frames
         ]
 
@@ -455,7 +458,10 @@ async def test_openai_chat_nonstream_message_uses_final_cache_partition() -> Non
     with patch.object(provider._client.chat.completions, "create", create):
         message, error, _complete = await aggregate_anthropic_sse_to_message(
             collected_frames(
-                provider.stream_messages(request, input_tokens=7), protocol="messages"
+                provider.stream_messages(
+                    request, provider_call(request.model, input_tokens=7)
+                ),
+                protocol="messages",
             )
         )
 
@@ -496,7 +502,9 @@ async def test_openai_chat_responses_stream_preserves_cache_write_usage() -> Non
     with patch.object(provider._client.chat.completions, "create", create):
         events = [
             frame
-            async for event in provider.stream_responses(request, input_tokens=7)
+            async for event in provider.stream_responses(
+                request, provider_call(request.model, input_tokens=7)
+            )
             for frame in event.frames
         ]
 
@@ -538,8 +546,7 @@ async def test_openai_chat_stream_keeps_response_model_separate_from_upstream_mo
         events = [
             frame
             async for event in provider.stream_messages(
-                request,
-                response_model="anthropic/test/upstream/model",
+                request, provider_call("anthropic/test/upstream/model")
             )
             for frame in event.frames
         ]
@@ -572,7 +579,9 @@ async def test_openai_chat_stream_retries_without_usage_when_option_is_rejected(
     with patch.object(provider._client.chat.completions, "create", create):
         _ = [
             frame
-            async for event in provider.stream_messages(make_messages_request("m"))
+            async for event in provider.stream_messages(
+                make_messages_request("m"), provider_call("m")
+            )
             for frame in event.frames
         ]
 

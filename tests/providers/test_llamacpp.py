@@ -8,6 +8,7 @@ from httpx2 import Timeout
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
@@ -149,7 +150,8 @@ async def test_stream_messages_uses_shared_openai_chat_provider(
             [
                 frame
                 async for event in provider.stream_messages(
-                    make_messages_request(LLAMACPP_MODEL)
+                    make_messages_request(LLAMACPP_MODEL),
+                    provider_call("llamacpp-community/qwen2.5-7b-instruct"),
                 )
                 for frame in event.frames
             ]

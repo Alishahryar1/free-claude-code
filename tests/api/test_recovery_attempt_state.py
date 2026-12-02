@@ -16,6 +16,7 @@ from tests.api.test_delivered_stream_recovery import (
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered
+from tests.provider_calls import provider_call
 from tests.providers.support import assistant_history_text, without_empty_reasoning
 from tests.providers.test_anthropic_messages_transport import Wire, _sse
 from tests.providers.test_anthropic_provider import native_body, provider
@@ -271,7 +272,12 @@ async def test_native_messages_repeated_continuation_replaces_only_private_tail(
     initial = native_body(True)
     try:
         result = await delivered(
-            p.stream_native_messages(NativeMessagesRequest(initial)), "messages"
+            p.stream_native_messages(
+                NativeMessagesRequest(initial),
+                provider_call("claude-test"),
+                reasoning_override=None,
+            ),
+            "messages",
         )
         assert_completed(parse_sse_text(result), "messages")
         assert public_text(parse_sse_text(result), "messages") == "Hello world again."

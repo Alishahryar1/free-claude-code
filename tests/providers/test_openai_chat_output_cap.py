@@ -16,6 +16,7 @@ from free_claude_code.providers.openai_chat.output_cap import (
     clamp_output_tokens,
     parse_output_token_cap,
 )
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     completed_chat_stream,
@@ -247,7 +248,8 @@ async def _send(provider: GroqProvider, max_tokens: int = 64000) -> None:
                 "llama-3.3-70b-versatile",
                 max_tokens=max_tokens,
                 thinking={"enabled": False},
-            )
+            ),
+            provider_call("llama-3.3-70b-versatile"),
         )
         for frame in event.frames
     ]

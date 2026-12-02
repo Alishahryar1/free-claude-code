@@ -20,6 +20,7 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.providers.anthropic.provider import AnthropicProvider
 from free_claude_code.providers.history_replay import replay_origin
+from tests.provider_calls import provider_call
 from tests.providers.test_anthropic_messages_transport import Wire, _events, _sse
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.wire_payload import decode_object, object_array, object_payload
@@ -29,18 +30,21 @@ async def collect(
     p: AnthropicProvider,
     body: JsonObject | None = None,
     *,
-    request_id: str | None = None,
+    request_id: str = "test-request",
     response_model: str | None = None,
     request_headers: Mapping[str, str] | None = None,
     reasoning_override: ReasoningPolicy | None = None,
 ):
+    request = NativeMessagesRequest(body or native_body())
     return [
         frame
         async for event in p.stream_native_messages(
-            NativeMessagesRequest(body or native_body()),
-            request_id=request_id,
-            response_model=response_model,
-            request_headers=request_headers,
+            request,
+            provider_call(
+                response_model or request.model,
+                request_id=request_id,
+                request_headers=request_headers,
+            ),
             reasoning_override=reasoning_override,
         )
         for frame in event.frames
@@ -367,7 +371,11 @@ async def test_malformed_or_incomplete_stream_after_output_never_replays(
 
     p = provider(handle)
     try:
-        stream = p.stream_native_messages(NativeMessagesRequest(native_body(True)))
+        stream = p.stream_native_messages(
+            NativeMessagesRequest(native_body(True)),
+            provider_call("claude-test"),
+            reasoning_override=None,
+        )
         assert "message_start" in "".join((await anext(stream)).frames)
         state = current_stream_delivery()
         assert state is not None
@@ -390,7 +398,11 @@ async def test_early_consumer_exit_releases_admission_and_response() -> None:
         )
 
     p = provider(callback)
-    stream = p.stream_native_messages(NativeMessagesRequest(native_body(True)))
+    stream = p.stream_native_messages(
+        NativeMessagesRequest(native_body(True)),
+        provider_call("claude-test"),
+        reasoning_override=None,
+    )
     try:
         await anext(stream)
         assert isinstance(stream, AsyncCloseable)

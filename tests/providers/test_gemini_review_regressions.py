@@ -19,6 +19,7 @@ from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
 from free_claude_code.providers.openai_chat import OpenAIChatTransport
 from free_claude_code.providers.openai_chat.client import OpenAIAsyncCredentialProvider
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission
 from tests.providers.test_gemini_transport import chat_response, collect, gemini_request
 from tests.providers.test_lmstudio import (
@@ -90,7 +91,9 @@ async def test_plain_reasoning_survives_gemini_round_trip(
             tools=TOOLS,
             generationConfig={"thinkingConfig": {"includeThoughts": visible}},
         )
-        value, _ = await collect(adapter.stream_gemini(request))
+        value, _ = await collect(
+            adapter.stream_gemini(request, provider_call(request.model))
+        )
         content = value["candidates"][0]["content"]
         signatures = [
             p["thoughtSignature"] for p in content["parts"] if "thoughtSignature" in p
@@ -116,7 +119,8 @@ async def test_plain_reasoning_survives_gemini_round_trip(
                         content,
                         {"role": "user", "parts": [result]},
                     ],
-                )
+                ),
+                provider_call("model"),
             )
         )
     assistant = next(
@@ -151,7 +155,9 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         adapter = transport(client, GoogleChatBehavior(GOOGLE_PROFILE))
-        value, _ = await collect(adapter.stream_gemini(gemini_request(tools=TOOLS)))
+        value, _ = await collect(
+            adapter.stream_gemini(gemini_request(tools=TOOLS), provider_call("model"))
+        )
         client.api_key = "account-b"
         await collect(
             adapter.stream_gemini(
@@ -173,7 +179,8 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
                             ],
                         },
                     ],
-                )
+                ),
+                provider_call("model"),
             )
         )
     assert "account-a-signature" not in json.dumps(sent[1])
@@ -211,6 +218,6 @@ async def test_lmstudio_counts_projected_replay_and_images(kind: str) -> None:
     )
     async with provider_with_http(reply) as provider:
         with pytest.raises(ExecutionFailure) as caught:
-            await collect(provider.stream_gemini(request))
+            await collect(provider.stream_gemini(request, provider_call(request.model)))
         assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED
     assert not sent

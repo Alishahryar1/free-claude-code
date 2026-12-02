@@ -18,10 +18,9 @@ import httpx
 import httpx2
 import pytest
 from openai import AsyncOpenAI
-from typing_extensions import TypedDict
 
 from free_claude_code.application.execution import ProviderExecutor
-from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.application.response_collection import (
     WireProtocol,
     collected_frames,
@@ -58,6 +57,7 @@ from tests.application.test_execution import (
     _routed_request,
     _target,
 )
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
@@ -187,13 +187,6 @@ class _Send(Protocol):
         reasoning: ReasoningPolicy | None = None,
         endpoint_context: EndpointContext | None = None,
     ) -> AsyncIterator[StreamOutput]: ...
-
-
-class _StreamOptions(TypedDict, closed=True):
-    request_id: str
-    response_model: str
-    reasoning: ReasoningPolicy
-    continuation: ContinuationSeed | None
 
 
 type _CapturedRequests = list[JsonObject]
@@ -361,12 +354,12 @@ async def _harness(
                 if protocol == "messages"
                 else ReasoningPolicy.on()
             )
-        options: _StreamOptions = {
-            "request_id": "history-test",
-            "response_model": "public-alias",
-            "reasoning": reasoning,
-            "continuation": continuation,
-        }
+        call = provider_call(
+            "public-alias",
+            request_id="history-test",
+            reasoning=reasoning,
+            continuation=continuation,
+        )
         endpoint = (
             endpoint_context if endpoint_context is not None else messages_endpoint
         )
@@ -377,10 +370,17 @@ async def _harness(
             if isinstance(provider, AnthropicMessagesTransport):
                 assert endpoint is not None
                 return provider.stream_responses(
-                    responses_request, endpoint_context=endpoint, **options
+                    responses_request, call, endpoint_context=endpoint
                 )
-            return provider.stream_responses(
-                responses_request, input_tokens=0, endpoint_context=endpoint, **options
+            if isinstance(provider, OpenAIResponsesTransport):
+                return provider.stream_responses(
+                    responses_request, call, endpoint_context=endpoint
+                )
+            if endpoint is None:
+                return provider.stream_responses(responses_request, call)
+            # Chat providers own their endpoint; a test context goes to the transport.
+            return provider._chat.stream_responses(
+                responses_request, call, endpoint_context=endpoint
             )
 
         messages_request = MessagesRequest.model_validate(
@@ -389,10 +389,16 @@ async def _harness(
         if isinstance(provider, AnthropicMessagesTransport):
             assert endpoint is not None
             return provider.stream_messages(
-                messages_request, endpoint_context=endpoint, **options
+                messages_request, call, endpoint_context=endpoint
             )
-        return provider.stream_messages(
-            messages_request, input_tokens=0, endpoint_context=endpoint, **options
+        if isinstance(provider, OpenAIResponsesTransport):
+            return provider.stream_messages(
+                messages_request, call, endpoint_context=endpoint
+            )
+        if endpoint is None:
+            return provider.stream_messages(messages_request, call)
+        return provider._chat.stream_messages(
+            messages_request, call, endpoint_context=endpoint
         )
 
     try:
@@ -853,29 +859,11 @@ async def test_successful_fallback_preserves_raw_state_and_gets_unmodified_input
     class MutatingPrimary(ControlledProvider):
         @override
         async def stream_messages(
-            self,
-            request: MessagesRequest | OpenAIResponsesRequest,
-            input_tokens: int = 0,
-            *,
-            request_id: str | None = None,
-            response_model: str | None = None,
-            reasoning: ReasoningPolicy,
-            request_headers: Mapping[str, str] | None = None,
-            model_info: ProviderModelInfo | None = None,
-            continuation: ContinuationSeed | None = None,
+            self, request: MessagesRequest | OpenAIResponsesRequest, call: ProviderCall
         ):
             assert isinstance(request, MessagesRequest)
             request.messages[0].content = "primary mutation"
-            async for event in super().stream_messages(
-                request,
-                input_tokens,
-                request_id=request_id,
-                response_model=response_model,
-                reasoning=reasoning,
-                request_headers=request_headers,
-                model_info=model_info,
-                continuation=continuation,
-            ):
+            async for event in super().stream_messages(request, call):
                 yield event
 
     primary = MutatingPrimary(
@@ -1047,7 +1035,7 @@ async def test_chat_buffered_content_preserves_reasoning_through_next_request(
                         "tools": [{"name": "lookup", "input_schema": schema}],
                     }
                 ),
-                reasoning=ReasoningPolicy.on(),
+                provider_call("requested", reasoning=ReasoningPolicy.on()),
             )
         return provider.stream_responses(
             OpenAIResponsesRequest.model_validate(
@@ -1059,7 +1047,7 @@ async def test_chat_buffered_content_preserves_reasoning_through_next_request(
                     ],
                 }
             ),
-            reasoning=ReasoningPolicy.on(),
+            provider_call("requested", reasoning=ReasoningPolicy.on()),
         )
 
     async with _harness("chat", lambda bodies: (200, events)) as (_, bodies, provider):

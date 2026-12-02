@@ -12,6 +12,7 @@ from free_claude_code.config.provider_catalog import MINIMAX_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import Message, MessagesRequest, Tool
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
@@ -174,7 +175,9 @@ async def test_stream_preserves_reasoning_content(
     ) as create:
         events = [
             frame
-            async for event in minimax_provider.stream_messages(request)
+            async for event in minimax_provider.stream_messages(
+                request, provider_call(request.model)
+            )
             for frame in event.frames
         ]
 

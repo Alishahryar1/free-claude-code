@@ -16,6 +16,7 @@ from free_claude_code.providers.http import (
     close_provider_stream,
 )
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -92,8 +93,7 @@ async def test_provider_failure_preserves_text_and_raises_canonical_value() -> N
         pytest.raises(ExecutionFailure) as exc_info,
     ):
         async for event in provider.stream_messages(
-            request,
-            request_id="req_committed_failure",
+            request, provider_call(request.model, request_id="req_committed_failure")
         ):
             emitted.extend(event.frames)
 
@@ -134,8 +134,7 @@ async def test_openai_stream_close_failure_cannot_mask_execution_failure() -> No
         [
             frame
             async for event in provider.stream_messages(
-                request,
-                request_id="req_close_failure",
+                request, provider_call(request.model, request_id="req_close_failure")
             )
             for frame in event.frames
         ]
@@ -274,7 +273,7 @@ async def test_completed_stream_close_failure_preserves_success_lifecycle(
             frame
             async for event in provider.stream_messages(
                 request,
-                request_id="req_successful_close_failure",
+                provider_call(request.model, request_id="req_successful_close_failure"),
             )
             for frame in event.frames
         ]
@@ -349,7 +348,9 @@ async def test_closing_public_openai_stream_closes_raw_stream_once() -> None:
         new_callable=AsyncMock,
         return_value=raw_stream,
     ):
-        stream = provider.stream_messages(request, request_id="req_early_close")
+        stream = provider.stream_messages(
+            request, provider_call(request.model, request_id="req_early_close")
+        )
         await anext(stream)
         assert isinstance(stream, AsyncCloseable)
         await stream.aclose()

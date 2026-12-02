@@ -24,6 +24,7 @@ from free_claude_code.core.reasoning import (
 )
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
@@ -350,7 +351,9 @@ async def test_stream_preserves_signed_details_without_duplicating_reasoning(
         event_text = "".join(
             [
                 frame
-                async for event in zenmux_provider.stream_messages(_request())
+                async for event in zenmux_provider.stream_messages(
+                    _request(), provider_call("deepseek/deepseek-v4-flash-free")
+                )
                 for frame in event.frames
             ]
         )

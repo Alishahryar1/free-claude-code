@@ -20,6 +20,7 @@ from openai.types.responses.response_create_params import ResponseCreateParamsSt
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import (
     ChatRequest,
@@ -145,21 +146,17 @@ class OpenAIResponsesTransport:
     def stream_messages(
         self,
         request: MessagesRequest,
+        call: ProviderCall,
         *,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
         can_disable_reasoning: bool = True,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
+        reasoning = call.reasoning
         prepared, wire_reasoning = prepare_messages_reasoning(
             request,
             reasoning,
-            model_info=model_info,
+            model_info=call.model_info,
             can_disable=can_disable_reasoning,
             normal_max_tokens=None,
         )
@@ -174,39 +171,33 @@ class OpenAIResponsesTransport:
         message_id = f"msg_{uuid.uuid4()}"
         return self._run_stream(
             body,
+            call,
             reasoning_correction=correction,
             endpoint_context=endpoint_context,
             extra_headers=dict(extra_headers or {}),
-            request_id=request_id,
-            response_model=response_model,
             presenter_factory=lambda pad_empty, origin: MessagesResponsesPresenter(
                 ResponsesProviderStream(
                     message_id=message_id,
-                    model=response_model,
-                    input_tokens=input_tokens,
+                    model=call.response_model,
+                    input_tokens=call.input_tokens,
                     origin=origin,
                     tool_names=tool_names,
                     log_raw_events=self._log_raw_sse_events,
                     pad_empty=pad_empty,
                 )
             ),
-            continuation=continuation,
         )
 
     def stream_gemini(
         self,
         request: GeminiRequest,
+        call: ProviderCall,
         *,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
         try:
-            prepared = build_gemini_responses_request(request, reasoning)
+            prepared = build_gemini_responses_request(request, call.reasoning)
         except GeminiConversionError as error:
             raise InvalidRequestError(str(error)) from error
         for field in self._omitted_request_fields - {"store", "include"}:
@@ -217,14 +208,12 @@ class OpenAIResponsesTransport:
         response_id = f"fcc_{uuid.uuid4().hex}"
         return self._run_stream(
             self._prepare_body(prepared.body),
-            request_id=request_id,
-            response_model=response_model,
+            call,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers,
-            continuation=continuation,
+            extra_headers=dict(extra_headers or {}),
             presenter_factory=lambda _pad_empty, origin: GeminiResponsesStream(
                 response_id=response_id,
-                model=response_model,
+                model=call.response_model,
                 include_thoughts=request.include_thoughts,
                 origin=origin,
                 tool_names=prepared.tool_names,
@@ -236,41 +225,31 @@ class OpenAIResponsesTransport:
     def stream_responses(
         self,
         request: OpenAIResponsesRequest,
+        call: ProviderCall,
         *,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
-        del input_tokens
-        body, tools = self._build_native_body(request, reasoning=reasoning)
+        body, tools = self._build_native_body(request, reasoning=call.reasoning)
         return self._run_stream(
             body,
+            call,
             endpoint_context=endpoint_context,
             extra_headers=dict(extra_headers or {}),
-            request_id=request_id,
-            response_model=response_model,
             presenter_factory=lambda _pad_empty, _origin: NativeResponsesPresenter(
-                public_model=response_model, tool_events=tools.event_adapter()
+                public_model=call.response_model, tool_events=tools.event_adapter()
             ),
-            continuation=continuation,
         )
 
     def stream_chat(
         self,
         request: ChatRequest,
+        call: ProviderCall,
         *,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
+        reasoning = call.reasoning
         try:
             body = chat_responses_body(request)
             for field in self._omitted_request_fields - {"store", "include"}:
@@ -285,13 +264,11 @@ class OpenAIResponsesTransport:
             raise InvalidRequestError(str(error)) from error
         return self._run_stream(
             body,
-            request_id=request_id,
-            response_model=response_model,
+            call,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers,
-            continuation=continuation,
+            extra_headers=dict(extra_headers or {}),
             presenter_factory=lambda _pad_empty, origin: ChatResponsesStream(
-                model=response_model,
+                model=call.response_model,
                 origin=origin,
                 reserved_tool_ids=reserved,
                 include_usage=request.include_usage,
@@ -360,17 +337,16 @@ class OpenAIResponsesTransport:
     async def _run_stream(
         self,
         body: JsonObject,
+        call: ProviderCall,
         *,
-        request_id: str | None,
-        response_model: str,
         presenter_factory: ResponsesPresenterFactory,
         endpoint_context: EndpointContext | None = None,
-        extra_headers: Mapping[str, str] | None = None,
+        # Copied by the caller: this generator only runs when first iterated.
+        extra_headers: Mapping[str, str],
         reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
         execution = self._admission.start_execution(
-            request_id=request_id, model=str(body["model"])
+            request_id=call.request_id, model=str(body["model"])
         )
         endpoint = (
             RequestEndpoint(endpoint_context) if endpoint_context is not None else None
@@ -379,14 +355,14 @@ class OpenAIResponsesTransport:
         provider_stream = self._run_execution(
             body,
             reasoning_correction=reasoning_correction,
-            request_id=request_id,
-            response_model=response_model,
+            request_id=call.request_id,
+            response_model=call.response_model,
             presenter_factory=presenter_factory,
             execution=execution,
             endpoint=endpoint,
             request_client=request_client,
             extra_headers=extra_headers,
-            continuation=continuation,
+            continuation=call.continuation,
         )
         try:
             async for event in provider_stream:

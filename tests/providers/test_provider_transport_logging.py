@@ -9,6 +9,7 @@ import pytest
 
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     immediate_admission,
@@ -44,7 +45,9 @@ async def test_stream_failure_default_logs_exclude_exception_text(
     ):
         [
             frame
-            async for event in provider.stream_messages(make_messages_request())
+            async for event in provider.stream_messages(
+                make_messages_request(), provider_call("test-model")
+            )
             for frame in event.frames
         ]
 
@@ -74,7 +77,9 @@ async def test_stream_failure_default_logs_cause_types_only(
     ):
         [
             frame
-            async for event in provider.stream_messages(make_messages_request())
+            async for event in provider.stream_messages(
+                make_messages_request(), provider_call("test-model")
+            )
             for frame in event.frames
         ]
 
@@ -103,7 +108,9 @@ async def test_stream_failure_verbose_traceback_redacts_credentials(
     ):
         [
             frame
-            async for event in provider.stream_messages(make_messages_request())
+            async for event in provider.stream_messages(
+                make_messages_request(), provider_call("test-model")
+            )
             for frame in event.frames
         ]
 

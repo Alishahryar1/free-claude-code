@@ -19,6 +19,7 @@ from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
+from tests.provider_calls import provider_call
 from tests.providers.test_anthropic_messages_transport import Endpoint, _events
 from tests.providers.test_history_transports import _events_for, _harness, _native
 from tests.providers.test_native_tool_arguments import tool_events
@@ -46,18 +47,12 @@ def _stream_chat(
     if isinstance(transport, AnthropicMessagesTransport):
         return transport.stream_chat(
             request,
+            provider_call("public", reasoning=reasoning),
             endpoint_context=Endpoint(),
-            input_tokens=0,
-            request_id=None,
-            response_model="public",
-            reasoning=reasoning,
         )
     return transport.stream_chat(
         request,
-        input_tokens=0,
-        request_id=None,
-        response_model="public",
-        reasoning=reasoning,
+        provider_call("public", reasoning=reasoning),
     )
 
 
@@ -224,13 +219,8 @@ async def test_chat_round_trip_keeps_multiple_summary_parts() -> None:
         request = ChatRequest(
             model="test", messages=[{"role": "user", "content": "hello"}]
         )
-        kwargs = {
-            "input_tokens": 0,
-            "request_id": None,
-            "response_model": "public",
-            "reasoning": ReasoningPolicy(),
-        }
-        first = await collect(transport.stream_chat(request, **kwargs))
+        call = provider_call("public", reasoning=ReasoningPolicy())
+        first = await collect(transport.stream_chat(request, call))
         request = request.model_copy(
             update={
                 "messages": [
@@ -240,7 +230,7 @@ async def test_chat_round_trip_keeps_multiple_summary_parts() -> None:
                 ]
             }
         )
-        await collect(transport.stream_chat(request, **kwargs))
+        await collect(transport.stream_chat(request, call))
     assert native in object_array(bodies[-1]["input"])
 
 
@@ -275,13 +265,8 @@ async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> Non
         request = ChatRequest(
             model="m", messages=[{"role": "user", "content": "hello"}]
         )
-        kwargs = {
-            "input_tokens": 0,
-            "request_id": None,
-            "response_model": "public",
-            "reasoning": ReasoningPolicy(),
-        }
-        first = await collect(transport.stream_chat(request, **kwargs))
+        call = provider_call("public", reasoning=ReasoningPolicy())
+        first = await collect(transport.stream_chat(request, call))
         message = first["choices"][0]["message"]
         assert message["refusal"] == item["content"][0]["refusal"]
         await collect(
@@ -295,7 +280,7 @@ async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> Non
                         ]
                     }
                 ),
-                **kwargs,
+                call,
             )
         )
     assistant = next(
@@ -353,7 +338,9 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
         request = ChatRequest(
             model="m", messages=[{"role": "user", "content": "hello"}], stream=False
         )
-        first = await collect(transport.stream_chat(request))
+        first = await collect(
+            transport.stream_chat(request, provider_call(request.model))
+        )
         message = first["choices"][0]["message"]
         expected = [
             {"type": kind, "index": 0, "id": "readable", field: "Check the file."},
@@ -370,7 +357,8 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
                             {"role": "user", "content": "next"},
                         ]
                     }
-                )
+                ),
+                provider_call(request.model),
             )
         )
     assert object_array(bodies[-1]["messages"])[1]["reasoning_details"] == expected

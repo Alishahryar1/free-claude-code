@@ -10,6 +10,7 @@ from urllib.parse import quote
 import httpx
 
 from free_claude_code.application.errors import InvalidRequestError
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
 from free_claude_code.core.continuation_request import ContinuationRequest
@@ -96,27 +97,24 @@ class GeminiTransport:
     async def stream(
         self,
         body: JsonObject,
+        call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
-        request_id: str | None,
-        response_model: str,
         output_factory: Callable[[], ChatStreamOutput | None],
-        include_thoughts: bool = True,
         reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
         execution = self._admission.start_execution(
-            request_id=request_id, model=str(body["model"])
+            request_id=call.request_id, model=str(body["model"])
         )
         run = self._run(
             body,
             execution=execution,
             endpoint_context=endpoint_context,
-            response_model=response_model,
+            response_model=call.response_model,
             output_factory=output_factory,
-            include_thoughts=include_thoughts,
+            include_thoughts=call.reasoning.output_enabled,
             reasoning_correction=reasoning_correction,
-            continuation=continuation,
+            continuation=call.continuation,
         )
         try:
             async for event in run:

@@ -22,6 +22,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatRequestPolicy,
     OpenAIChatTransport,
 )
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import capture_openai_chat_wire_body
 from tests.wire_payload import object_payload, string_payload
@@ -91,10 +92,12 @@ def _success(
 
 async def _consume(transport: OpenAIChatTransport, wire: str) -> str:
     stream = (
-        transport.stream_messages(make_messages_request("model"))
+        transport.stream_messages(
+            make_messages_request("model"), provider_call("model")
+        )
         if wire == "messages"
         else transport.stream_responses(
-            OpenAIResponsesRequest(model="model", input="hello")
+            OpenAIResponsesRequest(model="model", input="hello"), provider_call("model")
         )
     )
     return "".join([frame async for event in stream for frame in event.frames])

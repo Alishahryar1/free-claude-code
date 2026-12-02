@@ -34,6 +34,7 @@ from free_claude_code.providers.openai_chat.transport import (
     _OpenAIChatStreamRunner,
     _reserved_anthropic_tool_ids,
 )
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
@@ -157,19 +158,16 @@ def _make_stream_runner(
     provider: NvidiaNimProvider,
     *,
     request: MessagesRequest | None = None,
-    request_id: str | None = None,
+    request_id: str = "test-request",
 ) -> _OpenAIChatStreamRunner:
     concrete_request = request or _make_request()
     return _OpenAIChatStreamRunner(
         provider._chat,
+        provider_call(concrete_request.model, request_id=request_id),
         body=provider._chat._build_request_body(concrete_request),
         tool_names=OpenAIToolNameCodec.from_request(concrete_request),
         reserved_tool_ids=_reserved_anthropic_tool_ids(concrete_request),
         output_factory=_make_anthropic_output,
-        input_tokens=0,
-        request_id=request_id,
-        response_model=concrete_request.model,
-        reasoning=DEFAULT_REASONING_POLICY,
     )
 
 
@@ -276,7 +274,10 @@ async def _collect_stream(
 
     return list(
         await collect_response(
-            provider.stream_messages(request, reasoning=reasoning), protocol="messages"
+            provider.stream_messages(
+                request, provider_call(request.model, reasoning=reasoning)
+            ),
+            protocol="messages",
         )
     )
 
@@ -285,12 +286,14 @@ async def _collect_stream_error(
     provider: NvidiaNimProvider,
     request: MessagesRequest,
     *,
-    request_id: str | None = None,
+    request_id: str = "test-request",
 ) -> ExecutionFailure:
     with pytest.raises(ExecutionFailure) as exc_info:
         [
             frame
-            async for e in provider.stream_messages(request, request_id=request_id)
+            async for e in provider.stream_messages(
+                request, provider_call(request.model, request_id=request_id)
+            )
             for frame in e.frames
         ]
     return exc_info.value
@@ -300,7 +303,7 @@ async def _collect_stream_and_error(
     provider: NvidiaNimProvider,
     request: MessagesRequest,
     *,
-    request_id: str | None = None,
+    request_id: str = "test-request",
 ) -> tuple[list[str], ExecutionFailure]:
     events: list[str] = []
 
@@ -310,7 +313,9 @@ async def _collect_stream_and_error(
     response = None
     with pytest.raises(ExecutionFailure) as exc_info:
         response = await _first_chunk_streaming_response(
-            provider.stream_messages(request, request_id=request_id),
+            provider.stream_messages(
+                request, provider_call(request.model, request_id=request_id)
+            ),
             wire_api="messages",
             headers={},
             pre_start_error_response=reject,
@@ -446,8 +451,7 @@ class TestStreamingExceptionHandling:
                     frame
                     async for event in provider.stream_responses(
                         OpenAIResponsesRequest(model="test-model", input="hello"),
-                        request_id="req_context",
-                        response_model="public-model",
+                        provider_call("public-model", request_id="req_context"),
                     )
                     for frame in event.frames
                 ]
@@ -767,10 +771,13 @@ class TestStreamingExceptionHandling:
                 # Empty placeholders do not create output items on either request.
                 for _ in range(2):
                     if wire == "messages":
-                        stream = provider.stream_messages(_make_request())
+                        stream = provider.stream_messages(
+                            _make_request(), provider_call("test-model")
+                        )
                     else:
                         stream = provider.stream_responses(
-                            OpenAIResponsesRequest(model="test-model", input="Hello")
+                            OpenAIResponsesRequest(model="test-model", input="Hello"),
+                            provider_call("test-model"),
                         )
                     events = parse_sse_text(
                         "".join(
@@ -1504,7 +1511,7 @@ class TestStreamingExceptionHandling:
             side_effect=[first_stream, second_stream],
         ) as create:
             events = await collect_response(
-                provider.stream_responses(request, response_model="public-model"),
+                provider.stream_responses(request, provider_call("public-model")),
                 protocol="responses",
             )
 
@@ -1534,8 +1541,9 @@ class TestStreamingExceptionHandling:
                 anext(
                     provider.stream_responses(
                         request,
-                        request_id="req_responses_cancel",
-                        response_model="public-model",
+                        provider_call(
+                            "public-model", request_id="req_responses_cancel"
+                        ),
                     )
                 )
             )

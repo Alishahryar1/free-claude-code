@@ -15,6 +15,7 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.mistral import MistralProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
@@ -319,7 +320,9 @@ async def test_stream_messages_text(mistral_provider: MistralProvider) -> None:
 
         events = [
             frame
-            async for event in mistral_provider.stream_messages(req)
+            async for event in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -358,7 +361,9 @@ async def test_stream_messages_reasoning_content(
 
         events = [
             frame
-            async for event in mistral_provider.stream_messages(req)
+            async for event in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -401,7 +406,9 @@ async def test_stream_messages_native_mistral_thinking_chunk(
 
         events = [
             frame
-            async for event in mistral_provider.stream_messages(req)
+            async for event in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -439,7 +446,9 @@ async def test_stream_messages_native_mistral_text_chunk(
 
         events = [
             frame
-            async for event in mistral_provider.stream_messages(req)
+            async for event in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -479,7 +488,9 @@ async def test_stream_messages_preserves_native_thinking_and_string_text(
 
         events = [
             frame
-            async for event in mistral_provider.stream_messages(req)
+            async for event in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -523,7 +534,9 @@ async def test_stream_messages_preserves_native_reasoning_and_string_text(
 
         events = [
             frame
-            async for event in mistral_provider.stream_messages(req)
+            async for event in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -567,7 +580,9 @@ async def test_stream_messages_preserves_mixed_native_content_array(
 
         events = [
             frame
-            async for event in mistral_provider.stream_messages(req)
+            async for event in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -610,7 +625,9 @@ async def test_stream_messages_ignores_unknown_native_content_chunks(
 
         events = [
             frame
-            async for event in mistral_provider.stream_messages(req)
+            async for event in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -655,7 +672,7 @@ async def test_stream_messages_suppresses_native_mistral_thinking_when_disabled(
         events = [
             frame
             async for event in mistral_provider.stream_messages(
-                req, reasoning=REASONING_OFF
+                req, provider_call(req.model, reasoning=REASONING_OFF)
             )
             for frame in event.frames
         ]
@@ -721,7 +738,7 @@ async def test_stream_messages_retries_without_mistral_reasoning_on_rejection(
         events = [
             frame
             async for e in mistral_provider.stream_messages(
-                req, reasoning=reasoning_for(req)
+                req, provider_call(req.model, reasoning=reasoning_for(req))
             )
             for frame in e.frames
         ]
@@ -793,7 +810,7 @@ async def test_stream_messages_reasoning_retry_preserves_visible_text_and_tools(
         events = [
             frame
             async for e in mistral_provider.stream_messages(
-                req, reasoning=reasoning_for(req)
+                req, provider_call(req.model, reasoning=reasoning_for(req))
             )
             for frame in e.frames
         ]
@@ -836,7 +853,7 @@ async def test_stream_messages_retries_on_mistral_422_reasoning_rejection(
         events = [
             frame
             async for e in mistral_provider.stream_messages(
-                req, reasoning=reasoning_for(req)
+                req, provider_call(req.model, reasoning=reasoning_for(req))
             )
             for frame in e.frames
         ]
@@ -884,7 +901,9 @@ async def test_stream_messages_retries_when_model_disables_reasoning_input(
 
         events = [
             frame
-            async for e in mistral_provider.stream_messages(req)
+            async for e in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in e.frames
         ]
 
@@ -910,7 +929,9 @@ async def test_stream_messages_unrelated_bad_request_does_not_retry(
         with pytest.raises(ExecutionFailure) as exc_info:
             [
                 frame
-                async for e in mistral_provider.stream_messages(req)
+                async for e in mistral_provider.stream_messages(
+                    req, provider_call(req.model)
+                )
                 for frame in e.frames
             ]
 
@@ -933,7 +954,9 @@ async def test_stream_messages_generic_thinking_error_does_not_retry(
         with pytest.raises(ExecutionFailure) as exc_info:
             [
                 frame
-                async for e in mistral_provider.stream_messages(req)
+                async for e in mistral_provider.stream_messages(
+                    req, provider_call(req.model)
+                )
                 for frame in e.frames
             ]
 

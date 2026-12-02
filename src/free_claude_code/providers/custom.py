@@ -1,6 +1,7 @@
 """Custom endpoint resource ownership using FCC's existing wire transports."""
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import override
 
 import httpx
@@ -9,6 +10,7 @@ from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.custom_providers import CustomProviderDefinition
 from free_claude_code.core.anthropic import MessagesRequest, ReasoningReplayMode
 from free_claude_code.core.chat_completions.request import ChatRequest
@@ -24,7 +26,6 @@ from free_claude_code.core.reasoning import (
     ReasoningPolicy,
 )
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
@@ -221,16 +222,9 @@ class CustomProvider(BaseProvider):
     def stream_messages(
         self,
         request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
-        reasoning = self._reasoning(reasoning)
+        call = replace(call, reasoning=self._reasoning(call.reasoning))
         if (
             self._definition.reasoning_format == "provider_default"
             and self._messages is None
@@ -249,117 +243,72 @@ class CustomProvider(BaseProvider):
         if self._messages is not None:
             return self._messages.stream_messages(
                 request,
+                call,
                 endpoint_context=self._snapshot,
-                request_id=request_id,
-                response_model=response_model,
-                reasoning=reasoning,
-                model_info=model_info,
                 preserve_native_controls=self._definition.reasoning_format
                 == "provider_default",
-                continuation=continuation,
             )
         transport = self._chat if self._chat is not None else self._responses
         assert transport is not None
         return transport.stream_messages(
             request,
-            input_tokens=input_tokens,
+            call,
             endpoint_context=self._snapshot,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            model_info=model_info,
-            continuation=continuation,
         )
 
     @override
     def stream_chat(
         self,
         request: ChatRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
-        reasoning = self._reasoning(reasoning)
+        call = replace(call, reasoning=self._reasoning(call.reasoning))
         if self._messages is not None:
             return self._messages.stream_chat(
                 request,
+                call,
                 endpoint_context=self._snapshot,
-                request_id=request_id,
-                response_model=response_model,
-                reasoning=reasoning,
-                model_info=model_info,
-                continuation=continuation,
             )
         transport = self._chat if self._chat is not None else self._responses
         assert transport is not None
         return transport.stream_chat(
             request,
-            input_tokens=input_tokens,
+            call,
             endpoint_context=self._snapshot,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            continuation=continuation,
         )
 
     @override
     def stream_gemini(
         self,
         request: GeminiRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
-        reasoning = self._reasoning(reasoning)
+        call = replace(call, reasoning=self._reasoning(call.reasoning))
         if self._messages is not None:
             return self._messages.stream_gemini(
                 request,
+                call,
                 endpoint_context=self._snapshot,
-                request_id=request_id,
-                response_model=response_model,
-                reasoning=reasoning,
-                model_info=model_info,
-                continuation=continuation,
             )
         transport = self._chat if self._chat is not None else self._responses
         assert transport is not None
         return transport.stream_gemini(
             request,
-            input_tokens=input_tokens,
+            call,
             endpoint_context=self._snapshot,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            continuation=continuation,
         )
 
     def stream_responses(
         self,
         request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
-        reasoning = (
-            responses_reasoning_policy(request.reasoning)
+        call = replace(
+            call,
+            reasoning=responses_reasoning_policy(request.reasoning)
             if self._definition.reasoning_format == "provider_default"
             and self._responses is not None
-            else self._reasoning(reasoning)
+            else self._reasoning(call.reasoning),
         )
         if (
             self._definition.reasoning_format == "provider_default"
@@ -377,23 +326,15 @@ class CustomProvider(BaseProvider):
         if self._messages is not None:
             return self._messages.stream_responses(
                 request,
+                call,
                 endpoint_context=self._snapshot,
-                request_id=request_id,
-                response_model=response_model,
-                reasoning=reasoning,
-                model_info=model_info,
-                continuation=continuation,
             )
         transport = self._chat if self._chat is not None else self._responses
         assert transport is not None
         return transport.stream_responses(
             request,
-            input_tokens=input_tokens,
+            call,
             endpoint_context=self._snapshot,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            continuation=continuation,
         )
 
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:

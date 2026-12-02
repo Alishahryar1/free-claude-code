@@ -31,6 +31,7 @@ from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
 from tests.api.test_response_streams import _serve
 from tests.api.test_unified_thinking_recovery import completed_thinking_and_text
+from tests.provider_calls import provider_call
 from tests.providers.test_anthropic_messages_transport import (
     Endpoint,
     Wire,
@@ -86,10 +87,12 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
             response = await gemini_sse_streaming_response(
                 adapter.stream_gemini(
                     request,
-                    input_tokens=0,
-                    request_id="gemini-overlap-replay",
-                    response_model="public",
-                    reasoning=ReasoningPolicy.provider_default(),
+                    provider_call(
+                        "public",
+                        request_id="gemini-overlap-replay",
+                        reasoning=ReasoningPolicy.provider_default(),
+                        input_tokens=0,
+                    ),
                 ),
                 request_id="gemini-overlap-replay",
                 pre_start_error_response=lambda error: JSONResponse(
@@ -164,10 +167,12 @@ async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
         response = await gemini_sse_streaming_response(
             adapter.stream_gemini(
                 request,
-                input_tokens=0,
-                request_id="open-chat",
-                response_model="public",
-                reasoning=ReasoningPolicy.on(),
+                provider_call(
+                    "public",
+                    request_id="open-chat",
+                    reasoning=ReasoningPolicy.on(),
+                    input_tokens=0,
+                ),
             ),
             request_id="open-chat",
             pre_start_error_response=lambda error: JSONResponse(
@@ -193,10 +198,12 @@ async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
         await collect(
             adapter.stream_gemini(
                 followup,
-                input_tokens=0,
-                request_id="chat-followup",
-                response_model="public",
-                reasoning=ReasoningPolicy.on(),
+                provider_call(
+                    "public",
+                    request_id="chat-followup",
+                    reasoning=ReasoningPolicy.on(),
+                    input_tokens=0,
+                ),
             )
         )
     replayed = "".join(
@@ -251,7 +258,8 @@ async def test_public_continuation_uses_delivered_thinking_without_native_copies
                 gemini_request(
                     tools=TOOLS,
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}},
-                )
+                ),
+                provider_call("model"),
             ),
             request_id="replay-continuation",
             pre_start_error_response=lambda error: JSONResponse(
@@ -304,7 +312,8 @@ async def test_large_delivered_reasoning_prevents_unsafe_public_continuation() -
             adapter.stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}}
-                )
+                ),
+                provider_call("model"),
             ),
             request_id="native-retention",
             pre_start_error_response=lambda error: JSONResponse(
@@ -361,10 +370,12 @@ async def test_public_continuation_retains_unencrypted_responses_reasoning(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}}
                 ),
-                input_tokens=0,
-                request_id="responses-replay",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="responses-replay",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=0,
+                ),
             ),
             request_id="responses-replay",
             pre_start_error_response=lambda error: JSONResponse(
@@ -426,6 +437,7 @@ async def test_messages_success_keeps_completed_reasoning_replay_and_calls() -> 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
         body = _transport(client).stream_gemini(
             gemini_request(tools=[{"functionDeclarations": [{"name": "read"}]}]),
+            provider_call("model"),
             endpoint_context=Endpoint(),
         )
         response = await gemini_sse_streaming_response(
@@ -490,10 +502,12 @@ async def test_responses_handoff_keeps_source_order_and_echo_ownership(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}},
                     tools=[{"functionDeclarations": [{"name": "read"}]}],
                 ),
-                input_tokens=0,
-                request_id="ordered-handoff",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="ordered-handoff",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=0,
+                ),
             ),
             request_id="ordered-handoff",
             pre_start_error_response=lambda error: JSONResponse(
@@ -558,18 +572,22 @@ async def test_gemini_recovery_uses_published_evidence(
         if isinstance(transport, AnthropicMessagesTransport):
             stream = transport.stream_gemini(
                 request,
+                provider_call(
+                    "public",
+                    request_id="recovery",
+                    reasoning=ReasoningPolicy.provider_default(),
+                ),
                 endpoint_context=Endpoint(),
-                request_id="recovery",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
             )
         else:
             stream = transport.stream_gemini(
                 request,
-                input_tokens=0,
-                request_id="recovery",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="recovery",
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=0,
+                ),
             )
         response = await gemini_sse_streaming_response(
             stream,

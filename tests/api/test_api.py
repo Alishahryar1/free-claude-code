@@ -6,6 +6,7 @@ from fastapi.applications import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
 
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.constants import DEFAULT_MODEL
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import ReasoningReplayMode
@@ -54,11 +55,11 @@ def test_retired_model_ingress_calls_replacement(
     )
     assert response.status_code == 200
     assert len(_stream_messages_calls) == 1
-    args, kwargs = _stream_messages_calls[0]
-    assert args[0].model == upstream
-    assert kwargs["response_model"] == original
+    request, call = _stream_messages_calls[0]
+    assert request.model == upstream
+    assert call.response_model == original
     if prefix == "claude-3-freecc-no-thinking/":
-        assert kwargs["reasoning"] == ReasoningPolicy.off()
+        assert call.reasoning == ReasoningPolicy.off()
 
 
 @pytest.fixture
@@ -70,12 +71,12 @@ def app():
 mock_provider = MagicMock(spec=NvidiaNimProvider)
 
 # Track stream_messages calls for test_model_mapping
-_stream_messages_calls: list[tuple[tuple[MessagesRequest, ...], dict[str, object]]] = []
+_stream_messages_calls: list[tuple[MessagesRequest, ProviderCall]] = []
 
 
-async def _mock_stream_messages(*args: MessagesRequest, **kwargs: object):
+async def _mock_stream_messages(request: MessagesRequest, call: ProviderCall):
     """Minimal async generator for streaming tests."""
-    _stream_messages_calls.append((args, kwargs))
+    _stream_messages_calls.append((request, call))
     yield StreamOutput(
         (
             'event: message_start\ndata: {"type":"message_start","message":{"type":"message","id":"m","role":"assistant","content":[],"model":"test"}}\n\n',
@@ -88,9 +89,9 @@ async def _mock_stream_messages(*args: MessagesRequest, **kwargs: object):
     )
 
 
-async def _mock_pre_start_rate_limit(*args: MessagesRequest, **kwargs: object):
+async def _mock_pre_start_rate_limit(request: MessagesRequest, call: ProviderCall):
     """Provider stream that fails before any downstream-visible SSE chunk."""
-    _stream_messages_calls.append((args, kwargs))
+    _stream_messages_calls.append((request, call))
     raise ExecutionFailure(
         kind=FailureKind.RATE_LIMIT,
         status_code=429,
@@ -100,9 +101,9 @@ async def _mock_pre_start_rate_limit(*args: MessagesRequest, **kwargs: object):
     yield StreamOutput(("unreachable",))
 
 
-async def _mock_empty_stream(*args: MessagesRequest, **kwargs: object):
+async def _mock_empty_stream(request: MessagesRequest, call: ProviderCall):
     """Provider stream that completes without a protocol frame."""
-    _stream_messages_calls.append((args, kwargs))
+    _stream_messages_calls.append((request, call))
     if False:
         yield StreamOutput(("unreachable",))
 
@@ -199,7 +200,7 @@ def test_create_message_stream(client: TestClient) -> None:
     assert "text/event-stream" in response.headers.get("content-type", "")
     content = b"".join(response.iter_bytes())
     assert b"message_start" in content or b"event:" in content
-    assert _stream_messages_calls[0][1]["request_id"] == response.headers["request-id"]
+    assert _stream_messages_calls[0][1].request_id == response.headers["request-id"]
 
 
 def test_auto_mode_classifier_without_stream_returns_json(client: TestClient) -> None:
@@ -227,9 +228,9 @@ def test_auto_mode_classifier_without_stream_returns_json(client: TestClient) ->
     body = response_object(response)
     assert body["type"] == "message"
     assert body["usage"] == {"input_tokens": 0, "output_tokens": 0}
-    routed_request = _stream_messages_calls[0][0][0]
+    routed_request = _stream_messages_calls[0][0]
     assert routed_request.stream is False
-    assert _stream_messages_calls[0][1]["reasoning"] == ReasoningPolicy.prefer_off()
+    assert _stream_messages_calls[0][1].reasoning == ReasoningPolicy.prefer_off()
 
 
 def test_create_message_ingress_error_has_request_id_without_terminal_header(
@@ -328,7 +329,7 @@ def test_create_message_pre_start_provider_error_returns_terminal_json(
     error = _terminal_json_error(response, status_code=429)
     assert error == {"type": "rate_limit_error", "message": "upstream is busy"}
     request_id = response.headers["request-id"]
-    assert _stream_messages_calls[0][1]["request_id"] == request_id
+    assert _stream_messages_calls[0][1].request_id == request_id
     route_trace = next(
         call.kwargs
         for call in execution_trace.call_args_list
@@ -424,6 +425,34 @@ def test_system_role_rejection_names_the_claude_code_version(
     assert _stream_messages_calls == []
 
 
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/v1/messages",
+            {"messages": [{"role": "user", "content": "Hi"}], "max_tokens": 10},
+        ),
+        (
+            "/v1/messages/count_tokens",
+            {"messages": [{"role": "user", "content": "Hi"}]},
+        ),
+        ("/v1/responses", {"input": "Hi"}),
+    ],
+    ids=["messages", "count-tokens", "responses"],
+)
+def test_empty_model_is_rejected(
+    client: TestClient, path: str, body: JsonObject
+) -> None:
+    """Every response names a model, so an empty one cannot be accepted."""
+    _stream_messages_calls.clear()
+
+    response = client.post(path, json={"model": " ", **body})
+
+    assert response.status_code == 400
+    assert "model must not be empty" in response.text
+    assert _stream_messages_calls == []
+
+
 def test_count_tokens_rejects_system_role_messages_with_update_hint(
     client: TestClient,
 ) -> None:
@@ -456,10 +485,9 @@ def test_model_mapping(client: TestClient) -> None:
     }
     client.post("/v1/messages", json=payload_haiku)
     assert len(_stream_messages_calls) == 1
-    args = _stream_messages_calls[0][0]
-    kwargs = _stream_messages_calls[0][1]
-    assert args[0].model != "claude-3-haiku-20240307"
-    assert kwargs["reasoning"] == ReasoningPolicy.provider_default()
+    request, call = _stream_messages_calls[0]
+    assert request.model != "claude-3-haiku-20240307"
+    assert call.reasoning == ReasoningPolicy.provider_default()
 
 
 @pytest.mark.parametrize(

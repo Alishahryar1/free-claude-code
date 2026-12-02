@@ -28,6 +28,7 @@ from free_claude_code.providers.anthropic_messages.transport import (
 )
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.http import maybe_await_aclose
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission
 from tests.wire_payload import decode_object, int_payload, object_array, object_payload
 
@@ -89,9 +90,12 @@ async def test_tolerant_classifier_corrects_required_reasoning(
                         "thinking": {"type": "disabled"},
                     }
                 ),
+                provider_call(
+                    "route",
+                    reasoning=ReasoningPolicy.prefer_off(),
+                    model_info=ProviderModelInfo("route", max_output_tokens=cap),
+                ),
                 endpoint_context=Endpoint(),
-                reasoning=ReasoningPolicy.prefer_off(),
-                model_info=ProviderModelInfo("route", max_output_tokens=cap),
             )
             for frame in event.frames
         ]
@@ -308,8 +312,11 @@ async def test_model_metadata_cannot_relax_declared_profile_cap(
                 OpenAIResponsesRequest(
                     model="native", input="hi", max_output_tokens=8192
                 ),
+                provider_call(
+                    "native",
+                    model_info=ProviderModelInfo("native", max_output_tokens=model_cap),
+                ),
                 endpoint_context=Endpoint(),
-                model_info=ProviderModelInfo("native", max_output_tokens=model_cap),
             )
             for frame in item.frames
         ]
@@ -322,8 +329,8 @@ def _stream(
     if responses:
         return transport.stream_responses(
             OpenAIResponsesRequest(model="native", input="hi"),
+            provider_call("public"),
             endpoint_context=endpoint,
-            response_model="public",
         )
     return transport.stream_messages(
         MessagesRequest(
@@ -331,8 +338,8 @@ def _stream(
             messages=[{"role": "user", "content": "hi"}],
             betas=["test-beta"],
         ),
+        provider_call("public"),
         endpoint_context=endpoint,
-        response_model="public",
     )
 
 
@@ -670,5 +677,6 @@ async def test_startup_rejects_invalid_conversion_without_request_io() -> None:
                 OpenAIResponsesRequest(
                     model="native", input=[{"type": "input_file", "file_id": "remote"}]
                 ),
+                provider_call("native"),
                 endpoint_context=Endpoint(),
             )

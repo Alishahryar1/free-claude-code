@@ -48,11 +48,11 @@ class OutcomeProvider:
         self.result = result
         self.started = asyncio.Event()
 
-    async def stream_messages(self, request: object, **kwargs: object):
+    async def stream_messages(self, request: object, call: object):
         async for chunk in self._stream("messages"):
             yield chunk
 
-    async def stream_responses(self, request: object, **kwargs: object):
+    async def stream_responses(self, request: object, call: object):
         async for chunk in self._stream("responses"):
             yield chunk
 

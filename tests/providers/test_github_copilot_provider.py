@@ -52,6 +52,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatTransport
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
+from tests.provider_calls import provider_call
 from tests.providers.copilot_support import FakeRuntime, FakeSession
 from tests.providers.support import (
     continuation_seed,
@@ -322,15 +323,15 @@ class Harness:
         if isinstance(request, MessagesRequest):
             return self.provider.stream_messages(
                 request,
-                response_model="public-alias",
-                reasoning=reasoning,
-                continuation=continuation,
+                provider_call(
+                    "public-alias", reasoning=reasoning, continuation=continuation
+                ),
             )
         return self.provider.stream_responses(
             request,
-            response_model="public-alias",
-            reasoning=reasoning,
-            continuation=continuation,
+            provider_call(
+                "public-alias", reasoning=reasoning, continuation=continuation
+            ),
         )
 
     async def close(self) -> None:
@@ -374,9 +375,13 @@ async def test_classifier_uses_current_lease_controls_and_clears_raw_hints(
             frame
             async for event in harness.provider.stream_messages(
                 request,
-                reasoning=ReasoningPolicy.prefer_off(),
-                model_info=ProviderModelInfo(
-                    harness.runtime.name, reasoning_capability=ReasoningCapability.NONE
+                provider_call(
+                    request.model,
+                    reasoning=ReasoningPolicy.prefer_off(),
+                    model_info=ProviderModelInfo(
+                        harness.runtime.name,
+                        reasoning_capability=ReasoningCapability.NONE,
+                    ),
                 ),
             )
             for frame in event.frames
@@ -653,7 +658,10 @@ async def test_native_messages_uses_capabilities_and_exact_budget(
         )
         await collect(
             harness.provider.stream_messages(
-                request, reasoning=ReasoningPolicy.on(budget_tokens=1024)
+                request,
+                provider_call(
+                    request.model, reasoning=ReasoningPolicy.on(budget_tokens=1024)
+                ),
             )
         )
         body = decode_object(harness.seen[0].content)
@@ -697,13 +705,17 @@ async def test_native_reasoning_carrier_replays_only_to_messages_egress(
     )
     try:
         if egress is CopilotEgress.MESSAGES:
-            await collect(harness.provider.stream_responses(request))
+            await collect(
+                harness.provider.stream_responses(request, provider_call(request.model))
+            )
             body = decode_object(harness.seen[0].content)
             assert (
                 array_payload(object_array(body["messages"])[0]["content"])[0] == block
             )
         else:
-            await collect(harness.provider.stream_responses(request))
+            await collect(
+                harness.provider.stream_responses(request, provider_call(request.model))
+            )
             body = load_json_value(harness.seen[0].content)
             wire = json.dumps(body)
             assert "[Earlier reasoning]" not in wire
@@ -793,7 +805,7 @@ async def test_auto_is_never_resolved_by_an_inference_turn(tmp_path: Path) -> No
     try:
         with pytest.raises(InvalidRequestError, match="concrete"):
             harness.provider.stream_responses(
-                OpenAIResponsesRequest(model="auto", input="hi")
+                OpenAIResponsesRequest(model="auto", input="hi"), provider_call("auto")
             )
         assert not harness.seen and harness.runtime.session_calls == 0
     finally:

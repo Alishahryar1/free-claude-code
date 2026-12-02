@@ -26,6 +26,7 @@ from free_claude_code.providers.history_replay import (
     history_retry_body,
     normalize_messages_history,
 )
+from tests.provider_calls import provider_call
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -240,10 +241,12 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
         await _saved_reply(
             provider.stream_messages(
                 request,
-                input_tokens=0,
-                request_id="alias-regression",
-                response_model="public",
-                reasoning=ReasoningPolicy.on(),
+                provider_call(
+                    "public",
+                    request_id="alias-regression",
+                    reasoning=ReasoningPolicy.on(),
+                    input_tokens=0,
+                ),
             ),
             "messages",
         )

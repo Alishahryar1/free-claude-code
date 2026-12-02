@@ -14,6 +14,7 @@ from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from tests.api.test_tool_call_buffer import _response
+from tests.provider_calls import provider_call
 from tests.providers.test_chat_translated_transport import _tool_names
 from tests.providers.test_history_transports import _events_for, _harness
 from tests.providers.test_native_tool_arguments import tool_events
@@ -172,12 +173,11 @@ async def test_completed_response_call_survives_an_earlier_unfinished_call(
                 wire, send(wire, [{"role": "user", "content": "read"}])
             )
         else:
-            options = {
-                "input_tokens": 0,
-                "request_id": "complete-call",
-                "response_model": "public",
-                "reasoning": ReasoningPolicy.provider_default(),
-            }
+            call = provider_call(
+                "public",
+                request_id="complete-call",
+                reasoning=ReasoningPolicy.provider_default(),
+            )
             if wire == "chat":
                 body = provider.stream_chat(
                     ChatRequest.model_validate(
@@ -186,7 +186,7 @@ async def test_completed_response_call_survives_an_earlier_unfinished_call(
                             "messages": [{"role": "user", "content": "read"}],
                         }
                     ),
-                    **options,
+                    call,
                 )
                 wrap = chat_sse_streaming_response
             else:
@@ -207,7 +207,7 @@ async def test_completed_response_call_survives_an_earlier_unfinished_call(
                             ],
                         }
                     ),
-                    **options,
+                    call,
                 )
                 wrap = gemini_sse_streaming_response
 

@@ -42,10 +42,12 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProfile,
     OpenAIChatProvider,
     OpenAIChatRequestPolicy,
+    OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_response_streams import _json_error, _serve
+from tests.provider_calls import provider_call
 from tests.providers.support import make_provider_config
 from tests.providers.test_anthropic_messages_transport import _events
 from tests.providers.test_anthropic_messages_transport import (
@@ -136,6 +138,7 @@ async def _transport(
         status, headers, wire = scripted_reply(request.content)
         return httpx2.Response(status, headers=headers, stream=wire)
 
+    chat_provider: OpenAIChatProvider | None = None
     if protocol == "messages":
         client = httpx.AsyncClient(transport=httpx.MockTransport(messages_reply))
         provider = messages_transport(client, admission)
@@ -156,7 +159,7 @@ async def _transport(
                 endpoint_transport=pool,
             )
         else:
-            provider = OpenAIChatProvider(
+            chat_provider = OpenAIChatProvider(
                 make_provider_config(None, "https://provider.invalid/v1/"),
                 profile=OpenAIChatProfile(
                     OpenAIChatRequestPolicy(
@@ -169,11 +172,12 @@ async def _transport(
                 client=client,
                 endpoint_transport=pool,
             )
+            provider = chat_provider._chat
     try:
         yield provider, endpoint, bodies, wires, admission
     finally:
-        if isinstance(provider, OpenAIChatProvider):
-            await provider.cleanup()
+        if chat_provider is not None:
+            await chat_provider.cleanup()
         if isinstance(client, httpx.AsyncClient):
             await client.aclose()
         else:
@@ -203,7 +207,7 @@ def _request(protocol: str):
 
 def _stream(
     provider: AnthropicMessagesTransport
-    | OpenAIChatProvider
+    | OpenAIChatTransport
     | OpenAIResponsesTransport,
     endpoint: Endpoint,
     request: MessagesRequest,
@@ -211,18 +215,22 @@ def _stream(
     if isinstance(provider, OpenAIResponsesTransport):
         return provider.stream_messages(
             request,
-            input_tokens=0,
+            provider_call(
+                "public",
+                request_id="recovery-transition",
+                reasoning=ReasoningPolicy.prefer_off(),
+                input_tokens=0,
+            ),
             endpoint_context=endpoint,
-            reasoning=ReasoningPolicy.prefer_off(),
-            request_id="recovery-transition",
-            response_model="public",
         )
     return provider.stream_messages(
         request,
+        provider_call(
+            "public",
+            request_id="recovery-transition",
+            reasoning=ReasoningPolicy.prefer_off(),
+        ),
         endpoint_context=endpoint,
-        reasoning=ReasoningPolicy.prefer_off(),
-        request_id="recovery-transition",
-        response_model="public",
     )
 
 
@@ -323,13 +331,12 @@ async def test_hidden_normal_stop_prevents_request_corrections(
             source = _stream(provider, endpoint, _request(protocol))
         else:
             assert isinstance(
-                provider, (AnthropicMessagesTransport, OpenAIChatProvider)
+                provider, (AnthropicMessagesTransport, OpenAIChatTransport)
             )
             source = provider.stream_responses(
                 OpenAIResponsesRequest(model="upstream", input="continue"),
+                provider_call("public", reasoning=ReasoningPolicy.prefer_off()),
                 endpoint_context=endpoint,
-                reasoning=ReasoningPolicy.prefer_off(),
-                response_model="public",
             )
         if public:
             options = {"pre_start_error_response": _json_error, "request_id": "stopped"}
@@ -562,7 +569,7 @@ async def test_cancelled_forced_resolution_closes_attempt_and_releases_admission
 
     async def consume(
         provider: AnthropicMessagesTransport
-        | OpenAIChatProvider
+        | OpenAIChatTransport
         | OpenAIResponsesTransport,
         endpoint: Endpoint,
     ):

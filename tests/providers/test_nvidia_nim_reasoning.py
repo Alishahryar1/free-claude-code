@@ -8,6 +8,7 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+from tests.provider_calls import provider_call
 from tests.providers.test_history_transports import _harness, _saved_reply
 from tests.providers.test_nvidia_nim import _alias_provider, _alias_request
 
@@ -56,9 +57,13 @@ async def test_named_effort_reaches_nim_without_numeric_budget(
     ):
         request = _alias_request(wire)
         stream = (
-            provider.stream_messages(request, reasoning=policy)
+            provider.stream_messages(
+                request, provider_call(request.model, reasoning=policy)
+            )
             if isinstance(request, MessagesRequest)
-            else provider.stream_responses(request, reasoning=policy)
+            else provider.stream_responses(
+                request, provider_call(request.model, reasoning=policy)
+            )
         )
         reply = await _saved_reply(stream, wire)
 
@@ -88,9 +93,13 @@ async def test_unsupported_named_effort_is_not_silently_remapped(
         request = _alias_request(wire)
         with pytest.raises(ExecutionFailure, match="reasoning_effort"):
             stream = (
-                provider.stream_messages(request, reasoning=policy)
+                provider.stream_messages(
+                    request, provider_call(request.model, reasoning=policy)
+                )
                 if isinstance(request, MessagesRequest)
-                else provider.stream_responses(request, reasoning=policy)
+                else provider.stream_responses(
+                    request, provider_call(request.model, reasoning=policy)
+                )
             )
             await _saved_reply(stream, wire)
 
