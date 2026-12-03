@@ -1,4 +1,7 @@
-"""Declarative static import contracts; dynamic imports are deliberately unscanned."""
+"""Declarative static import contracts; dynamic imports are deliberately unscanned.
+
+Literal "package.module:Name" import strings count as deferred imports.
+"""
 
 import ast
 import subprocess
@@ -126,19 +129,27 @@ class _ImportVisitor(ast.NodeVisitor):
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self._visit_function(node)
 
+    @override
+    def visit_Constant(self, node: ast.Constant) -> None:
+        # A "package.module:Name" literal names a module imported on first use.
+        if isinstance(node.value, str):
+            module, colon, name = node.value.partition(":")
+            if colon and name.isidentifier() and module in self._modules:
+                self._record(module, node.lineno, deferred=True)
+
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         self._function_depth += 1
         self.generic_visit(node)
         self._function_depth -= 1
 
-    def _record(self, imported: str, line: int) -> None:
+    def _record(self, imported: str, line: int, *, deferred: bool = False) -> None:
         self.records.append(
             ImportRecord(
                 importer=self._importer,
                 imported=imported,
                 path=self._path,
                 line=line,
-                inside_function=self._function_depth > 0,
+                inside_function=deferred or self._function_depth > 0,
             )
         )
 
@@ -652,6 +663,37 @@ def test_import_scanner_resolves_absolute_relative_and_lazy_imports(
         ("sample.beta.relative", False),
         ("sample.beta.lazy", True),
     }
+
+
+def test_import_scanner_counts_module_name_strings_as_deferred_imports(
+    tmp_path: Path,
+) -> None:
+    package_root = tmp_path / "sample"
+    _write_module(package_root / "__init__.py")
+    _write_module(package_root / "alpha" / "__init__.py")
+    _write_module(package_root / "beta" / "__init__.py")
+    _write_module(package_root / "beta" / "named.py")
+    _write_module(
+        package_root / "alpha" / "consumer.py",
+        "\n".join(
+            (
+                "TARGETS = {",
+                '    "named": "sample.beta.named:Thing",',
+                '    "unknown": "sample.missing:Thing",',
+                '    "url": "https://example.com:443",',
+                "}",
+                "",
+            )
+        ),
+    )
+
+    resolved = {
+        (record.imported, record.inside_function)
+        for record in _scan_imports(package_root)
+        if record.importer == "sample.alpha.consumer"
+    }
+
+    assert resolved == {("sample.beta.named", True)}
 
 
 def test_import_scanner_distinguishes_facade_symbols_from_sibling_modules(
