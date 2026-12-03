@@ -13,6 +13,21 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
+# Windows PowerShell started from a PowerShell 7 terminal (as fcc-update.cmd is) inherits
+# pwsh's module paths, then fails to autoload its own built-in modules here and in every
+# vendor installer we start. Drop the pwsh paths, as pwsh does when it starts powershell.exe.
+if ($PSVersionTable.PSEdition -ne "Core" -and $env:PSModulePath) {
+    $env:PSModulePath = @($env:PSModulePath -split ";" | Where-Object {
+        $parent = if ($_) { [IO.Path]::GetDirectoryName($_.TrimEnd("\")) }
+        -not (
+            $parent -and [IO.Path]::GetFileName($_.TrimEnd("\")) -eq "Modules" -and (
+                [IO.Path]::GetFileName($parent) -eq "PowerShell" -or
+                [IO.File]::Exists((Join-Path $parent "pwsh.exe"))
+            )
+        )
+    }) -join ";"
+}
+
 # Filled from the selected release before installation; placeholders are for dry-run.
 $PythonRequest = "<release-python>"
 $MinUvVersion = "<release-uv-minimum>"

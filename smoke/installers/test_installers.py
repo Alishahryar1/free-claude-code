@@ -3245,6 +3245,42 @@ if ($LASTEXITCODE -ne 0) { throw 'Child command lookup failed' }
         assert "unrelated-module-import" not in powershell_harness.calls()
 
 
+def test_install_ps1_vendor_installers_load_windows_powershell_modules_under_pwsh(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    # fcc-update.cmd starts Windows PowerShell, which inherits pwsh's module path
+    # when run from a PowerShell 7 terminal.
+    if Path(powershell_harness.powershell).stem.lower() != "powershell":
+        pytest.skip("Only Windows PowerShell inherits pwsh module paths")
+    pwsh = shutil.which("pwsh")
+    if pwsh is None:
+        pytest.skip("PowerShell 7 is unavailable")
+    pshome = subprocess.run(
+        [pwsh, "-NoProfile", "-NonInteractive", "-Command", "$PSHOME"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout.strip()
+    powershell_harness.env["PSMODULEPATH"] = os.pathsep.join(
+        [str(Path(pshome) / "Modules"), powershell_harness.env["PSMODULEPATH"]]
+    )
+    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        "$null = Get-ExecutionPolicy\n"
+        "$null = Get-FileHash -LiteralPath $env:CALL_LOG -Algorithm SHA256\n"
+        "Add-Content -LiteralPath $env:CALL_LOG -Value 'claude-install:modules'\n",
+        encoding="utf-8",
+    )
+
+    result = powershell_harness.run_functions(
+        "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code'"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "claude-install:modules" in powershell_harness.calls()
+
+
 @pytest.mark.parametrize("rtk", (False, True, None))
 def test_install_ps1_auto_selects_installed_harnesses(
     powershell_harness: PowerShellHarness,
