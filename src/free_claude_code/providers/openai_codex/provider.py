@@ -1,6 +1,5 @@
 """ChatGPT Codex provider backed by shared SDK Responses execution."""
 
-import asyncio
 import sys
 import uuid
 from collections.abc import AsyncIterator
@@ -145,8 +144,6 @@ class OpenAICodexProvider(BaseProvider):
                     await attempt.accept()
                     execution.succeed()
                     return payload
-                except asyncio.CancelledError:
-                    raise
                 except Exception as error:
                     if scope is not None:
                         found = repairs(

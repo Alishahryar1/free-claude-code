@@ -387,8 +387,6 @@ class OpenAIAuthManager:
         for attempt in range(_UNAUTHORIZED_REFRESH_TOTAL_ATTEMPTS):
             try:
                 return await self._refresh_locked(current)
-            except asyncio.CancelledError:
-                raise
             except httpx.HTTPError as error:
                 if (
                     not _is_transient_refresh_error(error)
@@ -424,8 +422,6 @@ class OpenAIAuthManager:
             grant = await grant_awaitable
             credentials = await self._exchange_code(grant)
             await self._write_credentials(credentials)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             async with self._state_lock:
                 self._last_error = (

@@ -97,7 +97,7 @@ _PROVIDER_IDS = tuple(PROVIDER_CATALOG)
 def test_web_tool_user_agent_reports_installed_package_version() -> None:
     assert {
         "User-Agent": (f"Mozilla/5.0 compatible; free-claude-code/{package_version()}")
-    } == web_tool_constants._WEB_TOOL_HTTP_HEADERS
+    } == web_tool_constants.WEB_TOOL_HTTP_HEADERS
 
 
 class FixedProviderModelRouter(ModelRouter):
@@ -2122,7 +2122,7 @@ async def test_run_web_fetch_truncates_large_body_to_byte_cap(
     huge = b"x" * 5000
     res_ok = _aiohttp_response(200, url="http://8.8.8.8/big", body=huge)
     client_cm, _ = _aiohttp_client_session_patch(res_ok)
-    monkeypatch.setattr(web_tool_constants, "_MAX_WEB_FETCH_RESPONSE_BYTES", 100)
+    monkeypatch.setattr(web_tool_constants, "MAX_WEB_FETCH_RESPONSE_BYTES", 100)
     with patch(
         "free_claude_code.runtime.web_tools.client.ClientSession",
         return_value=client_cm,
@@ -2177,7 +2177,7 @@ async def test_run_web_fetch_excess_redirects_raises() -> None:
     client_cm, _ = _aiohttp_client_session_patch(res1, res2)
     with (
         patch(
-            "free_claude_code.runtime.web_tools.constants._MAX_WEB_FETCH_REDIRECTS", 1
+            "free_claude_code.runtime.web_tools.constants.MAX_WEB_FETCH_REDIRECTS", 1
         ),
         patch(
             "free_claude_code.runtime.web_tools.client.ClientSession",

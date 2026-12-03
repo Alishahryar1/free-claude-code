@@ -7,7 +7,6 @@ body), then admission's verdict, then a clean restart, then public recovery of
 delivered content, and finally the terminal failure.
 """
 
-import asyncio
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import aclosing
@@ -196,8 +195,6 @@ async def _attempts(
                 yield output
             shell.trace("provider.response.completed", attempt.completed_fields())
             return
-        except asyncio.CancelledError, GeneratorExit:
-            raise
         except Exception as raw_error:
             if not attempt.resolvable(raw_error):
                 raise

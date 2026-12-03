@@ -2,6 +2,8 @@
 
 import importlib
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import cast
 
 from free_claude_code.application.errors import (
     ApplicationUnavailableError,
@@ -27,268 +29,14 @@ ProviderFactory = Callable[
 ]
 
 
-def _load_anthropic() -> ProviderFactory:
-    from free_claude_code.providers.anthropic import AnthropicProvider
+@dataclass(frozen=True, slots=True)
+class _Implementation:
+    """How one built-in provider is constructed."""
 
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return AnthropicProvider(
-            config,
-            workspace_id=settings.anthropic_workspace_id,
-            admission=admission,
-            history_cache=history_cache,
-        )
-
-    return construct
-
-
-def _load_nvidia_nim() -> ProviderFactory:
-    from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return NvidiaNimProvider(
-            config,
-            admission=admission,
-            history_cache=history_cache,
-        )
-
-    return construct
-
-
-def _load_open_router() -> ProviderFactory:
-    from free_claude_code.providers.open_router import OpenRouterProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return OpenRouterProvider(
-            config, admission=admission, history_cache=history_cache
-        )
-
-    return construct
-
-
-def _load_openai_api() -> ProviderFactory:
-    from free_claude_code.providers.openai_api import OpenAIAPIProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return OpenAIAPIProvider(
-            config, admission=admission, history_cache=history_cache
-        )
-
-    return construct
-
-
-def _load_mistral() -> ProviderFactory:
-    from free_claude_code.providers.mistral import MistralProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return MistralProvider(config, admission=admission, history_cache=history_cache)
-
-    return construct
-
-
-def _load_kilo() -> ProviderFactory:
-    from free_claude_code.providers.kilo import KiloProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return KiloProvider(config, admission=admission, history_cache=history_cache)
-
-    return construct
-
-
-def _load_deepseek() -> ProviderFactory:
-    from free_claude_code.providers.deepseek import DeepSeekProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return DeepSeekProvider(
-            config, admission=admission, history_cache=history_cache
-        )
-
-    return construct
-
-
-def _load_alibaba_cloud() -> ProviderFactory:
-    from free_claude_code.providers.alibaba_cloud import AlibabaCloudProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return AlibabaCloudProvider(
-            config, admission=admission, history_cache=history_cache
-        )
-
-    return construct
-
-
-def _load_lmstudio() -> ProviderFactory:
-    from free_claude_code.providers.lmstudio import LMStudioProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return LMStudioProvider(
-            config, admission=admission, history_cache=history_cache
-        )
-
-    return construct
-
-
-def _load_cloudflare() -> ProviderFactory:
-    from free_claude_code.providers.cloudflare import CloudflareProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return CloudflareProvider(
-            config,
-            account_id=_required_setting(settings, "cloudflare_account_id"),
-            admission=admission,
-            history_cache=history_cache,
-        )
-
-    return construct
-
-
-def _load_gemini() -> ProviderFactory:
-    from free_claude_code.providers.gemini import GeminiProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return GeminiProvider(config, admission=admission, history_cache=history_cache)
-
-    return construct
-
-
-def _load_vertex() -> ProviderFactory:
-    from free_claude_code.providers.vertex import VertexProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return VertexProvider(
-            config,
-            project_id=_required_setting(settings, "vertex_project_id"),
-            location=settings.vertex_location,
-            admission=admission,
-            history_cache=history_cache,
-        )
-
-    return construct
-
-
-def _load_groq() -> ProviderFactory:
-    from free_claude_code.providers.groq import GroqProvider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return GroqProvider(config, admission=admission, history_cache=history_cache)
-
-    return construct
-
-
-def _load_opencode_zen() -> ProviderFactory:
-    from free_claude_code.providers.opencode import create_opencode_provider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return create_opencode_provider(
-            "opencode_zen", config, admission, history_cache=history_cache
-        )
-
-    return construct
-
-
-def _load_opencode_go() -> ProviderFactory:
-    from free_claude_code.providers.opencode import create_opencode_provider
-
-    def construct(
-        config: ProviderConfig,
-        settings: Settings,
-        admission: ProviderAdmissionController,
-        history_cache: HistoryModeCache | None = None,
-    ) -> BaseProvider:
-        return create_opencode_provider(
-            "opencode_go", config, admission, history_cache=history_cache
-        )
-
-    return construct
-
-
-_SPECIAL_PROVIDER_FACTORIES: dict[str, Callable[[], ProviderFactory]] = {
-    "anthropic": _load_anthropic,
-    "alibaba_cloud": _load_alibaba_cloud,
-    "nvidia_nim": _load_nvidia_nim,
-    "open_router": _load_open_router,
-    "openai_api": _load_openai_api,
-    "mistral": _load_mistral,
-    "kilo": _load_kilo,
-    "deepseek": _load_deepseek,
-    "lmstudio": _load_lmstudio,
-    "cloudflare": _load_cloudflare,
-    "gemini": _load_gemini,
-    "vertex": _load_vertex,
-    "groq": _load_groq,
-    "opencode_zen": _load_opencode_zen,
-    "opencode_go": _load_opencode_go,
-}
-_INJECTED_PROVIDER_IDS = {"openai", "github_copilot"}
+    # "package.module:Name", imported when the provider is first prepared.
+    target: str
+    # Keyword arguments beyond config, admission and history_cache.
+    kwargs: Callable[[Settings], Mapping[str, object]] | None = None
 
 
 def _required_setting(settings: Settings, attr_name: str) -> str:
@@ -298,18 +46,90 @@ def _required_setting(settings: Settings, attr_name: str) -> str:
     return value
 
 
+_IMPLEMENTATIONS: dict[str, _Implementation] = {
+    "anthropic": _Implementation(
+        "free_claude_code.providers.anthropic:AnthropicProvider",
+        lambda settings: {"workspace_id": settings.anthropic_workspace_id},
+    ),
+    "alibaba_cloud": _Implementation(
+        "free_claude_code.providers.alibaba_cloud:AlibabaCloudProvider"
+    ),
+    "nvidia_nim": _Implementation(
+        "free_claude_code.providers.nvidia_nim:NvidiaNimProvider"
+    ),
+    "open_router": _Implementation(
+        "free_claude_code.providers.open_router:OpenRouterProvider"
+    ),
+    "openai_api": _Implementation(
+        "free_claude_code.providers.openai_api:OpenAIAPIProvider"
+    ),
+    "mistral": _Implementation("free_claude_code.providers.mistral:MistralProvider"),
+    "kilo": _Implementation("free_claude_code.providers.kilo:KiloProvider"),
+    "deepseek": _Implementation("free_claude_code.providers.deepseek:DeepSeekProvider"),
+    "lmstudio": _Implementation("free_claude_code.providers.lmstudio:LMStudioProvider"),
+    "cloudflare": _Implementation(
+        "free_claude_code.providers.cloudflare:CloudflareProvider",
+        lambda settings: {
+            "account_id": _required_setting(settings, "cloudflare_account_id")
+        },
+    ),
+    "gemini": _Implementation("free_claude_code.providers.gemini:GeminiProvider"),
+    "vertex": _Implementation(
+        "free_claude_code.providers.vertex:VertexProvider",
+        lambda settings: {
+            "project_id": _required_setting(settings, "vertex_project_id"),
+            "location": settings.vertex_location,
+        },
+    ),
+    "groq": _Implementation("free_claude_code.providers.groq:GroqProvider"),
+    "opencode_zen": _Implementation(
+        "free_claude_code.providers.opencode:create_opencode_provider",
+        lambda _: {"provider_id": "opencode_zen"},
+    ),
+    "opencode_go": _Implementation(
+        "free_claude_code.providers.opencode:create_opencode_provider",
+        lambda _: {"provider_id": "opencode_go"},
+    ),
+}
+_INJECTED_PROVIDER_IDS = {"openai", "github_copilot"}
+
+
+def _load(implementation: _Implementation) -> ProviderFactory:
+    module_name, _, name = implementation.target.partition(":")
+    target = cast(
+        Callable[..., BaseProvider],
+        getattr(importlib.import_module(module_name), name),
+    )
+    kwargs = implementation.kwargs
+
+    def construct(
+        config: ProviderConfig,
+        settings: Settings,
+        admission: ProviderAdmissionController,
+        history_cache: HistoryModeCache | None = None,
+    ) -> BaseProvider:
+        return target(
+            config,
+            admission=admission,
+            history_cache=history_cache,
+            **(kwargs(settings) if kwargs is not None else {}),
+        )
+
+    return construct
+
+
 _profiled_ids = set(OPENAI_CHAT_PROFILES)
-_special_ids = set(_SPECIAL_PROVIDER_FACTORIES)
-_construction_ids = _profiled_ids | _special_ids | _INJECTED_PROVIDER_IDS
+_implemented_ids = set(_IMPLEMENTATIONS)
+_construction_ids = _profiled_ids | _implemented_ids | _INJECTED_PROVIDER_IDS
 if (
-    _profiled_ids & _special_ids
+    _profiled_ids & _implemented_ids
     or _profiled_ids & _INJECTED_PROVIDER_IDS
-    or _special_ids & _INJECTED_PROVIDER_IDS
+    or _implemented_ids & _INJECTED_PROVIDER_IDS
     or _construction_ids != set(PROVIDER_CATALOG)
 ):
     raise AssertionError(
         "Every provider must have exactly one construction owner: "
-        f"profiles={_profiled_ids!r} special={_special_ids!r} "
+        f"profiles={_profiled_ids!r} implemented={_implemented_ids!r} "
         f"injected={_INJECTED_PROVIDER_IDS!r} catalog={set(PROVIDER_CATALOG)!r}"
     )
 
@@ -353,14 +173,18 @@ def prepare_provider(
     descriptor = PROVIDER_CATALOG.get(provider_id)
     if descriptor is None:
         raise UnknownProviderError.for_provider(provider_id, PROVIDER_CATALOG)
-    loader = provider_loaders.get(provider_id) or _SPECIAL_PROVIDER_FACTORIES.get(
-        provider_id
-    )
+    loader = provider_loaders.get(provider_id)
+    implementation = _IMPLEMENTATIONS.get(provider_id)
     if provider_id in _INJECTED_PROVIDER_IDS and loader is None:
         raise ApplicationUnavailableError(
             f"Provider {provider_id!r} is unavailable in this runtime."
         )
-    factory = loader() if loader is not None else None
+    if loader is not None:
+        factory = loader()
+    elif implementation is not None:
+        factory = _load(implementation)
+    else:
+        factory = None
 
     def construct(
         settings: Settings,

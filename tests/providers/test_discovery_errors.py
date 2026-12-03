@@ -19,7 +19,7 @@ from free_claude_code.providers.admission import (
 )
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
-from free_claude_code.providers.runtime.discovery import _provider_query_failure_reason
+from free_claude_code.providers.runtime.discovery import provider_query_failure_reason
 
 
 @pytest.mark.parametrize(
@@ -47,7 +47,7 @@ def test_wrapped_discovery_errors_are_specific_and_secret_safe(
         message="secret-canary", request=httpx2.Request("GET", "https://example.test")
     )
     error.__cause__ = cause
-    message = _provider_query_failure_reason(error)
+    message = provider_query_failure_reason(error)
     assert expected in message
     assert "secret-canary" not in message
 
@@ -60,7 +60,7 @@ def test_sdk_status_error_preserves_status_without_body() -> None:
         "secret-canary", response=response, body={"secret": "secret-canary"}
     )
     assert (
-        _provider_query_failure_reason(error)
+        provider_query_failure_reason(error)
         == "The model-list request returned HTTP 401."
     )
 
@@ -90,7 +90,7 @@ async def test_sdk_connection_pool_preserves_os_failure_diagnostics(
     ) as client:
         with pytest.raises(openai.APIConnectionError) as caught:
             await client.models.list()
-    message = _provider_query_failure_reason(caught.value)
+    message = provider_query_failure_reason(caught.value)
     assert expected in message
     assert "secret-canary" not in message
 
@@ -113,7 +113,7 @@ def test_http_status_is_preserved_without_url_body_or_exception_message(
         error = httpx.HTTPStatusError(
             "secret-canary", request=request, response=response
         )
-    message = _provider_query_failure_reason(error)
+    message = provider_query_failure_reason(error)
     assert "HTTP 403" in message
     assert "secret-canary" not in message
 
@@ -123,9 +123,9 @@ def test_exception_context_and_cycles_are_safe() -> None:
     cause = socket.gaierror(-2, "secret-canary")
     error.__context__ = cause
     cause.__context__ = error
-    assert "DNS" in _provider_query_failure_reason(error)
+    assert "DNS" in provider_query_failure_reason(error)
     error.__suppress_context__ = True
-    message = _provider_query_failure_reason(error)
+    message = provider_query_failure_reason(error)
     assert "DNS" in message
     assert "secret-canary" not in message
 
@@ -156,9 +156,9 @@ async def test_real_admission_cooldown_retains_discovery_failure(
     fetch.assert_awaited_once()
     assert cooldown.value.__cause__ is None
     assert cooldown.value.__context__ is None
-    assert _provider_query_failure_reason(
+    assert provider_query_failure_reason(
         cooldown.value
-    ) == _provider_query_failure_reason(error)
+    ) == provider_query_failure_reason(error)
 
 
 def test_recovery_wrapper_cycles_do_not_hang_classification() -> None:
@@ -166,6 +166,6 @@ def test_recovery_wrapper_cycles_do_not_hang_classification() -> None:
     wrapper = ProviderRecoveryExhausted(error)
     error.__cause__ = wrapper
     assert (
-        _provider_query_failure_reason(wrapper)
+        provider_query_failure_reason(wrapper)
         == "Could not load models. Check the provider's settings and retry."
     )
