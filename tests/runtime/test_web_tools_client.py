@@ -222,6 +222,15 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             "Hello world",
         ),
         (
+            {"content-type": "text/html"},
+            None,
+            b"<html><head><title>Test Title</title></head><body>"
+            b'<svg viewBox="0 0 24 24"><title>Open menu</title><path d=""/></svg>'
+            b"<svg/><p>Hello world</p></body></html>",
+            "Test Title",
+            "Hello world",
+        ),
+        (
             {},
             None,
             b"Plain utf-8 body",
