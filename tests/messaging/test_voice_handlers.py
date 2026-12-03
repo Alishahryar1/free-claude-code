@@ -10,7 +10,10 @@ from free_claude_code.messaging.platforms.discord import (
     DISCORD_AVAILABLE,
     DiscordRuntime,
 )
-from free_claude_code.messaging.platforms.discord_inbound import get_audio_attachment
+from free_claude_code.messaging.platforms.discord_inbound import (
+    discord_voice_request_from_event,
+    get_audio_attachment,
+)
 from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 
 
@@ -226,3 +229,14 @@ async def test_discord_bulk_voice_cancellation_delegates(
     assert await platform.cancel_all_pending_voices() == ()
 
     mock_cancel_all_pending_voices.assert_awaited_once()
+
+
+def test_discord_voice_status_uses_the_shared_transcribing_status() -> None:
+    message = MagicMock()
+    message.id = 1
+    message.reference = None
+    attachment = MagicMock(content_type="audio/ogg", filename="voice.ogg")
+
+    request = discord_voice_request_from_event(message, attachment, "123")
+
+    assert request.status_text == "⏳ **Transcribing voice note...**"
