@@ -30,10 +30,6 @@ from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.openai_chat.stream_output import (
     AnthropicChatStreamOutput,
 )
-from free_claude_code.providers.openai_chat.transport import (
-    _OpenAIChatStreamRunner,
-    _reserved_anthropic_tool_ids,
-)
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
@@ -152,23 +148,6 @@ def _make_request(model: str = "test-model", stream: bool = True, **overrides: o
     }
     request_overrides.update(overrides)
     return make_messages_request(model, **request_overrides)
-
-
-def _make_stream_runner(
-    provider: NvidiaNimProvider,
-    *,
-    request: MessagesRequest | None = None,
-    request_id: str = "test-request",
-) -> _OpenAIChatStreamRunner:
-    concrete_request = request or _make_request()
-    return _OpenAIChatStreamRunner(
-        provider._chat,
-        provider_call(concrete_request.model, request_id=request_id),
-        body=provider._chat._build_request_body(concrete_request),
-        tool_names=OpenAIToolNameCodec.from_request(concrete_request),
-        reserved_tool_ids=_reserved_anthropic_tool_ids(concrete_request),
-        output_factory=_make_anthropic_output,
-    )
 
 
 def _make_chunk(
