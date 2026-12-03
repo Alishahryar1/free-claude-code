@@ -129,21 +129,17 @@ class TestRenderMarkdownToDiscord:
         assert "Title" in result
         assert "Sub" in result
 
-    def test_heading_drops_inline_formatting_inside_its_bold(self) -> None:
-        # Nested ** would close the heading's bold early.
+    def test_heading_keeps_inline_formatting_inside_its_bold(self) -> None:
         result = DISCORD_MARKDOWN.render(
             "# Hello **world** and *it* `x` [l](https://a.b/c)"
         )
-        assert result == "**Hello world and it x l**"
+        assert result == "**Hello world and *it* `x` [l](https://a.b/c)**"
 
     def test_bold_italic(self) -> None:
-        result = DISCORD_MARKDOWN.render("**bold** *italic*")
-        assert "bold" in result
-        assert "italic" in result
+        assert DISCORD_MARKDOWN.render("**bold** *italic*") == "**bold** *italic*"
 
     def test_strikethrough(self) -> None:
-        result = DISCORD_MARKDOWN.render("~~strike~~")
-        assert "strike" in result
+        assert DISCORD_MARKDOWN.render("~~strike~~") == "~~strike~~"
 
     def test_inline_code(self) -> None:
         result = DISCORD_MARKDOWN.render("use `code` here")
@@ -171,17 +167,16 @@ class TestRenderMarkdownToDiscord:
 
     def test_link(self) -> None:
         result = DISCORD_MARKDOWN.render("[text](https://example.com)")
-        assert "text" in result
-        assert "https://example.com" in result
+        assert result == "[text](https://example.com)"
 
     def test_image_with_alt(self) -> None:
-        result = DISCORD_MARKDOWN.render("![alt](https://img.png)")
-        assert "alt" in result
-        assert "https://img.png" in result
+        # Discord shows URLs raw: escaping would turn the _ into \_.
+        result = DISCORD_MARKDOWN.render("![alt](https://img.png/a_b.png)")
+        assert result == "alt (https://img.png/a_b.png)"
 
     def test_image_without_alt(self) -> None:
-        result = DISCORD_MARKDOWN.render("![](https://img.png)")
-        assert "https://img.png" in result
+        result = DISCORD_MARKDOWN.render("![](https://img.png/a_b.png)")
+        assert result == "https://img.png/a_b.png"
 
     def test_gfm_table(self) -> None:
         text = "| A | B |\n|---|---|\n| 1 | 2 |"

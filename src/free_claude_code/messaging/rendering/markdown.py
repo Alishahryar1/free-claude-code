@@ -16,6 +16,7 @@ class _ListFrame(TypedDict):
 
 # Telegram MarkdownV2 escapes only these inside an inline link's destination.
 _LINK_URL_SPECIAL = frozenset("\\)")
+_STRONG_MARKERS = frozenset({"strong_open", "strong_close"})
 
 _MD = MarkdownIt("commonmark", {"html": False, "breaks": False})
 _MD.enable("strikethrough")
@@ -76,15 +77,6 @@ class MarkdownDialect:
         if suffix:
             return f"{base} {self.escape(suffix)}"
         return base
-
-    def _render_inline_plain(self, children: list[Token]) -> str:
-        out: list[str] = []
-        for tok in children:
-            if tok.type == "text" or tok.type == "code_inline":
-                out.append(self.escape(tok.content))
-            elif tok.type in {"softbreak", "hardbreak"}:
-                out.append("\n")
-        return "".join(out)
 
     def _render_inline(self, children: list[Token]) -> str:
         out: list[str] = []
@@ -296,12 +288,15 @@ class MarkdownDialect:
                 out.append(f"```\n{code}\n```")
                 out.append("\n")
             elif t == "inline":
+                children = tok.children or []
                 if in_heading:
-                    # Inner markers would close the heading's bold early.
-                    plain = self._render_inline_plain(tok.children or [])
-                    rendered = f"{self.strong}{plain}{self.strong}"
+                    # Nested bold would close the heading's own bold early.
+                    inner = self._render_inline(
+                        [c for c in children if c.type not in _STRONG_MARKERS]
+                    )
+                    rendered = f"{self.strong}{inner}{self.strong}"
                 else:
-                    rendered = self._render_inline(tok.children or [])
+                    rendered = self._render_inline(children)
                 if pending_prefix:
                     rendered = pending_prefix + rendered
                     pending_prefix = None
