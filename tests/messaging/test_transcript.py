@@ -1,10 +1,4 @@
-from free_claude_code.messaging.rendering.telegram_markdown import (
-    escape_md_v2,
-    escape_md_v2_code,
-    mdv2_bold,
-    mdv2_code_inline,
-    render_markdown_to_mdv2,
-)
+from free_claude_code.messaging.rendering.markdown import TELEGRAM_MARKDOWN_V2
 from free_claude_code.messaging.transcript import RenderCtx, TranscriptBuffer
 from free_claude_code.messaging.transcript.renderer import render_segments
 from free_claude_code.messaging.transcript.segments import Segment, SubagentSegment
@@ -13,11 +7,11 @@ from free_claude_code.messaging.transcript.subagents import SubagentState
 
 def _ctx() -> RenderCtx:
     return RenderCtx(
-        bold=mdv2_bold,
-        code_inline=mdv2_code_inline,
-        escape_code=escape_md_v2_code,
-        escape_text=escape_md_v2,
-        render_markdown=render_markdown_to_mdv2,
+        bold=TELEGRAM_MARKDOWN_V2.bold,
+        code_inline=TELEGRAM_MARKDOWN_V2.code_inline,
+        escape_code=TELEGRAM_MARKDOWN_V2.escape_code,
+        escape_text=TELEGRAM_MARKDOWN_V2.escape,
+        render_markdown=TELEGRAM_MARKDOWN_V2.render,
         thinking_tail_max=1000,
         tool_output_tail_max=1600,
         text_tail_max=2000,
@@ -272,10 +266,10 @@ def test_transcript_truncates_by_dropping_oldest_segments() -> None:
         t.apply({"type": "block_stop", "index": i})
 
     out = t.render(_ctx(), limit_chars=600, status="status")
-    assert escape_md_v2("... (truncated)") in out
+    assert TELEGRAM_MARKDOWN_V2.escape("... (truncated)") in out
     # We keep the tail and drop the oldest segments when truncating.
-    assert escape_md_v2("segment_59") in out
-    assert escape_md_v2("segment_0") not in out
+    assert TELEGRAM_MARKDOWN_V2.escape("segment_59") in out
+    assert TELEGRAM_MARKDOWN_V2.escape("segment_0") not in out
 
 
 def test_transcript_render_many_segments_completes_quickly() -> None:
@@ -287,7 +281,7 @@ def test_transcript_render_many_segments_completes_quickly() -> None:
         t.apply({"type": "block_stop", "index": i})
 
     out = t.render(_ctx(), limit_chars=500, status="ok")
-    assert escape_md_v2("... (truncated)") in out
+    assert TELEGRAM_MARKDOWN_V2.escape("... (truncated)") in out
     assert "199" in out  # last segment (MarkdownV2 escapes underscores)
     assert "seg_0 " not in out  # oldest segment dropped
 
@@ -355,6 +349,6 @@ def test_transcript_truncation_preserves_last_segment_tail() -> None:
 
     msg = t.render(_ctx(), limit_chars=100, status="✅ *Complete*")
     # Must include actual content (tail of last segment), not only "... (truncated)\n✅ *Complete*"
-    assert escape_md_v2("... (truncated)") in msg
+    assert TELEGRAM_MARKDOWN_V2.escape("... (truncated)") in msg
     assert "✅ *Complete*" in msg
     assert "actual output" in msg or "content" in msg or "x" in msg
