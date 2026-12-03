@@ -23,7 +23,7 @@ from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
-from free_claude_code.providers.openai_chat.transport import _ChatStreamPresenter
+from free_claude_code.providers.openai_chat.presentation import ChatStreamPresenter
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from tests.api.test_response_streams import _serve
@@ -688,14 +688,14 @@ async def test_thinking_behind_abandoned_tool_drains_before_recovery(
 async def test_normal_chat_finish_survives_later_parser_failure(
     wire: WireProtocol, reason: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    feed = _ChatStreamPresenter.feed
+    feed = ChatStreamPresenter.feed
 
-    def rejected_terminal(self: _ChatStreamPresenter, chunk: ChatCompletionChunk):
+    def rejected_terminal(self: ChatStreamPresenter, chunk: ChatCompletionChunk):
         yield from feed(self, chunk)
         if chunk.choices and chunk.choices[0].finish_reason is not None:
             raise RetryableProviderProtocolError("terminal parsing failed")
 
-    monkeypatch.setattr(_ChatStreamPresenter, "feed", rejected_terminal)
+    monkeypatch.setattr(ChatStreamPresenter, "feed", rejected_terminal)
     terminal = tool_events("chat", "")[-1]
     object_array(terminal["choices"])[0]["finish_reason"] = reason
     async with _harness("chat", lambda _: (200, [*partial_tool("chat"), terminal])) as (

@@ -1,6 +1,5 @@
 """Shared OpenAI Responses execution over the official SDK."""
 
-import asyncio
 import uuid
 from collections.abc import (
     AsyncIterator,
@@ -10,6 +9,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from contextlib import aclosing
 from functools import partial
 from typing import cast, override
 
@@ -48,12 +48,7 @@ from free_claude_code.core.openai_responses import (
 from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
-    ProviderExecution,
-    ProviderOperationKind,
-)
+from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
@@ -65,9 +60,6 @@ from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
     is_context_window_error_code,
     reports_context_window_incomplete,
-)
-from free_claude_code.providers.continuation import (
-    ContinuationRequest,
 )
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.endpoint_types import EndpointContext
@@ -83,7 +75,6 @@ from free_claude_code.providers.history_replay import (
 )
 from free_claude_code.providers.http import (
     ProviderAttemptScope,
-    maybe_await_aclose,
 )
 from free_claude_code.providers.openai_client import OpenAIRequestClient
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
@@ -345,86 +336,36 @@ class OpenAIResponsesTransport:
         extra_headers: Mapping[str, str],
         reasoning_correction: ReasoningCorrection | None = None,
     ) -> AsyncIterator[StreamOutput]:
-        execution = self._admission.start_execution(
-            request_id=call.request_id, model=str(body["model"])
-        )
         endpoint = (
             RequestEndpoint(endpoint_context) if endpoint_context is not None else None
         )
         request_client = OpenAIRequestClient(self._endpoint_transport)
-        provider_stream = self._run_execution(
-            body,
-            reasoning_correction=reasoning_correction,
+        plan = AttemptPlan(
+            body=resolve_history_overrides(body),
+            admission=self._admission,
             request_id=call.request_id,
-            response_model=call.response_model,
-            presenter_factory=presenter_factory,
-            execution=execution,
-            endpoint=endpoint,
-            request_client=request_client,
-            extra_headers=extra_headers,
             continuation=call.continuation,
+            corrector=partial(self._corrector, reasoning_correction),
+            start=partial(
+                _ResponsesAttempt,
+                transport=self,
+                endpoint=endpoint,
+                request_client=request_client,
+                extra_headers=extra_headers,
+                presenter_factory=presenter_factory,
+            ),
+            reporting=FailureReporting(read_timeout_s=self._read_timeout_s),
+            provider_name=self._provider_name,
+            transport="responses",
+            gateway_model=call.response_model,
+            refreshable=endpoint,
         )
         try:
-            async for event in provider_stream:
-                yield event
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            execution.fail(error)
-            raise
-        else:
-            execution.succeed()
+            async with aclosing(run_attempts(plan)) as outputs:
+                async for output in outputs:
+                    yield output
         finally:
-            try:
-                await maybe_await_aclose(provider_stream)
-            finally:
-                try:
-                    await request_client.aclose()
-                finally:
-                    execution.abandon()
-
-    def _run_execution(
-        self,
-        body: JsonObject,
-        *,
-        request_id: str | None,
-        response_model: str,
-        presenter_factory: ResponsesPresenterFactory,
-        execution: ProviderExecution,
-        endpoint: RequestEndpoint | None = None,
-        request_client: OpenAIRequestClient,
-        extra_headers: Mapping[str, str] | None = None,
-        reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[StreamOutput]:
-        body = resolve_history_overrides(body)
-        continuation_request = ContinuationRequest("responses")
-        operation_kind = ProviderOperationKind.GENERATION
-        if continuation is not None:
-            body = continuation_request.build(body, continuation)
-            operation_kind = ProviderOperationKind.CONTINUATION
-        return run_attempts(
-            AttemptPlan(
-                body=body,
-                operation_kind=operation_kind,
-                execution=execution,
-                continuation=continuation_request,
-                corrector=partial(self._corrector, reasoning_correction),
-                start=partial(
-                    _ResponsesAttempt,
-                    transport=self,
-                    endpoint=endpoint,
-                    request_client=request_client,
-                    extra_headers=extra_headers,
-                    presenter_factory=presenter_factory,
-                ),
-                reporting=FailureReporting(read_timeout_s=self._read_timeout_s),
-                provider_name=self._provider_name,
-                transport="responses",
-                gateway_model=response_model,
-                refreshable=endpoint,
-            )
-        )
+            await request_client.aclose()
 
     def _corrector(self, reasoning: ReasoningCorrection | None) -> RequestCorrector:
         return RequestCorrector(

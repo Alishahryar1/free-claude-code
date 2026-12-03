@@ -1,6 +1,5 @@
 """Native Messages HTTP execution with one admitted recovery budget."""
 
-import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
@@ -49,21 +48,13 @@ from free_claude_code.core.reasoning import (
     ReasoningPolicy,
 )
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
-    ProviderExecution,
-    ProviderOperationKind,
-)
+from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
     FailureReporting,
     TransportAttempt,
     run_attempts,
-)
-from free_claude_code.providers.continuation import (
-    ContinuationRequest,
 )
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.endpoint_types import EndpointContext
@@ -394,7 +385,7 @@ class AnthropicMessagesTransport:
             ),
         )
 
-    async def _stream(
+    def _stream(
         self,
         body: JsonObject,
         call: ProviderCall,
@@ -405,60 +396,14 @@ class AnthropicMessagesTransport:
         reasoning_correction: ReasoningCorrection | None = None,
         forwarding: _Forwarding | None = None,
     ) -> AsyncIterator[StreamOutput]:
-        execution = self._admission.start_execution(
-            request_id=call.request_id, model=str(body["model"])
-        )
-        run = self._run(
-            body,
-            reasoning_correction=reasoning_correction,
-            betas=betas,
-            endpoint_context=endpoint_context,
-            execution=execution,
-            response_model=call.response_model,
-            presenter_factory=presenter_factory,
-            continuation=call.continuation,
-            forwarding=forwarding,
-        )
-        try:
-            async for event in run:
-                yield event
-        except asyncio.CancelledError, GeneratorExit:
-            raise
-        except Exception as error:
-            execution.fail(error)
-            raise
-        else:
-            execution.succeed()
-        finally:
-            await maybe_await_aclose(run)
-            execution.abandon()
-
-    def _run(
-        self,
-        body: JsonObject,
-        *,
-        betas: tuple[str, ...],
-        endpoint_context: EndpointContext,
-        execution: ProviderExecution,
-        response_model: str,
-        presenter_factory: Callable[[ReplayOrigin], _Presenter],
-        reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
-        forwarding: _Forwarding | None = None,
-    ) -> AsyncIterator[StreamOutput]:
         native = forwarding is not None
         endpoint = RequestEndpoint(endpoint_context)
-        continuation_request = ContinuationRequest("messages")
-        operation_kind = ProviderOperationKind.GENERATION
-        if continuation is not None:
-            body = continuation_request.build(body, continuation)
-            operation_kind = ProviderOperationKind.CONTINUATION
         return run_attempts(
             AttemptPlan(
                 body=body,
-                operation_kind=operation_kind,
-                execution=execution,
-                continuation=continuation_request,
+                admission=self._admission,
+                request_id=call.request_id,
+                continuation=call.continuation,
                 corrector=partial(
                     RequestCorrector, "messages", reasoning=reasoning_correction
                 ),
@@ -475,7 +420,7 @@ class AnthropicMessagesTransport:
                 ),
                 provider_name=self._provider_name,
                 transport="messages",
-                gateway_model=response_model,
+                gateway_model=call.response_model,
                 # Forwarding reports an authentication rejection instead of resending.
                 refreshable=None if native else endpoint,
             )

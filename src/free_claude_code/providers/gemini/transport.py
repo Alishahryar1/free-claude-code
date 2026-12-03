@@ -1,6 +1,5 @@
 """Native GenerateContent attempts using the shared execution/recovery owners."""
 
-import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
 from functools import partial
@@ -13,16 +12,10 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
-from free_claude_code.core.continuation_request import ContinuationRequest
 from free_claude_code.core.history_replay import HistoryReplayError
 from free_claude_code.core.json_types import JsonObject, normalize_empty_array_field
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
-    ProviderExecution,
-    ProviderOperationKind,
-)
+from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
@@ -94,7 +87,7 @@ class GeminiTransport:
         self._history_cache = history_cache
         self._read_timeout = read_timeout
 
-    async def stream(
+    def stream(
         self,
         body: JsonObject,
         call: ProviderCall,
@@ -103,57 +96,13 @@ class GeminiTransport:
         output_factory: Callable[[], ChatStreamOutput | None],
         reasoning_correction: ReasoningCorrection | None = None,
     ) -> AsyncIterator[StreamOutput]:
-        execution = self._admission.start_execution(
-            request_id=call.request_id, model=str(body["model"])
-        )
-        run = self._run(
-            body,
-            execution=execution,
-            endpoint_context=endpoint_context,
-            response_model=call.response_model,
-            output_factory=output_factory,
-            include_thoughts=call.reasoning.output_enabled,
-            reasoning_correction=reasoning_correction,
-            continuation=call.continuation,
-        )
-        try:
-            async for event in run:
-                yield event
-        except asyncio.CancelledError, GeneratorExit:
-            raise
-        except Exception as error:
-            execution.fail(error)
-            raise
-        else:
-            execution.succeed()
-        finally:
-            await maybe_await_aclose(run)
-            execution.abandon()
-
-    def _run(
-        self,
-        body: JsonObject,
-        *,
-        execution: ProviderExecution,
-        endpoint_context: EndpointContext,
-        response_model: str,
-        output_factory: Callable[[], ChatStreamOutput | None],
-        include_thoughts: bool,
-        reasoning_correction: ReasoningCorrection | None,
-        continuation: ContinuationSeed | None,
-    ) -> AsyncIterator[StreamOutput]:
         endpoint = RequestEndpoint(endpoint_context)
-        continuation_request = ContinuationRequest("gemini")
-        operation = ProviderOperationKind.GENERATION
-        if continuation is not None:
-            body = continuation_request.build(body, continuation)
-            operation = ProviderOperationKind.CONTINUATION
         return run_attempts(
             AttemptPlan(
                 body=body,
-                operation_kind=operation,
-                execution=execution,
-                continuation=continuation_request,
+                admission=self._admission,
+                request_id=call.request_id,
+                continuation=call.continuation,
                 corrector=partial(
                     RequestCorrector, "gemini", reasoning=reasoning_correction
                 ),
@@ -161,10 +110,9 @@ class GeminiTransport:
                     _GeminiAttempt,
                     transport=self,
                     endpoint=endpoint,
-                    continuation=continuation_request,
-                    response_model=response_model,
+                    response_model=call.response_model,
                     output_factory=output_factory,
-                    include_thoughts=include_thoughts,
+                    include_thoughts=call.reasoning.output_enabled,
                 ),
                 reporting=FailureReporting(
                     read_timeout_s=self._read_timeout,
@@ -173,7 +121,7 @@ class GeminiTransport:
                 ),
                 provider_name="GEMINI",
                 transport="gemini",
-                gateway_model=response_model,
+                gateway_model=call.response_model,
                 refreshable=endpoint,
             )
         )
@@ -188,7 +136,6 @@ class _GeminiAttempt(TransportAttempt):
         *,
         transport: GeminiTransport,
         endpoint: RequestEndpoint,
-        continuation: ContinuationRequest,
         response_model: str,
         output_factory: Callable[[], ChatStreamOutput | None],
         include_thoughts: bool,
@@ -196,7 +143,6 @@ class _GeminiAttempt(TransportAttempt):
         super().__init__(context)
         self._transport = transport
         self._endpoint = endpoint
-        self._continuation = continuation
         self._response_model = response_model
         self._output_factory = output_factory
         self._include_thoughts = include_thoughts
@@ -287,7 +233,7 @@ class _GeminiAttempt(TransportAttempt):
             tool_names=frozenset(tool_defaults),
             tool_defaults=tool_defaults,
             include_thoughts=self._include_thoughts,
-            continuation_context=self._continuation.sent_context(
+            continuation_context=self.context.continuation.sent_context(
                 self.sent_body,
                 source=source,
                 source_paths=paths,
