@@ -95,7 +95,7 @@ class AttemptPlan:
     continuation: ContinuationSeed | None = None
     # The credential owner a rejected attempt may refresh, once per request.
     refreshable: RequestEndpoint | None = None
-    # Trace fields and payload, read from the first body sent.
+    # Trace fields and payload, read from the body before any attempt prepares it.
     sent_fields: Callable[[JsonObject], Mapping[str, Any]] | None = None
     sent_payload: Callable[[JsonObject], Mapping[str, Any]] | None = None
 
