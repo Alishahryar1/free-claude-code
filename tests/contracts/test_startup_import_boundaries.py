@@ -51,6 +51,16 @@ from free_claude_code.providers.admission_registry import ProviderAdmissionRegis
 async def main():
     loop = asyncio.get_running_loop()
     thread = threading.get_ident()
+    registry = ProviderAdmissionRegistry(ProviderAdmissionLimits(1, 2, 2, 5))
+    importers = []
+    class ImportSpy:
+        def find_spec(self, name, path=None, target=None):
+            if name == "free_claude_code.providers.groq":
+                importers.append(threading.get_ident())
+    sys.meta_path.insert(0, ImportSpy())
+    built_in = await create_provider("groq", Settings(groq_api_keys="test"), registry, provider_loaders={})
+    assert importers and thread not in importers, importers
+    await built_in.cleanup()
     provider = MagicMock(spec=BaseProvider)
     def load():
         assert threading.get_ident() != thread
@@ -60,7 +70,7 @@ async def main():
             assert threading.get_ident() == thread
             return provider
         return construct
-    assert await create_provider("groq", Settings(groq_api_keys="test"), ProviderAdmissionRegistry(ProviderAdmissionLimits(1, 2, 2, 5)), provider_loaders={"groq": load}) is provider
+    assert await create_provider("groq", Settings(groq_api_keys="test"), registry, provider_loaders={"groq": load}) is provider
     await provider.cleanup()
 
 asyncio.run(main())
