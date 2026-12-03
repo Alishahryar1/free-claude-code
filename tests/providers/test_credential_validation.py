@@ -8,7 +8,7 @@ import pytest
 
 from free_claude_code.config.admin.credentials import CredentialSubmission
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.settings import Settings, env_api_keys
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers import credential_validation as validation
 
@@ -122,15 +122,10 @@ def _settings(provider_id: str):
 
 
 async def _check_credentials(settings: Settings, keys: tuple[str, ...]):
-    owners = {
-        d.credential_env: d.credential_attr
-        for d in PROVIDER_CATALOG.values()
-        if d.credential_env and d.credential_attr
-    }
     submissions = tuple(
-        CredentialSubmission(key, settings.credential_keys(owners[key]))
+        CredentialSubmission(key, env_api_keys(settings, key))
         for key in dict.fromkeys(keys)
-        if key in owners
+        if any(d.credential_env == key for d in PROVIDER_CATALOG.values())
     )
     return await validation.check_credentials(settings, submissions)
 

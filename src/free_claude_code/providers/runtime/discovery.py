@@ -143,9 +143,8 @@ def is_optional_local_provider(settings: Settings, provider_id: str) -> bool:
         descriptor is not None
         and descriptor.local
         and provider_id not in referenced_provider_ids(settings)
-        # Validation retains explicitly supplied fields, even default-valued URLs.
-        and descriptor.base_url_attr not in settings.model_fields_set
-        and not (descriptor.proxy_attr and getattr(settings, descriptor.proxy_attr))
+        and settings.providers[provider_id].base_url is None
+        and settings.providers[provider_id].proxy is None
     )
 
 

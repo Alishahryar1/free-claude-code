@@ -9,7 +9,6 @@ from pydantic import ValidationError
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ModelCatalogPort
-from free_claude_code.config.api_keys import normalize_api_keys
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
@@ -88,9 +87,9 @@ class RecordingModelCatalogPublisher:
         )
 
 
-def _settings(model: str) -> Settings:
-    return Settings().model_copy(
-        update={"model": model, "nvidia_nim_api_keys": normalize_api_keys("test-key")}
+def _settings(model: str, **env: str) -> Settings:
+    return Settings.model_validate(
+        {"model": model, "NVIDIA_NIM_API_KEY": "test-key", **env}
     )
 
 
@@ -921,9 +920,7 @@ async def test_application_catalog_survives_generation_replacement() -> None:
 @pytest.mark.asyncio
 async def test_generation_lease_keeps_its_model_metadata_after_replacement() -> None:
     factory = RuntimeFactory()
-    first_settings = _settings("open_router/one").model_copy(
-        update={"open_router_api_keys": normalize_api_keys("open-router-key")}
-    )
+    first_settings = _settings("open_router/one", OPENROUTER_API_KEY="open-router-key")
     manager = ProviderRuntimeManager(first_settings, runtime_factory=factory)
     manager.cache_model_infos(
         "open_router",
@@ -971,9 +968,7 @@ async def test_generation_lease_keeps_its_model_metadata_after_replacement() -> 
 @pytest.mark.asyncio
 async def test_replacement_prunes_and_rejects_removed_remote_provider_cache() -> None:
     factory = RuntimeFactory()
-    first_settings = _settings("open_router/one").model_copy(
-        update={"open_router_api_keys": normalize_api_keys("open-router-key")}
-    )
+    first_settings = _settings("open_router/one", OPENROUTER_API_KEY="open-router-key")
     manager = ProviderRuntimeManager(first_settings, runtime_factory=factory)
     manager.cache_model_infos("open_router", {ProviderModelInfo("old-model")})
 

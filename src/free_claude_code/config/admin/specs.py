@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Literal
 
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.settings import env_setting_default, settings_env_keys
 
 type FieldType = Literal[
     "text",
@@ -46,7 +46,6 @@ class ConfigFieldSpec:
     label: str
     section_id: str
     field_type: FieldType = "text"
-    settings_attr: str | None = None
     provider_ids: tuple[str, ...] = ()
     options: tuple[str | ConfigOptionSpec, ...] = ()
     secret: bool = False
@@ -58,11 +57,9 @@ class ConfigFieldSpec:
     def resolved_default(self) -> str | None:
         """Return the Settings-owned default or Admin-only fallback."""
 
-        if self.settings_attr is None:
+        if not self.settings_backed:
             return None
-        value: object = Settings.model_fields[self.settings_attr].get_default(
-            call_default_factory=True
-        )
+        value = env_setting_default(self.key)
         if value is None or self.field_type == "api_key_list":
             return None
         if isinstance(value, bool):
@@ -72,7 +69,13 @@ class ConfigFieldSpec:
         return str(value)
 
     @property
+    def settings_backed(self) -> bool:
+        """Return whether a Settings value owns this env key."""
+
+        return self.key in settings_env_keys()
+
+    @property
     def nullable(self) -> bool:
         """Return whether Admin may explicitly remove this setting."""
 
-        return self.settings_attr is None or self.resolved_default() is None
+        return not self.settings_backed or self.resolved_default() is None

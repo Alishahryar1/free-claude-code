@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from free_claude_code.api.dependencies import app_services
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.routing import ModelRouter
-from free_claude_code.config.api_keys import normalize_api_keys
 from free_claude_code.config.custom_providers import CustomProviderDefinition
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
@@ -31,8 +30,9 @@ def _settings(
     model_opus: str | None = "open_router/anthropic/claude-opus",
     model_haiku: str | None = "deepseek/deepseek-chat",
     model_fallbacks: tuple[ModelFallback, ...] | None = None,
+    custom_providers: tuple[CustomProviderDefinition, ...] = (),
 ) -> Settings:
-    return Settings.model_construct(
+    return Settings(
         model=model,
         model_fable=model_fable,
         model_opus=model_opus,
@@ -41,9 +41,10 @@ def _settings(
         model_fallbacks=model_fallbacks,
         proxy_auth_enabled=False,
         proxy_auth_token="freecc",
-        deepseek_api_keys=normalize_api_keys("deepseek-key"),
-        open_router_api_keys=normalize_api_keys("open-router-key"),
-        wafer_api_keys=normalize_api_keys("wafer-key"),
+        DEEPSEEK_API_KEY="deepseek-key",
+        OPENROUTER_API_KEY="open-router-key",
+        WAFER_API_KEY="wafer-key",
+        custom_providers=custom_providers,
     )
 
 
@@ -231,8 +232,11 @@ def test_claude_models_use_custom_provider_display_name_without_changing_ids() -
         display_name="Phoenix",
         base_url="https://gateway.example/v1",
     )
-    settings = _settings(model=model_ref, model_opus=None, model_haiku=None).model_copy(
-        update={"custom_providers": (definition,)}
+    settings = _settings(
+        model=model_ref,
+        model_opus=None,
+        model_haiku=None,
+        custom_providers=(definition,),
     )
     app = create_test_app(settings)
     provider_manager_for_app(app).cache_model_infos(

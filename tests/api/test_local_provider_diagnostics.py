@@ -96,7 +96,7 @@ def test_catalog_local_provider_uses_its_configured_base_url(
     provider = replace(
         PROVIDER_CATALOG["ollama"],
         provider_id="another_local",
-        base_url_attr="lm_studio_base_url",
+        base_url_env="LM_STUDIO_BASE_URL",
     )
     monkeypatch.setitem(PROVIDER_CATALOG, provider.provider_id, provider)
     monkeypatch.setenv("LM_STUDIO_BASE_URL", "http://127.0.0.1:9123/custom")

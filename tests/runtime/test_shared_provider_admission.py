@@ -22,7 +22,7 @@ from tests.runtime.test_provider_manager import RuntimeFactory
 @pytest.mark.parametrize("protection", ["concurrency", "rate", "recovery"])
 async def test_replacement_cannot_bypass_existing_protection(protection: str) -> None:
     settings = Settings(
-        nvidia_nim_api_keys="test-key",
+        NVIDIA_NIM_API_KEY="test-key",
         provider_rate_limit=1 if protection == "rate" else 1000,
         provider_rate_window=60,
         provider_max_concurrency=1,
@@ -167,7 +167,7 @@ async def test_old_lazy_construction_uses_current_limits_and_survives_retirement
     None
 ):
     settings = Settings(
-        nvidia_nim_api_keys="test", provider_rate_limit=1000, provider_max_concurrency=1
+        NVIDIA_NIM_API_KEY="test", provider_rate_limit=1000, provider_max_concurrency=1
     )
     manager = ProviderRuntimeManager(settings)
     old_lease = await manager.acquire()
@@ -289,7 +289,7 @@ async def test_history_cache_survives_settings_and_key_replacement_but_clears_on
     from free_claude_code.core.history_replay import HistoryMode, ReplayOrigin
     from free_claude_code.providers.history_negotiation import HistoryNegotiation
 
-    settings = Settings(nvidia_nim_api_keys="first-key", provider_rate_limit=1000000)
+    settings = Settings(NVIDIA_NIM_API_KEY="first-key", provider_rate_limit=1000000)
     manager = ProviderRuntimeManager(settings)
     lease = await manager.acquire()
     cache = manager._history_cache
@@ -318,7 +318,7 @@ async def test_history_cache_survives_settings_and_key_replacement_but_clears_on
             NvidiaNimProvider, "list_model_infos", AsyncMock(return_value=frozenset())
         ):
             replacement = Settings(
-                nvidia_nim_api_keys="second-key", provider_rate_limit=1000000
+                NVIDIA_NIM_API_KEY="second-key", provider_rate_limit=1000000
             )
             await manager.replace(replacement, commit=AsyncMock())
             new = cast(
@@ -351,7 +351,7 @@ async def test_exceptional_factories_retain_history_cache_across_replacement(
         api_format=kind if kind != "anthropic" else "openai_chat", api_key="first"
     )
     settings = Settings(
-        anthropic_api_keys="first",
+        ANTHROPIC_API_KEY="first",
         custom_providers=() if kind == "anthropic" else (custom,),
     )
     provider_id = "anthropic" if kind == "anthropic" else custom.provider_id
@@ -363,15 +363,11 @@ async def test_exceptional_factories_retain_history_cache_across_replacement(
     try:
         old = await manager._current.runtime.resolve_provider(provider_id)
         assert old._history_cache is cache
-        replacement = settings.model_copy(
-            update={
-                "anthropic_api_keys": Settings(
-                    anthropic_api_keys="second"
-                ).anthropic_api_keys,
-                "custom_providers": ()
-                if kind == "anthropic"
-                else (custom.model_copy(update={"api_key": "second"}),),
-            }
+        replacement = Settings(
+            ANTHROPIC_API_KEY="second",
+            custom_providers=()
+            if kind == "anthropic"
+            else (custom.model_copy(update={"api_key": "second"}),),
         )
         with patch.object(
             type(old), "list_model_infos", AsyncMock(return_value=frozenset())

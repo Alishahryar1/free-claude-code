@@ -295,10 +295,10 @@ async def test_provider_discovery_call_and_result_round_trip(
                     await create_provider(
                         provider_id,
                         Settings(
-                            open_router_api_keys="test",
-                            nvidia_nim_api_keys="test",
-                            groq_api_keys="test",
-                            mistral_api_keys="test",
+                            OPENROUTER_API_KEY="test",
+                            NVIDIA_NIM_API_KEY="test",
+                            GROQ_API_KEY="test",
+                            MISTRAL_API_KEY="test",
                         ),
                         ProviderAdmissionRegistry(
                             ProviderAdmissionLimits(

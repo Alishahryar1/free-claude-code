@@ -40,7 +40,7 @@ def test_catalog_local_assignments_are_exact() -> None:
 def test_each_local_provider_has_a_configurable_base_url() -> None:
     for descriptor in PROVIDER_CATALOG.values():
         if descriptor.local:
-            assert descriptor.base_url_attr
+            assert descriptor.base_url_env
 
 
 def test_ollama_cloud_is_remote_and_distinct_from_local_ollama() -> None:
@@ -53,21 +53,21 @@ def test_ollama_cloud_is_remote_and_distinct_from_local_ollama() -> None:
     assert local.credential_env is None
 
 
-def test_provider_configuration_attrs_cover_multi_field_and_adc_providers() -> None:
-    assert PROVIDER_CATALOG["azure_openai"].configuration_attrs() == (
-        "azure_openai_api_keys",
-        "azure_openai_base_url",
+def test_provider_configuration_envs_cover_multi_field_and_adc_providers() -> None:
+    assert PROVIDER_CATALOG["azure_openai"].configuration_envs() == (
+        "AZURE_OPENAI_API_KEY",
+        "AZURE_OPENAI_BASE_URL",
     )
-    assert PROVIDER_CATALOG["cloudflare"].configuration_attrs() == (
-        "cloudflare_api_tokens",
-        "cloudflare_account_id",
+    assert PROVIDER_CATALOG["cloudflare"].configuration_envs() == (
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID",
     )
-    assert PROVIDER_CATALOG["vertex"].configuration_attrs() == ("vertex_project_id",)
+    assert PROVIDER_CATALOG["vertex"].configuration_envs() == ("VERTEX_PROJECT_ID",)
 
 
 def test_every_provider_declares_its_configuration_boundary() -> None:
     assert all(
-        descriptor.configuration_attrs()
+        descriptor.configuration_envs()
         or descriptor.static_credential is not None
         or descriptor.auth_kind is ProviderAuthKind.CONNECTED_ACCOUNT
         for descriptor in PROVIDER_CATALOG.values()
@@ -79,7 +79,7 @@ def test_openai_is_a_connected_account_without_api_key_configuration() -> None:
 
     assert descriptor.auth_kind is ProviderAuthKind.CONNECTED_ACCOUNT
     assert descriptor.credential_env is None
-    assert descriptor.configuration_attrs() == ()
+    assert descriptor.configuration_envs() == ()
     assert descriptor.default_base_url == "https://chatgpt.com/backend-api/codex"
 
 
@@ -89,8 +89,8 @@ def test_openai_api_is_a_separate_key_configured_provider() -> None:
 
     assert api.auth_kind is ProviderAuthKind.CONFIGURATION
     assert api.credential_env == "OPENAI_API_KEY"
-    assert api.configuration_attrs() == ("openai_api_keys",)
-    assert api.proxy_attr == "openai_api_proxy"
+    assert api.configuration_envs() == ("OPENAI_API_KEY",)
+    assert api.proxy_env == "OPENAI_API_PROXY"
     assert api.default_base_url == "https://api.openai.com/v1"
     assert subscription.auth_kind is ProviderAuthKind.CONNECTED_ACCOUNT
     assert subscription.credential_env is None
@@ -100,5 +100,5 @@ def test_copilot_is_connected_without_credential_configuration() -> None:
     descriptor = PROVIDER_CATALOG["github_copilot"]
     assert descriptor.auth_kind is ProviderAuthKind.CONNECTED_ACCOUNT
     assert descriptor.credential_env is None
-    assert descriptor.configuration_attrs() == ()
+    assert descriptor.configuration_envs() == ()
     assert descriptor.default_base_url == "https://api.githubcopilot.com"

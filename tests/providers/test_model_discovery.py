@@ -9,7 +9,6 @@ import pytest
 from free_claude_code.application.model_catalog import read_model_catalog
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
-from free_claude_code.config.api_keys import normalize_api_keys
 from free_claude_code.config.loader import compose_settings_snapshot
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import (
@@ -45,13 +44,7 @@ def _settings(
     model_sonnet: str | None = None,
     model_haiku: str | None = None,
     model_fallbacks: tuple[ModelFallback, ...] | None = None,
-    nvidia_nim_api_keys: str = "",
-    open_router_api_keys: str = "",
-    deepseek_api_keys: str = "",
-    wafer_api_keys: str = "",
-    opencode_api_keys: str = "",
-    zai_api_keys: str = "",
-    vertex_project_id: str = "",
+    **provider_env: str,
 ) -> Settings:
     return Settings.model_construct(
         model=model,
@@ -60,13 +53,7 @@ def _settings(
         model_sonnet=model_sonnet,
         model_haiku=model_haiku,
         model_fallbacks=model_fallbacks,
-        nvidia_nim_api_keys=normalize_api_keys(nvidia_nim_api_keys),
-        open_router_api_keys=normalize_api_keys(open_router_api_keys),
-        deepseek_api_keys=normalize_api_keys(deepseek_api_keys),
-        wafer_api_keys=normalize_api_keys(wafer_api_keys),
-        opencode_api_keys=normalize_api_keys(opencode_api_keys),
-        zai_api_keys=normalize_api_keys(zai_api_keys),
-        vertex_project_id=vertex_project_id,
+        providers=Settings.model_validate(provider_env).providers,
         log_api_error_tracebacks=False,
     )
 
@@ -523,8 +510,8 @@ class FakeProvider(BaseProvider):
 async def test_runtime_warm_caches_all_referenced_provider_models() -> None:
     settings = _settings(
         model_fallbacks=(ModelFallback(model="open_router/anthropic/claude-opus"),),
-        nvidia_nim_api_keys="nim-key",
-        open_router_api_keys="open-router-key",
+        NVIDIA_NIM_API_KEY="nim-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     nim = FakeProvider(_infos("nim-model"))
     router = FakeProvider(_infos("anthropic/claude-opus"))
@@ -552,7 +539,7 @@ async def test_runtime_warm_caches_all_referenced_provider_models() -> None:
 async def test_runtime_warm_treats_model_lists_as_discovery_metadata() -> None:
     settings = _settings(
         model_sonnet="nvidia_nim/nim-model",
-        nvidia_nim_api_keys="nim-key",
+        NVIDIA_NIM_API_KEY="nim-key",
     )
     runtime = _manager(
         settings,
@@ -570,8 +557,8 @@ async def test_runtime_warm_treats_model_lists_as_discovery_metadata() -> None:
 async def test_runtime_warm_reports_query_failures_without_blocking() -> None:
     settings = _settings(
         model_opus="open_router/anthropic/claude-opus",
-        nvidia_nim_api_keys="nim-key",
-        open_router_api_keys="open-router-key",
+        NVIDIA_NIM_API_KEY="nim-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     runtime = _manager(
         settings,
@@ -626,8 +613,8 @@ async def test_runtime_warm_queries_referenced_providers_concurrently() -> None:
 @pytest.mark.asyncio
 async def test_startup_discovery_queries_each_successful_provider_once() -> None:
     settings = _settings(
-        nvidia_nim_api_keys="nim-key",
-        open_router_api_keys="open-router-key",
+        NVIDIA_NIM_API_KEY="nim-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     nim = FakeProvider(_infos("nim-model"))
     router = FakeProvider(_infos("anthropic/claude-sonnet"))
@@ -652,7 +639,7 @@ async def test_startup_discovery_queries_each_successful_provider_once() -> None
 
 @pytest.mark.asyncio
 async def test_failed_startup_discovery_remains_eligible_for_explicit_refresh() -> None:
-    settings = _settings(nvidia_nim_api_keys="nim-key")
+    settings = _settings(NVIDIA_NIM_API_KEY="nim-key")
     nim = FakeProvider(error=RuntimeError("upstream unavailable"))
     runtime = _manager(settings, {"nvidia_nim": nim})
 
@@ -670,7 +657,7 @@ async def test_runtime_refresh_model_list_cache_uses_configured_remote_keys_and_
 ):
     settings = _settings(
         model="lmstudio/local-qwen",
-        open_router_api_keys="open-router-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     runtime = _manager(
         settings,
@@ -698,7 +685,7 @@ async def test_runtime_refresh_model_list_cache_treats_vertex_project_as_configu
 ):
     settings = _settings(
         model="nvidia_nim/nim-model",
-        vertex_project_id="vertex-project",
+        VERTEX_PROJECT_ID="vertex-project",
     )
     runtime = _manager(
         settings,
@@ -718,7 +705,7 @@ async def test_runtime_refresh_model_list_cache_treats_vertex_project_as_configu
 async def test_runtime_refresh_model_list_cache_keeps_prior_cache_on_failure() -> None:
     settings = _settings(
         model="nvidia_nim/cached-model",
-        nvidia_nim_api_keys="nim-key",
+        NVIDIA_NIM_API_KEY="nim-key",
     )
     runtime = _manager(
         settings,
