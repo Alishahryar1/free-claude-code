@@ -4865,11 +4865,12 @@ def test_installers_use_native_clients_and_single_python_selection() -> None:
             "https://github.com/Alishahryar1/free-claude-code/archive/refs/heads/main.zip"
             not in text
         )
-        assert "python install" not in text
         assert "--refresh-package" in text
         assert "tool update-shell" in text
         assert "--python" in text
 
+    # macOS pre-installs the GIL build with `uv python install`; Windows never does.
+    assert "python install" not in powershell
     assert "https://pi.dev/install.sh" in shell
     assert "https://pi.dev/install.ps1" in powershell
     assert "https://x.ai/cli/install.sh" in shell
