@@ -238,8 +238,6 @@ class CodexAppServer:
             await self._write({"id": request_id, "method": method, "params": params})
             async with asyncio.timeout(30):
                 return await asyncio.shield(future)
-        except asyncio.CancelledError:
-            raise
         except TimeoutError as exc:
             raise CodeUnavailableError(
                 "Codex did not acknowledge the request. It was not resent."

@@ -1234,6 +1234,8 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "kilo": KiloProvider,
         "cerebras": OpenAIChatProvider,
     }
+    # Every implementation row is resolved by constructing its provider here.
+    assert set(cases) == set(PROVIDER_CATALOG)
     sentinel_admission = MagicMock(spec=ProviderAdmissionController)
     auth = MagicMock()
 

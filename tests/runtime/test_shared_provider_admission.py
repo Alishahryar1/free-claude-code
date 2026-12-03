@@ -273,7 +273,7 @@ async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succ
     assert manager._admission_registry.get(custom_id) is controller
     assert controller._expiry_timer is timer and not timer.cancelled()
     factory.runtimes[0].cleanup_error = None
-    await manager._close_generation(manager._retired[1], forced=False)
+    await manager._close_generation(manager._retired[1])
     assert custom_id not in manager._admission_registry._controllers
     assert timer.cancelled()
     assert not controller._episodes

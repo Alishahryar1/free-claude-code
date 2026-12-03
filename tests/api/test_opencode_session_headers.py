@@ -93,12 +93,12 @@ async def wire_client(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI", side_effect=sdk
     ):
         provider = create_opencode_provider(
-            provider_id,
             make_provider_config(
                 api_key="test_opencode_key",
                 base_url="https://opencode.ai/zen/v1",
             ),
-            immediate_admission(provider_name=provider_id),
+            provider_id=provider_id,
+            admission=immediate_admission(provider_name=provider_id),
             catalog_client=httpx.AsyncClient(transport=httpx.MockTransport(catalog)),
         )
     app = create_test_app(

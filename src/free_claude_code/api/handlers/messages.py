@@ -1,6 +1,5 @@
 """Claude Messages API product flow."""
 
-import asyncio
 import sys
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
@@ -173,10 +172,6 @@ class MessagesHandler:
                 message, error, _complete = await aggregate_anthropic_sse_to_message(
                     classifier_response(frames) if hide_reasoning else frames
                 )
-            except GeneratorExit:
-                raise
-            except asyncio.CancelledError:
-                raise
             except ApplicationError:
                 raise
             except ExecutionFailure as exc:

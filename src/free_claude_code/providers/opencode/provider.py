@@ -290,11 +290,11 @@ class OpenCodeProvider(BaseProvider):
 
 
 def create_opencode_provider(
-    provider_id: str,
     config: ProviderConfig,
+    *,
+    provider_id: str,
     admission: ProviderAdmissionController,
     history_cache: HistoryModeCache | None = None,
-    *,
     catalog_client: httpx.AsyncClient | None = None,
 ) -> OpenCodeProvider:
     """Construct one catalog-aware OpenCode provider."""

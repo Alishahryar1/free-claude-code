@@ -139,8 +139,6 @@ class ProviderRuntime:
         for provider_id, provider in list(self._providers.items()):
             try:
                 await provider.cleanup()
-            except asyncio.CancelledError:
-                raise
             except Exception as exc:
                 errors.append(exc)
             else:

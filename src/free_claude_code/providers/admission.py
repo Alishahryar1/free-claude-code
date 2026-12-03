@@ -204,8 +204,6 @@ class ProviderExecution:
                 attempt = await self.open_attempt(operation_kind)
                 try:
                     result = await fn()
-                except asyncio.CancelledError:
-                    raise
                 except Exception as error:
                     decision = await attempt.fail(
                         error,

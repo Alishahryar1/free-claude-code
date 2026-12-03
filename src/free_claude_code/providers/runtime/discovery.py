@@ -39,7 +39,7 @@ def safe_discovery_failure_message(value: object) -> str:
     return _FAILURE_MESSAGES["unknown"]
 
 
-def _provider_query_failure_reason(exc: BaseException) -> str:
+def provider_query_failure_reason(exc: BaseException) -> str:
     """Classify the transport cause without copying upstream text or URLs."""
     import openai
 
