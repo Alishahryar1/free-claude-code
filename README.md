@@ -198,7 +198,7 @@ Other clients and SDKs can call FCC directly. See [Use The API Directly](#use-th
    subscription access, use **Providers → OAuth providers** instead.
 3. Search the `MODEL` dropdown and select a model. If the provider cannot list
    models, enter `<provider-id>/<exact-provider-model-id>` manually.
-4. Click **Apply**.
+4. Click **Apply**. If you reload or leave the Admin page with unsaved settings, your browser may ask whether to discard them.
 
 Optional: add an ordered **Fallback Models** list under **Model Config**. It
 applies to every connected client. A failed request may reach and consume usage
