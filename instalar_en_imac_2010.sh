@@ -23,6 +23,16 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     exit 1
 fi
 
+# Detectar arquitectura para Homebrew
+ARCH=$(uname -m)
+if [[ "$ARCH" == "arm64" ]]; then
+    HOMEBREW_PREFIX="/opt/homebrew"
+    log_info "Arquitectura detectada: Apple Silicon (arm64)"
+else
+    HOMEBREW_PREFIX="/usr/local"
+    log_info "Arquitectura detectada: Intel (x86_64) - usando $HOMEBREW_PREFIX"
+fi
+
 log_info "============================================================"
 log_info "  Free Claude Code - Instalador iMac 2010 (macOS Sonoma)"
 log_info "============================================================"
@@ -30,16 +40,31 @@ echo
 
 log_info "Verificando Homebrew..."
 if ! command -v brew &> /dev/null; then
-    log_warn "Homebrew no encontrado. Instalando..."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-    if [[ -f "/opt/homebrew/bin/brew" ]]; then
-        eval "$(/opt/homebrew/bin/brew shellenv)"
-    elif [[ -f "/usr/local/bin/brew" ]]; then
-        eval "$(/usr/local/bin/brew shellenv)"
+    log_warn "Homebrew no encontrado. Instalando para $ARCH..."
+    # Para Intel en macOS 14+, forzar instalacion en /usr/local
+    if [[ "$ARCH" == "x86_64" ]]; then
+        # Instalacion no interactiva especificando prefix
+        NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" <<< ""
+        # Verificar que se instalo en /usr/local
+        if [[ -f "/usr/local/bin/brew" ]]; then
+            eval "$(/usr/local/bin/brew shellenv)"
+        else
+            log_err "Homebrew no se instalo correctamente en /usr/local"
+            exit 1
+        fi
+    else
+        # Apple Silicon - instalacion normal
+        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+        if [[ -f "/opt/homebrew/bin/brew" ]]; then
+            eval "$(/opt/homebrew/bin/brew shellenv)"
+        fi
     fi
 else
     log_ok "Homebrew ya instalado: $(brew --version | head -1)"
 fi
+
+# Verificar que Homebrew funciona correctamente
+eval "$("$HOMEBREW_PREFIX/bin/brew" shellenv)"
 
 log_info "Instalando Python 3.13..."
 if brew list python@3.13 &> /dev/null; then
@@ -50,7 +75,7 @@ else
 fi
 
 PYTHON_BIN="$(brew --prefix python@3.13)/bin/python3.13"
-if [[ ! -x "$PYTHON_BIN" ]]; then
+if [[ ! -x "$PYTHON_BIN" ]] && [[ "$ARCH" == "arm64" ]]; then
     PYTHON_BIN="$(which python3.13)"
 fi
 log_info "Python: $($PYTHON_BIN --version)"
