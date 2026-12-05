@@ -610,7 +610,7 @@ error: Grok Build installation failed with exit code 1.
 **Fix:** Reset the file's ownership to the current user:
 
 ```bash
-cp ~/.zshrc ~/.zshrc.tmp && rm -f ~/.zshrc && mv ~/.zshrc.tmp ~/.zshrc
+sudo chown "$USER" ~/.zshrc && chmod u+rw ~/.zshrc
 ```
 
 </details>
