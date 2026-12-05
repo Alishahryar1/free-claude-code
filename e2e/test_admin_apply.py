@@ -1,7 +1,7 @@
 """Rendered one-step Admin configuration workflow regressions."""
 
 import pytest
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Dialog, Page, Route, expect
 
 from e2e.provider_support import api_key_input, close_provider, open_provider
 from free_claude_code.core.json_types import JsonObject
@@ -37,6 +37,36 @@ def test_saved_unverified_notice_names_the_credential_owners(
     expect(dialog.get_by_text(message, exact=True)).to_be_visible()
     expect(page.locator("#messageArea")).to_contain_text(message)
     expect(page.locator("#dirtyState")).to_have_text("No changes")
+
+
+@pytest.mark.parametrize("provider_edit", [False, True], ids=["setting", "provider"])
+def test_reload_warns_only_for_unsaved_edits(
+    page: Page, admin_base_url: str, provider_edit: bool
+):
+    dialogs: list[str] = []
+
+    def accept_dialog(dialog: Dialog) -> None:
+        dialogs.append(dialog.type)
+        dialog.accept()
+
+    page.on("dialog", accept_dialog)
+    page.goto(f"{admin_base_url}/admin")
+    for discard in (False, True):
+        dialogs.clear()
+        if provider_edit:
+            open_provider(page, "mistral")
+            api_key_input(page, "MISTRAL_API_KEY").fill("unsaved-test-key")
+            if discard:
+                close_provider(page)
+        else:
+            field = page.locator("#field-PROVIDER_MAX_CONCURRENCY")
+            field.click()
+            original = field.input_value()
+            field.fill("27")
+            if discard:
+                field.fill(original)
+        page.reload()
+        assert dialogs == ([] if discard else ["beforeunload"])
 
 
 def test_apply_is_the_only_config_action_and_retains_invalid_edits(
