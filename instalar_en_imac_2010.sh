@@ -1,4 +1,3 @@
-
 #!/bin/bash
 # ============================================================
 # Free Claude Code - Instalador para iMac 2010 (macOS Sonoma via OpenCore)
@@ -23,14 +22,19 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     exit 1
 fi
 
-# Detectar arquitectura
+# Detectar arquitectura y modelo de CPU
 ARCH=$(uname -m)
-if [[ "$ARCH" == "arm64" ]]; then
-    HOMEBREW_PREFIX="/opt/homebrew"
-    log_info "Arquitectura detectada: Apple Silicon (arm64)"
-else
-    HOMEBREW_PREFIX="/usr/local"
-    log_info "Arquitectura detectada: Intel (x86_64) - usando $HOMEBREW_PREFIX"
+CPU_MODEL=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo "Desconocido")
+log_info "Arquitectura: $ARCH"
+log_info "CPU: $CPU_MODEL"
+
+# Verificar instrucciones disponibles (SSE4.2, AVX, etc.)
+if [[ "$ARCH" == "x86_64" ]]; then
+    log_info "Verificando instrucciones CPU..."
+    sysctl -n machdep.cpu.features machdep.cpu.leaf7_features 2>/dev/null | tr "," "
+" | grep -E "(SSE4|AVX|FMA)" | head -10 | while read line; do
+        log_info "  $line"
+    done
 fi
 
 log_info "============================================================"
@@ -38,101 +42,176 @@ log_info "  Free Claude Code - Instalador iMac 2010 (macOS Sonoma)"
 log_info "============================================================"
 echo
 
-log_info "Verificando Homebrew..."
-if ! command -v brew &> /dev/null; then
-    log_warn "Homebrew no encontrado. Instalando manualmente para $ARCH..."
+# ============================================================
+# FASE 1: Python 3.13 - Instalacion SIN Homebrew
+# ============================================================
+log_info "FASE 1: Buscando Python 3.13..."
 
-    # Para Intel, instalar Homebrew descargando el tarball directamente
-    # Esto evita las validaciones del script install.sh que rechazan hardware antiguo
-    if [[ "$ARCH" == "x86_64" ]]; then
-        log_info "Descargando Homebrew (tarball portable) para Intel x86_64..."
-
-        # Crear directorio de Homebrew
-        sudo mkdir -p "$HOMEBREW_PREFIX/Homebrew"
-        sudo chown -R "$(whoami):admin" "$HOMEBREW_PREFIX/Homebrew"
-
-        # Descargar y extraer Homebrew desde GitHub (versión portable)
-        # Usamos el tarball del repo brew que es lo que usa el instalador oficial
-        curl -fsSL "https://github.com/Homebrew/brew/tarball/master" | tar xz -C "$HOMEBREW_PREFIX/Homebrew" --strip-components=1
-
-        # Crear symlinks en bin
-        mkdir -p "$HOMEBREW_PREFIX/bin"
-        ln -sf "$HOMEBREW_PREFIX/Homebrew/bin/brew" "$HOMEBREW_PREFIX/bin/brew"
-
-        # Configurar entorno
-        eval "$("$HOMEBREW_PREFIX/bin/brew" shellenv)"
-
-        # Verificar instalación
-        if command -v brew &> /dev/null; then
-            log_ok "Homebrew instalado manualmente: $(brew --version | head -1)"
-        else
-            log_err "Falló la instalación manual de Homebrew"
-            exit 1
-        fi
-    else
-        # Apple Silicon - instalación normal con script oficial
-        log_info "Usando instalador oficial para Apple Silicon..."
-        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-        if [[ -f "/opt/homebrew/bin/brew" ]]; then
-            eval "$(/opt/homebrew/bin/brew shellenv)"
+# Funcion para probar si un python3.13 funciona
+test_python() {
+    local py="$1"
+    if [[ -x "$py" ]]; then
+        if "$py" -c "import sys; sys.exit(0 if sys.version_info >= (3,13) else 1)" 2>/dev/null; then
+            echo "$py"
+            return 0
         fi
     fi
+    return 1
+}
+
+# Buscar Python 3.13 en ubicaciones conocidas
+PYTHON_BIN=""
+for candidate in     "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13"     "/usr/local/bin/python3.13"     "/opt/homebrew/bin/python3.13"     "/opt/local/bin/python3.13"     "$(which python3.13 2>/dev/null)"     "$(which python3 2>/dev/null)"; do
+    if result=$(test_python "$candidate"); then
+        PYTHON_BIN="$result"
+        break
+    fi
+done
+
+if [[ -n "$PYTHON_BIN" ]]; then
+    log_ok "Python 3.13 encontrado: $PYTHON_BIN ($($PYTHON_BIN --version))"
 else
-    log_ok "Homebrew ya instalado: $(brew --version | head -1)"
-    # Asegurar que el entorno está configurado
-    eval "$("$HOMEBREW_PREFIX/bin/brew" shellenv)"
+    log_warn "Python 3.13 no encontrado. Descargando instalador oficial desde python.org..."
+    
+    # Descargar Python 3.13.x mas reciente para macOS 10.13+ (universal2 funciona en Intel)
+    PYTHON_VERSION="3.13.1"
+    PYTHON_URL="https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-macos11.pkg"
+    PKG_PATH="/tmp/python-${PYTHON_VERSION}-macos11.pkg"
+    
+    log_info "Descargando Python ${PYTHON_VERSION} desde python.org..."
+    if curl -fsSL -o "$PKG_PATH" "$PYTHON_URL"; then
+        log_ok "Descarga completada"
+        log_info "Instalando Python (requiere sudo)..."
+        if sudo installer -pkg "$PKG_PATH" -target /; then
+            log_ok "Python ${PYTHON_VERSION} instalado"
+            PYTHON_BIN="/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13"
+            # Verificar que funciona
+            if ! test_python "$PYTHON_BIN" >/dev/null; then
+                log_err "Python instalado pero no pasa la prueba de version"
+                exit 1
+            fi
+        else
+            log_err "Fallo la instalacion del paquete Python"
+            exit 1
+        fi
+        rm -f "$PKG_PATH"
+    else
+        log_err "No se pudo descargar Python desde python.org"
+        log_info "Intentando alternativa: python-3.13.1-macosx10.9.pkg (legacy)..."
+        PYTHON_URL_LEGACY="https://www.python.org/ftp/python/3.13.1/python-3.13.1-macosx10.9.pkg"
+        if curl -fsSL -o "$PKG_PATH" "$PYTHON_URL_LEGACY" && sudo installer -pkg "$PKG_PATH" -target /; then
+            log_ok "Python 3.13.1 (legacy) instalado"
+            PYTHON_BIN="/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13"
+            rm -f "$PKG_PATH"
+        else
+            log_err "No se pudo instalar Python 3.13"
+            exit 1
+        fi
+    fi
 fi
 
-log_info "Instalando Python 3.13..."
-if brew list python@3.13 &> /dev/null; then
-    log_ok "Python 3.13 ya instalado"
+# Verificar que el Python seleccionado arranca sin "Illegal instruction"
+log_info "Probando runtime de Python..."
+if ! "$PYTHON_BIN" -c "import sys, platform; print(f"OK: {sys.version} en {platform.machine()})"; then
+    log_err "Python fallo al ejecutarse (posible Illegal instruction)"
+    exit 1
+fi
+log_ok "Python runtime OK"
+
+# ============================================================
+# FASE 2: uv - Instalacion SIN Homebrew
+# ============================================================
+log_info "FASE 2: Verificando uv..."
+
+# Buscar uv en ubicaciones conocidas
+UV_BIN=""
+for candidate in     "$HOME/.local/bin/uv"     "/usr/local/bin/uv"     "/opt/homebrew/bin/uv"     "/opt/local/bin/uv"     "$(which uv 2>/dev/null)"; do
+    if [[ -x "$candidate" ]]; then
+        UV_BIN="$candidate"
+        break
+    fi
+done
+
+if [[ -n "$UV_BIN" ]]; then
+    log_ok "uv encontrado: $UV_BIN ($($UV_BIN --version))"
 else
-    brew install python@3.13
-    log_ok "Python 3.13 instalado"
+    log_warn "uv no encontrado. Instalando via script oficial..."
+    # El script oficial de uv NO usa Homebrew y funciona en cualquier macOS
+    if curl -LsSf https://astral.sh/uv/install.sh | sh; then
+        UV_BIN="$HOME/.local/bin/uv"
+        export PATH="$HOME/.local/bin:$PATH"
+        log_ok "uv instalado: $($UV_BIN --version)"
+    else
+        log_err "Fallo la instalacion de uv"
+        exit 1
+    fi
 fi
 
-PYTHON_BIN="$(brew --prefix python@3.13)/bin/python3.13"
-if [[ ! -x "$PYTHON_BIN" ]] && [[ "$ARCH" == "arm64" ]]; then
-    PYTHON_BIN="$(which python3.13)"
-fi
-log_info "Python: $($PYTHON_BIN --version)"
-
-log_info "Instalando uv..."
-if ! command -v uv &> /dev/null; then
-    curl -LsSf https://astral.sh/uv/install.sh | sh
-    export PATH="$HOME/.local/bin:$PATH"
-    log_ok "uv instalado"
-else
-    log_ok "uv ya instalado: $(uv --version)"
-fi
-
+# ============================================================
+# FASE 3: Clonar/actualizar repositorio
+# ============================================================
 REPO_DIR="$HOME/free-claude-code"
 REPO_URL="https://github.com/MartinKwiq/free-claude-code.git"
 
-log_info "Clonando repositorio desde $REPO_URL..."
-if [[ -d "$REPO_DIR" ]]; then
-    log_warn "Directorio $REPO_DIR ya existe. Actualizando..."
+log_info "FASE 3: Clonando/actualizando repositorio..."
+if [[ -d "$REPO_DIR/.git" ]]; then
+    log_info "Repositorio existe, actualizando..."
     cd "$REPO_DIR"
     git pull origin main
 else
+    log_info "Clonando repositorio..."
     git clone "$REPO_URL" "$REPO_DIR"
     cd "$REPO_DIR"
 fi
-
 log_ok "Repositorio en: $REPO_DIR"
 
-log_info "Creando entorno virtual e instalando dependencias..."
-$PYTHON_BIN -m venv .venv
+# ============================================================
+# FASE 4: Entorno virtual e instalar dependencias
+# ============================================================
+log_info "FASE 4: Creando entorno virtual e instalando dependencias..."
+
+# Usar el Python encontrado para crear venv
+if [[ -d ".venv" ]]; then
+    log_info "Entorno virtual existente, verificando..."
+    # Verificar que usa el Python correcto
+    if [[ -f ".venv/pyvenv.cfg" ]]; then
+        VENV_PYTHON=".venv/bin/python"
+        if ! test_python "$VENV_PYTHON" >/dev/null; then
+            log_warn "Venv usa Python incompatible, recreando..."
+            rm -rf .venv
+        fi
+    fi
+fi
+
+if [[ ! -d ".venv" ]]; then
+    log_info "Creando entorno virtual con $PYTHON_BIN..."
+    "$PYTHON_BIN" -m venv .venv
+fi
+
 source .venv/bin/activate
 
-.venv/bin/pip install --upgrade pip
-.venv/bin/pip install uv
+# Verificar Python en venv
+VENV_PY=".venv/bin/python"
+if ! test_python "$VENV_PY" >/dev/null; then
+    log_err "Python en venv no es 3.13+"
+    exit 1
+fi
+log_ok "Venv Python: $($VENV_PY --version)"
 
+# Actualizar pip y uv en el venv
+log_info "Actualizando pip y uv en venv..."
+"$VENV_PY" -m pip install --upgrade pip --quiet
+"$VENV_PY" -m pip install uv --quiet
+
+# Instalar dependencias del proyecto
 log_info "Instalando free-claude-code (esto puede tardar unos minutos)..."
 .venv/bin/uv pip install -e .
 
 log_ok "Dependencias instaladas correctamente"
 
+# ============================================================
+# FASE 5: Configuracion optimizada para iMac 2010 (2 nucleos)
+# ============================================================
 CONFIG_DIR="$HOME/.fcc"
 mkdir -p "$CONFIG_DIR"
 
@@ -140,7 +219,7 @@ SETTINGS_FILE="$CONFIG_DIR/settings.env"
 
 log_info "Creando configuracion optimizada para iMac 2010 (2 nucleos)..."
 
-cat > "$SETTINGS_FILE" << 'EOF'
+cat > "$SETTINGS_FILE" << "EOF"
 # ============================================================
 # Free Claude Code - Configuracion para iMac 2010
 # Intel Core i3 (2 nucleos), 16GB RAM, macOS Sonoma
@@ -177,47 +256,53 @@ log_ok "Configuracion creada en: $SETTINGS_FILE"
 log_warn "IMPORTANTE: Edita $SETTINGS_FILE y agrega tu NVIDIA_NIM_API_KEY"
 log_warn "Obten tu key gratis en: https://build.nvidia.com/settings/api-keys"
 
+# ============================================================
+# FASE 6: Scripts de lanzamiento
+# ============================================================
 BIN_DIR="$HOME/.local/bin"
 mkdir -p "$BIN_DIR"
 
-cat > "$BIN_DIR/fcc-server" << 'EOF'
+cat > "$BIN_DIR/fcc-server" << "EOF"
 #!/bin/bash
 cd "$HOME/free-claude-code"
 source .venv/bin/activate
-export $(grep -v '^#' "$HOME/.fcc/settings.env" | xargs)
+export $(grep -v "^#" "$HOME/.fcc/settings.env" | xargs)
 exec python -m free_claude_code.cli.entrypoints serve
 EOF
 chmod +x "$BIN_DIR/fcc-server"
 
-cat > "$BIN_DIR/fcc-claude" << 'EOF'
+cat > "$BIN_DIR/fcc-claude" << "EOF"
 #!/bin/bash
 cd "$HOME/free-claude-code"
 source .venv/bin/activate
-export $(grep -v '^#' "$HOME/.fcc/settings.env" | xargs)
+export $(grep -v "^#" "$HOME/.fcc/settings.env" | xargs)
 exec python -m free_claude_code.cli.launchers.claude launch "$@"
 EOF
 chmod +x "$BIN_DIR/fcc-claude"
 
-cat > "$BIN_DIR/fcc-codex" << 'EOF'
+cat > "$BIN_DIR/fcc-codex" << "EOF"
 #!/bin/bash
 cd "$HOME/free-claude-code"
 source .venv/bin/activate
-export $(grep -v '^#' "$HOME/.fcc/settings.env" | xargs)
+export $(grep -v "^#" "$HOME/.fcc/settings.env" | xargs)
 exec python -m free_claude_code.cli.launchers.codex launch "$@"
 EOF
 chmod +x "$BIN_DIR/fcc-codex"
 
-cat > "$BIN_DIR/fcc-doctor" << 'EOF'
+cat > "$BIN_DIR/fcc-doctor" << "EOF"
 #!/bin/bash
 cd "$HOME/free-claude-code"
 source .venv/bin/activate
-export $(grep -v '^#' "$HOME/.fcc/settings.env" | xargs)
+export $(grep -v "^#" "$HOME/.fcc/settings.env" | xargs)
 exec python -m free_claude_code.cli.entrypoints doctor
 EOF
 chmod +x "$BIN_DIR/fcc-doctor"
 
 log_ok "Scripts de lanzamiento creados en: $BIN_DIR"
 
+# ============================================================
+# FASE 7: PATH en shell
+# ============================================================
 SHELL_RC=""
 if [[ -f "$HOME/.zshrc" ]]; then
     SHELL_RC="$HOME/.zshrc"
@@ -228,14 +313,17 @@ elif [[ -f "$HOME/.bashrc" ]]; then
 fi
 
 if [[ -n "$SHELL_RC" ]]; then
-    if ! grep -q '.local/bin' "$SHELL_RC" 2>/dev/null; then
-        echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$SHELL_RC"
+    if ! grep -q ".local/bin" "$SHELL_RC" 2>/dev/null; then
+        echo "export PATH="$HOME/.local/bin:$PATH"" >> "$SHELL_RC"
         log_ok "Agregado ~/.local/bin al PATH en $SHELL_RC"
     else
         log_ok "~/.local/bin ya esta en PATH"
     fi
 fi
 
+# ============================================================
+# RESUMEN FINAL
+# ============================================================
 echo
 log_info "============================================================"
 log_info "  INSTALACION COMPLETADA"
@@ -261,7 +349,7 @@ echo "  6. En otra terminal, usa Claude Code o Codex:"
 echo "     fcc-claude"
 echo "     fcc-codex"
 echo
-log_info "El servidor correra en: http://localhost:8082"
+log_info "El servidor corriera en: http://localhost:8082"
 log_info "Admin UI: http://localhost:8082/admin"
 echo
 log_warn "NOTA: Esta build SOLO soporta NVIDIA NIM para Whisper."
