@@ -112,7 +112,7 @@ fi
 
 # Verificar que el Python seleccionado arranca sin "Illegal instruction"
 log_info "Probando runtime de Python..."
-if ! "$PYTHON_BIN" -c "import sys, platform; print(f"OK: {sys.version} en {platform.machine()})"; then
+if ! "$PYTHON_BIN" -c 'import sys, platform; print(f"OK: {sys.version} en {platform.machine()}")'; then
     log_err "Python fallo al ejecutarse (posible Illegal instruction)"
     exit 1
 fi
@@ -314,7 +314,7 @@ fi
 
 if [[ -n "$SHELL_RC" ]]; then
     if ! grep -q ".local/bin" "$SHELL_RC" 2>/dev/null; then
-        echo "export PATH="$HOME/.local/bin:$PATH"" >> "$SHELL_RC"
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$SHELL_RC"
         log_ok "Agregado ~/.local/bin al PATH en $SHELL_RC"
     else
         log_ok "~/.local/bin ya esta en PATH"
