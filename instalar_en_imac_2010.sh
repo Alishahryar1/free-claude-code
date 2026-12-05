@@ -23,7 +23,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     exit 1
 fi
 
-# Detectar arquitectura para Homebrew
+# Detectar arquitectura
 ARCH=$(uname -m)
 if [[ "$ARCH" == "arm64" ]]; then
     HOMEBREW_PREFIX="/opt/homebrew"
@@ -40,20 +40,38 @@ echo
 
 log_info "Verificando Homebrew..."
 if ! command -v brew &> /dev/null; then
-    log_warn "Homebrew no encontrado. Instalando para $ARCH..."
-    # Para Intel en macOS 14+, forzar instalacion en /usr/local
+    log_warn "Homebrew no encontrado. Instalando manualmente para $ARCH..."
+
+    # Para Intel, instalar Homebrew descargando el tarball directamente
+    # Esto evita las validaciones del script install.sh que rechazan hardware antiguo
     if [[ "$ARCH" == "x86_64" ]]; then
-        # Instalacion no interactiva especificando prefix
-        NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" <<< ""
-        # Verificar que se instalo en /usr/local
-        if [[ -f "/usr/local/bin/brew" ]]; then
-            eval "$(/usr/local/bin/brew shellenv)"
+        log_info "Descargando Homebrew (tarball portable) para Intel x86_64..."
+
+        # Crear directorio de Homebrew
+        sudo mkdir -p "$HOMEBREW_PREFIX/Homebrew"
+        sudo chown -R "$(whoami):admin" "$HOMEBREW_PREFIX/Homebrew"
+
+        # Descargar y extraer Homebrew desde GitHub (versión portable)
+        # Usamos el tarball del repo brew que es lo que usa el instalador oficial
+        curl -fsSL "https://github.com/Homebrew/brew/tarball/master" | tar xz -C "$HOMEBREW_PREFIX/Homebrew" --strip-components=1
+
+        # Crear symlinks en bin
+        mkdir -p "$HOMEBREW_PREFIX/bin"
+        ln -sf "$HOMEBREW_PREFIX/Homebrew/bin/brew" "$HOMEBREW_PREFIX/bin/brew"
+
+        # Configurar entorno
+        eval "$("$HOMEBREW_PREFIX/bin/brew" shellenv)"
+
+        # Verificar instalación
+        if command -v brew &> /dev/null; then
+            log_ok "Homebrew instalado manualmente: $(brew --version | head -1)"
         else
-            log_err "Homebrew no se instalo correctamente en /usr/local"
+            log_err "Falló la instalación manual de Homebrew"
             exit 1
         fi
     else
-        # Apple Silicon - instalacion normal
+        # Apple Silicon - instalación normal con script oficial
+        log_info "Usando instalador oficial para Apple Silicon..."
         /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
         if [[ -f "/opt/homebrew/bin/brew" ]]; then
             eval "$(/opt/homebrew/bin/brew shellenv)"
@@ -61,10 +79,9 @@ if ! command -v brew &> /dev/null; then
     fi
 else
     log_ok "Homebrew ya instalado: $(brew --version | head -1)"
+    # Asegurar que el entorno está configurado
+    eval "$("$HOMEBREW_PREFIX/bin/brew" shellenv)"
 fi
-
-# Verificar que Homebrew funciona correctamente
-eval "$("$HOMEBREW_PREFIX/bin/brew" shellenv)"
 
 log_info "Instalando Python 3.13..."
 if brew list python@3.13 &> /dev/null; then
