@@ -213,6 +213,8 @@ _PROBES = (
     _Probe("nararoute", "/models", _MODELS, _AUTH_401),
     _Probe("experiential", "/models", _MODELS, _AUTH_401),
     _Probe("orcarouter", "/models", _MODELS, _AUTH_401),
+    # MartLLM's /models is public without a key but returns 401 for a bad one.
+    _Probe("martllm", "/models", _MODELS, _AUTH_401),
     # xKiro's /models is public; /usage requires the inference API key.
     # https://docs.xkiro.com/api/usage/
     _Probe(

@@ -25,6 +25,7 @@ from free_claude_code.config.provider_catalog import (
     HUGGINGFACE_DEFAULT_BASE,
     KIMI_CODE_DEFAULT_BASE,
     LLM7_DEFAULT_BASE,
+    MARTLLM_DEFAULT_BASE,
     MINIMAX_DEFAULT_BASE,
     NEBIUS_DEFAULT_BASE,
     OLLAMA_CLOUD_DEFAULT_BASE,
@@ -134,6 +135,7 @@ def _make_settings(**overrides: object):
     mock.cheaperinference_api_keys = "test_cheaperinference_key"
     mock.orcarouter_api_keys = "test_orcarouter_key"
     mock.atlascloud_api_keys = "test_atlascloud_key"
+    mock.martllm_api_keys = "test_martllm_key"
     mock.xkiro_api_keys = "test_xkiro_key"
     mock.nvidia_nim_proxy = None
     mock.open_router_proxy = None
@@ -186,6 +188,7 @@ def _make_settings(**overrides: object):
     mock.cheaperinference_proxy = None
     mock.orcarouter_proxy = None
     mock.atlascloud_proxy = None
+    mock.martllm_proxy = None
     mock.xkiro_proxy = None
     mock.kilo_api_keys = "test_kilo_key"
     mock.kilo_proxy = None
@@ -450,6 +453,36 @@ async def test_atlascloud_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.proxy_attr == "atlascloud_proxy"
     assert config.api_key == "atlascloud-token"
     assert config.base_url == ATLASCLOUD_DEFAULT_BASE
+    assert config.proxy == "http://proxy.test:8080"
+    assert isinstance(provider, OpenAIChatProvider)
+
+
+@pytest.mark.asyncio
+async def test_martllm_provider_config_uses_key_base_and_proxy() -> None:
+    descriptor = PROVIDER_CATALOG["martllm"]
+    settings = _make_settings(
+        martllm_api_keys="martllm-token",
+        martllm_base_url="https://unused.example/v1",
+        martllm_proxy="http://proxy.test:8080",
+    )
+
+    config = build_provider_config(descriptor, settings)
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+        provider = await create_provider(
+            "martllm",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+
+    assert descriptor.display_name == "MartLLM"
+    assert descriptor.credential_env == "MARTLLM_API_KEY"
+    assert descriptor.credential_attr == "martllm_api_keys"
+    assert descriptor.credential_url == "https://martllm.com/signup"
+    assert descriptor.default_base_url == MARTLLM_DEFAULT_BASE
+    assert descriptor.base_url_attr is None
+    assert descriptor.proxy_attr == "martllm_proxy"
+    assert config.api_key == "martllm-token"
+    assert config.base_url == MARTLLM_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
     assert isinstance(provider, OpenAIChatProvider)
 
@@ -1214,6 +1247,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "cheaperinference": OpenAIChatProvider,
         "orcarouter": OpenAIChatProvider,
         "atlascloud": OpenAIChatProvider,
+        "martllm": OpenAIChatProvider,
         "xkiro": OpenAIChatProvider,
         "opencode_go": OpenCodeProvider,
         "vercel": OpenAIChatProvider,
