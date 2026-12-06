@@ -4,7 +4,14 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Literal
 
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import env_setting_default, settings_env_keys
+
+_BASE_URL_ENV_KEYS = frozenset(
+    descriptor.base_url_env
+    for descriptor in PROVIDER_CATALOG.values()
+    if descriptor.base_url_env
+)
 
 type FieldType = Literal[
     "text",
@@ -78,4 +85,9 @@ class ConfigFieldSpec:
     def nullable(self) -> bool:
         """Return whether Admin may explicitly remove this setting."""
 
-        return not self.settings_backed or self.resolved_default() is None
+        return (
+            not self.settings_backed
+            or self.resolved_default() is None
+            # Removing a provider base URL restores the catalog default.
+            or self.key in _BASE_URL_ENV_KEYS
+        )

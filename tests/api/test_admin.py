@@ -2479,6 +2479,32 @@ def test_admin_apply_rejects_missing_required_value_without_writing(
     assert env_file.read_bytes() == baseline
 
 
+@pytest.mark.parametrize("submitted", [None, ""])
+def test_admin_apply_clears_provider_base_url_back_to_catalog_default(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    submitted: str | None,
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    _clear_process_config(monkeypatch)
+    env_file = tmp_path / ".fcc" / ".env"
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text(
+        "ANTHROPIC_AUTH_TOKEN=\nALIBABA_CLOUD_BASE_URL=https://custom.test/v1\n",
+        encoding="utf-8",
+    )
+    app = create_test_app()
+
+    response = post_config(
+        _local_client(app),
+        "/admin/api/config/apply",
+        json={"values": {"ALIBABA_CLOUD_BASE_URL": submitted}},
+    )
+
+    assert response_object(response)["applied"] is True
+    assert "ALIBABA_CLOUD_BASE_URL" not in env_file.read_text("utf-8")
+
+
 def test_admin_apply_preserves_false_and_numeric_zero(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

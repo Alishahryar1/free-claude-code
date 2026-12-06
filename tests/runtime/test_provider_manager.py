@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ModelCatalogPort
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
@@ -859,6 +860,31 @@ async def test_cancelled_shutdown_reuses_the_same_owned_cleanup_task() -> None:
     assert cleanup_calls == 1
     assert manager._retired == {}
     assert manager._closed
+
+
+@pytest.mark.parametrize(
+    ("base_url", "kept"),
+    [
+        (PROVIDER_CATALOG["lmstudio"].default_base_url, True),
+        ("http://studio.test/v1", False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_local_model_cache_follows_the_effective_endpoint(
+    base_url: str, kept: bool
+) -> None:
+    manager = ProviderRuntimeManager(
+        _settings("nvidia_nim/one"), runtime_factory=RuntimeFactory()
+    )
+    manager.cache_model_infos("lmstudio", {ProviderModelInfo("cached")})
+
+    await manager.replace(
+        _settings("nvidia_nim/one", LM_STUDIO_BASE_URL=base_url),
+        commit=AsyncMock(),
+    )
+
+    assert (manager.cached_model_ids().get("lmstudio") == frozenset({"cached"})) is kept
+    await manager.close()
 
 
 @pytest.mark.asyncio
