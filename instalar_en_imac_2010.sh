@@ -352,6 +352,24 @@ echo
 log_info "El servidor corriera en: http://localhost:8082"
 log_info "Admin UI: http://localhost:8082/admin"
 echo
-log_warn "NOTA: Esta build SOLO soporta NVIDIA NIM para Whisper."
-log_warn "La transcripcion local (CPU/CUDA) requiere instalar torch/transformers"
-log_warn "que son muy pesados para tu iMac 2010."
+log_ok "============================================================"
+log_ok "  ¡LISTO! Ahora:"
+log_ok "============================================================"
+echo
+log_info "  1. Inicia el servidor (SIN necesitar API key todavía):"
+echo "     fcc-server"
+echo
+log_info "  2. Abre el Admin UI en tu navegador:"
+echo "     http://localhost:8082/admin"
+echo
+log_info "  3. En la UI web -> Settings -> NVIDIA NIM -> pega tu API Key"
+log_info "     (Consiguela gratis en: https://build.nvidia.com/settings/api-keys)"
+echo
+log_info "  4. Activa 'Voice Notes' si quieres transcripcion de voz"
+echo
+log_info "  5. En OTRA terminal, usa Claude Code o Codex:"
+echo "     fcc-claude"
+echo "     fcc-codex"
+echo
+log_warn "NOTA: Voice notes no funcionara hasta que pongas la API key en Admin UI."
+log_warn "      El servidor arranca sin key (voice desactivado por defecto)."

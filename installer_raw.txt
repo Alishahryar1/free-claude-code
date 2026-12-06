@@ -1,0 +1,4 @@
+#!/bin/bash
+# Free Claude Code - Instalador iMac 2010
+set -euo pipefail
+echo Hello

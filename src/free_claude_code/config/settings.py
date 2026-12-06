@@ -859,9 +859,10 @@ class Settings(BaseModel):
             and self.whisper_device == "nvidia_nim"
             and not self.nvidia_nim_api_keys
         ):
-            raise ValueError(
-                "NVIDIA_NIM_API_KEY is required when WHISPER_DEVICE is 'nvidia_nim'. "
-                "Set it in the Admin UI."
+            # Permitir arranque sin key; se validará al usar voice (runtime)
+            import logging
+            logging.getLogger(__name__).warning(
+                "NVIDIA_NIM_API_KEY no configurada. Voice notes no funcionará hasta que la agregues en Admin UI."
             )
         return self
 

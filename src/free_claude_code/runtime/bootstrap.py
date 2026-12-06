@@ -164,6 +164,9 @@ async def _create_transcriber(settings: Settings) -> Transcriber | None:
 
 def _required_voice_key(api_key: str | None) -> str:
     if api_key is None:
-        raise AssertionError("NIM voice settings were not validated")
+        raise RuntimeError(
+            "NVIDIA_NIM_API_KEY no configurada. "
+            "Agregala en Admin UI: http://localhost:8082/admin -> Settings -> NVIDIA NIM"
+        )
     return api_key
 
