@@ -89,6 +89,15 @@ def test_provider_validation_errors_name_the_env_key() -> None:
     ]
 
 
+def test_shared_key_errors_are_reported_once() -> None:
+    with pytest.raises(ValidationError) as caught:
+        Settings.model_validate({"ZAI_API_KEY": '["same", "same"]'})
+
+    assert format_validation_errors(caught.value) == [
+        "ZAI_API_KEY: Value error, Key 2 duplicates Key 1"
+    ]
+
+
 def test_provenance_is_keyed_by_env_key() -> None:
     snapshot = compose_settings_snapshot(
         {"GROQ_API_KEY": "managed-key"},

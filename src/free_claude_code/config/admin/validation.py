@@ -31,7 +31,8 @@ def format_validation_errors(exc: ValidationError) -> list[str]:
         )
         message = error.get("msg", "Invalid value")
         errors.append(f"{loc}: {message}" if loc else message)
-    return errors
+    # A shared env key (ZAI_API_KEY) fails once per provider it sets.
+    return list(dict.fromkeys(errors))
 
 
 def _provider_env_key(loc: tuple[int | str, ...]) -> str | None:
