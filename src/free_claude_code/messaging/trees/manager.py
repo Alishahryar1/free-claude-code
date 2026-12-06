@@ -186,7 +186,11 @@ class TreeQueueManager:
             if duplicate_tree is not None:
                 await self._prepare_admission(transaction, duplicate_tree)
                 decision = await duplicate_tree.enqueue_or_claim(node_id)
-                if decision.claim is None and image_path is not None:
+                if (
+                    decision.claim is None
+                    and not decision.accepted
+                    and image_path is not None
+                ):
                     with suppress(OSError):
                         image_path.unlink(missing_ok=True)
                 return decision
@@ -247,7 +251,12 @@ class TreeQueueManager:
                 )
                 logger.info("Created new tree {}", tree.identity)
 
-            if decision is not None and decision.claim is None and image_path is not None:
+            if (
+                decision is not None
+                and decision.claim is None
+                and not decision.accepted
+                and image_path is not None
+            ):
                 with suppress(OSError):
                     image_path.unlink(missing_ok=True)
 
