@@ -653,10 +653,8 @@ def test_codex_modes_free_provider_e2e(
         for key in ("prompt", "completion")
     ), "Selected model is not free"
     descriptor = PROVIDER_CATALOG[provider]
-    assert descriptor.credential_attr and descriptor.credential_env
-    key = first_api_key(
-        smoke_config.settings.credential_keys(descriptor.credential_attr)
-    )
+    assert descriptor.credential_env
+    key = first_api_key(smoke_config.settings.providers[provider].api_keys)
     if not key:
         pytest.skip("missing_env: OpenRouter key is unavailable")
     env, unset = _environment(tmp_path, model)

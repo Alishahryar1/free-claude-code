@@ -67,7 +67,7 @@ async def mistral_wire(
     app = create_test_app(
         Settings(
             model="mistral/mistral-large-latest",
-            mistral_api_keys="test-mistral-key",
+            MISTRAL_API_KEY="test-mistral-key",
             proxy_auth_enabled=False,
         ),
         providers={"mistral": provider},

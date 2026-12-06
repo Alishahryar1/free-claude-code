@@ -21,13 +21,12 @@ from .env_migrations import (
     CONFIG_SCHEMA_VERSION,
     atomic_write_managed_config,
     consolidate_managed_config,
-    settings_env_keys,
 )
 from .errors import ConfigConflictError
 from .model_refs import normalize_retired_model_settings
 from .paths import config_lock_path, managed_env_path
 from .provider_proxies import invalid_provider_proxy_keys
-from .settings import ENV_KEY_BY_SETTING, Settings
+from .settings import Settings, settings_env_keys
 
 
 class ConfigSource(StrEnum):
@@ -40,7 +39,7 @@ class ConfigSource(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class SettingsSnapshot:
-    """One validated settings model and its effective field provenance."""
+    """One validated settings model and the provenance of each env key."""
 
     settings: Settings
     sources: Mapping[str, ConfigSource]
@@ -156,15 +155,12 @@ def compose_settings_snapshot(
 
     process = normalize_retired_model_settings(env, preserve_empty_overrides=True)
     managed = normalize_retired_model_settings(managed, preserve_empty_overrides=False)
-    aliases = {key: name for name, key in ENV_KEY_BY_SETTING.items()}
     recognized = settings_env_keys()
     values: dict[str, str] = {
         key: value for key, value in managed.items() if key in recognized
     }
-    sources = dict.fromkeys(Settings.model_fields, ConfigSource.DEFAULT)
-    for key in values:
-        if name := aliases.get(key):
-            sources[name] = ConfigSource.MANAGED
+    sources = dict.fromkeys(recognized, ConfigSource.DEFAULT)
+    sources.update(dict.fromkeys(values, ConfigSource.MANAGED))
 
     for key in recognized:
         if key not in process:
@@ -173,8 +169,7 @@ def compose_settings_snapshot(
         if key == ANTHROPIC_AUTH_TOKEN_ENV:
             continue
         values[key] = process[key]
-        if name := aliases.get(key):
-            sources[name] = ConfigSource.PROCESS
+        sources[key] = ConfigSource.PROCESS
 
     settings = Settings.model_validate(values)
     return SettingsSnapshot(

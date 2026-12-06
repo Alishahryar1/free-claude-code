@@ -660,15 +660,8 @@ class ProviderRuntimeManager:
                     if (
                         descriptor is not None
                         and descriptor.local
-                        and any(
-                            attr is not None
-                            and getattr(previous.settings, attr)
-                            != getattr(settings, attr)
-                            for attr in (
-                                descriptor.base_url_attr,
-                                descriptor.proxy_attr,
-                            )
-                        )
+                        and previous.settings.providers[provider_id]
+                        != settings.providers[provider_id]
                     ):
                         cache.remove_provider(provider_id)
                         cache.add_provider(provider_id)

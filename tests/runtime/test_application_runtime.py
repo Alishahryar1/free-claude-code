@@ -200,8 +200,8 @@ class PersistentlyFailingMessagingRuntime(TrackingMessagingRuntime):
             raise RuntimeError("quiesce failed")
 
 
-def _settings(model: str, *, port: int = 8082) -> Settings:
-    return Settings().model_copy(update={"model": model, "port": port})
+def _settings(model: str, *, port: int = 8082, **env: str) -> Settings:
+    return Settings.model_validate({"model": model, "port": port, **env})
 
 
 def _prepared(
@@ -234,9 +234,7 @@ def _applied_response(pending_fields: tuple[str, ...] = ()) -> dict[str, object]
 def _runtime_with_admin_provider(
     provider: BaseProvider,
 ) -> tuple[ApplicationRuntime, ProviderRuntimeManager]:
-    settings = _settings("nvidia_nim/fallback").model_copy(
-        update={"nvidia_nim_api_keys": normalize_api_keys("test-key")}
-    )
+    settings = _settings("nvidia_nim/fallback", NVIDIA_NIM_API_KEY="test-key")
     manager = ProviderRuntimeManager(
         settings,
         runtime_factory=lambda snapshot, admission_registry, history_cache=None: (
