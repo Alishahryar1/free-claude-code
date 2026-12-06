@@ -174,6 +174,8 @@ class TreeQueueManager:
         scope = incoming.scope
         prompt = incoming.text or ""
         image_path = incoming.image_path
+        decision: QueueDecision | None = None
+        tree: MessageTree | None = None
         async with self._transaction() as transaction:
             duplicate_tree = self._repository.get_tree_for_reference(scope, node_id)
             if duplicate_tree is None:
@@ -183,9 +185,13 @@ class TreeQueueManager:
                 )
             if duplicate_tree is not None:
                 await self._prepare_admission(transaction, duplicate_tree)
-                return await duplicate_tree.enqueue_or_claim(node_id)
+                decision = await duplicate_tree.enqueue_or_claim(node_id)
+                if decision.claim is None and image_path is not None:
+                    with suppress(OSError):
+                        image_path.unlink(missing_ok=True)
+                return decision
 
-            tree: MessageTree | None = None
+            tree = None
             resolved_parent: ReplyTarget | None = None
             if parent_reference_id is not None:
                 tree = self._repository.get_tree_for_reference(
@@ -195,6 +201,9 @@ class TreeQueueManager:
                     resolved_parent = await tree.resolve_reply(parent_reference_id)
 
                 if tree is None or resolved_parent is None:
+                    if image_path is not None:
+                        with suppress(OSError):
+                            image_path.unlink(missing_ok=True)
                     return QueueDecision(
                         claim=None,
                         position=None,
@@ -238,9 +247,24 @@ class TreeQueueManager:
                 )
                 logger.info("Created new tree {}", tree.identity)
 
-        if decision.claim is not None:
-            self._processor.launch(tree, decision.claim)
-        return decision
+            if decision is not None and decision.claim is None and image_path is not None:
+                with suppress(OSError):
+                    image_path.unlink(missing_ok=True)
+
+        if decision is not None and decision.claim is not None and tree is not None:
+            try:
+                self._processor.launch(tree, decision.claim)
+            except Exception:
+                if image_path is not None:
+                    with suppress(OSError):
+                        image_path.unlink(missing_ok=True)
+                raise
+        return decision or QueueDecision(
+            claim=None,
+            position=None,
+            snapshot=None,
+            rejection=AdmissionRejection.DUPLICATE,
+        )
 
     async def resolve_reply(
         self,
