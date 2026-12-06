@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Coroutine
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -503,6 +503,11 @@ class TreeQueueManager:
             for tree in self._repository.trees():
                 transaction.watch(tree)
                 transitions.append(await tree.cancel_all())
+        # Delete queued image files only after commit succeeds.
+        for transition in transitions:
+            for path in transition.files_to_delete:
+                with suppress(OSError):
+                    path.unlink(missing_ok=True)
         if on_committed is not None:
             on_committed()
         return await self._cancel_committed(transitions, reason)
@@ -553,6 +558,11 @@ class TreeQueueManager:
                 transitions.append(await tree.cancel_all())
                 self._repository.remove_tree(tree.identity)
                 transaction.release_interruptions.add(tree)
+        # Delete queued image files only after commit succeeds.
+        for transition in transitions:
+            for path in transition.files_to_delete:
+                with suppress(OSError):
+                    path.unlink(missing_ok=True)
         if on_committed is not None:
             on_committed()
         return await self._cancel_committed(transitions, reason)
@@ -601,6 +611,10 @@ class TreeQueueManager:
                 transaction.release_interruptions.add(tree)
             else:
                 self._repository.unregister_references(identity, lookup_ids)
+        # Delete queued image files only after commit succeeds.
+        for path in transition.cancellation.files_to_delete:
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
         cancelled_task = (
             self._processor.cancel(transition.cancellation.active_claim, reason)
             if transition.cancellation.active_claim is not None

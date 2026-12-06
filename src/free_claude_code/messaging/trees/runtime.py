@@ -1,7 +1,6 @@
 """Atomic runtime aggregate for one messaging conversation tree."""
 
 import asyncio
-import contextlib
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -264,12 +263,6 @@ class MessageTree:
                 queue_update=self._queue_entries() if queue_changed else None,
             )
 
-    async def _unlink_node_image(self, node: MessageNode) -> None:
-        """Delete a downloaded temp image that no turn will ever consume."""
-        if node.image_path is not None:
-            with contextlib.suppress(OSError):
-                node.image_path.unlink(missing_ok=True)
-
     async def cancel_all(
         self,
     ) -> TreeCancellation:
@@ -296,6 +289,7 @@ class MessageTree:
                         cancelled_nodes.append(self._ui_target(active_node))
 
             queued_ids = self._queue.drain()
+            files_to_delete: list[Path] = []
             for node_id in queued_ids:
                 node = self._graph.get_node(node_id)
                 if node is None or node.state not in (
@@ -304,8 +298,10 @@ class MessageTree:
                 ):
                     continue
                 # A queued node never reaches start_task, so its downloaded
-                # image has no other owner: delete it here.
-                await self._unlink_node_image(node)
+                # image has no other owner: collect it for deletion after
+                # the transaction commits.
+                if node.image_path is not None:
+                    files_to_delete.append(node.image_path)
                 node.mark_error()
                 seen.add(node_id)
                 cancelled_nodes.append(self._ui_target(node))
@@ -316,7 +312,8 @@ class MessageTree:
                     MessageState.IN_PROGRESS,
                 ):
                     continue
-                await self._unlink_node_image(node)
+                if node.image_path is not None:
+                    files_to_delete.append(node.image_path)
                 node.mark_error()
                 cancelled_nodes.append(self._ui_target(node))
 
@@ -324,6 +321,7 @@ class MessageTree:
                 nodes=tuple(cancelled_nodes),
                 active_claim=active_claim,
                 queue_update=() if queued_ids else None,
+                files_to_delete=tuple(files_to_delete),
             )
 
     async def remove_message_subtree(
@@ -367,6 +365,7 @@ class MessageTree:
                     active.cancellation_requested = True
             cancelled_nodes: list[NodeUiTarget] = []
             queue_changed = False
+            files_to_delete: list[Path] = []
 
             for node_id in affected_node_ids:
                 node = self._graph.get_node(node_id)
@@ -376,12 +375,14 @@ class MessageTree:
                 if node.state in (MessageState.PENDING, MessageState.IN_PROGRESS):
                     # A removed node never reaches start_task unless it is the
                     # active claim (owned by the node runner); its downloaded
-                    # image has no other owner: delete it here.
+                    # image has no other owner: collect it for deletion after
+                    # the transaction commits.
                     if not (
                         active_claim is not None
                         and active_claim.node.node_id == node_id
                     ):
-                        await self._unlink_node_image(node)
+                        if node.image_path is not None:
+                            files_to_delete.append(node.image_path)
                     target = self._ui_target(node)
                     node.mark_error()
                     cancelled_nodes.append(target)
@@ -400,6 +401,7 @@ class MessageTree:
                 nodes=tuple(cancelled_nodes),
                 active_claim=active_claim,
                 queue_update=self._queue_entries() if queue_changed else None,
+                files_to_delete=tuple(files_to_delete),
             )
             return MessageSubtreeRemoval(
                 cancellation=cancellation,

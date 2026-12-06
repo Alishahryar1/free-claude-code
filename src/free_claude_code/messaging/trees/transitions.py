@@ -97,6 +97,7 @@ class TreeCancellation:
     nodes: tuple[NodeUiTarget, ...]
     active_claim: NodeClaim | None
     queue_update: tuple[QueueEntry, ...] | None
+    files_to_delete: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
