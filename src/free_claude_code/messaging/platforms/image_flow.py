@@ -144,27 +144,33 @@ class ImageFlow:
             )
             self._log_image(request)
 
-            async def handle_incoming() -> None:
-                nonlocal handed_off
-                handed_off = True
-                await message_handler(incoming)
-
-            await handle_incoming()
+            handed_off = True
+            await message_handler(incoming)
             return True
         except asyncio.CancelledError:
+            if tmp_path is not None:
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink(missing_ok=True)
             raise
-        except (ValueError, OSError) as e:
-            if status_msg_id is not None:
-                with contextlib.suppress(Exception):
-                    await queue_delete_messages(request.chat_id, [status_msg_id])
-            if not handed_off:
-                await request.reply_text(format_user_error_preview(e))
-            return True
         except Exception as e:
+            # Clean up the temp file if we created one
+            if tmp_path is not None:
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink(missing_ok=True)
+
+            if handed_off:
+                # message_handler accepted the image but then failed; let the
+                # outer handler report the error to the user.
+                raise
+
+            # Pre-handoff failure (download, validation, etc.) - reply to user.
             if status_msg_id is not None:
                 with contextlib.suppress(Exception):
                     await queue_delete_messages(request.chat_id, [status_msg_id])
-            if not handed_off:
+
+            if isinstance(e, (ValueError, OSError)):
+                await request.reply_text(format_user_error_preview(e))
+            else:
                 if self._log_api_error_tracebacks:
                     logger.error("Image handling failed: {}", e)
                 else:
@@ -173,10 +179,6 @@ class ImageFlow:
                     )
                 await request.reply_text(IMAGE_DOWNLOAD_ERROR_MESSAGE)
             return True
-        finally:
-            if tmp_path is not None and not handed_off:
-                with contextlib.suppress(OSError):
-                    tmp_path.unlink(missing_ok=True)
 
     def _log_image(self, request: ImageRequest) -> None:
         label = request.platform.upper()

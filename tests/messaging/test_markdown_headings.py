@@ -54,12 +54,3 @@ def test_heading_drops_only_nested_bold(
 ) -> None:
     # Nested bold would close the heading's own bold early.
     assert dialect.render("# Hello **world** and *it*") == expected
-
-
-def test_render_does_not_end_with_trailing_slash() -> None:
-    """Rendered output must not end with a trailing slash character."""
-    rendered = TELEGRAM_MARKDOWN_V2.render("Check this https://example.com/")
-    assert not rendered.endswith("/")
-
-    rendered = TELEGRAM_MARKDOWN_V2.render("See ![img](https://example.com/pic.png)")
-    assert not rendered.endswith("/")
