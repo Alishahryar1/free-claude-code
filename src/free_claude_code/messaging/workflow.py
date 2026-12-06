@@ -650,11 +650,13 @@ class MessagingWorkflow:
         return True
 
     async def _record_incoming_message(self, incoming: IncomingMessage) -> bool:
-        """Record an inbound prompt, voice note, or command for standalone clear."""
+        """Record an inbound prompt, voice note, image, or command for standalone clear."""
         command = parse_command_base(incoming.text)
         kind = (
             "command"
             if command.startswith("/")
+            else "image"
+            if incoming.image_path is not None or incoming.image_file_id is not None
             else "voice"
             if incoming.status_message_id is not None
             else "prompt"

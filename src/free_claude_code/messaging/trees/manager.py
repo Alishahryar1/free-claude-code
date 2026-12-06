@@ -173,6 +173,7 @@ class TreeQueueManager:
         node_id = incoming.message_id
         scope = incoming.scope
         prompt = incoming.text or ""
+        image_path = incoming.image_path
         async with self._transaction() as transaction:
             duplicate_tree = self._repository.get_tree_for_reference(scope, node_id)
             if duplicate_tree is None:
@@ -210,6 +211,7 @@ class TreeQueueManager:
                     status_message_id,
                     resolved_parent.node_id,
                     resolved_parent.reference_id,
+                    image_path=image_path,
                 )
                 self._repository.register_node(
                     identity=tree.identity,
@@ -223,6 +225,7 @@ class TreeQueueManager:
                     scope=scope,
                     prompt=prompt,
                     status_message_id=status_message_id,
+                    image_path=image_path,
                     state=MessageState.PENDING,
                 )
                 tree = MessageTree(root)

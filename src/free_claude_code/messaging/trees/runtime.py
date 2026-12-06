@@ -3,6 +3,7 @@
 import asyncio
 from copy import deepcopy
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import uuid4
 
 from loguru import logger
@@ -135,6 +136,7 @@ class MessageTree:
             claim_id=uuid4().hex,
             node=self._ui_target(node),
             prompt=node.prompt,
+            image_path=node.image_path,
             parent_session_id=self._graph.get_parent_session_id(node.node_id),
         )
         self._active = _ActiveClaim(claim=claim)
@@ -187,6 +189,7 @@ class MessageTree:
         status_message_id: str,
         parent_id: str,
         parent_reference_id: str,
+        image_path: Path | None = None,
     ) -> QueueDecision:
         """Atomically add a reply and admit it to this tree."""
         async with self._lock:
@@ -197,6 +200,7 @@ class MessageTree:
                 status_message_id=status_message_id,
                 parent_id=parent_id,
                 parent_reference_id=parent_reference_id,
+                image_path=image_path,
             )
             return self._enqueue_or_claim(node_id)
 

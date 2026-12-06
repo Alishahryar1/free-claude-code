@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from free_claude_code.cli.managed.claude import (
     MANAGED_CLAUDE_MODEL_TIER,
@@ -121,6 +122,20 @@ def test_managed_claude_builds_resume_and_fork_commands() -> None:
         "-p",
     )
     assert "--fork-session" in fork.argv
+
+
+def test_managed_claude_omits_p_when_image_path_set() -> None:
+    invocation = build_managed_claude_invocation(
+        config=_config(),
+        request=ManagedClaudeTaskRequest(
+            prompt="describe this",
+            image_path=Path("/tmp/test.png"),
+        ),
+        base_env={},
+    )
+    assert "-p" not in invocation.argv
+    assert "--output-format" in invocation.argv
+    assert "stream-json" in invocation.argv
 
 
 def test_managed_claude_uses_native_plan_storage() -> None:

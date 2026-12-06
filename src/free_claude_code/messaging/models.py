@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +43,10 @@ class IncomingMessage:
     # Pre-sent status message ID (e.g. "Transcribing voice note..."); handler edits in place
     status_message_id: str | None = None
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # Image attachment downloaded from the platform, if any.
+    image_path: Path | None = None
+    image_file_id: str | None = None
+    image_mime_type: str | None = None
 
     # Platform-specific raw event stays at ingress and is never persisted by trees.
     raw_event: object = None

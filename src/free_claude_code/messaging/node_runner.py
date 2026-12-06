@@ -225,6 +225,7 @@ class MessagingNodeRunner:
                 claim.prompt,
                 session_id=parent_session_id,
                 fork_session=bool(parent_session_id),
+                image_path=claim.image_path,
             ):
                 if not isinstance(event_data, dict):
                     logger.warning(

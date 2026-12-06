@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 from ..models import MessageScope
 from .identity import TreeIdentity
@@ -48,6 +49,7 @@ class NodeClaim:
     node: NodeUiTarget
     prompt: str
     parent_session_id: str | None
+    image_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

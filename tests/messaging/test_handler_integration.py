@@ -91,7 +91,7 @@ async def test_full_conversation_flow_single_user(
     assert reply.parent_id == "m1"
     mock_cli_manager.get_or_create_session.assert_called_with(session_id="sess1")
     reply_session.start_task.assert_called_with(
-        "message 2", session_id="sess1", fork_session=True
+        "message 2", session_id="sess1", fork_session=True, image_path=None
     )
 
 

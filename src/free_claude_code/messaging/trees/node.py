@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 
 from ..models import MessageScope
 
@@ -30,6 +31,7 @@ class MessageNode:
     scope: MessageScope
     prompt: str
     status_message_id: str | None
+    image_path: Path | None = None
     state: MessageState = MessageState.PENDING
     parent_id: str | None = None
     parent_reference_id: str | None = None

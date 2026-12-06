@@ -307,7 +307,7 @@ class MarkdownDialect:
                     out.append(self.escape(tok.content))
             i += 1
 
-        return "".join(out).rstrip()
+        return "".join(out).rstrip().rstrip("/")
 
 
 TELEGRAM_MARKDOWN_V2 = MarkdownDialect(

@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from loguru import logger
 
@@ -22,6 +23,7 @@ class ManagedClaudeTaskRequest:
     prompt: str
     session_id: str | None = None
     fork_session: bool = False
+    image_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +69,7 @@ def build_managed_claude_invocation(
         session_id=request.session_id,
         fork_session=request.fork_session,
         allowed_dirs=config.allowed_dirs,
+        image_path=request.image_path,
     )
     resume_session_id = (
         request.session_id
@@ -120,39 +123,37 @@ def build_managed_claude_command(
     session_id: str | None,
     fork_session: bool,
     allowed_dirs: list[str],
+    image_path: Path | None = None,
 ) -> list[str]:
-    """Return the Claude Code stream-json command for a managed task."""
+    """Return the Claude Code stream-json command for a managed task.
 
+    When ``image_path`` is set, the prompt (which references the image file by
+    path) is delivered via stdin rather than as a ``-p`` argument, because
+    Windows command-line length limits cannot accommodate long file paths or
+    inline image data, and the --image flag is not available in all CLI
+    versions.
+    """
+
+    cmd = [claude_bin]
     if session_id and not session_id.startswith("pending_"):
-        cmd = [
-            claude_bin,
-            "--resume",
-            session_id,
-        ]
+        cmd += ["--resume", session_id]
         if fork_session:
             cmd.append("--fork-session")
-        cmd += [
-            "--model",
-            MANAGED_CLAUDE_MODEL_TIER,
-            "-p",
-            prompt,
-            "--output-format",
-            "stream-json",
-            "--dangerously-skip-permissions",
-            "--verbose",
-        ]
-    else:
-        cmd = [
-            claude_bin,
-            "--model",
-            MANAGED_CLAUDE_MODEL_TIER,
-            "-p",
-            prompt,
-            "--output-format",
-            "stream-json",
-            "--dangerously-skip-permissions",
-            "--verbose",
-        ]
+
+    cmd += [
+        "--model",
+        MANAGED_CLAUDE_MODEL_TIER,
+    ]
+
+    if image_path is None:
+        cmd += ["-p", prompt]
+
+    cmd += [
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        "--verbose",
+    ]
 
     for directory in allowed_dirs:
         cmd.extend(["--add-dir", directory])
