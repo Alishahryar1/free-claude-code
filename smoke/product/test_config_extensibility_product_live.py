@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.settings import Settings, settings_env_keys
 from free_claude_code.messaging.platforms.factory import create_messaging_components
 from free_claude_code.providers.runtime import build_provider_config
 from smoke.lib.child_process import (
@@ -20,10 +20,8 @@ pytestmark = [pytest.mark.live]
 
 def _isolated_config_env(home: Path) -> dict[str, str]:
     env = os.environ.copy()
-    for field in Settings.model_fields.values():
-        alias = field.validation_alias
-        if isinstance(alias, str):
-            env.pop(alias, None)
+    for key in settings_env_keys():
+        env.pop(key, None)
     env.pop("FCC_ENV_FILE", None)
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)
