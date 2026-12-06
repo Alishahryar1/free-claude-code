@@ -228,7 +228,8 @@ async def test_cancel_all_deletes_queued_node_image(tmp_path) -> None:
     cancelled = await tree.cancel_all()
 
     assert "queued" in [node.node_id for node in cancelled.nodes]
-    assert not image_file.exists()
+    assert cancelled.files_to_delete == (image_file,)
+    assert image_file.exists()
 
     queued_view = await tree.node_view("queued")
     assert queued_view is not None
@@ -249,7 +250,8 @@ async def test_remove_message_subtree_deletes_removed_node_image(tmp_path) -> No
 
     removed = await tree.remove_message_subtree("root")
 
-    assert not image_file.exists()
+    assert removed.cancellation.files_to_delete == (image_file,)
+    assert image_file.exists()
     assert removed.removed_message_ids == frozenset(
         {"root", "status-root", "child", "status-child"}
     )
