@@ -73,7 +73,7 @@ class ReasoningPolicy:
             raise ValueError("A reasoning budget requires reasoning control to be on.")
 
     @classmethod
-    def provider_default(cls) -> ReasoningPolicy:
+    def provider_default(cls) -> "ReasoningPolicy":
         """Leave reasoning computation to the provider."""
 
         return cls()
