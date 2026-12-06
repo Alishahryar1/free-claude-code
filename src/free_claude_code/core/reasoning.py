@@ -79,13 +79,13 @@ class ReasoningPolicy:
         return cls()
 
     @classmethod
-    def off(cls) -> ReasoningPolicy:
+    def off(cls) -> "ReasoningPolicy":
         """Explicitly disable reasoning computation and output."""
 
         return cls(control=ReasoningControl.OFF)
 
     @classmethod
-    def prefer_off(cls) -> ReasoningPolicy:
+    def prefer_off(cls) -> "ReasoningPolicy":
         """Prefer disabling computation, allowing provider defaults if necessary."""
         return cls(control=ReasoningControl.PREFER_OFF)
 
@@ -95,7 +95,7 @@ class ReasoningPolicy:
         *,
         effort: ReasoningEffort | None = None,
         budget_tokens: int | None = None,
-    ) -> ReasoningPolicy:
+    ) -> "ReasoningPolicy":
         """Explicitly enable reasoning with optional client controls."""
 
         return cls(
