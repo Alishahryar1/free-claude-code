@@ -364,6 +364,7 @@ class MessagingNodeRunner:
             )
         except MessagingStorageError:
             # The processor owns interruption reporting, including queued turns.
+            await self._cleanup_claim_image(claim)
             raise
         except Exception as e:
             trace_event(

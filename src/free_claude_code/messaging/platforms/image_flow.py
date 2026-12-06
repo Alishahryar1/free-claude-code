@@ -148,13 +148,16 @@ class ImageFlow:
             await message_handler(incoming)
             return True
         except asyncio.CancelledError:
-            if tmp_path is not None:
+            # Only clean up if we never handed off to messaging. Once
+            # handed_off is True, ownership of the temp file transfers to
+            # the messaging system (node_runner / session cleanup).
+            if tmp_path is not None and not handed_off:
                 with contextlib.suppress(OSError):
                     tmp_path.unlink(missing_ok=True)
             raise
         except Exception as e:
-            # Clean up the temp file if we created one
-            if tmp_path is not None:
+            # Clean up the temp file only if we never handed off to messaging.
+            if tmp_path is not None and not handed_off:
                 with contextlib.suppress(OSError):
                     tmp_path.unlink(missing_ok=True)
 
