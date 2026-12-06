@@ -268,7 +268,7 @@ For another API endpoint, open **Providers → Custom providers → Add provider
 | [Cheaper Inference](https://cheaperinference.com/signup) | `CHEAPER_INFERENCE_API_KEY` | `cheaperinference/gpt-5.4-mini` |
 | [OrcaRouter](https://www.orcarouter.ai/) | `ORCAROUTER_API_KEY` | `orcarouter/deepseek/deepseek-v4-flash-free` |
 | [Atlas Cloud](https://console.atlascloud.ai/api-keys) | `ATLASCLOUD_API_KEY` | `atlascloud/deepseek-ai/deepseek-v4-flash` |
-| [MartLLM](https://martllm.com/dashboard/keys) | `MARTLLM_API_KEY` | `martllm/deepseek/deepseek-v4.1-flash` |
+| [MartLLM](https://martllm.com/signup) | `MARTLLM_API_KEY` | `martllm/deepseek/deepseek-v4.1-flash` |
 | [xKiro](https://xkiro.com/) | `XKIRO_API_KEY` | `xkiro/qwen/qwen3.7-flash:free` |
 | [Opper](https://platform.opper.ai/) | `OPPER_API_KEY` | `opper/claude-sonnet-4-6` |
 | [Ollama Cloud](https://ollama.com/settings/keys) | `OLLAMA_API_KEY` | `ollama_cloud/qwen3-coder:480b` |

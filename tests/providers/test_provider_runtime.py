@@ -477,7 +477,7 @@ async def test_martllm_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.display_name == "MartLLM"
     assert descriptor.credential_env == "MARTLLM_API_KEY"
     assert descriptor.credential_attr == "martllm_api_keys"
-    assert descriptor.credential_url == "https://martllm.com/dashboard/keys"
+    assert descriptor.credential_url == "https://martllm.com/signup"
     assert descriptor.default_base_url == MARTLLM_DEFAULT_BASE
     assert descriptor.base_url_attr is None
     assert descriptor.proxy_attr == "martllm_proxy"

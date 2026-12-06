@@ -312,7 +312,7 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
         "label": "MartLLM API Keys",
         "description": (
             "MartLLM OpenAI-compatible multi-provider gateway API key for "
-            "api.martllm.com/v1; create one at martllm.com/dashboard/keys."
+            "api.martllm.com/v1; create one at martllm.com/signup."
         ),
     },
     "XKIRO_API_KEY": {
