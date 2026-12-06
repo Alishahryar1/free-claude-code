@@ -104,7 +104,6 @@ class ImageFlow:
 
         status_msg_id: str | None = None
         tmp_path: Path | None = None
-        handed_off = False
 
         try:
             delivered_status_id = await queue_send_message(
@@ -144,29 +143,27 @@ class ImageFlow:
             )
             self._log_image(request)
 
-            handed_off = True
             await message_handler(incoming)
             return True
         except asyncio.CancelledError:
-            # Only clean up if we never handed off to messaging. Once
-            # handed_off is True, ownership of the temp file transfers to
-            # the messaging system (node_runner / session cleanup).
-            if tmp_path is not None and not handed_off:
+            # The handoff to messaging never completed, so ImageFlow still
+            # owns the downloaded file. Remove it before re-raising.
+            if tmp_path is not None:
                 with contextlib.suppress(OSError):
                     tmp_path.unlink(missing_ok=True)
             raise
         except Exception as e:
-            # Clean up the temp file only if we never handed off to messaging.
-            if tmp_path is not None and not handed_off:
+            # Clean up the downloaded file unless messaging completed the
+            # handoff. A failed admission, session-pool error, or delivery
+            # failure means the turn never reaches
+            # ManagedClaudeSession.start_task, so its cleanup never runs and
+            # ImageFlow must delete the file itself.
+            if tmp_path is not None:
                 with contextlib.suppress(OSError):
                     tmp_path.unlink(missing_ok=True)
 
-            if handed_off:
-                # message_handler accepted the image but then failed; let the
-                # outer handler report the error to the user.
-                raise
-
-            # Pre-handoff failure (download, validation, etc.) - reply to user.
+            # Pre-handoff failure (download, validation, admission, etc.) -
+            # reply to user.
             if status_msg_id is not None:
                 with contextlib.suppress(Exception):
                     await queue_delete_messages(request.chat_id, [status_msg_id])

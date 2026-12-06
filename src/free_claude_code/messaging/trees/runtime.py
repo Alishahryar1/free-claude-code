@@ -1,6 +1,7 @@
 """Atomic runtime aggregate for one messaging conversation tree."""
 
 import asyncio
+import contextlib
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -263,6 +264,12 @@ class MessageTree:
                 queue_update=self._queue_entries() if queue_changed else None,
             )
 
+    async def _unlink_node_image(self, node: MessageNode) -> None:
+        """Delete a downloaded temp image that no turn will ever consume."""
+        if node.image_path is not None:
+            with contextlib.suppress(OSError):
+                node.image_path.unlink(missing_ok=True)
+
     async def cancel_all(
         self,
     ) -> TreeCancellation:
@@ -296,6 +303,9 @@ class MessageTree:
                     MessageState.IN_PROGRESS,
                 ):
                     continue
+                # A queued node never reaches start_task, so its downloaded
+                # image has no other owner: delete it here.
+                await self._unlink_node_image(node)
                 node.mark_error()
                 seen.add(node_id)
                 cancelled_nodes.append(self._ui_target(node))
@@ -306,6 +316,7 @@ class MessageTree:
                     MessageState.IN_PROGRESS,
                 ):
                     continue
+                await self._unlink_node_image(node)
                 node.mark_error()
                 cancelled_nodes.append(self._ui_target(node))
 
@@ -363,6 +374,14 @@ class MessageTree:
                     continue
                 queue_changed = self._queue.remove(node_id) or queue_changed
                 if node.state in (MessageState.PENDING, MessageState.IN_PROGRESS):
+                    # A removed node never reaches start_task unless it is the
+                    # active claim (owned by the node runner); its downloaded
+                    # image has no other owner: delete it here.
+                    if not (
+                        active_claim is not None
+                        and active_claim.node.node_id == node_id
+                    ):
+                        await self._unlink_node_image(node)
                     target = self._ui_target(node)
                     node.mark_error()
                     cancelled_nodes.append(target)

@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -860,3 +861,63 @@ async def test_image_flow_rejects_oversized_file() -> None:
 
     assert result is True
     assert handler_called is False
+
+
+@pytest.mark.asyncio
+async def test_image_flow_deletes_temp_file_when_handoff_fails() -> None:
+    from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+
+    flow = ImageFlow(
+        log_raw_messaging_content=False,
+        log_api_error_tracebacks=False,
+    )
+
+    handler_called = False
+    temp_path: Path | None = None
+
+    async def message_handler(incoming):
+        nonlocal handler_called
+        handler_called = True
+        raise RuntimeError("session-pool error: no Claude slots available")
+
+    async def download_to(tmp_path):
+        nonlocal temp_path
+        temp_path = tmp_path
+        tmp_path.write_bytes(b"fake-image-data")
+
+    async def send_message(*args, **kwargs):
+        return "status_1"
+
+    async def delete_messages(*args, **kwargs):
+        return None
+
+    reply_text = AsyncMock()
+
+    request = ImageRequest(
+        platform="telegram",
+        chat_id="chat_1",
+        user_id="user_1",
+        message_id="msg_1",
+        raw_event=None,
+        file_id="file_123",
+        mime_type=None,
+        temp_suffix=".jpg",
+        status_text="Processing image...",
+        download_to=download_to,
+        reply_text=reply_text,
+    )
+
+    result = await flow.handle(
+        request,
+        message_handler=message_handler,
+        queue_send_message=send_message,
+        queue_delete_messages=delete_messages,
+    )
+
+    assert result is True
+    assert handler_called is True
+    # The handoff failed, so ImageFlow still owns the file and deletes it.
+    assert temp_path is not None
+    assert not temp_path.exists()
+    # The user still gets an error reply from ImageFlow itself.
+    reply_text.assert_awaited_once()
