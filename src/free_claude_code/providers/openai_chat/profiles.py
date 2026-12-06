@@ -785,6 +785,26 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             max_output_tokens_path=("max_output_length",),
         ),
     ),
+    # MartLLM forwards ``reasoning_effort`` to the serving provider and streams
+    # that provider's reasoning field, which may be ``reasoning_content`` or
+    # ``reasoning``. https://martllm.com/docs/quickstart
+    "martllm": OpenAIChatProfile(
+        _policy(
+            "MARTLLM",
+            ReasoningReplayMode.REASONING_CONTENT,
+            default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+        ),
+        NamedEffortReasoning(_LOW_MEDIUM_HIGH, enabled_value="medium"),
+        model_listing=OpenAIModelListing(
+            path="/models",
+            optional_sequence_items=(("endpoints", "/v1/chat/completions"),),
+            thinking_boolean_path=("supports_reasoning",),
+            input_modalities_path=("input_modalities",),
+            context_window_tokens_path=("context_length",),
+            max_output_tokens_path=("max_output_tokens",),
+        ),
+        reasoning_delta_fallback_field="reasoning",
+    ),
     "xkiro": OpenAIChatProfile(
         _policy(
             "XKIRO",

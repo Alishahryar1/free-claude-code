@@ -308,6 +308,13 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "api.atlascloud.ai/v1; create one at console.atlascloud.ai/api-keys."
         ),
     },
+    "MARTLLM_API_KEY": {
+        "label": "MartLLM API Keys",
+        "description": (
+            "MartLLM OpenAI-compatible multi-provider gateway API key for "
+            "api.martllm.com/v1; create one at martllm.com/dashboard/keys."
+        ),
+    },
     "XKIRO_API_KEY": {
         "label": "xKiro API Keys",
         "description": (

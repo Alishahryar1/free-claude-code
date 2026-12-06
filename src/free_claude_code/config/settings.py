@@ -259,6 +259,9 @@ class Settings(BaseModel):
         default=(), validation_alias="ATLASCLOUD_API_KEY"
     )
 
+    # ==================== MartLLM (OpenAI-compatible gateway) ====================
+    martllm_api_keys: ApiKeyList = Field(default=(), validation_alias="MARTLLM_API_KEY")
+
     # ==================== xKiro (OpenAI-compatible gateway) ====================
     xkiro_api_keys: ApiKeyList = Field(default=(), validation_alias="XKIRO_API_KEY")
 
@@ -572,6 +575,9 @@ class Settings(BaseModel):
     )
     atlascloud_proxy: OptionalNonEmptyString = Field(
         default=None, validation_alias="ATLASCLOUD_PROXY"
+    )
+    martllm_proxy: OptionalNonEmptyString = Field(
+        default=None, validation_alias="MARTLLM_PROXY"
     )
     xkiro_proxy: OptionalNonEmptyString = Field(
         default=None, validation_alias="XKIRO_PROXY"

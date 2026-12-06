@@ -93,6 +93,8 @@ CHEAPERINFERENCE_DEFAULT_BASE = "https://api.cheaperinference.com/v1"
 ORCAROUTER_DEFAULT_BASE = "https://api.orcarouter.ai/v1"
 # Atlas Cloud OpenAI-compatible multi-provider gateway.
 ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
+# MartLLM OpenAI-compatible multi-provider gateway.
+MARTLLM_DEFAULT_BASE = "https://api.martllm.com/v1"
 # xKiro OpenAI-compatible multi-provider gateway.
 XKIRO_DEFAULT_BASE = "https://api.xkiro.com/v1"
 # Opper OpenAI-compatible Chat Completions gateway.
@@ -761,6 +763,17 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_attr="atlascloud_api_keys",
         default_base_url=ATLASCLOUD_DEFAULT_BASE,
         proxy_attr="atlascloud_proxy",
+    ),
+    "martllm": ProviderDescriptor(
+        provider_id="martllm",
+        display_name="MartLLM",
+        website_url="https://martllm.com/",
+        logo_filename="martllm.svg",
+        credential_env="MARTLLM_API_KEY",
+        credential_url="https://martllm.com/dashboard/keys",
+        credential_attr="martllm_api_keys",
+        default_base_url=MARTLLM_DEFAULT_BASE,
+        proxy_attr="martllm_proxy",
     ),
     "xkiro": ProviderDescriptor(
         provider_id="xkiro",
