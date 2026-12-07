@@ -458,9 +458,9 @@ def test_local_provider_diagnostics_are_visible_on_cards_and_in_the_dialog(
         "ollama": {
             "provider_id": "ollama",
             "status": "offline",
-            "base_url": "http://localhost:11434",
+            "base_url": "http://localhost:11434/v1",
             "message": timeout_message,
-            "probe_path": "/api/tags",
+            "probe_path": "/models",
             "latency_ms": 1500,
             "error_type": "timeout",
             "private_diagnostic": "private-credential-marker",
@@ -480,7 +480,7 @@ def test_local_provider_diagnostics_are_visible_on_cards_and_in_the_dialog(
     expect(page.locator('[data-provider-availability-result="llamacpp"]')).to_have_text(
         "Unavailable: http://localhost:8080/v1 returned HTTP 503 (GET /models, 8 ms)"
     )
-    expected_timeout = f"Unavailable: {timeout_message} (GET /api/tags, 1500 ms)"
+    expected_timeout = f"Unavailable: {timeout_message} (GET /models, 1500 ms)"
     expect(page.locator('[data-provider-availability-result="ollama"]')).to_have_text(
         expected_timeout
     )
@@ -538,10 +538,10 @@ def test_manual_provider_test_takes_precedence_over_automatic_availability(
         expect(result).to_have_text(
             "Unavailable: Could not refresh this provider's models."
         )
-        expect(other).to_have_text("Reachable: http://localhost:11434")
+        expect(other).to_have_text("Reachable: http://localhost:11434/v1")
     else:
         expect(result).to_have_text("Checking...")
-        expect(other).to_have_text("Reachable: http://localhost:11434")
+        expect(other).to_have_text("Reachable: http://localhost:11434/v1")
         manual.pop().fulfill(
             json={"provider_id": "lmstudio", "ok": True, "models": ["local-model"]}
         )

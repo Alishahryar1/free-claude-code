@@ -15,13 +15,12 @@ def test_provider_descriptors_are_immutable_values() -> None:
         display_name="Local",
         website_url="https://example.test/",
         logo_filename="local.svg",
-        local_probe_path="/models",
+        local=True,
     )
 
-    assert descriptor.local is True
     assert not hasattr(descriptor, "__dict__")
     with pytest.raises(FrozenInstanceError):
-        descriptor.__setattr__("local_probe_path", None)
+        descriptor.__setattr__("local", False)
 
 
 def test_catalog_has_no_transport_metadata() -> None:

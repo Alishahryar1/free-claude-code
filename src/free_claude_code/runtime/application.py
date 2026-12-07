@@ -28,6 +28,7 @@ from free_claude_code.config.admin.state import ConfigInputValue, ValueState
 from free_claude_code.config.admin.status import provider_config_status
 from free_claude_code.config.loader import clear_settings_cache
 from free_claude_code.config.model_refs import parse_provider_type
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.server_urls import local_admin_url
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_rwlock import AsyncReadWriteLock
@@ -45,7 +46,7 @@ from .folder_picker import NativeFolderPicker
 from .integration_service import IntegrationService
 from .lifecycle import best_effort
 from .messaging_service import MessagingService
-from .provider_manager import ProviderRuntimeManager
+from .provider_manager import ProviderRuntimeManager, local_api_base
 from .retired_chat import remove_retired_chat_history
 from .sqlite_database import SQLiteDatabase
 
@@ -379,6 +380,9 @@ class ApplicationRuntime:
 
     async def admin_values(self) -> ValueState:
         return await self._configuration.admin_values()
+
+    def local_api_base(self, provider_id: str) -> str | None:
+        return local_api_base(self.settings, PROVIDER_CATALOG[provider_id])
 
     async def admin_status(self) -> JsonObject:
         values = await self.admin_values()
