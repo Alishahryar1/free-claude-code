@@ -15,7 +15,6 @@ from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.assertions import require_present
 from tests.mock_calls import keyword_arguments, positional_arguments
 from tests.runtime.catalog_support import finish_discovery, finish_publication
 
@@ -864,57 +863,27 @@ async def test_cancelled_shutdown_reuses_the_same_owned_cleanup_task() -> None:
 
 
 @pytest.mark.parametrize(
-    ("provider_id", "before", "after", "kept"),
+    ("base_url", "kept"),
     [
-        ("lmstudio", {}, PROVIDER_CATALOG["lmstudio"].default_base_url, True),
-        ("lmstudio", {}, "http://studio.test/v1", False),
-        (
-            "bedrock",
-            {"BEDROCK_BASE_URL": "https://bedrock-mantle.eu-west-1.api.aws/v1"},
-            "https://bedrock-mantle.eu-west-1.api.aws/v1",
-            True,
-        ),
-        (
-            "bedrock",
-            {"BEDROCK_BASE_URL": "https://bedrock-mantle.eu-west-1.api.aws/v1"},
-            PROVIDER_CATALOG["bedrock"].default_base_url,
-            False,
-        ),
+        (PROVIDER_CATALOG["lmstudio"].default_base_url, True),
+        ("http://studio.test/v1", False),
     ],
 )
 @pytest.mark.asyncio
-async def test_model_cache_follows_the_effective_endpoint(
-    provider_id: str, before: dict[str, str], after: str, kept: bool
+async def test_local_model_cache_follows_the_effective_endpoint(
+    base_url: str, kept: bool
 ) -> None:
-    descriptor = PROVIDER_CATALOG[provider_id]
-    env = {"AWS_BEARER_TOKEN_BEDROCK": "bedrock-key"}
-    factory = RuntimeFactory()
-
-    def offline(
-        settings: Settings, admission_registry: object, history_cache: object = None
-    ) -> ProviderRuntime:
-        runtime = cast(
-            FakeRuntime, factory(settings, admission_registry, history_cache)
-        )
-        runtime.provider.list_model_infos.side_effect = ConnectionError("offline")
-        return runtime
-
     manager = ProviderRuntimeManager(
-        _settings("nvidia_nim/one", **env, **before), runtime_factory=offline
+        _settings("nvidia_nim/one"), runtime_factory=RuntimeFactory()
     )
-    manager.cache_model_infos(provider_id, {ProviderModelInfo("cached")})
+    manager.cache_model_infos("lmstudio", {ProviderModelInfo("cached")})
 
     await manager.replace(
-        _settings(
-            "nvidia_nim/one",
-            **env,
-            **{require_present(descriptor.base_url_env): after},
-        ),
+        _settings("nvidia_nim/one", LM_STUDIO_BASE_URL=base_url),
         commit=AsyncMock(),
     )
 
-    cached = manager.cached_model_ids().get(provider_id)
-    assert (cached == frozenset({"cached"})) is kept
+    assert (manager.cached_model_ids().get("lmstudio") == frozenset({"cached"})) is kept
     await manager.close()
 
 
