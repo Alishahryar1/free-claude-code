@@ -21,6 +21,7 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.providers.groq import GroqProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_openai_responses_transport import _client
 from tests.wire_payload import decode_object, int_payload
@@ -120,7 +121,10 @@ async def _send(
         _ = [
             frame
             async for chunk in provider.stream_messages(
-                request, request_id="corrections", reasoning=reasoning
+                request,
+                provider_call(
+                    request.model, request_id="corrections", reasoning=reasoning
+                ),
             )
             for frame in chunk.frames
         ]

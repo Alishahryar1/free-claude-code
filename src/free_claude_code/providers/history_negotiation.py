@@ -261,10 +261,6 @@ class RequestHistory:
         )
 
     @property
-    def negotiating(self) -> bool:
-        return self._negotiation is not None
-
-    @property
     def source(self) -> JsonObject | None:
         """The normalized history this request renders, once prepared."""
         return self._negotiation.source if self._negotiation is not None else None

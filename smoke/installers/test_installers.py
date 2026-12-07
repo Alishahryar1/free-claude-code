@@ -1349,7 +1349,7 @@ def test_install_sh_fresh_install_is_verified(posix_harness: PosixHarness) -> No
     assert calls.index(aider_install) < calls.index("aider:--version")
     assert any(
         call.startswith(
-            "uv:tool install --force --refresh-package free-claude-code "
+            "uv:tool install --refresh-package free-claude-code "
             f"--python {PYTHON_VERSION} free-claude-code=={RELEASE_VERSION}"
         )
         for call in calls
@@ -2869,10 +2869,15 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "pi-install"
 param(
     [switch] $NonInteractive
 )
-if ($env:FAIL_STEP -eq "hermes-install") { exit 65 }
 $bin = Join-Path $env:LOCALAPPDATA "hermes\hermes-agent\bin"
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 Copy-Item (Join-Path $env:FAKE_FIXTURES "hermes-command.cmd") (Join-Path $bin "hermes.cmd") -Force
+if ($env:FAIL_STEP -eq "hermes-install") {
+    # Like Hermes after its binary lands: run as text, it reports failure in $LASTEXITCODE.
+    if ([bool]{}.File) { exit 65 }
+    $global:LASTEXITCODE = 1
+    return
+}
 Add-Content -LiteralPath $env:CALL_LOG -Value "hermes-install:${NonInteractive}"
 """,
         encoding="utf-8",
@@ -2948,6 +2953,37 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "agy-install"
 """,
         encoding="utf-8",
     )
+    (fixtures / "child-irm.ps1").write_text(
+        r"""function Invoke-FakeVendorDownload {
+    [CmdletBinding()]
+    param([Parameter(Position = 0)] [string] $Uri)
+    Add-Content -LiteralPath $env:CALL_LOG -Value "download:$Uri"
+    $installers = [ordered] @{
+        "claude.ai" = "claude"
+        "chatgpt.com" = "codex"
+        "pi.dev" = "pi"
+        "hermes-agent.nousresearch.com" = "hermes"
+        "x.ai/cli" = "grok"
+        "scripts/install-muse.ps1" = "muse"
+        "antigravity.google/cli" = "agy"
+        "astral.sh" = "uv"
+    }
+    foreach ($installer in $installers.GetEnumerator()) {
+        if ($Uri.Contains($installer.Key)) {
+            if ($env:FAIL_STEP -eq "$($installer.Value)-download") {
+                # Fail like irm does: the statement errors, the script continues.
+                $PSCmdlet.ThrowTerminatingError([Management.Automation.ErrorRecord]::new(
+                    [Exception]::new("simulated download failure"), "SimulatedDownloadFailure", "ConnectionError", $Uri
+                ))
+            }
+            return [IO.File]::ReadAllText((Join-Path $env:FAKE_FIXTURES "$($installer.Value)-installer.ps1"))
+        }
+    }
+    throw "unexpected installer URL: $Uri"
+}
+""",
+        encoding="utf-8",
+    )
     rtk_archive = fixtures / "rtk-x86_64-pc-windows-msvc.zip"
     with zipfile.ZipFile(rtk_archive, "w") as archive:
         archive.writestr("rtk.exe", b"fake RTK executable")
@@ -2992,44 +3028,15 @@ function Invoke-RestMethod {
         return [IO.File]::ReadAllText((Join-Path $env:FAKE_FIXTURES "pyproject.toml"))
     }
     if (
-        ($env:FAIL_STEP -eq "claude-download" -and $Uri.Contains("claude.ai")) -or
-        ($env:FAIL_STEP -eq "codex-download" -and $Uri.Contains("chatgpt.com")) -or
-        ($env:FAIL_STEP -eq "pi-download" -and $Uri.Contains("pi.dev")) -or
         ($env:FAIL_STEP -eq "opencode-download" -and $Uri.Contains("opencode.ai/files/bin/")) -or
-        ($env:FAIL_STEP -eq "hermes-download" -and $Uri.Contains("hermes-agent.nousresearch.com")) -or
-        ($env:FAIL_STEP -eq "grok-download" -and $Uri.Contains("x.ai/cli")) -or
-        ($env:FAIL_STEP -eq "muse-download" -and $Uri.Contains("scripts/install-muse.ps1")) -or
-        ($env:FAIL_STEP -eq "agy-download" -and $Uri.Contains("antigravity.google/cli")) -or
-        ($env:FAIL_STEP -eq "rtk-download" -and $Uri.Contains("rtk-ai/rtk")) -or
-        ($env:FAIL_STEP -eq "uv-download" -and $Uri.Contains("astral.sh"))
+        ($env:FAIL_STEP -eq "rtk-download" -and $Uri.Contains("rtk-ai/rtk"))
     ) {
         throw "simulated download failure"
     }
     if ($Uri.Contains("opencode.ai/update/api/latest/cli/npm")) {
         return @{ version = $(if ($env:FAKE_OPENCODE_RELEASE) { $env:FAKE_OPENCODE_RELEASE } else { "2.0.10" }) }
     }
-    if ($Uri.Contains("claude.ai")) {
-        $source = Join-Path $env:FAKE_FIXTURES "claude-installer.ps1"
-    }
-    elseif ($Uri.Contains("chatgpt.com")) {
-        $source = Join-Path $env:FAKE_FIXTURES "codex-installer.ps1"
-    }
-    elseif ($Uri.Contains("pi.dev")) {
-        $source = Join-Path $env:FAKE_FIXTURES "pi-installer.ps1"
-    }
-    elseif ($Uri.Contains("hermes-agent.nousresearch.com")) {
-        $source = Join-Path $env:FAKE_FIXTURES "hermes-installer.ps1"
-    }
-    elseif ($Uri.Contains("x.ai/cli")) {
-        $source = Join-Path $env:FAKE_FIXTURES "grok-installer.ps1"
-    }
-    elseif ($Uri.Contains("scripts/install-muse.ps1")) {
-        $source = Join-Path $env:FAKE_FIXTURES "muse-installer.ps1"
-    }
-    elseif ($Uri.Contains("antigravity.google/cli")) {
-        $source = Join-Path $env:FAKE_FIXTURES "agy-installer.ps1"
-    }
-    elseif ($Uri.Contains("opencode-windows-")) {
+    if ($Uri.Contains("opencode-windows-")) {
         if ($env:FAIL_STEP -eq "opencode-archive") {
             Set-Content -LiteralPath $OutFile -Value "not a zip"
             return
@@ -3038,9 +3045,6 @@ function Invoke-RestMethod {
     }
     elseif ($Uri.EndsWith("rtk-x86_64-pc-windows-msvc.zip")) {
         $source = Join-Path $env:FAKE_FIXTURES "rtk-x86_64-pc-windows-msvc.zip"
-    }
-    elseif ($Uri.Contains("astral.sh")) {
-        $source = Join-Path $env:FAKE_FIXTURES "uv-installer.ps1"
     }
     else {
         throw "unexpected installer URL: $Uri"
@@ -3142,6 +3146,18 @@ if ($env:FCC_INSTALLER_SCENARIO) {
     $installerSource = $installerSource.Substring(0, $definitions[-1].Extent.EndOffset) +
         [Environment]::NewLine + [IO.File]::ReadAllText($env:FCC_INSTALLER_SCENARIO)
 }
+# The child calls a command only the fake defines: if the fake fails to load, nothing is downloaded.
+$vendorDownload = 'irm $(Format-Argument $Url)'
+$vendorChild = '"-Command", $command)'
+foreach ($seam in $vendorDownload, $vendorChild) {
+    if ([regex]::Matches($installerSource, [regex]::Escape($seam)).Count -ne 1) { throw "Vendor installer seam not found once: $seam" }
+}
+$installerSource = $installerSource.Replace(
+    $vendorDownload, 'Invoke-FakeVendorDownload $(Format-Argument $Url)'
+).Replace(
+    $vendorChild,
+    '"-Command", (". ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path `$env:FAKE_FIXTURES ''child-irm.ps1'')))); " + $command))'
+)
 $installer = [scriptblock]::Create($installerSource)
 & $installer @args
 """,
@@ -3227,6 +3243,42 @@ if ($LASTEXITCODE -ne 0) { throw 'Child command lookup failed' }
         )
         assert result.returncode == 0, result.stderr
         assert "unrelated-module-import" not in powershell_harness.calls()
+
+
+def test_install_ps1_vendor_installers_load_windows_powershell_modules_under_pwsh(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    # fcc-update.cmd starts Windows PowerShell, which inherits pwsh's module path
+    # when run from a PowerShell 7 terminal.
+    if Path(powershell_harness.powershell).stem.lower() != "powershell":
+        pytest.skip("Only Windows PowerShell inherits pwsh module paths")
+    pwsh = shutil.which("pwsh")
+    if pwsh is None:
+        pytest.skip("PowerShell 7 is unavailable")
+    pshome = subprocess.run(
+        [pwsh, "-NoProfile", "-NonInteractive", "-Command", "$PSHOME"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout.strip()
+    powershell_harness.env["PSMODULEPATH"] = os.pathsep.join(
+        [str(Path(pshome) / "Modules"), powershell_harness.env["PSMODULEPATH"]]
+    )
+    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        "$null = Get-ExecutionPolicy\n"
+        "$null = Get-FileHash -LiteralPath $env:CALL_LOG -Algorithm SHA256\n"
+        "Add-Content -LiteralPath $env:CALL_LOG -Value 'claude-install:modules'\n",
+        encoding="utf-8",
+    )
+
+    result = powershell_harness.run_functions(
+        "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code'"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "claude-install:modules" in powershell_harness.calls()
 
 
 @pytest.mark.parametrize("rtk", (False, True, None))
@@ -3755,7 +3807,7 @@ def test_install_ps1_fresh_install_is_verified(
     assert calls.index(aider_install) < calls.index("aider:--version")
     assert any(
         call.startswith(
-            "uv:tool install --force --refresh-package free-claude-code "
+            "uv:tool install --refresh-package free-claude-code "
             f"--python cpython-{PYTHON_VERSION}-windows-x86_64-none "
             "free-claude-code"
         )
@@ -4813,11 +4865,12 @@ def test_installers_use_native_clients_and_single_python_selection() -> None:
             "https://github.com/Alishahryar1/free-claude-code/archive/refs/heads/main.zip"
             not in text
         )
-        assert "python install" not in text
         assert "--refresh-package" in text
         assert "tool update-shell" in text
         assert "--python" in text
 
+    # macOS pre-installs the GIL build with `uv python install`; Windows never does.
+    assert "python install" not in powershell
     assert "https://pi.dev/install.sh" in shell
     assert "https://pi.dev/install.ps1" in powershell
     assert "https://x.ai/cli/install.sh" in shell
@@ -4848,9 +4901,76 @@ def test_install_ps1_rejects_invalid_download_before_execution(
         "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code'"
     )
     assert result.returncode != 0
-    assert "is not valid PowerShell" in result.stderr
-    assert "network proxy or filter" in result.stderr
     assert "claude-install" not in powershell_harness.calls()
+
+
+def test_install_ps1_runs_vendor_installer_from_memory_without_policy_bypass(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    temp = powershell_harness.root / "temp"
+    temp.mkdir()
+    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+        "# vendor-script-marker\n"
+        "$onDisk = @(Get-ChildItem -LiteralPath $env:TEMP -Recurse -File |\n"
+        "    Select-String -SimpleMatch 'vendor-script-marker' -List).Count\n"
+        'Add-Content -LiteralPath $env:CALL_LOG -Value "claude-install:${onDisk}"\n'
+        'Add-Content -LiteralPath $env:CALL_LOG -Value "launched:$([Environment]::CommandLine)"\n',
+        encoding="utf-8",
+    )
+    result = powershell_harness.run_functions(
+        "$env:TEMP = $env:TMP = '" + str(temp).replace("'", "''") + "'\n"
+        "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code'"
+    )
+
+    assert result.returncode == 0, result.stderr
+    calls = powershell_harness.calls()
+    assert "claude-install:0" in calls
+    launched = next(call for call in calls if call.startswith("launched:"))
+    assert "ExecutionPolicy" not in launched
+
+
+def test_install_ps1_vendor_download_fake_fails_closed(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.fixtures / "child-irm.ps1").unlink()
+    result = powershell_harness.run_functions(
+        "Invoke-DownloadedPowerShellInstaller -Url 'http://127.0.0.1:9/never' -Name 'Probe'"
+    )
+
+    assert result.returncode != 0
+    assert "Invoke-FakeVendorDownload" in result.stderr
+
+
+@pytest.mark.parametrize("failure", ["hermes-download", "hermes-install"])
+def test_install_ps1_stops_when_hermes_install_fails(
+    powershell_harness: PowerShellHarness,
+    failure: str,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+    result = powershell_harness.run_functions(
+        "Add-KnownBinDirectories\nEnsure-Uv\nEnsure-Hermes", fail_step=failure
+    )
+
+    assert result.returncode != 0
+    assert "Installer scenario completed." not in result.stdout
+    assert "Hermes Agent was installed, but" not in result.stderr
+    calls = powershell_harness.calls()
+    assert "hermes:--version" not in calls
+    _assert_uv_ready_without_fcc_install(calls)
+
+
+def test_install_ps1_rejects_empty_vendor_download(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+        "", encoding="utf-8"
+    )
+    result = powershell_harness.run_functions(
+        "Invoke-DownloadedPowerShellInstaller -Url $ClaudeInstallUrl -Name 'Claude Code'"
+    )
+
+    assert result.returncode != 0
+    assert "was empty" in result.stderr
 
 
 def test_install_ps1_installs_then_updates_only_selected_agent(

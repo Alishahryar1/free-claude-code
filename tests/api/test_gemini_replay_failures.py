@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonValue
 from tests.api.support import provider_manager_for_app
 from tests.api.test_four_protocol_matrix import ingress_request, matrix_app

@@ -201,8 +201,13 @@ async def test_code_rejects_selection_when_its_provider_is_removed(
     waiting = asyncio.create_task(factory.prepare("groq/configured", None, "config"))
     try:
         await asyncio.sleep(0)
-        settings = manager.current_settings().model_copy(
-            update={"model_sonnet": None, "groq_api_keys": ()}
+        settings = Settings.model_validate(
+            {
+                "MODEL": "nvidia_nim/configured",
+                "NVIDIA_NIM_API_KEY": "test",
+                "MESSAGING_PLATFORM": "none",
+                "PROXY_AUTH_ENABLED": False,
+            }
         )
         await manager.replace(settings, commit=AsyncMock())
         with pytest.raises(CodeValidationError, match="model is unavailable"):

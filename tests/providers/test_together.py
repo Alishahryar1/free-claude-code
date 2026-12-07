@@ -159,9 +159,9 @@ def test_build_request_body_replays_documented_reasoning_field(
         "reasoning": "Work through it.",
     }
     assert (
-        together_provider._profile.reasoning_delta(
+        together_provider._profile.native_reasoning_delta(
             SimpleNamespace(reasoning="next thought")
-        )
+        )[1]
         == "next thought"
     )
 

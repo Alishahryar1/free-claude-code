@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 from free_claude_code.core.anthropic import (
@@ -10,9 +8,6 @@ from free_claude_code.core.anthropic import (
 )
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
-from free_claude_code.core.openai_chat import (
-    is_synthetic_chat_tool_turn_boundary,
-)
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -1006,7 +1001,7 @@ def test_convert_image_tool_result_to_schema_valid_chat_history() -> None:
         "tool_call_id": "call_image",
         "content": "[Image-bearing tool output follows in user content.]",
     }
-    assert is_synthetic_chat_tool_turn_boundary(result[2])
+    assert result[2] == {"role": "assistant", "content": " "}
     assert result[3]["content"] == [
         {
             "type": "text",
@@ -1409,11 +1404,6 @@ def test_user_after_completed_tool_result_gets_neutral_assistant_boundary() -> N
         "user",
     ]
     assert result[3] == {"role": "assistant", "content": " "}
-    assert is_synthetic_chat_tool_turn_boundary(result[3])
-    assert json.loads(json.dumps(result[3])) == {
-        "role": "assistant",
-        "content": " ",
-    }
     assert result[4]["content"] == "Please summarize it."
 
 

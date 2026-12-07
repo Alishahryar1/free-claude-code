@@ -150,12 +150,7 @@ def test_missing_provider_credential_is_protocol_specific_503_without_terminal_h
         "OPENROUTER_API_KEY is not set. Add it in the Admin UI. "
         "Get a key at https://openrouter.ai/keys"
     )
-    app = create_test_app(
-        _settings(
-            model="open_router/test-model",
-            open_router_api_keys="",
-        )
-    )
+    app = create_test_app(_settings(model="open_router/test-model"))
 
     with TestClient(app) as client:
         response = client.post(path, json=payload)

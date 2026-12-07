@@ -1,14 +1,6 @@
-"""Tests for messaging/rendering/discord_markdown.py."""
+"""Tests for the Discord markdown dialect."""
 
-from free_claude_code.messaging.rendering.discord_markdown import (
-    discord_bold,
-    discord_code_inline,
-    escape_discord,
-    escape_discord_code,
-    format_status,
-    format_status_discord,
-    render_markdown_to_discord,
-)
+from free_claude_code.messaging.rendering.markdown import DISCORD_MARKDOWN
 from free_claude_code.messaging.rendering.markdown_tables import (
     _is_gfm_table_header_line,
     normalize_gfm_tables,
@@ -16,82 +8,72 @@ from free_claude_code.messaging.rendering.markdown_tables import (
 
 
 class TestEscapeDiscord:
-    """Tests for escape_discord."""
+    """Tests for DISCORD_MARKDOWN.escape."""
 
     def test_empty_string(self) -> None:
-        assert escape_discord("") == ""
+        assert DISCORD_MARKDOWN.escape("") == ""
 
     def test_plain_text_unchanged(self) -> None:
-        assert escape_discord("hello world") == "hello world"
+        assert DISCORD_MARKDOWN.escape("hello world") == "hello world"
 
     def test_special_chars_escaped(self) -> None:
         for ch in "\\*_`~|>":
-            assert escape_discord(ch) == f"\\{ch}"
+            assert DISCORD_MARKDOWN.escape(ch) == f"\\{ch}"
 
     def test_mixed_special_and_plain(self) -> None:
-        assert escape_discord("a*b_c") == "a\\*b\\_c"
+        assert DISCORD_MARKDOWN.escape("a*b_c") == "a\\*b\\_c"
 
     def test_unicode_preserved(self) -> None:
-        assert escape_discord("café 日本語") == "café 日本語"
+        assert DISCORD_MARKDOWN.escape("café 日本語") == "café 日本語"
 
 
 class TestEscapeDiscordCode:
-    """Tests for escape_discord_code."""
+    """Tests for DISCORD_MARKDOWN.escape_code."""
 
     def test_empty_string(self) -> None:
-        assert escape_discord_code("") == ""
+        assert DISCORD_MARKDOWN.escape_code("") == ""
 
     def test_backslash_escaped(self) -> None:
-        assert escape_discord_code("\\") == "\\\\"
+        assert DISCORD_MARKDOWN.escape_code("\\") == "\\\\"
 
     def test_backtick_escaped(self) -> None:
-        assert escape_discord_code("`") == "\\`"
+        assert DISCORD_MARKDOWN.escape_code("`") == "\\`"
 
     def test_both_escaped(self) -> None:
-        assert escape_discord_code("`\\") == "\\`\\\\"
+        assert DISCORD_MARKDOWN.escape_code("`\\") == "\\`\\\\"
 
 
 class TestDiscordBold:
-    """Tests for discord_bold."""
+    """Tests for DISCORD_MARKDOWN.bold."""
 
     def test_simple(self) -> None:
-        assert discord_bold("hello") == "**hello**"
+        assert DISCORD_MARKDOWN.bold("hello") == "**hello**"
 
     def test_escapes_inner(self) -> None:
-        assert discord_bold("a*b") == "**a\\*b**"
+        assert DISCORD_MARKDOWN.bold("a*b") == "**a\\*b**"
 
 
 class TestDiscordCodeInline:
-    """Tests for discord_code_inline."""
+    """Tests for DISCORD_MARKDOWN.code_inline."""
 
     def test_simple(self) -> None:
-        assert discord_code_inline("x") == "`x`"
+        assert DISCORD_MARKDOWN.code_inline("x") == "`x`"
 
     def test_escapes_backtick(self) -> None:
-        assert discord_code_inline("`") == "`\\``"
-
-
-class TestFormatStatusDiscord:
-    """Tests for format_status_discord."""
-
-    def test_label_only(self) -> None:
-        assert format_status_discord("Running") == "**Running**"
-
-    def test_label_with_suffix(self) -> None:
-        # Parentheses not in DISCORD_SPECIAL, so unchanged
-        assert (
-            format_status_discord("Queued", "(position 2)") == "**Queued** (position 2)"
-        )
+        assert DISCORD_MARKDOWN.code_inline("`") == "`\\``"
 
 
 class TestFormatStatus:
-    """Tests for format_status."""
+    """Tests for DISCORD_MARKDOWN.format_status."""
 
     def test_label_only(self) -> None:
-        assert format_status("🔄", "Running") == "🔄 **Running**"
+        assert DISCORD_MARKDOWN.format_status("🔄", "Running") == "🔄 **Running**"
 
     def test_label_with_suffix(self) -> None:
-        assert format_status("⏳", "Waiting", "5/10") == "⏳ **Waiting** 5/10"
+        assert (
+            DISCORD_MARKDOWN.format_status("⏳", "Waiting", "5/10")
+            == "⏳ **Waiting** 5/10"
+        )
 
 
 class TestIsGfmTableHeaderLine:
@@ -134,69 +116,71 @@ class TestNormalizeGfmTables:
 
 
 class TestRenderMarkdownToDiscord:
-    """Tests for render_markdown_to_discord."""
+    """Tests for DISCORD_MARKDOWN.render."""
 
     def test_empty_string(self) -> None:
-        assert render_markdown_to_discord("") == ""
+        assert DISCORD_MARKDOWN.render("") == ""
 
     def test_plain_paragraph(self) -> None:
-        assert "hello" in render_markdown_to_discord("hello")
+        assert "hello" in DISCORD_MARKDOWN.render("hello")
 
     def test_headings(self) -> None:
-        result = render_markdown_to_discord("# Title\n## Sub")
+        result = DISCORD_MARKDOWN.render("# Title\n## Sub")
         assert "Title" in result
         assert "Sub" in result
 
+    def test_heading_keeps_inline_formatting_inside_its_bold(self) -> None:
+        result = DISCORD_MARKDOWN.render(
+            "# Hello **world** and *it* `x` [l](https://a.b/c)"
+        )
+        assert result == "**Hello world and *it* `x` [l](https://a.b/c)**"
+
     def test_bold_italic(self) -> None:
-        result = render_markdown_to_discord("**bold** *italic*")
-        assert "bold" in result
-        assert "italic" in result
+        assert DISCORD_MARKDOWN.render("**bold** *italic*") == "**bold** *italic*"
 
     def test_strikethrough(self) -> None:
-        result = render_markdown_to_discord("~~strike~~")
-        assert "strike" in result
+        assert DISCORD_MARKDOWN.render("~~strike~~") == "~~strike~~"
 
     def test_inline_code(self) -> None:
-        result = render_markdown_to_discord("use `code` here")
+        result = DISCORD_MARKDOWN.render("use `code` here")
         assert "`" in result
         assert "code" in result
 
     def test_code_block(self) -> None:
-        result = render_markdown_to_discord("```\nprint(1)\n```")
+        result = DISCORD_MARKDOWN.render("```\nprint(1)\n```")
         assert "print(1)" in result
         assert "```" in result
 
     def test_blockquote(self) -> None:
-        result = render_markdown_to_discord("> quote")
+        result = DISCORD_MARKDOWN.render("> quote")
         assert "quote" in result
 
     def test_bullet_list(self) -> None:
-        result = render_markdown_to_discord("- a\n- b")
+        result = DISCORD_MARKDOWN.render("- a\n- b")
         assert "a" in result
         assert "b" in result
 
     def test_ordered_list(self) -> None:
-        result = render_markdown_to_discord("1. first\n2. second")
+        result = DISCORD_MARKDOWN.render("1. first\n2. second")
         assert "first" in result
         assert "second" in result
 
     def test_link(self) -> None:
-        result = render_markdown_to_discord("[text](https://example.com)")
-        assert "text" in result
-        assert "https://example.com" in result
+        result = DISCORD_MARKDOWN.render("[text](https://example.com)")
+        assert result == "[text](https://example.com)"
 
     def test_image_with_alt(self) -> None:
-        result = render_markdown_to_discord("![alt](https://img.png)")
-        assert "alt" in result
-        assert "https://img.png" in result
+        # Discord shows URLs raw: escaping would turn the _ into \_.
+        result = DISCORD_MARKDOWN.render("![alt](https://img.png/a_b.png)")
+        assert result == "alt (https://img.png/a_b.png)"
 
     def test_image_without_alt(self) -> None:
-        result = render_markdown_to_discord("![](https://img.png)")
-        assert "https://img.png" in result
+        result = DISCORD_MARKDOWN.render("![](https://img.png/a_b.png)")
+        assert result == "https://img.png/a_b.png"
 
     def test_gfm_table(self) -> None:
         text = "| A | B |\n|---|---|\n| 1 | 2 |"
-        result = render_markdown_to_discord(text)
+        result = DISCORD_MARKDOWN.render(text)
         assert "A" in result
         assert "B" in result
         assert "1" in result

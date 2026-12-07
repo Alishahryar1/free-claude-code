@@ -16,8 +16,6 @@ from .response import ChatOutput, chat_failure
 
 
 class ChatResponsesStream:
-    terminal_failure_completes_wire = False
-
     def __init__(
         self,
         *,
@@ -266,11 +264,6 @@ class ChatResponsesStream:
         events = self._output.tool(self._calls, call_id, name, arguments)
         self._calls += 1
         return events
-
-    def terminal_failure(
-        self, raw_error: Exception, failure: ExecutionFailure
-    ) -> list[str]:
-        return []
 
     def failure_payload(self, raw_error: Exception, failure: ExecutionFailure) -> None:
         return None

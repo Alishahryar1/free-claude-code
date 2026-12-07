@@ -7,7 +7,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from ..models import IncomingMessage
-from ..rendering.telegram_markdown import format_status
+from ..rendering.markdown import TELEGRAM_MARKDOWN_V2
 from .voice_flow import VoiceNoteRequest, audio_suffix_from_metadata
 
 
@@ -125,7 +125,9 @@ def telegram_voice_request_from_update(
         raw_event=update,
         content_type=voice.mime_type or "audio/ogg",
         temp_suffix=audio_suffix_from_metadata(content_type=voice.mime_type),
-        status_text=format_status("⏳", "Transcribing voice note..."),
+        status_text=TELEGRAM_MARKDOWN_V2.format_status(
+            "⏳", "Transcribing voice note..."
+        ),
         status_parse_mode="MarkdownV2",
         message_thread_id=thread_id,
         reply_to_message_id=reply_to,

@@ -138,9 +138,6 @@ class OpenAIChatProfile:
     def base_url(self, configured: str) -> str:
         return openai_v1_base_url(configured) if self.normalize_base_url else configured
 
-    def reasoning_delta(self, delta: object) -> str | None:
-        return self.native_reasoning_delta(delta)[1]
-
     def native_reasoning_delta(self, delta: object) -> tuple[str, str | None]:
         """Return the selected value together with its actual upstream field."""
         value = wire_field(delta, self.reasoning_delta_field)

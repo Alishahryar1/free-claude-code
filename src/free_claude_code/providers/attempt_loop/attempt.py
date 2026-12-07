@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from free_claude_code.core.continuation_request import ContinuationRequest
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
@@ -21,6 +22,8 @@ class AttemptContext:
     operation_kind: ProviderOperationKind
     history: RequestHistory
     source: SourceRecoveryState
+    # The request's continuation state, shared by every attempt.
+    continuation: ContinuationRequest
 
     @property
     def continuing(self) -> bool:

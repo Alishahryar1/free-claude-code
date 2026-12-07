@@ -27,6 +27,7 @@ from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.recovery_policy import RecoveryTiming
 from tests.api.test_response_streams import _json_error
+from tests.provider_calls import provider_call
 from tests.providers.test_gemini_transport import chat_response, gemini_request
 from tests.providers.test_google_cache_provenance import history_request
 from tests.providers.test_lmstudio import (
@@ -250,7 +251,7 @@ async def test_internal_continuation_is_rechecked_before_another_inference() -> 
 
         provider._chat._validate_prepared_body = validate
         response = await gemini_sse_streaming_response(
-            provider.stream_gemini(gemini_request()),
+            provider.stream_gemini(gemini_request(), provider_call("model")),
             pre_start_error_response=_json_error,
             request_id="prepared-guard",
         )

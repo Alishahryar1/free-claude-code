@@ -9,11 +9,7 @@ import pytest
 from openai import AsyncOpenAI
 
 from free_claude_code.core.anthropic import MessagesRequest, ReasoningReplayMode
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
@@ -25,11 +21,13 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatRequestPolicy,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     without_empty_reasoning,
 )
+from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -301,17 +299,21 @@ async def test_chat_upstream_accepts_both_ingress_protocols_directly() -> None:
         messages_body = await _collect(
             provider.stream_messages(
                 _messages_request(),
-                input_tokens=2,
-                request_id="req_matrix_messages_chat",
-                response_model="public-model",
+                provider_call(
+                    "public-model",
+                    request_id="req_matrix_messages_chat",
+                    input_tokens=2,
+                ),
             )
         )
         responses_body = await _collect(
             provider.stream_responses(
                 _responses_request(),
-                input_tokens=2,
-                request_id="req_matrix_responses_chat",
-                response_model="public-model",
+                provider_call(
+                    "public-model",
+                    request_id="req_matrix_responses_chat",
+                    input_tokens=2,
+                ),
             )
         )
     finally:
@@ -364,19 +366,23 @@ async def test_responses_upstream_accepts_both_ingress_protocols_directly() -> N
         messages_body = await _collect(
             transport.stream_messages(
                 _messages_request(),
-                input_tokens=2,
-                request_id="req_matrix_messages_responses",
-                response_model="public-model",
-                reasoning=DEFAULT_REASONING_POLICY,
+                provider_call(
+                    "public-model",
+                    request_id="req_matrix_messages_responses",
+                    reasoning=DEFAULT_REASONING_POLICY,
+                    input_tokens=2,
+                ),
             )
         )
         responses_body = await _collect(
             transport.stream_responses(
                 _responses_request(),
-                input_tokens=2,
-                request_id="req_matrix_responses_responses",
-                response_model="public-model",
-                reasoning=DEFAULT_REASONING_POLICY,
+                provider_call(
+                    "public-model",
+                    request_id="req_matrix_responses_responses",
+                    reasoning=DEFAULT_REASONING_POLICY,
+                    input_tokens=2,
+                ),
             )
         )
     finally:
@@ -463,35 +469,43 @@ async def test_image_tool_output_remains_visual_across_all_protocol_cells() -> N
         await _collect(
             chat_provider.stream_messages(
                 _image_messages_request(),
-                input_tokens=2,
-                request_id="req_matrix_image_messages_chat",
-                response_model="public-model",
+                provider_call(
+                    "public-model",
+                    request_id="req_matrix_image_messages_chat",
+                    input_tokens=2,
+                ),
             )
         )
         await _collect(
             chat_provider.stream_responses(
                 _image_responses_request(),
-                input_tokens=2,
-                request_id="req_matrix_image_responses_chat",
-                response_model="public-model",
+                provider_call(
+                    "public-model",
+                    request_id="req_matrix_image_responses_chat",
+                    input_tokens=2,
+                ),
             )
         )
         await _collect(
             responses_transport.stream_messages(
                 _image_messages_request(),
-                input_tokens=2,
-                request_id="req_matrix_image_messages_responses",
-                response_model="public-model",
-                reasoning=DEFAULT_REASONING_POLICY,
+                provider_call(
+                    "public-model",
+                    request_id="req_matrix_image_messages_responses",
+                    reasoning=DEFAULT_REASONING_POLICY,
+                    input_tokens=2,
+                ),
             )
         )
         await _collect(
             responses_transport.stream_responses(
                 _image_responses_request(),
-                input_tokens=2,
-                request_id="req_matrix_image_responses_responses",
-                response_model="public-model",
-                reasoning=DEFAULT_REASONING_POLICY,
+                provider_call(
+                    "public-model",
+                    request_id="req_matrix_image_responses_responses",
+                    reasoning=DEFAULT_REASONING_POLICY,
+                    input_tokens=2,
+                ),
             )
         )
     finally:

@@ -99,9 +99,9 @@ def test_replays_reasoning_content(nebius_provider: OpenAIChatProvider) -> None:
         "reasoning_content": "Work through it.",
     }
     assert (
-        nebius_provider._profile.reasoning_delta(
+        nebius_provider._profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
-        )
+        )[1]
         == "next thought"
     )
 

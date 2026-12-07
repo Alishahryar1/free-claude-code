@@ -291,7 +291,6 @@ class ResponsesProviderStream:
             if not state.stopped:
                 events.append(self.ledger.stop_tool_block(state.tool_index))
                 state.stopped = True
-                self.ledger.blocks.tool_states[state.tool_index].started = False
             return events
         if item_type == "reasoning":
             encrypted = item.get("encrypted_content")
@@ -372,7 +371,7 @@ class ResponsesProviderStream:
         if self.ledger.blocks.text_started:
             events.append(self.ledger.stop_text_block())
         if self._pad_empty and not self.ledger.has_content_block():
-            events.extend(self.ledger.ensure_text_block())
+            events.append(self.ledger.start_text_block())
             events.append(self.ledger.emit_text_delta(" "))
             events.append(self.ledger.stop_text_block())
         usage = response.get("usage")

@@ -24,6 +24,7 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.deepseek.client import DeepSeekProvider
 from free_claude_code.providers.deepseek.compat import finalize_deepseek_chat_body
 from free_claude_code.providers.open_router import OpenRouterProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
@@ -450,7 +451,8 @@ def test_malformed_carrier_fails_startup_before_inference(wire: str) -> None:
                             }
                         ],
                     }
-                )
+                ),
+                provider_call("m"),
             )
         else:
             provider.stream_responses(
@@ -462,7 +464,8 @@ def test_malformed_carrier_fails_startup_before_inference(wire: str) -> None:
                             "encrypted_content": "fcc:history:v2:unsupported",
                         }
                     ],
-                )
+                ),
+                provider_call("m"),
             )
 
 

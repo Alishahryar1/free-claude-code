@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from typing import cast
 
@@ -15,6 +15,7 @@ from free_claude_code.api.request_lifetime import (
 )
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import (
+    ProviderCall,
     ProviderPort,
     RequestRuntimeLease,
     RequestRuntimePort,
@@ -26,9 +27,7 @@ from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.gemini.response import GeminiOutput
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from tests.api.support import create_test_app
 
 
@@ -405,9 +404,9 @@ class _ControlledProvider:
         self.request_ids: list[str] = []
 
     async def stream_gemini(
-        self, _request: GeminiRequest, *, request_id: str, **kwargs: object
+        self, _request: GeminiRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        self.request_ids.append(request_id)
+        self.request_ids.append(call.request_id)
         try:
             for chunk in self._chunks:
                 yield StreamOutput((chunk,))
@@ -417,19 +416,10 @@ class _ControlledProvider:
             self.closed.set()
 
     async def stream_messages(
-        self,
-        _request: MessagesRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, _request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        del input_tokens, response_model, reasoning
-        self.request_ids.append(request_id)
+        pass
+        self.request_ids.append(call.request_id)
         try:
             for chunk in self._chunks:
                 yield StreamOutput((chunk,))
@@ -439,19 +429,10 @@ class _ControlledProvider:
             self.closed.set()
 
     async def stream_responses(
-        self,
-        _request: OpenAIResponsesRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, _request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        del input_tokens, response_model, reasoning
-        self.request_ids.append(request_id)
+        pass
+        self.request_ids.append(call.request_id)
         try:
             for chunk in self._chunks:
                 yield StreamOutput((chunk,))

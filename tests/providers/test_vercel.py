@@ -11,6 +11,7 @@ from free_claude_code.config.provider_catalog import VERCEL_AI_GATEWAY_DEFAULT_B
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -179,7 +180,9 @@ async def test_stream_messages_text(vercel_provider: OpenAIChatProvider) -> None
 
         events = [
             frame
-            async for event in vercel_provider.stream_messages(make_request())
+            async for event in vercel_provider.stream_messages(
+                make_request(), provider_call("openai/gpt-5.5")
+            )
             for frame in event.frames
         ]
 
@@ -215,7 +218,9 @@ async def test_stream_messages_reasoning_content(
 
         events = [
             frame
-            async for event in vercel_provider.stream_messages(make_request())
+            async for event in vercel_provider.stream_messages(
+                make_request(), provider_call("openai/gpt-5.5")
+            )
             for frame in event.frames
         ]
 

@@ -9,7 +9,7 @@ from free_claude_code.core.anthropic.native import (
     NativeMessagesError,
     NativeMessagesOptions,
 )
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_lines
+from free_claude_code.core.anthropic.sse import parse_sse_lines
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
@@ -335,21 +335,15 @@ def test_failure_retains_partial_text_without_completing_partial_tool_arguments(
         delta={"type": "input_json_delta", "partial_json": '{"x":'},
     )
     failure = ExecutionFailure(FailureKind.TIMEOUT, 504, "timed out", False)
-    events = [
-        event.data
-        for event in parse_sse_lines(
-            "".join(stream.terminal_failure(failure)).splitlines()
-        )
-    ]
-    assert [event["type"] for event in events] == ["response.failed"]
-    output = object_payload(events[0]["response"])["output"]
+    failed = stream.failure_payload(failure)
+    assert failed["type"] == "response.failed"
+    output = object_payload(failed["response"])["output"]
     assert [object_payload(item)["status"] for item in array_payload(output)] == [
         "incomplete",
         "incomplete",
     ]
     assert object_array(object_array(output)[0]["content"])[0]["text"] == "partial text"
     assert object_array(output)[1]["arguments"] == ""
-    assert stream.terminal_failure(failure) == []
     with pytest.raises(NativeMessagesError, match="terminal"):
         _feed(stream, "message_stop")
 
@@ -377,9 +371,7 @@ def test_malformed_custom_tool_wrapper_cannot_become_completed_output(
     with pytest.raises(NativeMessagesError, match="exactly one text"):
         _feed(stream, "content_block_stop", index=0)
     failure = ExecutionFailure(FailureKind.UPSTREAM, 502, "invalid tool", False)
-    failed = parse_sse_lines("".join(stream.terminal_failure(failure)).splitlines())[
-        -1
-    ].data
+    failed = stream.failure_payload(failure)
     output = object_payload(failed["response"])["output"]
     assert len(array_payload(output)) == 1
     assert (

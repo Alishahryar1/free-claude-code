@@ -20,11 +20,7 @@ from free_claude_code.config.reasoning import (
 )
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    parse_sse_text,
-    text_content,
-    thinking_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningCapability
 from free_claude_code.providers.gemini import GeminiProvider
@@ -40,6 +36,7 @@ from tests.providers.support import (
     sdk_chat_chunk,
 )
 from tests.providers.test_gemini import _sse
+from tests.stream_contracts import text_content, thinking_content
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import decode_object, int_payload, object_payload
 

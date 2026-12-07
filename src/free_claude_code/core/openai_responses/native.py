@@ -10,7 +10,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 
 from .errors import openai_error_from_failure
-from .events import _canonical_position, format_response_sse_event
+from .events import canonical_position, format_response_sse_event
 from .ids import tool_item_id_for_kind
 from .models import OpenAIResponsesRequest
 from .reasoning import responses_reasoning_config, responses_reasoning_policy
@@ -101,10 +101,7 @@ class NativeResponsesRelay:
         data = cast(JsonObject, deepcopy(dict(payload)))
         # Recovery and output assembly use indexes as integer positions.
         for field in ("output_index", "content_index", "summary_index"):
-            if (
-                field in data
-                and (index := _canonical_position(data[field])) is not None
-            ):
+            if field in data and (index := canonical_position(data[field])) is not None:
                 data[field] = index
         response = data.get("response")
         if isinstance(response, dict):
@@ -124,11 +121,6 @@ class NativeResponsesRelay:
         if event_type in _TERMINAL_EVENT_TYPES:
             self._terminal_type = event_type
         return data
-
-    def synthesize_failure(self, failure: ExecutionFailure) -> str:
-        return format_response_sse_event(
-            "response.failed", self.failure_payload(failure)
-        )
 
     def failure_payload(self, failure: ExecutionFailure) -> JsonObject:
         """Terminate one already-public truncated stream with a safe failure."""

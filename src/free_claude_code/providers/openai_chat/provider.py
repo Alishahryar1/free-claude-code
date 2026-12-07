@@ -8,24 +8,19 @@ import httpx2
 from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
 )
-from free_claude_code.core.reasoning import (
-    DEFAULT_REASONING_POLICY,
-    ReasoningPolicy,
-)
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
-from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.model_listing import (
     extract_openai_model_infos,
@@ -213,96 +208,23 @@ class OpenAIChatProvider(BaseProvider):
         )
 
     def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        model_info: ProviderModelInfo | None = None,
-        endpoint_context: EndpointContext | None = None,
-        request_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        return self._chat.stream_messages(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            endpoint_context=endpoint_context,
-            model_info=model_info,
-            continuation=continuation,
-        )
+        return self._chat.stream_messages(request, call)
 
     @override
     def stream_chat(
-        self,
-        request: ChatRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        endpoint_context: EndpointContext | None = None,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: ChatRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        return self._chat.stream_chat(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            endpoint_context=endpoint_context,
-            continuation=continuation,
-        )
+        return self._chat.stream_chat(request, call)
 
     @override
     def stream_gemini(
-        self,
-        request: GeminiRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        endpoint_context: EndpointContext | None = None,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: GeminiRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        return self._chat.stream_gemini(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            endpoint_context=endpoint_context,
-            continuation=continuation,
-        )
+        return self._chat.stream_gemini(request, call)
 
     def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        endpoint_context: EndpointContext | None = None,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        return self._chat.stream_responses(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            endpoint_context=endpoint_context,
-            continuation=continuation,
-        )
+        return self._chat.stream_responses(request, call)

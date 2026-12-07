@@ -14,11 +14,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import ZENMUX_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    parse_sse_text,
-    text_content,
-    thinking_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import decode_replay
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import (
@@ -28,6 +24,7 @@ from free_claude_code.core.reasoning import (
 )
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
@@ -36,6 +33,7 @@ from tests.providers.support import (
     reasoning_for,
     sdk_chat_chunk,
 )
+from tests.stream_contracts import text_content, thinking_content
 from tests.wire_payload import array_payload, object_payload, string_payload
 
 
@@ -303,21 +301,21 @@ def test_reasoning_delta_prefers_reasoning_and_falls_back_to_reasoning_content(
     profile = zenmux_provider._profile
 
     assert (
-        profile.reasoning_delta(
+        profile.native_reasoning_delta(
             SimpleNamespace(reasoning="primary", reasoning_content="fallback")
-        )
+        )[1]
         == "primary"
     )
     assert (
-        profile.reasoning_delta(
+        profile.native_reasoning_delta(
             SimpleNamespace(reasoning=None, reasoning_content="fallback")
-        )
+        )[1]
         == "fallback"
     )
     assert (
-        profile.reasoning_delta(
+        profile.native_reasoning_delta(
             SimpleNamespace(reasoning="", reasoning_content="fallback")
-        )
+        )[1]
         == "fallback"
     )
 
@@ -353,7 +351,9 @@ async def test_stream_preserves_signed_details_without_duplicating_reasoning(
         event_text = "".join(
             [
                 frame
-                async for event in zenmux_provider.stream_messages(_request())
+                async for event in zenmux_provider.stream_messages(
+                    _request(), provider_call("deepseek/deepseek-v4-flash-free")
+                )
                 for frame in event.frames
             ]
         )

@@ -10,6 +10,8 @@ from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
+from pydantic import ValidationError
+
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 
 from .env_files import (
@@ -21,13 +23,52 @@ from .env_migrations import (
     CONFIG_SCHEMA_VERSION,
     atomic_write_managed_config,
     consolidate_managed_config,
-    settings_env_keys,
 )
 from .errors import ConfigConflictError
 from .model_refs import normalize_retired_model_settings
 from .paths import config_lock_path, managed_env_path
+from .provider_catalog import PROVIDER_CATALOG
 from .provider_proxies import invalid_provider_proxy_keys
-from .settings import ENV_KEY_BY_SETTING, Settings
+from .settings import Settings, settings_env_keys
+
+
+class InvalidConfigurationError(ValueError):
+    """Effective configuration failed validation; the message names env keys."""
+
+
+def format_validation_errors(exc: ValidationError) -> list[str]:
+    """Return user-readable validation errors from a Pydantic exception."""
+
+    errors: list[str] = []
+    for error in exc.errors():
+        loc = _provider_env_key(error.get("loc", ())) or ".".join(
+            str(part) for part in error.get("loc", ())
+        )
+        message = error.get("msg", "Invalid value")
+        errors.append(f"{loc}: {message}" if loc else message)
+    # A shared env key (ZAI_API_KEY) fails once per provider it sets.
+    return list(dict.fromkeys(errors))
+
+
+def _provider_env_key(loc: tuple[int | str, ...]) -> str | None:
+    """Name the env key behind a ("providers", id, field, ...) error location."""
+
+    if len(loc) < 3 or loc[0] != "providers":
+        return None
+    descriptor = PROVIDER_CATALOG.get(str(loc[1]))
+    if descriptor is None:
+        return None
+    field = loc[2]
+    if field == "options" and len(loc) > 3:
+        return next(
+            (option.env for option in descriptor.options if option.name == loc[3]),
+            None,
+        )
+    return {
+        "api_keys": descriptor.credential_env,
+        "base_url": descriptor.base_url_env,
+        "proxy": descriptor.proxy_env,
+    }.get(str(field))
 
 
 class ConfigSource(StrEnum):
@@ -40,7 +81,7 @@ class ConfigSource(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class SettingsSnapshot:
-    """One validated settings model and its effective field provenance."""
+    """One validated settings model and the provenance of each env key."""
 
     settings: Settings
     sources: Mapping[str, ConfigSource]
@@ -99,7 +140,14 @@ class ManagedConfigStore:
         # Windows readers deny replacement while their file handles remain open.
         with self._storage_lock():
             managed = self._read_managed()
-        snapshot = compose_settings_snapshot(managed, process)
+        try:
+            snapshot = compose_settings_snapshot(managed, process)
+        except ValidationError as exc:
+            lines = "\n".join(f"  {line}" for line in format_validation_errors(exc))
+            # from None: the raw error repeats each problem under internal paths.
+            raise InvalidConfigurationError(
+                f"Invalid FCC configuration:\n{lines}"
+            ) from None
         return ManagedConfigSnapshot(
             snapshot.settings,
             snapshot.sources,
@@ -156,15 +204,12 @@ def compose_settings_snapshot(
 
     process = normalize_retired_model_settings(env, preserve_empty_overrides=True)
     managed = normalize_retired_model_settings(managed, preserve_empty_overrides=False)
-    aliases = {key: name for name, key in ENV_KEY_BY_SETTING.items()}
     recognized = settings_env_keys()
     values: dict[str, str] = {
         key: value for key, value in managed.items() if key in recognized
     }
-    sources = dict.fromkeys(Settings.model_fields, ConfigSource.DEFAULT)
-    for key in values:
-        if name := aliases.get(key):
-            sources[name] = ConfigSource.MANAGED
+    sources = dict.fromkeys(recognized, ConfigSource.DEFAULT)
+    sources.update(dict.fromkeys(values, ConfigSource.MANAGED))
 
     for key in recognized:
         if key not in process:
@@ -173,8 +218,7 @@ def compose_settings_snapshot(
         if key == ANTHROPIC_AUTH_TOKEN_ENV:
             continue
         values[key] = process[key]
-        if name := aliases.get(key):
-            sources[name] = ConfigSource.PROCESS
+        sources[key] = ConfigSource.PROCESS
 
     settings = Settings.model_validate(values)
     return SettingsSnapshot(

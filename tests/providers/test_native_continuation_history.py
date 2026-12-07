@@ -18,6 +18,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
+from tests.provider_calls import provider_call
 from tests.providers.support import stream_provider_request
 
 
@@ -175,11 +176,13 @@ async def test_fallback_prefix_follows_effective_sdk_history_override(
             assert isinstance(request, OpenAIResponsesRequest)
             stream = provider.stream_responses(
                 request,
-                input_tokens=0,
-                request_id="override-continuation",
-                response_model="public",
-                reasoning=ReasoningPolicy.on(),
-                continuation=native_seed(wire),
+                provider_call(
+                    "public",
+                    request_id="override-continuation",
+                    reasoning=ReasoningPolicy.on(),
+                    input_tokens=0,
+                    continuation=native_seed(wire),
+                ),
             )
         else:
             assert isinstance(provider, OpenAIChatProvider)

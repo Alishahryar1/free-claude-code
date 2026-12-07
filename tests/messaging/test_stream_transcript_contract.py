@@ -1,21 +1,20 @@
 """Messaging-specific assertions built on neutral Anthropic stream contracts."""
 
-from free_claude_code.core.anthropic import AnthropicStreamLedger
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    has_tool_use,
-    parse_sse_text,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.messaging.event_parser import parse_cli_event
 from free_claude_code.messaging.transcript import RenderCtx, TranscriptBuffer
+from tests.stream_contracts import (
+    ScriptedLedger,
+    assert_anthropic_stream_contract,
+    has_tool_use,
+)
 
 
 def test_thinking_tool_text_and_transcript_order_contract() -> None:
-    builder = AnthropicStreamLedger("msg_contract", "contract-model")
+    builder = ScriptedLedger("msg_contract", "contract-model")
     chunks = [builder.message_start()]
-    chunks.extend(builder.ensure_thinking_block())
-    chunks.append(builder.emit_thinking_delta("inspect first"))
-    chunks.extend(builder.close_content_blocks())
+    chunks.extend(builder.thinking("inspect first"))
+    chunks.extend(builder.close())
     tool_block_index = builder.blocks.allocate_index()
     chunks.append(
         builder.content_block_start(
@@ -28,9 +27,8 @@ def test_thinking_tool_text_and_transcript_order_contract() -> None:
         )
     )
     chunks.append(builder.content_block_stop(tool_block_index))
-    chunks.extend(builder.ensure_text_block())
-    chunks.append(builder.emit_text_delta("done"))
-    chunks.extend(builder.close_all_blocks())
+    chunks.extend(builder.text("done"))
+    chunks.extend(builder.close())
     chunks.append(builder.message_delta("end_turn", 20))
     chunks.append(builder.message_stop())
 

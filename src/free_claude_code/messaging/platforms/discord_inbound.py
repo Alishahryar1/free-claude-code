@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from loguru import logger
 
 from ..models import IncomingMessage
-from ..rendering.discord_markdown import format_status_discord
+from ..rendering.markdown import DISCORD_MARKDOWN
 from .voice_flow import (
     VoiceNoteRequest,
     audio_suffix_from_metadata,
@@ -108,7 +108,7 @@ def discord_voice_request_from_event(
             filename=attachment.filename,
             content_type=attachment.content_type,
         ),
-        status_text=format_status_discord("Transcribing voice note..."),
+        status_text=DISCORD_MARKDOWN.format_status("⏳", "Transcribing voice note..."),
         reply_to_message_id=reply_to,
         username=message.author.display_name,
         download_to=_download_to,

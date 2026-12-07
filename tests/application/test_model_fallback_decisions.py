@@ -8,6 +8,8 @@ import httpx2
 import pytest
 from loguru import logger
 
+from tests.provider_calls import provider_call
+
 if TYPE_CHECKING:
     from loguru import Message
 
@@ -369,7 +371,11 @@ async def test_lmstudio_budget_rejection_of_a_continuation_keeps_the_seed() -> N
             seeds.append(continuation.readable_text("text") if continuation else None)
             if index == 1:
                 return lmstudio.stream_messages(
-                    make_request(), continuation=continuation
+                    make_request(),
+                    provider_call(
+                        "lmstudio-community/qwen2.5-7b-instruct",
+                        continuation=continuation,
+                    ),
                 )
             return first() if index == 0 else last()
 

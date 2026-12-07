@@ -57,7 +57,6 @@ class ResponseBlockCompleter:
         chunks: list[str] = []
         text = "".join(state.text_parts)
         if text:
-            self._ledger.add_reasoning_text(text)
             chunks.append(
                 self._events.reasoning_text_done(
                     state.item_id, state.output_index, text
@@ -65,7 +64,6 @@ class ResponseBlockCompleter:
             )
         if state.summary_parts:
             summary = "".join(state.summary_parts)
-            self._ledger.add_reasoning_text(summary)
             chunks.extend(
                 [
                     self._events.reasoning_summary_text(

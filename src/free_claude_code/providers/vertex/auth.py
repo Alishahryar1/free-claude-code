@@ -27,6 +27,13 @@ def load_application_default_credentials() -> Credentials:
     return credentials
 
 
+def _usable_token(credentials: Credentials | None) -> str | None:
+    if credentials is None or not credentials.valid:
+        return None
+    token: object = credentials.token
+    return token if isinstance(token, str) and token else None
+
+
 class GoogleAccessTokenProvider:
     """Return a valid ADC access token, refreshing it without blocking the event loop."""
 
@@ -43,13 +50,13 @@ class GoogleAccessTokenProvider:
 
     async def __call__(self) -> str:
         credentials = self._credentials
-        if credentials is not None and credentials.valid and credentials.token:
-            return credentials.token
+        if (token := _usable_token(credentials)) is not None:
+            return token
 
         async with self._refresh_lock:
             credentials = self._credentials
-            if credentials is not None and credentials.valid and credentials.token:
-                return credentials.token
+            if (token := _usable_token(credentials)) is not None:
+                return token
             try:
                 if credentials is None:
                     credentials = await asyncio.to_thread(self._credentials_loader)

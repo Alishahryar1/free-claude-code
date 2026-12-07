@@ -117,21 +117,6 @@ class ConversationSnapshot:
         trees[tree_snapshot.identity] = tree_snapshot
         return ConversationSnapshot(trees=trees)
 
-    def without_tree(self, identity: TreeIdentity) -> ConversationSnapshot:
-        trees = dict(self.trees)
-        trees.pop(identity, None)
-        return ConversationSnapshot(trees=trees)
-
-    def without_scope(self, scope: MessageScope) -> ConversationSnapshot:
-        """Remove every tree belonging to one platform chat."""
-        return ConversationSnapshot(
-            trees={
-                identity: tree
-                for identity, tree in self.trees.items()
-                if identity.scope != scope
-            }
-        )
-
 
 def _legacy_scope(
     root_id: str,

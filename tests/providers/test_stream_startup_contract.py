@@ -14,6 +14,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
     OpenAIChatRequestPolicy,
 )
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
 
 
@@ -51,6 +52,8 @@ def test_provider_stream_constructor_calls_builder_and_preserves_policy() -> Non
         messages=[Message(role="user", content="hello")],
     )
 
-    provider.stream_messages(request, reasoning=ReasoningPolicy.off())
+    provider.stream_messages(
+        request, provider_call(request.model, reasoning=ReasoningPolicy.off())
+    )
 
     assert behavior.build_calls == [(request, ReasoningPolicy.off())]

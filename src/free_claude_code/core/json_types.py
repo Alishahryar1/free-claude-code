@@ -19,7 +19,8 @@ type DecimalJsonObject = dict[str, DecimalJsonValue]
 
 def load_json_value(data: str | bytes | bytearray) -> JsonValue:
     """Decode JSON using the standard decoder's default value types."""
-    return json.loads(data)
+    value: JsonValue = json.loads(data)
+    return value
 
 
 def json_object[T](value: JsonTree[T]) -> dict[str, JsonTree[T]]:

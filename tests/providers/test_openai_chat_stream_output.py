@@ -4,8 +4,7 @@ from typing import cast
 import pytest
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
-from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import build_responses_chat_request
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
@@ -257,32 +256,6 @@ def test_responses_chat_output_ignores_overflowing_read_without_losing_write() -
         "output_tokens_details": {"reasoning_tokens": 0},
         "total_tokens": 28,
     }
-
-
-def test_responses_chat_output_finishes_committed_failure_once() -> None:
-    output = _responses_output(
-        OpenAIResponsesRequest.model_validate(
-            {"model": "public-model", "input": "Hello"}
-        ),
-        input_tokens=1,
-    )
-    frames = [*output.start_events(), *output.ensure_text_block()]
-    frames.append(output.emit_text_delta("partial"))
-    failure = ExecutionFailure(
-        kind=FailureKind.UPSTREAM,
-        status_code=502,
-        message="Provider failed safely.",
-        retryable=True,
-    )
-    frames.extend(output.finish_failure(failure))
-    frames.extend(output.finish_failure(failure))
-
-    events = _parse_frames(frames)
-    assert [event_type for event_type, _ in events].count("response.failed") == 1
-    final = _object_dict(events[-1][1]["response"])
-    assert final["status"] == "failed"
-    assert _object_dict(final["error"])["message"] == "Provider failed safely."
-    assert output.consumes_terminal_failure is True
 
 
 def test_responses_chat_output_preserves_options_on_incomplete_terminal() -> None:

@@ -1,6 +1,7 @@
 import pytest
 
-from free_claude_code.config.api_keys import first_api_key
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
+from free_claude_code.providers.runtime.config import build_provider_config
 from smoke.lib.config import SmokeConfig
 from smoke.lib.local_providers import first_local_provider_model_id
 
@@ -10,7 +11,9 @@ from smoke.lib.local_providers import first_local_provider_model_id
 def test_lmstudio_models_endpoint_when_available(smoke_config: SmokeConfig) -> None:
     first_local_provider_model_id(
         "lmstudio",
-        smoke_config.settings.lm_studio_base_url,
+        build_provider_config(
+            PROVIDER_CATALOG["lmstudio"], smoke_config.settings
+        ).base_url,
         timeout_s=smoke_config.timeout_s,
     )
 
@@ -20,7 +23,9 @@ def test_lmstudio_models_endpoint_when_available(smoke_config: SmokeConfig) -> N
 def test_llamacpp_models_endpoint_when_available(smoke_config: SmokeConfig) -> None:
     first_local_provider_model_id(
         "llamacpp",
-        smoke_config.settings.llamacpp_base_url,
+        build_provider_config(
+            PROVIDER_CATALOG["llamacpp"], smoke_config.settings
+        ).base_url,
         timeout_s=smoke_config.timeout_s,
     )
 
@@ -30,7 +35,9 @@ def test_llamacpp_models_endpoint_when_available(smoke_config: SmokeConfig) -> N
 def test_ollama_models_endpoint_when_available(smoke_config: SmokeConfig) -> None:
     first_local_provider_model_id(
         "ollama",
-        smoke_config.settings.ollama_base_url,
+        build_provider_config(
+            PROVIDER_CATALOG["ollama"], smoke_config.settings
+        ).base_url,
         timeout_s=smoke_config.timeout_s,
     )
 
@@ -40,7 +47,8 @@ def test_ollama_models_endpoint_when_available(smoke_config: SmokeConfig) -> Non
 def test_rapid_mlx_models_endpoint_when_available(smoke_config: SmokeConfig) -> None:
     first_local_provider_model_id(
         "rapid_mlx",
-        smoke_config.settings.rapid_mlx_base_url,
+        build_provider_config(
+            PROVIDER_CATALOG["rapid_mlx"], smoke_config.settings
+        ).base_url,
         timeout_s=smoke_config.timeout_s,
-        api_key=first_api_key(smoke_config.settings.rapid_mlx_api_keys) or "",
     )

@@ -100,7 +100,7 @@ def test_ollama_cloud_provider_configuration_uses_api_key(
     monkeypatch.delenv("FCC_SMOKE_MODEL_OLLAMA_CLOUD", raising=False)
     config = _smoke_config(
         settings=_settings(
-            ollama_api_keys="ollama-cloud-key",
+            OLLAMA_API_KEY="ollama-cloud-key",
         )
     )
 
@@ -117,7 +117,7 @@ def test_provider_smoke_models_cover_configured_providers_independent_of_model_m
     monkeypatch.delenv("FCC_SMOKE_MODEL_DEEPSEEK", raising=False)
     config = _smoke_config(
         settings=_settings(
-            deepseek_api_keys="deepseek-key",
+            DEEPSEEK_API_KEY="deepseek-key",
         )
     )
 
@@ -134,7 +134,7 @@ def test_poolside_provider_configuration_uses_documented_default_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_POOLSIDE", raising=False)
     config = _smoke_config(
         settings=_settings(
-            poolside_api_keys="poolside-key",
+            POOLSIDE_API_KEY="poolside-key",
         )
     )
 
@@ -151,7 +151,7 @@ def test_llm7_provider_configuration_uses_stable_default_selector(
     monkeypatch.delenv("FCC_SMOKE_MODEL_LLM7", raising=False)
     config = _smoke_config(
         settings=_settings(
-            llm7_api_keys="llm7-key",
+            LLM7_API_KEY="llm7-key",
         )
     )
 
@@ -166,7 +166,7 @@ def test_llm7_smoke_override_accepts_selector_with_or_without_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = _settings(
-        llm7_api_keys="llm7-key",
+        LLM7_API_KEY="llm7-key",
     )
     for override in ("fast", "llm7/fast"):
         monkeypatch.setenv("FCC_SMOKE_MODEL_LLM7", override)
@@ -183,7 +183,7 @@ def test_llm7_is_not_enabled_without_explicit_credential(
     monkeypatch.delenv("FCC_SMOKE_MODEL_LLM7", raising=False)
     config = _smoke_config(
         provider_matrix=frozenset({"llm7"}),
-        settings=_settings(llm7_api_keys=""),
+        settings=_settings(LLM7_API_KEY=""),
     )
 
     assert not config.has_provider_configuration("llm7")
@@ -196,7 +196,7 @@ def test_lightning_provider_configuration_uses_documented_default_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_LIGHTNING", raising=False)
     config = _smoke_config(
         settings=_settings(
-            lightning_api_keys="lightning-key",
+            LIGHTNING_API_KEY="lightning-key",
         )
     )
 
@@ -211,7 +211,7 @@ def test_lightning_smoke_override_accepts_model_with_or_without_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = _settings(
-        lightning_api_keys="lightning-key",
+        LIGHTNING_API_KEY="lightning-key",
     )
     for override in (
         "lightning-ai/deepseek-v4-pro",
@@ -231,7 +231,7 @@ def test_lightning_is_not_enabled_without_explicit_credential(
     monkeypatch.delenv("FCC_SMOKE_MODEL_LIGHTNING", raising=False)
     config = _smoke_config(
         provider_matrix=frozenset({"lightning"}),
-        settings=_settings(lightning_api_keys=""),
+        settings=_settings(LIGHTNING_API_KEY=""),
     )
 
     assert not config.has_provider_configuration("lightning")
@@ -244,7 +244,7 @@ def test_experiential_provider_configuration_uses_documented_free_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_EXPERIENTIAL", raising=False)
     config = _smoke_config(
         settings=_settings(
-            experiential_api_keys="experiential-key",
+            EXPLABS_API_KEY="experiential-key",
         )
     )
 
@@ -259,7 +259,7 @@ def test_experiential_smoke_override_accepts_model_with_or_without_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = _settings(
-        experiential_api_keys="experiential-key",
+        EXPLABS_API_KEY="experiential-key",
     )
     for override in (
         "deepseek-v4-flash",
@@ -279,7 +279,7 @@ def test_experiential_is_not_enabled_without_explicit_credential(
     monkeypatch.delenv("FCC_SMOKE_MODEL_EXPERIENTIAL", raising=False)
     config = _smoke_config(
         provider_matrix=frozenset({"experiential"}),
-        settings=_settings(experiential_api_keys=""),
+        settings=_settings(EXPLABS_API_KEY=""),
     )
 
     assert not config.has_provider_configuration("experiential")
@@ -292,7 +292,7 @@ def test_cheaperinference_provider_configuration_uses_default_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_CHEAPERINFERENCE", raising=False)
     config = _smoke_config(
         settings=_settings(
-            cheaperinference_api_keys="ci_live_key",
+            CHEAPER_INFERENCE_API_KEY="ci_live_key",
         )
     )
 
@@ -307,7 +307,7 @@ def test_cheaperinference_smoke_override_accepts_model_with_or_without_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = _settings(
-        cheaperinference_api_keys="ci_live_key",
+        CHEAPER_INFERENCE_API_KEY="ci_live_key",
     )
     for override in (
         "claude-sonnet-5",
@@ -327,7 +327,7 @@ def test_cheaperinference_is_not_enabled_without_explicit_credential(
     monkeypatch.delenv("FCC_SMOKE_MODEL_CHEAPERINFERENCE", raising=False)
     config = _smoke_config(
         provider_matrix=frozenset({"cheaperinference"}),
-        settings=_settings(cheaperinference_api_keys=""),
+        settings=_settings(CHEAPER_INFERENCE_API_KEY=""),
     )
 
     assert not config.has_provider_configuration("cheaperinference")
@@ -340,7 +340,7 @@ def test_orcarouter_provider_configuration_uses_documented_free_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_ORCAROUTER", raising=False)
     config = _smoke_config(
         settings=_settings(
-            orcarouter_api_keys="orcarouter-key",
+            ORCAROUTER_API_KEY="orcarouter-key",
         )
     )
 
@@ -355,7 +355,7 @@ def test_orcarouter_smoke_override_accepts_model_with_or_without_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = _settings(
-        orcarouter_api_keys="orcarouter-key",
+        ORCAROUTER_API_KEY="orcarouter-key",
     )
     for override in (
         "deepseek/deepseek-v4-pro-free",
@@ -375,7 +375,7 @@ def test_orcarouter_is_not_enabled_without_explicit_credential(
     monkeypatch.delenv("FCC_SMOKE_MODEL_ORCAROUTER", raising=False)
     config = _smoke_config(
         provider_matrix=frozenset({"orcarouter"}),
-        settings=_settings(orcarouter_api_keys=""),
+        settings=_settings(ORCAROUTER_API_KEY=""),
     )
 
     assert not config.has_provider_configuration("orcarouter")
@@ -388,7 +388,7 @@ def test_xai_provider_smoke_uses_current_grok_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_XAI", raising=False)
     config = _smoke_config(
         settings=_settings(
-            xai_api_keys="xai-key",
+            XAI_API_KEY="xai-key",
         )
     )
 
@@ -405,7 +405,7 @@ def test_cline_pass_provider_smoke_uses_low_cost_subscription_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_CLINE_PASS", raising=False)
     config = _smoke_config(
         settings=_settings(
-            cline_api_keys="cline-key",
+            CLINE_API_KEY="cline-key",
         )
     )
 
@@ -420,7 +420,7 @@ def test_cline_pass_smoke_override_accepts_full_or_upstream_model_ref(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = _settings(
-        cline_api_keys="cline-key",
+        CLINE_API_KEY="cline-key",
     )
     for override in (
         "cline_pass/cline-pass/kimi-k3",
@@ -441,7 +441,7 @@ def test_zai_shared_key_enables_both_provider_smoke_surfaces(
     monkeypatch.delenv("FCC_SMOKE_MODEL_ZAI_API", raising=False)
     config = _smoke_config(
         settings=_settings(
-            zai_api_keys="shared-zai-key",
+            ZAI_API_KEY="shared-zai-key",
         )
     )
 
@@ -460,7 +460,7 @@ def test_zai_api_smoke_override_is_independent_from_coding_plan(
     monkeypatch.setenv("FCC_SMOKE_MODEL_ZAI_API", "zai_api/glm-5.2")
     config = _smoke_config(
         settings=_settings(
-            zai_api_keys="shared-zai-key",
+            ZAI_API_KEY="shared-zai-key",
         )
     )
 
@@ -478,7 +478,7 @@ def test_qwencloud_provider_smoke_uses_current_coding_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_QWENCLOUD", raising=False)
     config = _smoke_config(
         settings=_settings(
-            qwencloud_api_keys="qwencloud-key",
+            QWENCLOUD_API_KEY="qwencloud-key",
         )
     )
 
@@ -495,7 +495,7 @@ def test_qwencloud_coding_provider_smoke_uses_recommended_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_QWENCLOUD_CODING", raising=False)
     config = _smoke_config(
         settings=_settings(
-            qwencloud_coding_api_keys="qwencloud-coding-key",
+            QWENCLOUD_CODING_API_KEY="qwencloud-coding-key",
         )
     )
 
@@ -516,8 +516,8 @@ def test_qwencloud_coding_smoke_override_is_independent_from_token_plan(
     )
     config = _smoke_config(
         settings=_settings(
-            qwencloud_api_keys="qwencloud-key",
-            qwencloud_coding_api_keys="qwencloud-coding-key",
+            QWENCLOUD_API_KEY="qwencloud-key",
+            QWENCLOUD_CODING_API_KEY="qwencloud-coding-key",
         )
     )
 
@@ -539,7 +539,7 @@ def test_together_provider_smoke_uses_current_coding_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_TOGETHER", raising=False)
     config = _smoke_config(
         settings=_settings(
-            together_api_keys="together-key",
+            TOGETHER_API_KEY="together-key",
         )
     )
 
@@ -556,7 +556,7 @@ def test_deepinfra_provider_smoke_uses_current_coding_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_DEEPINFRA", raising=False)
     config = _smoke_config(
         settings=_settings(
-            deepinfra_api_keys="deepinfra-key",
+            DEEPINFRA_API_KEY="deepinfra-key",
         )
     )
 
@@ -573,7 +573,7 @@ def test_siliconflow_provider_smoke_uses_documented_chat_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_SILICONFLOW", raising=False)
     config = _smoke_config(
         settings=_settings(
-            siliconflow_api_keys="siliconflow-key",
+            SILICONFLOW_API_KEY="siliconflow-key",
         )
     )
 
@@ -590,7 +590,7 @@ def test_nebius_provider_smoke_uses_documented_agent_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_NEBIUS", raising=False)
     config = _smoke_config(
         settings=_settings(
-            nebius_api_keys="nebius-key",
+            NEBIUS_API_KEY="nebius-key",
         )
     )
 
@@ -607,7 +607,7 @@ def test_chutes_provider_smoke_uses_documented_agent_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_CHUTES", raising=False)
     config = _smoke_config(
         settings=_settings(
-            chutes_api_keys="chutes-key",
+            CHUTES_API_KEY="chutes-key",
         )
     )
 
@@ -624,7 +624,7 @@ def test_scaleway_provider_smoke_uses_documented_agent_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_SCALEWAY", raising=False)
     config = _smoke_config(
         settings=_settings(
-            scw_secret_keys="scw-key",
+            SCW_SECRET_KEY="scw-key",
         )
     )
 
@@ -641,7 +641,7 @@ def test_opper_provider_smoke_uses_documented_agent_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_OPPER", raising=False)
     config = _smoke_config(
         settings=_settings(
-            opper_api_keys="opper-key",
+            OPPER_API_KEY="opper-key",
         )
     )
 
@@ -658,7 +658,7 @@ def test_featherless_provider_smoke_uses_documented_agent_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_FEATHERLESS", raising=False)
     config = _smoke_config(
         settings=_settings(
-            featherless_api_keys="featherless-key",
+            FEATHERLESS_API_KEY="featherless-key",
         )
     )
 
@@ -675,7 +675,7 @@ def test_agnes_provider_smoke_uses_documented_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_AGNES", raising=False)
     config = _smoke_config(
         settings=_settings(
-            agnes_api_keys="agnes-key",
+            AGNES_API_KEY="agnes-key",
         )
     )
 
@@ -692,7 +692,7 @@ def test_zenmux_provider_smoke_uses_current_free_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_ZENMUX", raising=False)
     config = _smoke_config(
         settings=_settings(
-            zenmux_api_keys="zenmux-key",
+            ZENMUX_API_KEY="zenmux-key",
         )
     )
 
@@ -709,7 +709,7 @@ def test_wandb_provider_smoke_uses_documented_tool_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_WANDB", raising=False)
     config = _smoke_config(
         settings=_settings(
-            wandb_api_keys="wandb-key",
+            WANDB_API_KEY="wandb-key",
         )
     )
 
@@ -726,7 +726,7 @@ def test_wandb_provider_smoke_honors_model_override(
     monkeypatch.setenv("FCC_SMOKE_MODEL_WANDB", "deepseek-ai/DeepSeek-V4-Flash")
     config = _smoke_config(
         settings=_settings(
-            wandb_api_keys="wandb-key",
+            WANDB_API_KEY="wandb-key",
         )
     )
 
@@ -765,7 +765,7 @@ def test_openrouter_provider_smoke_uses_concrete_free_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("FCC_SMOKE_MODEL_OPEN_ROUTER", raising=False)
-    config = _smoke_config(settings=_settings(open_router_api_keys="openrouter-key"))
+    config = _smoke_config(settings=_settings(OPENROUTER_API_KEY="openrouter-key"))
 
     models = config.provider_smoke_models()
 
@@ -778,7 +778,7 @@ def test_kilo_provider_smoke_uses_concrete_free_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("FCC_SMOKE_MODEL_KILO", raising=False)
-    config = _smoke_config(settings=_settings(kilo_api_keys="anonymous"))
+    config = _smoke_config(settings=_settings(KILO_API_KEY="anonymous"))
 
     models = config.provider_smoke_models()
 
@@ -793,7 +793,7 @@ def test_bedrock_provider_configuration_uses_official_api_key(
     monkeypatch.delenv("FCC_SMOKE_MODEL_BEDROCK", raising=False)
     config = _smoke_config(
         settings=_settings(
-            bedrock_api_keys="bedrock-key",
+            AWS_BEARER_TOKEN_BEDROCK="bedrock-key",
         )
     )
 
@@ -809,8 +809,8 @@ def test_azure_openai_provider_configuration_requires_key_and_resource_url(
 ) -> None:
     monkeypatch.delenv("FCC_SMOKE_MODEL_AZURE_OPENAI", raising=False)
     settings = _settings(
-        azure_openai_api_keys="azure-key",
-        azure_openai_base_url="https://resource.openai.azure.com/openai/v1/",
+        AZURE_OPENAI_API_KEY="azure-key",
+        AZURE_OPENAI_BASE_URL="https://resource.openai.azure.com/openai/v1/",
     )
     config = _smoke_config(settings=settings)
 
@@ -820,7 +820,7 @@ def test_azure_openai_provider_configuration_requires_key_and_resource_url(
     assert models[0].full_model == "azure_openai/gpt-5.1"
     assert models[0].source == "provider_default"
 
-    missing_url = _settings(azure_openai_api_keys="azure-key")
+    missing_url = _settings(AZURE_OPENAI_API_KEY="azure-key")
     assert not _smoke_config(settings=missing_url).has_provider_configuration(
         "azure_openai"
     )
@@ -832,7 +832,7 @@ def test_vertex_provider_configuration_uses_project_id(
     monkeypatch.delenv("FCC_SMOKE_MODEL_VERTEX", raising=False)
     config = _smoke_config(
         settings=_settings(
-            vertex_project_id="vertex-project",
+            VERTEX_PROJECT_ID="vertex-project",
         )
     )
 
@@ -849,7 +849,7 @@ def test_wafer_provider_configuration_uses_api_key(
     monkeypatch.delenv("FCC_SMOKE_MODEL_WAFER", raising=False)
     config = _smoke_config(
         settings=_settings(
-            wafer_api_keys="wafer-key",
+            WAFER_API_KEY="wafer-key",
         )
     )
 
@@ -865,7 +865,7 @@ def test_kimi_code_provider_configuration_uses_subscription_key(
     monkeypatch.delenv("FCC_SMOKE_MODEL_KIMI_CODE", raising=False)
     config = _smoke_config(
         settings=_settings(
-            kimi_code_api_keys="subscription-key",
+            KIMI_CODE_API_KEY="subscription-key",
         )
     )
 
@@ -882,7 +882,7 @@ def test_minimax_provider_configuration_uses_api_key(
     monkeypatch.delenv("FCC_SMOKE_MODEL_MINIMAX", raising=False)
     config = _smoke_config(
         settings=_settings(
-            minimax_api_keys="minimax-key",
+            MINIMAX_API_KEY="minimax-key",
         )
     )
 
@@ -898,8 +898,8 @@ def test_cloudflare_provider_configuration_requires_token_and_account(
     monkeypatch.delenv("FCC_SMOKE_MODEL_CLOUDFLARE", raising=False)
     config = _smoke_config(
         settings=_settings(
-            cloudflare_api_tokens="cf-token",
-            cloudflare_account_id="cf-account",
+            CLOUDFLARE_API_TOKEN="cf-token",
+            CLOUDFLARE_ACCOUNT_ID="cf-account",
         )
     )
 
@@ -912,8 +912,8 @@ def test_cloudflare_provider_configuration_requires_token_and_account(
 def test_cloudflare_provider_configuration_missing_account_is_unconfigured() -> None:
     config = _smoke_config(
         settings=_settings(
-            cloudflare_api_tokens="cf-token",
-            cloudflare_account_id="",
+            CLOUDFLARE_API_TOKEN="cf-token",
+            CLOUDFLARE_ACCOUNT_ID="",
         )
     )
 
@@ -926,7 +926,7 @@ def test_vercel_provider_configuration_uses_api_key(
     monkeypatch.delenv("FCC_SMOKE_MODEL_VERCEL", raising=False)
     config = _smoke_config(
         settings=_settings(
-            vercel_ai_gateway_api_keys="vercel-key",
+            AI_GATEWAY_API_KEY="vercel-key",
         )
     )
 
@@ -942,7 +942,7 @@ def test_huggingface_provider_configuration_uses_api_key(
     monkeypatch.delenv("FCC_SMOKE_MODEL_HUGGINGFACE", raising=False)
     config = _smoke_config(
         settings=_settings(
-            huggingface_api_keys="hf-key",
+            HUGGINGFACE_API_KEY="hf-key",
         )
     )
 
@@ -958,7 +958,7 @@ def test_cohere_provider_configuration_uses_api_key(
     monkeypatch.delenv("FCC_SMOKE_MODEL_COHERE", raising=False)
     config = _smoke_config(
         settings=_settings(
-            cohere_api_keys="cohere-key",
+            COHERE_API_KEY="cohere-key",
         )
     )
 
@@ -974,7 +974,7 @@ def test_sambanova_provider_configuration_uses_api_key(
     monkeypatch.delenv("FCC_SMOKE_MODEL_SAMBANOVA", raising=False)
     config = _smoke_config(
         settings=_settings(
-            sambanova_api_keys="sambanova-key",
+            SAMBANOVA_API_KEY="sambanova-key",
         )
     )
 
@@ -990,7 +990,7 @@ def test_provider_smoke_model_override_accepts_model_name_without_prefix(
     monkeypatch.setenv("FCC_SMOKE_MODEL_DEEPSEEK", "deepseek-reasoner")
     config = _smoke_config(
         settings=_settings(
-            deepseek_api_keys="deepseek-key",
+            DEEPSEEK_API_KEY="deepseek-key",
         ),
         provider_matrix=frozenset({"deepseek"}),
     )
@@ -1010,8 +1010,8 @@ def test_provider_smoke_model_override_accepts_owner_model_name(
     config = _smoke_config(
         settings=_settings(
             model="deepseek/deepseek-chat",
-            deepseek_api_keys="",
-            nvidia_nim_api_keys="nim-key",
+            DEEPSEEK_API_KEY="",
+            NVIDIA_NIM_API_KEY="nim-key",
         ),
         provider_matrix=frozenset({"nvidia_nim"}),
     )
@@ -1028,7 +1028,7 @@ def test_provider_smoke_model_override_preserves_namespaced_upstream_model(
     monkeypatch.setenv("FCC_SMOKE_MODEL_DEEPSEEK", "ollama/llama3.1")
     config = _smoke_config(
         settings=_settings(
-            deepseek_api_keys="deepseek-key",
+            DEEPSEEK_API_KEY="deepseek-key",
         ),
         provider_matrix=frozenset({"deepseek"}),
     )
@@ -1042,7 +1042,7 @@ def test_mistral_reasoning_smoke_uses_reasoning_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("FCC_SMOKE_MODEL_MISTRAL_REASONING", raising=False)
-    config = _smoke_config(settings=_settings(mistral_api_keys="mistral-key"))
+    config = _smoke_config(settings=_settings(MISTRAL_API_KEY="mistral-key"))
 
     model = config.mistral_reasoning_smoke_model()
 
@@ -1056,7 +1056,7 @@ def test_mistral_reasoning_smoke_accepts_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("FCC_SMOKE_MODEL_MISTRAL_REASONING", "mistral-medium-3-5")
-    config = _smoke_config(settings=_settings(mistral_api_keys="mistral-key"))
+    config = _smoke_config(settings=_settings(MISTRAL_API_KEY="mistral-key"))
 
     model = config.mistral_reasoning_smoke_model()
 
@@ -1070,7 +1070,7 @@ def test_mistral_reasoning_smoke_respects_provider_matrix(
 ) -> None:
     monkeypatch.delenv("FCC_SMOKE_MODEL_MISTRAL_REASONING", raising=False)
     config = _smoke_config(
-        settings=_settings(mistral_api_keys="mistral-key"),
+        settings=_settings(MISTRAL_API_KEY="mistral-key"),
         provider_matrix=frozenset({"deepseek"}),
     )
 
@@ -1083,8 +1083,8 @@ def test_provider_smoke_matrix_filters_provider_catalog(
     monkeypatch.delenv("FCC_SMOKE_MODEL_DEEPSEEK", raising=False)
     config = _smoke_config(
         settings=_settings(
-            deepseek_api_keys="deepseek-key",
-            nvidia_nim_api_keys="nim-key",
+            DEEPSEEK_API_KEY="deepseek-key",
+            NVIDIA_NIM_API_KEY="nim-key",
         ),
         provider_matrix=frozenset({"nvidia_nim"}),
     )
@@ -1102,8 +1102,8 @@ def test_provider_smoke_collection_params_are_grouped_by_provider(
     config = _smoke_config(
         live=True,
         settings=_settings(
-            deepseek_api_keys="deepseek-key",
-            nvidia_nim_api_keys="nim-key",
+            DEEPSEEK_API_KEY="deepseek-key",
+            NVIDIA_NIM_API_KEY="nim-key",
         ),
     )
 
@@ -1200,7 +1200,7 @@ def test_smoke_config_returns_nvidia_nim_cli_provider_models(
     config = _smoke_config(
         settings=_settings(
             model="nvidia_nim/z-ai/glm-5.2",
-            nvidia_nim_api_keys="nim-key",
+            NVIDIA_NIM_API_KEY="nim-key",
         )
     )
 
@@ -1295,7 +1295,7 @@ def test_smoke_config_returns_openrouter_free_cli_provider_models(
     config = _smoke_config(
         settings=_settings(
             model="open_router/poolside/laguna-s-2.1:free",
-            open_router_api_keys="openrouter-key",
+            OPENROUTER_API_KEY="openrouter-key",
         )
     )
 
@@ -1312,7 +1312,7 @@ def test_xkiro_provider_configuration_uses_documented_free_model(
     monkeypatch.delenv("FCC_SMOKE_MODEL_XKIRO", raising=False)
     config = _smoke_config(
         settings=_settings(
-            xkiro_api_keys="xkiro-key",
+            XKIRO_API_KEY="xkiro-key",
         )
     )
 
@@ -1327,7 +1327,7 @@ def test_xkiro_smoke_override_accepts_model_with_or_without_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = _settings(
-        xkiro_api_keys="xkiro-key",
+        XKIRO_API_KEY="xkiro-key",
     )
     for override in (
         "qwen/other-model",
@@ -1347,7 +1347,7 @@ def test_xkiro_is_not_enabled_without_explicit_credential(
     monkeypatch.delenv("FCC_SMOKE_MODEL_XKIRO", raising=False)
     config = _smoke_config(
         provider_matrix=frozenset({"xkiro"}),
-        settings=_settings(xkiro_api_keys=""),
+        settings=_settings(XKIRO_API_KEY=""),
     )
 
     assert not config.has_provider_configuration("xkiro")

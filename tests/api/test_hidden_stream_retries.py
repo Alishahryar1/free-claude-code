@@ -17,19 +17,20 @@ from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.application.routing import ProviderModelCandidate
 from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
-from free_claude_code.providers.openai_chat.transport import _ChatStreamPresenter
+from free_claude_code.providers.openai_chat.presentation import ChatStreamPresenter
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from tests.api.test_response_streams import _serve
 from tests.api.test_tool_call_buffer import _response
 from tests.api.test_tool_call_buffer_transports import _tools
 from tests.application.test_execution import _routed_request
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_anthropic_messages_transport import Wire, _sse
 from tests.providers.test_anthropic_provider import native_body, provider
@@ -160,7 +161,11 @@ async def test_raw_native_messages_hidden_cutoff_retries_and_closes_first() -> N
     p = provider(reply)
     try:
         result = await delivered(
-            p.stream_native_messages(NativeMessagesRequest(native_body(True))),
+            p.stream_native_messages(
+                NativeMessagesRequest(native_body(True)),
+                provider_call("claude-test"),
+                reasoning_override=None,
+            ),
             "messages",
         )
         assert len(bodies) == 2
@@ -197,7 +202,11 @@ async def test_raw_native_unicode_metadata_keeps_hidden_retry_eligible(
     p = provider(reply)
     try:
         result = await delivered(
-            p.stream_native_messages(NativeMessagesRequest(native_body(True))),
+            p.stream_native_messages(
+                NativeMessagesRequest(native_body(True)),
+                provider_call("claude-test"),
+                reasoning_override=None,
+            ),
             "messages",
         )
         assert len(bodies) == 2 and bodies[0] == bodies[1]
@@ -679,14 +688,14 @@ async def test_thinking_behind_abandoned_tool_drains_before_recovery(
 async def test_normal_chat_finish_survives_later_parser_failure(
     wire: WireProtocol, reason: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    feed = _ChatStreamPresenter.feed
+    feed = ChatStreamPresenter.feed
 
-    def rejected_terminal(self: _ChatStreamPresenter, chunk: ChatCompletionChunk):
+    def rejected_terminal(self: ChatStreamPresenter, chunk: ChatCompletionChunk):
         yield from feed(self, chunk)
         if chunk.choices and chunk.choices[0].finish_reason is not None:
             raise RetryableProviderProtocolError("terminal parsing failed")
 
-    monkeypatch.setattr(_ChatStreamPresenter, "feed", rejected_terminal)
+    monkeypatch.setattr(ChatStreamPresenter, "feed", rejected_terminal)
     terminal = tool_events("chat", "")[-1]
     object_array(terminal["choices"])[0]["finish_reason"] = reason
     async with _harness("chat", lambda _: (200, [*partial_tool("chat"), terminal])) as (
@@ -738,7 +747,11 @@ async def test_raw_native_published_activity_prevents_clean_retry(kind: str) -> 
     p = provider(reply)
     try:
         result = await delivered(
-            p.stream_native_messages(NativeMessagesRequest(native_body(True))),
+            p.stream_native_messages(
+                NativeMessagesRequest(native_body(True)),
+                provider_call("claude-test"),
+                reasoning_override=None,
+            ),
             "messages",
         )
         assert len(bodies) == 1 and f'"type": "{kind}"' in result
@@ -797,7 +810,11 @@ async def test_raw_native_retry_uses_winning_initial_usage_and_final_overrides(
     p = provider(reply, max_attempts=3)
     try:
         result = await delivered(
-            p.stream_native_messages(NativeMessagesRequest(native_body(True))),
+            p.stream_native_messages(
+                NativeMessagesRequest(native_body(True)),
+                provider_call("claude-test"),
+                reasoning_override=None,
+            ),
             "messages",
         )
         assert len(bodies) == 3 and bodies[0] == bodies[1] == bodies[2]
@@ -862,7 +879,11 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
     try:
         response = await _response(
             "messages",
-            p.stream_native_messages(NativeMessagesRequest(native_body(True))),
+            p.stream_native_messages(
+                NativeMessagesRequest(native_body(True)),
+                provider_call("claude-test"),
+                reasoning_override=None,
+            ),
         )
         await bind_response_lifetime(response, release)
         if not before_first_read:

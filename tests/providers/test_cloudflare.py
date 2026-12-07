@@ -13,7 +13,7 @@ from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import CLOUDFLARE_AI_REST_ROOT
 from free_claude_code.core.anthropic.models import Message, MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
 from free_claude_code.core.failures import ExecutionFailure
@@ -23,6 +23,7 @@ from free_claude_code.providers.cloudflare import (
     CloudflareProvider,
     cloudflare_ai_base_url,
 )
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
@@ -257,7 +258,9 @@ async def test_stream_uses_openai_chat_completions(
     ) as mock_create:
         events = [
             frame
-            async for event in cloudflare_provider.stream_messages(_request())
+            async for event in cloudflare_provider.stream_messages(
+                _request(), provider_call("@cf/moonshotai/kimi-k2.6")
+            )
             for frame in event.frames
         ]
 
@@ -291,7 +294,9 @@ async def test_stream_maps_cloudflare_reasoning_delta_to_thinking(
     ):
         events = [
             frame
-            async for event in cloudflare_provider.stream_messages(_request())
+            async for event in cloudflare_provider.stream_messages(
+                _request(), provider_call("@cf/moonshotai/kimi-k2.6")
+            )
             for frame in event.frames
         ]
 
@@ -347,7 +352,9 @@ async def test_stream_maps_openai_tool_calls_to_tool_use(
     ):
         events = [
             frame
-            async for event in cloudflare_provider.stream_messages(request)
+            async for event in cloudflare_provider.stream_messages(
+                request, provider_call(request.model)
+            )
             for frame in event.frames
         ]
 
@@ -388,7 +395,9 @@ async def test_numeric_text_reaches_translated_and_native_consumers(
         return_value=SDKStreamDouble(_stream(*chunks), close=closed),
     ) as create:
         stream = (
-            cloudflare_provider.stream_messages(_request())
+            cloudflare_provider.stream_messages(
+                _request(), provider_call("@cf/moonshotai/kimi-k2.6")
+            )
             if wire == "messages"
             else cloudflare_provider.stream_chat(
                 ChatRequest.model_validate(
@@ -396,7 +405,8 @@ async def test_numeric_text_reaches_translated_and_native_consumers(
                         "model": "model",
                         "messages": [{"role": "user", "content": "hello"}],
                     }
-                )
+                ),
+                provider_call("model"),
             )
         )
         frames = [frame async for packet in stream for frame in packet.frames]
@@ -444,7 +454,9 @@ async def test_captured_cloudflare_numeric_stream(
     ):
         frames = [
             frame
-            async for packet in cloudflare_provider.stream_messages(_request())
+            async for packet in cloudflare_provider.stream_messages(
+                _request(), provider_call("@cf/moonshotai/kimi-k2.6")
+            )
             for frame in packet.frames
         ]
     parsed = parse_sse_text("".join(frames))

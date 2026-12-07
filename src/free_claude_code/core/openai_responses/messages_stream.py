@@ -14,7 +14,6 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 
 from .errors import openai_error_from_failure
-from .events import format_response_sse_event
 from .ids import (
     new_message_item_id,
     new_reasoning_item_id,
@@ -120,7 +119,6 @@ class AnthropicToResponsesStream:
         self._events = ResponseEventBuilder()
         self._usage = _NativeUsage()
         self._terminal = False
-        self._started = False
         self._completer = ResponseBlockCompleter(
             self._ledger,
             events=self._events,
@@ -181,7 +179,6 @@ class AnthropicToResponsesStream:
             if not isinstance(message, Mapping):
                 raise AssertionError("Validated message_start must contain a message.")
             self._usage.update(message.get("usage"))
-            self._started = True
             return [self._events.response_created(self._payload("in_progress"))]
         if event_type == "message_delta":
             delta = payload.get("delta")
@@ -367,20 +364,6 @@ class AnthropicToResponsesStream:
             state.arguments = arguments
         events = self._completer.complete_block(state)
         self._ledger.pop_active_block(index)
-        return events
-
-    def terminal_failure(self, failure: ExecutionFailure) -> list[str]:
-        """Terminate once without completing partial tools or inventing arguments."""
-
-        if self._terminal:
-            return []
-        events: list[str] = []
-        if not self._started:
-            self._started = True
-            events.append(self._events.response_created(self._payload("in_progress")))
-        events.append(
-            format_response_sse_event("response.failed", self.failure_payload(failure))
-        )
         return events
 
     def failure_payload(self, failure: ExecutionFailure) -> JsonObject:

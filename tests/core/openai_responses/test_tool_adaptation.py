@@ -4,7 +4,7 @@ from typing import Any, cast
 import pytest
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import (
@@ -751,9 +751,9 @@ def test_adapted_presenter_preserves_terminal_failure_and_original_tool_metadata
                 },
             },
         )
-    events = parse_sse_text("".join(presenter.terminal_failure(raw, failure)))
-    assert len(events) == 1 and events[0].event == "response.failed"
-    assert events[0].data["sequence_number"] == 2
-    assert object_payload(events[0].data["response"])["tools"] == [tool]
-    assert object_payload(events[0].data["response"])["status"] == "failed"
+    payload = presenter.failure_payload(raw, failure)
+    assert payload is not None and payload["type"] == "response.failed"
+    assert payload["sequence_number"] == 2
+    assert object_payload(payload["response"])["tools"] == [tool]
+    assert object_payload(payload["response"])["status"] == "failed"
     assert presenter.completed

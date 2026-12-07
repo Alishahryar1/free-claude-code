@@ -18,6 +18,7 @@ from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.custom import CustomProvider
 from free_claude_code.providers.runtime.config import build_custom_provider_config
+from tests.provider_calls import provider_call
 from tests.providers.support import MockHandler, continuation_seed, mock_response
 from tests.wire_payload import array_payload, decode_object, int_payload, object_payload
 
@@ -55,7 +56,8 @@ async def test_custom_requests_use_first_key_in_each_protocol(api_format: str) -
                 model="m",
                 max_tokens=64,
                 messages=[{"role": "user", "content": "Hello"}],
-            )
+            ),
+            provider_call("m"),
         )
         assert [frame async for event in stream for frame in event.frames]
     finally:
@@ -108,7 +110,7 @@ async def test_native_default_preserves_controls_without_advertised_support(
         assert [
             frame
             async for item in instance.stream_messages(
-                request, reasoning=ReasoningPolicy.off()
+                request, provider_call(request.model, reasoning=ReasoningPolicy.off())
             )
             for frame in item.frames
         ]
@@ -148,7 +150,9 @@ async def test_messages_egress_obeys_request_model_limit(
                 max_tokens=limit,
                 messages=[{"role": "user", "content": "Hello"}],
             )
-            stream = instance.stream_messages(request, model_info=info)
+            stream = instance.stream_messages(
+                request, provider_call(request.model, model_info=info)
+            )
         else:
             request = OpenAIResponsesRequest(
                 model="m",
@@ -156,7 +160,9 @@ async def test_messages_egress_obeys_request_model_limit(
                 input="Hello",
                 reasoning={"effort": "high"},
             )
-            stream = instance.stream_responses(request, model_info=info)
+            stream = instance.stream_responses(
+                request, provider_call(request.model, model_info=info)
+            )
         before = request.model_dump()
         assert [frame async for item in stream for frame in item.frames]
         assert bodies[0]["max_tokens"] == expected
@@ -202,16 +208,14 @@ async def test_manual_preset_respects_cap_before_resolving_budget(
                     max_tokens=8192,
                     messages=[{"role": "user", "content": "Hello"}],
                 ),
-                reasoning=policy,
-                model_info=info,
+                provider_call("m", reasoning=policy, model_info=info),
             )
         else:
             stream = instance.stream_responses(
                 OpenAIResponsesRequest(
                     model="m", max_output_tokens=8192, input="Hello"
                 ),
-                reasoning=policy,
-                model_info=info,
+                provider_call("m", reasoning=policy, model_info=info),
             )
         return [frame async for item in stream for frame in item.frames]
 
@@ -258,7 +262,9 @@ async def test_native_default_does_not_invent_or_shrink_exact_budget(
                     thinking=thinking,
                     messages=[{"role": "user", "content": "Hello"}],
                 ),
-                model_info=ProviderModelInfo("m", max_output_tokens=4096),
+                provider_call(
+                    "m", model_info=ProviderModelInfo("m", max_output_tokens=4096)
+                ),
             )
             [frame async for item in stream for frame in item.frames]
     finally:
@@ -291,7 +297,9 @@ async def test_concurrent_models_keep_independent_limits() -> None:
                 max_tokens=8192,
                 messages=[{"role": "user", "content": "Hello"}],
             ),
-            model_info=ProviderModelInfo(model, max_output_tokens=cap),
+            provider_call(
+                model, model_info=ProviderModelInfo(model, max_output_tokens=cap)
+            ),
         )
         return [frame async for item in stream for frame in item.frames]
 
@@ -507,14 +515,20 @@ async def test_six_paths_use_exact_endpoint_and_credentials(
                 messages=[{"role": "user", "content": "Hello"}],
             )
             stream = instance.stream_messages(
-                request, reasoning=policy, continuation=continuation
+                request,
+                provider_call(
+                    request.model, reasoning=policy, continuation=continuation
+                ),
             )
         else:
             request = OpenAIResponsesRequest(
                 model="m", input="Hello", reasoning={"effort": "medium"}
             )
             stream = instance.stream_responses(
-                request, reasoning=policy, continuation=continuation
+                request,
+                provider_call(
+                    request.model, reasoning=policy, continuation=continuation
+                ),
             )
         output = "".join([frame async for chunk in stream for frame in chunk.frames])
         assert "Hello" in output
@@ -644,7 +658,11 @@ async def test_reasoning_presets_encode_controls_on_the_wire(
         assert [
             frame
             async for chunk in instance.stream_messages(
-                request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
+                request,
+                provider_call(
+                    request.model,
+                    reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                ),
             )
             for frame in chunk.frames
         ]
@@ -721,7 +739,7 @@ async def test_tool_continuation_keeps_tool_results_and_images(
                     },
                 ],
             )
-            chunks = instance.stream_messages(request)
+            chunks = instance.stream_messages(request, provider_call(request.model))
         else:
             request = OpenAIResponsesRequest(
                 model="m",
@@ -752,7 +770,7 @@ async def test_tool_continuation_keeps_tool_results_and_images(
                     },
                 ],
             )
-            chunks = instance.stream_responses(request)
+            chunks = instance.stream_responses(request, provider_call(request.model))
         assert [chunk async for chunk in chunks]
         body = json.dumps(bodies[0])
         assert (

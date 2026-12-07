@@ -20,6 +20,7 @@ from free_claude_code.providers.google_openai.thought_signatures import (
 )
 from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.openai_chat.transport import OpenAIChatTransport
+from tests.provider_calls import provider_call
 from tests.providers.test_gemini_review_regressions import (
     CALL,
     GOOGLE_PROFILE,
@@ -118,12 +119,12 @@ async def consume(
 ):
     request = history_request(wire, model=model, replay=replay)
     if isinstance(request, MessagesRequest):
-        stream = adapter.stream_messages(request)
+        stream = adapter.stream_messages(request, provider_call(request.model))
     elif isinstance(request, GeminiRequest):
-        stream = adapter.stream_gemini(request)
+        stream = adapter.stream_gemini(request, provider_call(request.model))
     else:
         assert isinstance(request, OpenAIResponsesRequest)
-        stream = adapter.stream_responses(request)
+        stream = adapter.stream_responses(request, provider_call(request.model))
     return [event async for event in stream]
 
 
@@ -238,7 +239,11 @@ async def test_renewable_callback_is_resolved_once_per_attempt_and_pins_provenan
             client, GoogleChatBehavior(GOOGLE_PROFILE), api_key_provider=credential
         )
         for index in range(1, 3):
-            value, _ = await collect(adapter.stream_gemini(gemini_request(tools=TOOLS)))
+            value, _ = await collect(
+                adapter.stream_gemini(
+                    gemini_request(tools=TOOLS), provider_call("model")
+                )
+            )
             bundle = decode_bundle(
                 value["candidates"][0]["content"]["parts"][-1]["thoughtSignature"]
             )
@@ -285,7 +290,9 @@ async def test_endpoint_snapshot_precedes_renewable_callback() -> None:
             endpoint_transport=wire,
         )
         await collect(
-            adapter.stream_gemini(gemini_request(), endpoint_context=Endpoint())
+            adapter.stream_gemini(
+                gemini_request(), provider_call("model"), endpoint_context=Endpoint()
+            )
         )
         assert not client.is_closed()
     assert requests[0].headers["authorization"] == "Bearer endpoint-key"
@@ -416,7 +423,9 @@ async def test_buffered_recovery_metadata_uses_replacement_credentials() -> None
     ) as client:
         behavior = GoogleChatBehavior(GOOGLE_PROFILE)
         adapter = transport(client, behavior, api_key_provider=credential)
-        value, _ = await collect(adapter.stream_gemini(gemini_request(tools=TOOLS)))
+        value, _ = await collect(
+            adapter.stream_gemini(gemini_request(tools=TOOLS), provider_call("model"))
+        )
         bundle = decode_bundle(
             value["candidates"][0]["content"]["parts"][-1]["thoughtSignature"]
         )
