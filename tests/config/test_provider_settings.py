@@ -4,8 +4,13 @@ import pytest
 from pydantic import ValidationError
 
 from free_claude_code.config.admin.manifest import FIELDS
-from free_claude_code.config.admin.validation import format_validation_errors
-from free_claude_code.config.loader import ConfigSource, compose_settings_snapshot
+from free_claude_code.config.loader import (
+    ConfigSource,
+    InvalidConfigurationError,
+    ManagedConfigStore,
+    compose_settings_snapshot,
+    format_validation_errors,
+)
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
 
@@ -96,6 +101,19 @@ def test_shared_key_errors_are_reported_once() -> None:
     assert format_validation_errors(caught.value) == [
         "ZAI_API_KEY: Value error, Key 2 duplicates Key 1"
     ]
+
+
+def test_startup_config_errors_name_each_env_key_once() -> None:
+    store = ManagedConfigStore()
+    store.initialize({})
+
+    with pytest.raises(InvalidConfigurationError) as caught:
+        store.read({"ZAI_API_KEY": '["same", "same"]'})
+
+    message = str(caught.value)
+    assert message.count("ZAI_API_KEY: Value error, Key 2 duplicates Key 1") == 1
+    assert "providers." not in message
+    assert "same" not in message
 
 
 def test_provenance_is_keyed_by_env_key() -> None:

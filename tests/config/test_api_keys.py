@@ -9,6 +9,7 @@ from free_claude_code.config.env_files import dotenv_values_from_file
 from free_claude_code.config.env_migrations import quote_env_value
 from free_claude_code.config.loader import (
     ConfigSource,
+    InvalidConfigurationError,
     ManagedConfigStore,
     compose_settings_snapshot,
 )
@@ -187,7 +188,7 @@ def test_upgrade_preserves_shadowed_invalid_credential_list(
     before = store.path.read_bytes(), store.path.stat().st_mtime_ns
     store.initialize(process)
     assert (store.path.read_bytes(), store.path.stat().st_mtime_ns) == before
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvalidConfigurationError):
         store.read({})
 
 
@@ -212,7 +213,7 @@ def test_upgrade_converts_custom_credentials_before_effective_definition_validat
     assert snapshot.sources["FCC_CUSTOM_PROVIDERS"] is ConfigSource.PROCESS
     assert json.loads(snapshot.managed["FCC_CUSTOM_PROVIDERS"]) == converted
     assert snapshot.managed["FCC_CONFIG_SCHEMA"] == "2"
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvalidConfigurationError):
         store.read({})
 
 
@@ -255,7 +256,7 @@ def test_upgrade_preserves_conflicting_custom_credential_forms_for_validation() 
     snapshot = store.read(process)
     assert json.loads(snapshot.managed["FCC_CUSTOM_PROVIDERS"]) == saved
     assert snapshot.settings.custom_providers == ()
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvalidConfigurationError):
         store.read({})
 
 
@@ -277,7 +278,7 @@ def test_upgrade_preserves_unconvertible_custom_owner_when_shadowed(
     snapshot = store.read(process)
     assert snapshot.managed["FCC_CUSTOM_PROVIDERS"] == stored
     assert snapshot.settings.custom_providers == ()
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvalidConfigurationError):
         store.read({})
 
 
