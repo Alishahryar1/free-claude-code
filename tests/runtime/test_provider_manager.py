@@ -863,27 +863,37 @@ async def test_cancelled_shutdown_reuses_the_same_owned_cleanup_task() -> None:
 
 
 @pytest.mark.parametrize(
-    ("base_url", "kept"),
+    ("provider_id", "before", "after", "kept"),
     [
-        (PROVIDER_CATALOG["lmstudio"].default_base_url, True),
-        ("http://studio.test/v1", False),
+        (
+            "lmstudio",
+            {},
+            {"LM_STUDIO_BASE_URL": PROVIDER_CATALOG["lmstudio"].default_base_url},
+            True,
+        ),
+        ("lmstudio", {}, {"LM_STUDIO_BASE_URL": "http://studio.test/v1"}, False),
+        ("lmstudio", {"LM_STUDIO_BASE_URL": "http://localhost:1234/v1/"}, {}, True),
+        ("ollama", {"OLLAMA_BASE_URL": "http://localhost:11434/"}, {}, True),
+        ("ollama", {"OLLAMA_BASE_URL": "http://localhost:11434/v1"}, {}, True),
+        ("ollama", {}, {"OLLAMA_BASE_URL": "http://localhost:11435"}, False),
     ],
 )
 @pytest.mark.asyncio
 async def test_local_model_cache_follows_the_effective_endpoint(
-    base_url: str, kept: bool
+    provider_id: str,
+    before: dict[str, str],
+    after: dict[str, str],
+    kept: bool,
 ) -> None:
     manager = ProviderRuntimeManager(
-        _settings("nvidia_nim/one"), runtime_factory=RuntimeFactory()
+        _settings("nvidia_nim/one", **before), runtime_factory=RuntimeFactory()
     )
-    manager.cache_model_infos("lmstudio", {ProviderModelInfo("cached")})
+    manager.cache_model_infos(provider_id, {ProviderModelInfo("cached")})
 
-    await manager.replace(
-        _settings("nvidia_nim/one", LM_STUDIO_BASE_URL=base_url),
-        commit=AsyncMock(),
-    )
+    await manager.replace(_settings("nvidia_nim/one", **after), commit=AsyncMock())
 
-    assert (manager.cached_model_ids().get("lmstudio") == frozenset({"cached"})) is kept
+    cached = manager.cached_model_ids().get(provider_id)
+    assert (cached == frozenset({"cached"})) is kept
     await manager.close()
 
 

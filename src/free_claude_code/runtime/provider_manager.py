@@ -54,7 +54,15 @@ def _local_endpoint(
     settings: Settings, descriptor: ProviderDescriptor
 ) -> tuple[str | None, str | None]:
     provider = settings.providers[descriptor.provider_id]
-    return provider.base_url or descriptor.default_base_url, provider.proxy
+    url = provider.base_url or descriptor.default_base_url
+    # Deferred so startup does not load the OpenAI SDK.
+    from free_claude_code.providers.openai_chat import OPENAI_CHAT_PROFILES
+
+    # Compare the URL the adapter calls: llama.cpp and Ollama append /v1, all strip "/".
+    profile = OPENAI_CHAT_PROFILES.get(descriptor.provider_id)
+    if url is not None:
+        url = (profile.base_url(url) if profile else url).rstrip("/")
+    return url, provider.proxy
 
 
 class ModelCatalogPublisher(Protocol):
