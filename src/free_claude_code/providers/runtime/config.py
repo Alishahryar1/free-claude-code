@@ -8,22 +8,13 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.providers.base import ProviderConfig
 
 
-def string_setting(settings: Settings, attr_name: str | None) -> str | None:
-    """Return an optional validated string setting."""
-    if attr_name is None:
-        return None
-    value = getattr(settings, attr_name, None)
-    return value if isinstance(value, str) else None
-
-
 def provider_credential(
     descriptor: ProviderDescriptor, settings: Settings, api_key_number: int = 1
 ) -> str | None:
     """Return the configured credential for a provider descriptor."""
-    if descriptor.credential_attr:
-        credential = selected_api_key(
-            getattr(settings, descriptor.credential_attr), api_key_number
-        )
+    if descriptor.credential_env:
+        keys = settings.providers[descriptor.provider_id].api_keys
+        credential = selected_api_key(keys, api_key_number)
         if api_key_number != 1 and credential is None:
             raise ApplicationUnavailableError(
                 f"{descriptor.display_name} Key {api_key_number} is not configured. "
@@ -37,18 +28,26 @@ def provider_credential(
     return descriptor.static_credential
 
 
+def _resolves(descriptor: ProviderDescriptor, settings: Settings, env: str) -> bool:
+    provider = settings.providers[descriptor.provider_id]
+    if env == descriptor.credential_env:
+        return bool(provider_credential(descriptor, settings))
+    if env == descriptor.base_url_env:
+        return bool(provider.base_url or descriptor.default_base_url)
+    return any(
+        option.name in provider.options
+        for option in descriptor.options
+        if option.env == env
+    )
+
+
 def has_provider_configuration(
     descriptor: ProviderDescriptor, settings: Settings
 ) -> bool:
     """Return whether all provider-defining settings are present."""
-    attrs = descriptor.configuration_attrs()
-    if attrs:
-        return all(
-            provider_credential(descriptor, settings)
-            if attr == descriptor.credential_attr
-            else string_setting(settings, attr)
-            for attr in attrs
-        )
+    envs = descriptor.configuration_envs()
+    if envs:
+        return all(_resolves(descriptor, settings, env) for env in envs)
     return descriptor.static_credential is not None
 
 
@@ -72,38 +71,28 @@ def build_provider_config(
     """Build shared provider configuration for one provider descriptor."""
     credential = provider_credential(descriptor, settings, api_key_number)
     require_provider_credential(descriptor, credential)
-    base_url = string_setting(settings, descriptor.base_url_attr)
-    resolved_base_url = base_url or descriptor.default_base_url
-    if not resolved_base_url:
-        if descriptor.base_url_attr is None:
+    provider = settings.providers[descriptor.provider_id]
+    base_url = provider.base_url or descriptor.default_base_url
+    if not base_url:
+        if descriptor.base_url_env is None:
             raise AssertionError(
                 f"Provider {descriptor.provider_id!r} has no base URL owner."
             )
-        field = Settings.model_fields[descriptor.base_url_attr]
-        env_name = field.validation_alias or descriptor.base_url_attr
         raise ApplicationUnavailableError(
-            f"{env_name} is not set. Add it in the Admin UI."
+            f"{descriptor.base_url_env} is not set. Add it in the Admin UI."
         )
-    for attr in descriptor.required_settings_attrs:
-        if (
-            provider_credential(descriptor, settings)
-            if attr == descriptor.credential_attr
-            else string_setting(settings, attr)
-        ) is not None:
-            continue
-        field = Settings.model_fields[attr]
-        env_name = field.validation_alias or attr
-        raise ApplicationUnavailableError(
-            f"{env_name} is not set. Add it in the Admin UI."
-        )
-    proxy = string_setting(settings, descriptor.proxy_attr)
+    for option in descriptor.options:
+        if option.required and option.name not in provider.options:
+            raise ApplicationUnavailableError(
+                f"{option.env} is not set. Add it in the Admin UI."
+            )
     return ProviderConfig(
         api_key=credential,
-        base_url=resolved_base_url,
+        base_url=base_url,
         http_read_timeout=settings.http_read_timeout,
         http_write_timeout=settings.http_write_timeout,
         http_connect_timeout=settings.http_connect_timeout,
-        proxy=proxy,
+        proxy=provider.proxy,
         log_raw_sse_events=settings.log_raw_sse_events,
         log_api_error_tracebacks=settings.log_api_error_tracebacks,
     )

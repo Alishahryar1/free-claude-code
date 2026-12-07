@@ -1,7 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, override
 from unittest.mock import patch
 
 import httpx
@@ -13,12 +13,9 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
@@ -32,7 +29,16 @@ from free_claude_code.providers.openai_codex.auth import (
     OpenAIReconnectRequired,
 )
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
+from tests.mock_calls import keyword_arguments
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
+from tests.stream_contracts import assert_anthropic_stream_contract, text_content
+from tests.wire_payload import (
+    decode_object,
+    object_array,
+    object_payload,
+    string_payload,
+)
 
 
 class _FakeAuth(OpenAIAuthManager):
@@ -41,10 +47,12 @@ class _FakeAuth(OpenAIAuthManager):
         self.recovery_calls = 0
         self.current_token = "access_1"
 
+    @override
     async def access(self, *, force_refresh: bool = False) -> OpenAIAccess:
         self.access_calls += 1
         return OpenAIAccess(self.current_token, "account_1", False)
 
+    @override
     async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess:
         assert rejected_token == self.current_token
         self.recovery_calls += 1
@@ -66,6 +74,7 @@ class _CloseTrackingResponse(httpx2.Response):
         self.close_calls = 0
         self._close_error = close_error
 
+    @override
     async def aclose(self) -> None:
         self.close_calls += 1
         await super().aclose()
@@ -77,6 +86,7 @@ class _StaticAsyncBody(httpx2.AsyncByteStream):
     def __init__(self, body: bytes) -> None:
         self._body = body
 
+    @override
     async def __aiter__(self) -> AsyncIterator[bytes]:
         yield self._body
 
@@ -86,6 +96,7 @@ class _CloseAwareAuth(_FakeAuth):
         super().__init__()
         self._responses = responses
 
+    @override
     async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess:
         assert self._responses[-1].is_closed
         return await super().recover_unauthorized(rejected_token)
@@ -210,9 +221,9 @@ async def test_completion_followed_by_ping_stays_successful(
         transport=pool,
     )
     stream = (
-        provider.stream_responses(_responses_request())
+        provider.stream_responses(_responses_request(), provider_call("gpt-test"))
         if responses_ingress
-        else provider.stream_messages(_request())
+        else provider.stream_messages(_request(), provider_call("gpt-test"))
     )
     events = parse_sse_text(await _collect(stream))
     await provider.cleanup()
@@ -247,9 +258,9 @@ async def test_streamed_authentication_error_has_authentication_status(
         transport=pool,
     )
     stream = (
-        provider.stream_responses(_responses_request())
+        provider.stream_responses(_responses_request(), provider_call("gpt-test"))
         if responses_ingress
-        else provider.stream_messages(_request())
+        else provider.stream_messages(_request(), provider_call("gpt-test"))
     )
     with pytest.raises(ExecutionFailure) as failure:
         await _collect(stream)
@@ -355,10 +366,12 @@ async def test_provider_uses_subscription_headers_and_visible_model_catalog() ->
     body = await _collect(
         provider.stream_messages(
             _request(),
-            input_tokens=3,
-            request_id="req_test",
-            response_model="claude-opus-4",
-            reasoning=ReasoningPolicy.provider_default(),
+            provider_call(
+                "claude-opus-4",
+                request_id="req_test",
+                reasoning=ReasoningPolicy.provider_default(),
+                input_tokens=3,
+            ),
         )
     )
 
@@ -382,7 +395,7 @@ async def test_provider_uses_subscription_headers_and_visible_model_catalog() ->
     assert response_request.headers["originator"] == "codex_cli_rs"
     assert response_request.headers["accept"] == "text/event-stream"
     assert response_request.headers["session_id"]
-    payload = json.loads(response_request.content)
+    payload = decode_object(response_request.content)
     assert payload["model"] == "gpt-test"
     assert payload["store"] is False
     events = parse_sse_text(body)
@@ -415,11 +428,11 @@ async def test_generation_close_failure_preserves_success_and_permit() -> None:
     )
 
     first = await asyncio.wait_for(
-        _collect(provider.stream_messages(_request(), response_model="claude-opus-4")),
+        _collect(provider.stream_messages(_request(), provider_call("claude-opus-4"))),
         timeout=1,
     )
     second = await asyncio.wait_for(
-        _collect(provider.stream_messages(_request(), response_model="claude-opus-4")),
+        _collect(provider.stream_messages(_request(), provider_call("claude-opus-4"))),
         timeout=1,
     )
 
@@ -452,8 +465,7 @@ async def test_generation_close_failure_preserves_provider_failure() -> None:
         await _collect(
             provider.stream_messages(
                 _request(),
-                request_id="req_close_failure",
-                response_model="claude-opus-4",
+                provider_call("claude-opus-4", request_id="req_close_failure"),
             )
         )
 
@@ -487,9 +499,9 @@ async def test_provider_accepts_claude_client_controls_before_upstream_io() -> N
 
     stream = provider.stream_messages(
         request,
-        request_id="req_client_controls",
-        response_model="claude-opus-4",
-        reasoning=reasoning,
+        provider_call(
+            "claude-opus-4", request_id="req_client_controls", reasoning=reasoning
+        ),
     )
     assert requests == []
     body = await _collect(stream)
@@ -497,7 +509,7 @@ async def test_provider_accepts_claude_client_controls_before_upstream_io() -> N
     assert len(requests) == 1
     upstream = requests[0]
     assert upstream.url.path.endswith("/responses")
-    payload = json.loads(upstream.content)
+    payload = decode_object(upstream.content)
     assert payload["model"] == "gpt-test"
     assert payload["reasoning"] == {"effort": "high", "summary": "auto"}
     assert "max_output_tokens" not in payload
@@ -530,15 +542,13 @@ async def test_provider_relays_native_responses_with_private_field_policy() -> N
     original = request.model_dump()
 
     stream = provider.stream_responses(
-        request,
-        request_id="req_native_responses",
-        response_model="openai/gpt-test",
+        request, provider_call("openai/gpt-test", request_id="req_native_responses")
     )
     assert requests == []
     body = await _collect(stream)
 
     assert len(requests) == 1
-    upstream = json.loads(requests[0].content)
+    upstream = decode_object(requests[0].content)
     assert upstream["model"] == "gpt-test"
     assert upstream["input"] == [{"role": "user", "content": "hello"}]
     assert upstream["stream"] is True
@@ -555,10 +565,10 @@ async def test_provider_relays_native_responses_with_private_field_policy() -> N
         "response.output_text.delta",
         "response.completed",
     ]
-    assert events[0].data["response"]["id"] == "resp_1"
-    assert events[0].data["response"]["model"] == "openai/gpt-test"
-    assert events[-1].data["response"]["id"] == "resp_1"
-    assert events[-1].data["response"]["model"] == "openai/gpt-test"
+    assert object_payload(events[0].data["response"])["id"] == "resp_1"
+    assert object_payload(events[0].data["response"])["model"] == "openai/gpt-test"
+    assert object_payload(events[-1].data["response"])["id"] == "resp_1"
+    assert object_payload(events[-1].data["response"])["model"] == "openai/gpt-test"
     await provider.cleanup()
 
 
@@ -607,7 +617,9 @@ async def test_provider_validation_rejects_unrepresentable_client_controls(
     }
 
     with pytest.raises(InvalidRequestError, match=error_path):
-        provider.stream_messages(MessagesRequest.model_validate(payload))
+        provider.stream_messages(
+            MessagesRequest.model_validate(payload), provider_call("gpt-test")
+        )
 
     assert requests == []
     await provider.cleanup()
@@ -633,9 +645,9 @@ async def test_provider_round_trips_portable_tool_name_alias() -> None:
     payloads: list[dict[str, Any]] = []
 
     def handler(http_request: httpx2.Request) -> httpx2.Response:
-        payload = json.loads(http_request.content)
+        payload = decode_object(http_request.content)
         payloads.append(payload)
-        alias = payload["tools"][0]["name"]
+        alias = object_array(payload["tools"])[0]["name"]
         body = _sse(
             (
                 "response.output_item.added",
@@ -687,10 +699,12 @@ async def test_provider_round_trips_portable_tool_name_alias() -> None:
         _config(), auth=_FakeAuth(), admission=_admission(), transport=pool
     )
 
-    body = await _collect(provider.stream_messages(request))
+    body = await _collect(
+        provider.stream_messages(request, provider_call(request.model))
+    )
 
-    payload = payloads[0]
-    alias = payload["tools"][0]["name"]
+    payload: JsonObject = payloads[0]
+    alias = string_payload(object_array(payload["tools"])[0]["name"])
     assert alias != original
     assert len(alias) <= 64
     assert payload["tool_choice"] == {"type": "function", "name": alias}
@@ -701,7 +715,7 @@ async def test_provider_round_trips_portable_tool_name_alias() -> None:
         for event in events
         if event.event == "content_block_start"
     )
-    assert tool_start["name"] == original
+    assert object_payload(tool_start)["name"] == original
     assert alias not in body
     await provider.cleanup()
 
@@ -728,9 +742,7 @@ async def test_non_streaming_success_cannot_complete_generation() -> None:
     with pytest.raises(ExecutionFailure) as exc_info:
         await _collect(
             provider.stream_messages(
-                _request(),
-                request_id="req_non_stream",
-                response_model="claude-opus-4",
+                _request(), provider_call("claude-opus-4", request_id="req_non_stream")
             )
         )
 
@@ -789,9 +801,13 @@ async def test_unauthorized_response_forces_one_auth_refresh(
     )
 
     body = await _collect(
-        provider.stream_responses(_responses_request(), request_id="req_auth")
+        provider.stream_responses(
+            _responses_request(), provider_call("gpt-test", request_id="req_auth")
+        )
         if responses_ingress
-        else provider.stream_messages(_request(), request_id="req_auth")
+        else provider.stream_messages(
+            _request(), provider_call("gpt-test", request_id="req_auth")
+        )
     )
 
     assert authorizations == ["Bearer access_1", "Bearer access_2"]
@@ -812,23 +828,27 @@ async def test_concurrent_credentials_keep_request_identity_and_pool_ownership()
     None
 ):
     class ConcurrentAuth(_FakeAuth):
+        @override
         async def access(self, *, force_refresh: bool = False) -> OpenAIAccess:
             self.access_calls += 1
             return OpenAIAccess(
                 f"access_{self.access_calls}", f"account_{self.access_calls}", False
             )
 
+        @override
         async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess:
             assert rejected_token == "access_1"
             self.recovery_calls += 1
             return OpenAIAccess("access_3", "account_3", True)
 
+        @override
         async def close(self) -> None:
             raise AssertionError("Provider must not close the runtime-owned account")
 
     class Pool(httpx2.MockTransport):
         closes = 0
 
+        @override
         async def aclose(self) -> None:
             self.closes += 1
             await super().aclose()
@@ -858,8 +878,12 @@ async def test_concurrent_credentials_keep_request_identity_and_pool_ownership()
     try:
         results = await asyncio.wait_for(
             asyncio.gather(
-                _collect(provider.stream_messages(_request())),
-                _collect(provider.stream_messages(_request())),
+                _collect(
+                    provider.stream_messages(_request(), provider_call("gpt-test"))
+                ),
+                _collect(
+                    provider.stream_messages(_request(), provider_call("gpt-test"))
+                ),
             ),
             timeout=3,
         )
@@ -935,9 +959,9 @@ async def test_nested_authentication_error_keeps_its_type(
     )
     try:
         stream = (
-            provider.stream_responses(_responses_request())
+            provider.stream_responses(_responses_request(), provider_call("gpt-test"))
             if responses_ingress
-            else provider.stream_messages(_request())
+            else provider.stream_messages(_request(), provider_call("gpt-test"))
         )
         with pytest.raises(ExecutionFailure) as failure:
             await _collect(stream)
@@ -955,6 +979,7 @@ async def test_disconnected_account_never_opens_or_refreshes_a_request(
     operation: str,
 ) -> None:
     class DisconnectedAuth(_FakeAuth):
+        @override
         async def access(self, *, force_refresh: bool = False) -> OpenAIAccess:
             self.access_calls += 1
             raise OpenAIReconnectRequired("Reconnect in Admin.")
@@ -974,9 +999,15 @@ async def test_disconnected_account_never_opens_or_refreshes_a_request(
             if operation == "catalog":
                 await provider.list_model_infos()
             elif operation == "responses":
-                await _collect(provider.stream_responses(_responses_request()))
+                await _collect(
+                    provider.stream_responses(
+                        _responses_request(), provider_call("gpt-test")
+                    )
+                )
             else:
-                await _collect(provider.stream_messages(_request()))
+                await _collect(
+                    provider.stream_messages(_request(), provider_call("gpt-test"))
+                )
         assert failure.value.kind is FailureKind.AUTHENTICATION
         assert auth.access_calls == 1
         assert auth.recovery_calls == 0
@@ -1026,7 +1057,9 @@ async def test_model_discovery_re_request_is_a_second_admitted_attempt() -> None
     attempt_rows = [
         call.kwargs
         for call in trace.call_args_list
-        if call.kwargs.get("event", "").startswith("provider.attempt.")
+        if string_payload(keyword_arguments(call).get("event", "")).startswith(
+            "provider.attempt."
+        )
     ]
     assert [row["event"] for row in attempt_rows] == [
         "provider.attempt.started",
@@ -1048,6 +1081,7 @@ async def test_model_discovery_re_request_is_a_second_admitted_attempt() -> None
 @pytest.mark.asyncio
 async def test_auth_refresh_failure_does_not_repeat_rejected_provider_call() -> None:
     class FailingRecoveryAuth(_FakeAuth):
+        @override
         async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess:
             assert rejected_token == self.current_token
             self.recovery_calls += 1
@@ -1080,8 +1114,7 @@ async def test_auth_refresh_failure_does_not_repeat_rejected_provider_call() -> 
         await _collect(
             provider.stream_messages(
                 _request(),
-                request_id="req_auth_transient",
-                response_model="claude-opus-4",
+                provider_call("claude-opus-4", request_id="req_auth_transient"),
             )
         )
 
@@ -1113,8 +1146,7 @@ async def test_second_unauthorized_response_is_terminal_without_refresh_loop() -
         await _collect(
             provider.stream_messages(
                 _request(),
-                request_id="req_auth_terminal",
-                response_model="claude-opus-4",
+                provider_call("claude-opus-4", request_id="req_auth_terminal"),
             )
         )
 
@@ -1147,9 +1179,7 @@ async def test_final_attempt_unauthorized_preserves_the_provider_401() -> None:
     with pytest.raises(ExecutionFailure) as exc_info:
         await _collect(
             provider.stream_messages(
-                _request(),
-                request_id="req_final_401",
-                response_model="claude-opus-4",
+                _request(), provider_call("claude-opus-4", request_id="req_final_401")
             )
         )
 
@@ -1196,9 +1226,7 @@ async def test_stream_failure_redacts_credentials_from_customer_diagnostic() -> 
     with pytest.raises(ExecutionFailure) as exc_info:
         await _collect(
             provider.stream_messages(
-                _request(),
-                request_id="req_redaction",
-                response_model="claude-opus-4",
+                _request(), provider_call("claude-opus-4", request_id="req_redaction")
             )
         )
 

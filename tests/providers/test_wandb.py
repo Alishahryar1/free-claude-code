@@ -24,6 +24,7 @@ from tests.providers.support import (
     profiled_provider,
     reasoning_for,
 )
+from tests.wire_payload import array_payload
 
 
 @pytest.fixture
@@ -115,7 +116,7 @@ def test_build_request_body_uses_native_reasoning_field_and_keeps_tools(
         reasoning=reasoning_for(request),
     )
 
-    assert body["messages"][1] == {
+    assert array_payload(body["messages"])[1] == {
         "role": "assistant",
         "content": "I will inspect it.",
         "reasoning": "Read it first.",
@@ -130,15 +131,15 @@ def test_build_request_body_uses_native_reasoning_field_and_keeps_tools(
             }
         ],
     }
-    assert body["messages"][2] == {
+    assert array_payload(body["messages"])[2] == {
         "role": "tool",
         "tool_call_id": "toolu_1",
         "content": "print('hello')",
     }
     assert (
-        wandb_provider._profile.reasoning_delta(
+        wandb_provider._profile.native_reasoning_delta(
             SimpleNamespace(reasoning="new thought")
-        )
+        )[1]
         == "new thought"
     )
 

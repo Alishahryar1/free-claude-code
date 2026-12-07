@@ -3,12 +3,11 @@
 import json
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
-from typing import cast
 
 import httpx
 
 from free_claude_code.core.anthropic.errors import anthropic_failure_from_error
-from free_claude_code.core.anthropic.stream_contracts import SSEEvent
+from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
 from free_claude_code.core.diagnostics import (
     ERROR_DETAIL_DISPLAY_CAP_BYTES,
@@ -39,7 +38,7 @@ async def messages_events(
                 )
             except StopAsyncIteration:
                 return
-            payload = cast(JsonObject, event.data)
+            payload = event.data
             kind = event.event or payload.get("type")
             if not isinstance(kind, str) or not kind:
                 raise RetryableProviderProtocolError(

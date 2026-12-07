@@ -19,14 +19,15 @@ from free_claude_code.core.web_tools import WebFetchResult, WebSearchResult
 
 from . import constants
 from .constants import (
-    _MAX_FETCH_CHARS,
-    _MAX_SEARCH_RESULTS,
-    _REDIRECT_RESPONSE_BODY_CAP_BYTES,
-    _REQUEST_TIMEOUT_S,
-    _WEB_FETCH_REDIRECT_STATUSES,
-    _WEB_TOOL_HTTP_HEADERS,
+    MAX_FETCH_CHARS,
+    MAX_SEARCH_RESULTS,
+    REDIRECT_RESPONSE_BODY_CAP_BYTES,
+    REQUEST_TIMEOUT_S,
+    WEB_FETCH_REDIRECT_STATUSES,
+    WEB_TOOL_HTTP_HEADERS,
 )
 from .egress import (
+    StreamAddress,
     get_validated_stream_addrinfos_for_egress,
 )
 from .parsers import HTMLTextParser, SearchResultParser
@@ -52,11 +53,6 @@ async def _iter_response_body_under_cap(
             break
 
 
-async def _drain_response_body_capped(response: httpx.Response, max_bytes: int) -> None:
-    async for _ in _iter_response_body_under_cap(response, max_bytes):
-        pass
-
-
 async def _read_response_body_capped(response: httpx.Response, max_bytes: int) -> bytes:
     return b"".join(
         [piece async for piece in _iter_response_body_under_cap(response, max_bytes)]
@@ -68,13 +64,13 @@ _NAME_RESOLVE_FLAGS = socket.NI_NUMERICHOST | socket.NI_NUMERICSERV
 
 
 def getaddrinfo_rows_to_resolve_results(
-    host: str, addrinfos: list[tuple]
+    host: str, addrinfos: list[StreamAddress]
 ) -> list[ResolveResult]:
     """Map :func:`socket.getaddrinfo` rows to aiohttp :class:`ResolveResult` (ThreadedResolver logic)."""
     out: list[ResolveResult] = []
     for family, _type, proto, _canon, sockaddr in addrinfos:
         if family == socket.AF_INET6:
-            if len(sockaddr) < 3:
+            if len(sockaddr) != 4:
                 continue
             if sockaddr[3]:
                 resolved_host, port = socket.getnameinfo(sockaddr, _NAME_RESOLVE_FLAGS)
@@ -159,9 +155,9 @@ class HTTPWebToolsClient:
     async def search(self, query: str) -> list[WebSearchResult]:
         async with (
             httpx.AsyncClient(
-                timeout=_REQUEST_TIMEOUT_S,
+                timeout=REQUEST_TIMEOUT_S,
                 follow_redirects=True,
-                headers=_WEB_TOOL_HTTP_HEADERS,
+                headers=WEB_TOOL_HTTP_HEADERS,
             ) as client,
             client.stream(
                 "GET",
@@ -171,18 +167,18 @@ class HTTPWebToolsClient:
         ):
             response.raise_for_status()
             body_bytes = await _read_response_body_capped(
-                response, constants._MAX_WEB_FETCH_RESPONSE_BYTES
+                response, constants.MAX_WEB_FETCH_RESPONSE_BYTES
             )
         text = body_bytes.decode("utf-8", errors="replace")
         parser = SearchResultParser()
         parser.feed(text)
-        return parser.results[:_MAX_SEARCH_RESULTS]
+        return parser.results[:MAX_SEARCH_RESULTS]
 
     async def fetch(self, url: str, *, egress: WebFetchEgressPolicy) -> WebFetchResult:
         """Fetch URL with manual redirects; each hop is DNS-pinned to validated addresses."""
         current_url = url
         redirect_hops = 0
-        timeout = ClientTimeout(total=_REQUEST_TIMEOUT_S)
+        timeout = ClientTimeout(total=REQUEST_TIMEOUT_S)
 
         while True:
             addr_infos = await asyncio.to_thread(
@@ -199,19 +195,19 @@ class HTTPWebToolsClient:
                 async with (
                     ClientSession(
                         timeout=timeout,
-                        headers=_WEB_TOOL_HTTP_HEADERS,
+                        headers=WEB_TOOL_HTTP_HEADERS,
                         connector=connector,
                     ) as session,
                     session.get(current_url, allow_redirects=False) as response,
                 ):
-                    if response.status in _WEB_FETCH_REDIRECT_STATUSES:
+                    if response.status in WEB_FETCH_REDIRECT_STATUSES:
                         await _drain_aiohttp_body_capped(
-                            response, _REDIRECT_RESPONSE_BODY_CAP_BYTES
+                            response, REDIRECT_RESPONSE_BODY_CAP_BYTES
                         )
-                        if redirect_hops >= constants._MAX_WEB_FETCH_REDIRECTS:
+                        if redirect_hops >= constants.MAX_WEB_FETCH_REDIRECTS:
                             raise WebFetchEgressViolation(
                                 "web_fetch exceeded maximum redirects "
-                                f"({constants._MAX_WEB_FETCH_REDIRECTS})"
+                                f"({constants.MAX_WEB_FETCH_REDIRECTS})"
                             )
                         location = response.headers.get("location")
                         if not location or not location.strip():
@@ -226,7 +222,7 @@ class HTTPWebToolsClient:
                     final_url = str(response.url)
                     encoding = _text_encoding(response.charset)
                     body_bytes = await _read_aiohttp_body_capped(
-                        response, constants._MAX_WEB_FETCH_RESPONSE_BYTES
+                        response, constants.MAX_WEB_FETCH_RESPONSE_BYTES
                     )
             finally:
                 await connector.close()
@@ -245,5 +241,5 @@ class HTTPWebToolsClient:
             url=final_url,
             title=title,
             media_type="text/plain",
-            data=data[:_MAX_FETCH_CHARS],
+            data=data[:MAX_FETCH_CHARS],
         )

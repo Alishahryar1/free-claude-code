@@ -4,13 +4,16 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, override
 
 import httpx
 import pytest
 from loguru import logger
 
-from free_claude_code.core.continuation_request import ContinuationRequest
+if TYPE_CHECKING:
+    from loguru import Message
+
+from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.diagnostics import attach_upstream_error_body
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject
@@ -27,7 +30,9 @@ from free_claude_code.core.stream_recovery import (
 )
 from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
 from free_claude_code.providers.admission import (
+    ProviderAdmissionController,
     ProviderExecution,
+    ProviderExecutionState,
     ProviderOperationKind,
 )
 from free_claude_code.providers.attempt_loop import (
@@ -46,9 +51,35 @@ from free_claude_code.providers.request_correction import (
     Rejection,
     RequestCorrector,
 )
-from tests.providers.support import immediate_admission
 
 BODY: JsonObject = {"model": "m", "n": 0, "messages": []}
+
+
+class _RecordingAdmission(ProviderAdmissionController):
+    """Immediate admission that keeps the executions the loop starts."""
+
+    def __init__(self, *, max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT) -> None:
+        super().__init__(
+            provider_name="TEST",
+            rate_limit=1_000_000,
+            rate_window=1.0,
+            max_concurrency=1_000,
+            max_attempts=max_attempts,
+            base_delay=0.0,
+            max_delay=0.0,
+            jitter=0.0,
+        )
+        self.executions: list[ProviderExecution] = []
+
+    @override
+    def start_execution(
+        self, *, request_id: str | None = None, model: str | None = None
+    ) -> ProviderExecution:
+        execution = super().start_execution(request_id=request_id, model=model)
+        self.executions.append(execution)
+        return execution
+
+
 TIMEOUT = httpx.ReadTimeout("quiet upstream")
 
 
@@ -105,8 +136,8 @@ class Record:
 def record() -> Iterator[Record]:
     result = Record()
 
-    def sink(message: Any) -> None:
-        payload = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
+    def sink(message: Message) -> None:
+        payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
         if isinstance(payload, dict):
             result.traces.append(payload)
 
@@ -125,9 +156,7 @@ async def _run(
     delivery: StreamDeliveryState | None = None,
     **reporting: Any,
 ) -> tuple[list[str], BaseException | None]:
-    admission = immediate_admission(max_attempts=max_attempts)
-    with bind_stream_delivery(delivery) if delivery else nullcontext():
-        execution = admission.start_execution(request_id="loop", model="m")
+    admission = _RecordingAdmission(max_attempts=max_attempts)
     script = iter(steps)
 
     class Scripted(TransportAttempt):
@@ -139,12 +168,14 @@ async def _run(
             record.bodies.append(context.body)
             record.kinds.append(context.operation_kind)
 
+        @override
         async def prepare(self) -> None:
-            record.attempts_at_prepare.append(execution.attempts_started)
+            record.attempts_at_prepare.append(admission.executions[-1].attempts_started)
             if self.step.prepare_error is not None:
                 raise self.step.prepare_error
             self.sent_body = {**self.body, "sent": True}
 
+        @override
         async def stream(
             self, scope: ProviderAttemptScope
         ) -> AsyncIterator[StreamOutput]:
@@ -158,40 +189,44 @@ async def _run(
                 raise self.step.error
 
         @property
+        @override
         def normal_stop_seen(self) -> bool:
             return self.stopped
 
+        @override
         def resolvable(self, error: Exception) -> bool:
             return not isinstance(error, _Unresolvable)
 
+        @override
         def abandon(self, error: Exception) -> tuple[StreamOutput, ...]:
             return (StreamOutput(("abandoned",)),) if self.streamed else ()
 
+        @override
         def handoff(self) -> tuple[StreamOutput, ...]:
             return (StreamOutput(("handoff",)),)
 
     frames: list[str] = []
     raised: BaseException | None = None
     try:
-        plan = _plan(execution, Scripted, correction, **reporting)
-        async for output in run_attempts(plan):
-            frames.extend(output.frames)
+        plan = _plan(admission, Scripted, correction, **reporting)
+        with bind_stream_delivery(delivery) if delivery else nullcontext():
+            async for output in run_attempts(plan):
+                frames.extend(output.frames)
     except Exception as error:
         raised = error
     return frames, raised
 
 
 def _plan(
-    execution: ProviderExecution,
+    admission: ProviderAdmissionController,
     start: Callable[[AttemptContext], TransportAttempt],
     correction: CorrectionStep | None = None,
     **reporting: Any,
 ) -> AttemptPlan:
     return AttemptPlan(
         body=BODY,
-        operation_kind=ProviderOperationKind.GENERATION,
-        execution=execution,
-        continuation=ContinuationRequest("messages"),
+        admission=admission,
+        request_id="loop",
         corrector=lambda: RequestCorrector(
             "messages", steps=(correction,) if correction is not None else ()
         ),
@@ -206,7 +241,9 @@ def _plan(
 
 
 @pytest.mark.asyncio
-async def test_success_prepares_before_admission_and_traces_its_lifecycle(record):
+async def test_success_prepares_before_admission_and_traces_its_lifecycle(
+    record: Record,
+) -> None:
     frames, raised = await _run(record, Step(frames=("a", "b")))
 
     assert (frames, raised) == (["a", "b"], None)
@@ -220,7 +257,9 @@ async def test_success_prepares_before_admission_and_traces_its_lifecycle(record
 
 
 @pytest.mark.asyncio
-async def test_preparation_failure_opens_no_attempt_and_is_terminal(record):
+async def test_preparation_failure_opens_no_attempt_and_is_terminal(
+    record: Record,
+) -> None:
     frames, raised = await _run(record, Step(prepare_error=_failure(503)), Step())
 
     assert isinstance(raised, ExecutionFailure) and raised.status_code == 503
@@ -230,7 +269,9 @@ async def test_preparation_failure_opens_no_attempt_and_is_terminal(record):
 
 
 @pytest.mark.asyncio
-async def test_retryable_failure_before_acceptance_retries_the_same_body(record):
+async def test_retryable_failure_before_acceptance_retries_the_same_body(
+    record: Record,
+) -> None:
     frames, raised = await _run(record, Step(error=_failure(503)), Step(frames=("ok",)))
 
     assert (frames, raised) == (["abandoned", "ok"], None)
@@ -257,7 +298,9 @@ def _teaching(rejections: list[Rejection], lesson: _Taught) -> CorrectionStep:
 
 
 @pytest.mark.asyncio
-async def test_corrected_rejection_retries_with_the_corrected_body(record):
+async def test_corrected_rejection_retries_with_the_corrected_body(
+    record: Record,
+) -> None:
     rejections: list[Rejection] = []
     lesson = _Taught()
 
@@ -279,7 +322,7 @@ async def test_corrected_rejection_retries_with_the_corrected_body(record):
 
 
 @pytest.mark.asyncio
-async def test_a_lesson_is_applied_even_when_no_attempt_remains(record):
+async def test_a_lesson_is_applied_even_when_no_attempt_remains(record: Record) -> None:
     lesson = _Taught()
 
     _, raised = await _run(
@@ -295,7 +338,7 @@ async def test_a_lesson_is_applied_even_when_no_attempt_remains(record):
 
 
 @pytest.mark.asyncio
-async def test_exhausted_attempts_raise_the_resolved_failure(record):
+async def test_exhausted_attempts_raise_the_resolved_failure(record: Record) -> None:
     frames, raised = await _run(
         record, Step(error=_failure(503)), Step(error=_failure(503)), max_attempts=2
     )
@@ -308,7 +351,7 @@ async def test_exhausted_attempts_raise_the_resolved_failure(record):
 
 
 @pytest.mark.asyncio
-async def test_unsafe_failure_owes_no_abandoned_frames(record):
+async def test_unsafe_failure_owes_no_abandoned_frames(record: Record) -> None:
     frames, raised = await _run(
         record, Step(frames=("a",), error=_failure(503, unsafe=True)), max_attempts=1
     )
@@ -318,7 +361,7 @@ async def test_unsafe_failure_owes_no_abandoned_frames(record):
 
 
 @pytest.mark.asyncio
-async def test_unresolvable_error_is_raised_without_resolution(record):
+async def test_unresolvable_error_is_raised_without_resolution(record: Record) -> None:
     error = _Unresolvable("local check")
     frames, raised = await _run(record, Step(error=error), Step(frames=("ok",)))
 
@@ -329,7 +372,7 @@ async def test_unresolvable_error_is_raised_without_resolution(record):
 
 
 @pytest.mark.asyncio
-async def test_unfinalized_failure_is_raised_as_itself(record):
+async def test_unfinalized_failure_is_raised_as_itself(record: Record) -> None:
     error = _Unfinalized("caller error")
     _, raised = await _run(record, Step(error=error), max_attempts=1)
 
@@ -357,7 +400,9 @@ def _delivered(text: str) -> StreamDeliveryState:
 
 
 @pytest.mark.asyncio
-async def test_preparation_failure_after_delivered_content_is_terminal(record):
+async def test_preparation_failure_after_delivered_content_is_terminal(
+    record: Record,
+) -> None:
     # The first attempt delivers text and fails, so the loop continues. A
     # retryable credential failure while preparing that continuation must end
     # the execution: it spent no attempt, so continuing again would never stop.
@@ -379,7 +424,9 @@ async def test_preparation_failure_after_delivered_content_is_terminal(record):
 
 
 @pytest.mark.asyncio
-async def test_early_close_finishes_transport_cleanup_before_releasing_admission():
+async def test_early_close_finishes_transport_cleanup_before_releasing_admission() -> (
+    None
+):
     events: list[str] = []
 
     class Resource:
@@ -387,6 +434,7 @@ async def test_early_close_finishes_transport_cleanup_before_releasing_admission
             events.append("scope resource closed")
 
     class Held(TransportAttempt):
+        @override
         async def stream(
             self, scope: ProviderAttemptScope
         ) -> AsyncIterator[StreamOutput]:
@@ -399,8 +447,7 @@ async def test_early_close_finishes_transport_cleanup_before_releasing_admission
                 await asyncio.sleep(0)
                 events.append("transport cleanup finished")
 
-    execution = immediate_admission().start_execution(request_id="close", model="m")
-    outputs = run_attempts(_plan(execution, Held))
+    outputs = run_attempts(_plan(_RecordingAdmission(), Held))
     assert (await anext(outputs)).frames == ("a",)
     await outputs.aclose()
 
@@ -408,7 +455,49 @@ async def test_early_close_finishes_transport_cleanup_before_releasing_admission
 
 
 @pytest.mark.asyncio
-async def test_hidden_stop_accepts_and_never_restarts(record):
+@pytest.mark.parametrize(
+    ("step", "close_early", "state"),
+    [
+        (Step(frames=("a", "b")), False, ProviderExecutionState.SUCCEEDED),
+        (Step(error=_Unfinalized("caller")), False, ProviderExecutionState.FAILED),
+        (Step(frames=("a", "b")), True, ProviderExecutionState.ABANDONED),
+    ],
+)
+async def test_loop_owns_the_execution_lifecycle(
+    step: Step, close_early: bool, state: ProviderExecutionState
+) -> None:
+    class Scripted(TransportAttempt):
+        @override
+        async def stream(
+            self, scope: ProviderAttemptScope
+        ) -> AsyncIterator[StreamOutput]:
+            for frame in step.frames:
+                if not scope.attempt.accepted:
+                    await scope.attempt.accept()
+                yield StreamOutput((frame,))
+            if step.error is not None:
+                raise step.error
+
+    admission = _RecordingAdmission()
+    outputs = run_attempts(_plan(admission, Scripted))
+    assert admission.executions == []
+    try:
+        if close_early:
+            await anext(outputs)
+            await outputs.aclose()
+        else:
+            async for _ in outputs:
+                pass
+    except _Unfinalized:
+        pass
+
+    [execution] = admission.executions
+    assert (execution.request_id, execution.model) == ("loop", "m")
+    assert execution.state is state
+
+
+@pytest.mark.asyncio
+async def test_hidden_stop_accepts_and_never_restarts(record: Record) -> None:
     frames, raised = await _run(
         record,
         Step(error=TIMEOUT, normal_stop=True),
@@ -423,7 +512,7 @@ async def test_hidden_stop_accepts_and_never_restarts(record):
 
 
 @pytest.mark.asyncio
-async def test_accepted_undelivered_attempt_restarts_cleanly(record):
+async def test_accepted_undelivered_attempt_restarts_cleanly(record: Record) -> None:
     frames, raised = await _run(
         record,
         Step(frames=("a",), error=TIMEOUT),
@@ -453,9 +542,16 @@ async def test_accepted_undelivered_attempt_restarts_cleanly(record):
     ],
 )
 async def test_delivered_content_recovers_publicly(
-    monkeypatch, record, recovered, frames, kinds
-):
-    monkeypatch.setattr(loop_module, "public_recovery", lambda *_, **__: recovered)
+    monkeypatch: pytest.MonkeyPatch,
+    record: Record,
+    recovered: PublicRecovery,
+    frames: list[str],
+    kinds: list[ProviderOperationKind],
+) -> None:
+    def replace_public_recovery(*_: object, **__: object):
+        return recovered
+
+    monkeypatch.setattr(loop_module, "public_recovery", replace_public_recovery)
     outputs, raised = await _run(
         record,
         Step(frames=("a",), error=TIMEOUT),
@@ -468,7 +564,7 @@ async def test_delivered_content_recovers_publicly(
 
 
 @pytest.mark.asyncio
-async def test_terminal_report_and_message_trace_are_opt_in(record):
+async def test_terminal_report_and_message_trace_are_opt_in(record: Record) -> None:
     reported: list[Exception] = []
     rejected = _failure(400)
     _, raised = await _run(
@@ -487,8 +583,8 @@ async def test_terminal_report_and_message_trace_are_opt_in(record):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("upstream_evidence", [False, True])
 async def test_upstream_evidence_is_reported_only_when_requested(
-    record, upstream_evidence
-):
+    record: Record, upstream_evidence: bool
+) -> None:
     rejected = _failure(400)
     attach_upstream_error_body(rejected, '{"type":"error","detail":"evidence"}')
     _, raised = await _run(

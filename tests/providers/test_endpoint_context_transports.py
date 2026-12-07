@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from copy import deepcopy
+from typing import override
 
 import httpx
 import httpx2
@@ -13,6 +14,7 @@ from openai import AsyncOpenAI
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
@@ -25,7 +27,9 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatRequestPolicy,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
+from tests.wire_payload import decode_object
 
 
 class Context:
@@ -55,7 +59,7 @@ class Context:
 
 def _response(request: httpx2.Request) -> httpx2.Response:
     if request.url.path.endswith("/responses"):
-        payload = {
+        payload: JsonObject = {
             "type": "response.completed",
             "response": {
                 "id": "resp",
@@ -115,26 +119,30 @@ def _transport(
 
 
 def _stream(
-    transport: OpenAIChatProvider | OpenAIResponsesTransport,
+    provider: OpenAIChatProvider | OpenAIResponsesTransport,
     context: Context,
     *,
     responses_ingress: bool,
 ) -> AsyncIterator[StreamOutput]:
+    # Endpoint contexts are a transport input; providers own theirs.
+    transport = provider._chat if isinstance(provider, OpenAIChatProvider) else provider
     if responses_ingress:
         return transport.stream_responses(
             OpenAIResponsesRequest(model="upstream", input="hi"),
-            input_tokens=1,
-            request_id=None,
-            response_model="public",
-            reasoning=DEFAULT_REASONING_POLICY,
+            provider_call(
+                "public",
+                reasoning=DEFAULT_REASONING_POLICY,
+                input_tokens=1,
+            ),
             endpoint_context=context,
         )
     return transport.stream_messages(
         MessagesRequest(model="upstream", messages=[{"role": "user", "content": "hi"}]),
-        input_tokens=1,
-        request_id=None,
-        response_model="public",
-        reasoning=DEFAULT_REASONING_POLICY,
+        provider_call(
+            "public",
+            reasoning=DEFAULT_REASONING_POLICY,
+            input_tokens=1,
+        ),
         endpoint_context=context,
     )
 
@@ -151,6 +159,7 @@ async def test_responses_credential_failure_does_not_retry_generation(
     responses_ingress: bool,
 ) -> None:
     class FailingContext(Context):
+        @override
         async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
             if not refresh or force_refresh:
                 self.calls.append(force_refresh)
@@ -364,7 +373,7 @@ async def test_stream_authentication_precedes_overlapping_request_correction(
     bodies = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        bodies.append(json.loads(request.content))
+        bodies.append(decode_object(request.content))
         if len(bodies) > 1:
             return _response(request)
         failure = {
@@ -416,10 +425,12 @@ async def test_stream_authentication_precedes_overlapping_request_correction(
         context = Context("a")
         try:
             await _consume(
-                provider.stream_messages(
+                provider._chat.stream_messages(
                     request,
+                    provider_call(
+                        request.model, reasoning=ReasoningPolicy.prefer_off()
+                    ),
                     endpoint_context=context,
-                    reasoning=ReasoningPolicy.prefer_off(),
                 )
             )
         finally:

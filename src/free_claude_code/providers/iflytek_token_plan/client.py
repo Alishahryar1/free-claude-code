@@ -1,5 +1,7 @@
 """Token Plan Chat Completions with the documented Spark model catalog."""
 
+from typing import override
+
 from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -47,6 +49,7 @@ class IFlytekTokenPlanProvider(OpenAIChatProvider):
             history_cache=history_cache,
         )
 
+    @override
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
         """List the native Spark models documented for Token Plan."""
         return frozenset(

@@ -1,7 +1,8 @@
 """Application-owned provider execution contracts."""
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable
+from typing import override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -9,10 +10,13 @@ import pytest
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.application.routing import (
     ProviderModelCandidate,
     ProviderModelTarget,
     ResolvedModelRoute,
+    RoutedChatRequest,
+    RoutedGeminiRequest,
     RoutedMessagesRequest,
     RoutedResponsesRequest,
 )
@@ -27,7 +31,8 @@ from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningCapability, ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
+from tests.assertions import record_extra, require_exception_info
+from tests.provider_calls import provider_call
 
 
 class FakeProvider:
@@ -36,63 +41,33 @@ class FakeProvider:
         self.stream_close_calls = 0
 
     def stream_chat(
-        self,
-        request: ChatRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: ChatRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         raise AssertionError("Messages test provider received a Chat request")
 
     def stream_gemini(
-        self,
-        request: GeminiRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: GeminiRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         raise AssertionError("Messages test provider received a Gemini request")
 
     def stream_native_messages(
         self,
         request: NativeMessagesRequest,
+        call: ProviderCall,
         *,
-        request_id: str,
-        response_model: str,
-        request_headers: Mapping[str, str] | None = None,
-        reasoning_override: ReasoningPolicy | None = None,
-        continuation: ContinuationSeed | None = None,
+        reasoning_override: ReasoningPolicy | None,
     ) -> AsyncIterator[StreamOutput]:
         raise AssertionError("Compatibility test provider received a native request")
 
     async def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         self._record_stream_call(
             request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
+            input_tokens=call.input_tokens,
+            request_id=call.request_id,
+            response_model=call.response_model,
+            reasoning=call.reasoning,
         )
         try:
             yield StreamOutput(("event: message_stop\ndata: {}\n\n",))
@@ -100,23 +75,14 @@ class FakeProvider:
             self.stream_close_calls += 1
 
     async def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         raise AssertionError("Messages test provider received a Responses request")
         yield StreamOutput(("",))
 
     def _record_stream_call(
         self,
-        request: MessagesRequest,
+        request: MessagesRequest | OpenAIResponsesRequest,
         *,
         input_tokens: int,
         request_id: str | None,
@@ -140,39 +106,21 @@ class ResponsesFakeProvider:
         self.stream_close_calls = 0
 
     async def stream_messages(
-        self,
-        request: MessagesRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         raise AssertionError("Responses test provider received a Messages request")
         yield StreamOutput(("",))
 
     async def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         self.stream_calls.append(
             {
                 "request": request,
-                "input_tokens": input_tokens,
-                "request_id": request_id,
-                "response_model": response_model,
-                "reasoning": reasoning,
+                "input_tokens": call.input_tokens,
+                "request_id": call.request_id,
+                "response_model": call.response_model,
+                "reasoning": call.reasoning,
             }
         )
         try:
@@ -207,24 +155,16 @@ class ControlledProvider(FakeProvider):
         super().__init__()
         self._steps = steps
 
+    @override
     async def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest | OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         self._record_stream_call(
             request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
+            input_tokens=call.input_tokens,
+            request_id=call.request_id,
+            response_model=call.response_model,
+            reasoning=call.reasoning,
         )
         try:
             for step in self._steps:
@@ -245,14 +185,9 @@ class ControlledProvider(FakeProvider):
 
 
 class FailingValidationProvider(FakeProvider):
+    @override
     def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        reasoning: ReasoningPolicy,
-        model_info: ProviderModelInfo | None = None,
-        **kwargs: object,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         raise ValueError("invalid provider request")
 
@@ -262,30 +197,17 @@ class ApplicationErrorValidationProvider(FakeProvider):
         super().__init__()
         self._error = error
 
+    @override
     def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        reasoning: ReasoningPolicy,
-        model_info: ProviderModelInfo | None = None,
-        **kwargs: object,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         raise self._error
 
 
 class FailingStreamConstructionProvider(FakeProvider):
+    @override
     def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         raise RuntimeError("stream construction failed")
 
@@ -295,19 +217,11 @@ class ExecutionFailureStreamConstructionProvider(FakeProvider):
         super().__init__()
         self._failure = failure
 
+    @override
     def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        del request, input_tokens, request_id, response_model, reasoning
+        del request
         raise self._failure
 
 
@@ -325,24 +239,16 @@ class CloseControlledProvider(FakeProvider):
         self._close_error = close_error
         self._read = False
 
+    @override
     def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         self._record_stream_call(
             request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
+            input_tokens=call.input_tokens,
+            request_id=call.request_id,
+            response_model=call.response_model,
+            reasoning=call.reasoning,
         )
         return self
 
@@ -372,6 +278,38 @@ def _target(provider_id: str, provider_model: str) -> ProviderModelTarget:
     )
 
 
+def stream_routed_request(
+    executor: ProviderExecutor,
+    wire: str,
+    request: RoutedChatRequest
+    | RoutedGeminiRequest
+    | RoutedMessagesRequest
+    | RoutedResponsesRequest,
+    *,
+    raw_log_payload: Callable[[], object],
+    request_id: str,
+) -> AsyncIterator[StreamOutput]:
+    if wire == "messages":
+        assert isinstance(request, RoutedMessagesRequest)
+        return executor.stream_messages(
+            request, raw_log_payload=raw_log_payload, request_id=request_id
+        )
+    if wire == "responses":
+        assert isinstance(request, RoutedResponsesRequest)
+        return executor.stream_responses(
+            request, raw_log_payload=raw_log_payload, request_id=request_id
+        )
+    if wire == "gemini":
+        assert isinstance(request, RoutedGeminiRequest)
+        return executor.stream_gemini(
+            request, raw_log_payload=raw_log_payload, request_id=request_id
+        )
+    assert wire == "chat" and isinstance(request, RoutedChatRequest)
+    return executor.stream_chat(
+        request, raw_log_payload=raw_log_payload, request_id=request_id
+    )
+
+
 def _routed_request(
     *fallbacks: ProviderModelTarget,
 ) -> RoutedMessagesRequest:
@@ -395,15 +333,18 @@ def _routed_request(
 @pytest.mark.parametrize("ingress", ["messages", "responses"])
 @pytest.mark.parametrize("unknown_fallback", [False, True])
 async def test_fallback_receives_its_own_cached_capability_in_stream(
-    ingress, unknown_fallback
-):
+    ingress: str, unknown_fallback: bool
+) -> None:
     seen = []
     resolved = set()
 
     class MetadataProvider(ControlledProvider):
-        async def stream_messages(self, request, input_tokens=0, **kwargs):
-            seen.append(("stream", request.model, kwargs["model_info"]))
-            async for event in super().stream_messages(request, input_tokens, **kwargs):
+        @override
+        async def stream_messages(
+            self, request: MessagesRequest | OpenAIResponsesRequest, call: ProviderCall
+        ) -> AsyncIterator[StreamOutput]:
+            seen.append(("stream", request.model, call.model_info))
+            async for event in super().stream_messages(request, call):
                 yield event
 
         stream_responses = stream_messages
@@ -424,11 +365,11 @@ async def test_fallback_receives_its_own_cached_capability_in_stream(
     fallback = MetadataProvider(["verdict"])
     providers = {"provider": primary, "fallback": fallback}
 
-    async def resolve(name, _api_key_number):
+    async def resolve(name: str, _api_key_number):
         resolved.add(name)
         return providers[name]
 
-    def lookup(provider_id, model_id):
+    def lookup(provider_id: str, model_id: str):
         assert provider_id in resolved
         return {
             "provider/provider-model": primary_info,
@@ -442,7 +383,9 @@ async def test_fallback_receives_its_own_cached_capability_in_stream(
     route = _routed_request if ingress == "messages" else _routed_responses_request
     output = [
         event
-        async for event in getattr(executor, f"stream_{ingress}")(
+        async for event in stream_routed_request(
+            executor,
+            ingress,
             route(_target("fallback", "fallback-model")),
             raw_log_payload=dict,
             request_id="capability-fallback",
@@ -480,8 +423,11 @@ def _executor_stream(
     *,
     request_id: str,
 ) -> AsyncIterator[StreamOutput]:
+    def resolve_provider(_provider_id: str, _api_key_number: int):
+        return provider
+
     executor = ProviderExecutor(
-        AsyncMock(side_effect=lambda _provider_id, _api_key_number: provider),
+        AsyncMock(side_effect=resolve_provider),
         token_counter=lambda _messages, _system, _tools: 17,
     )
     return executor.stream_messages(
@@ -496,8 +442,12 @@ async def test_executor_routes_native_responses_without_messages_conversion() ->
     provider = ResponsesFakeProvider()
     routed = _routed_responses_request()
     request = routed.request
+
+    def resolve_provider(_provider_id: str, _api_key_number: int):
+        return provider
+
     executor = ProviderExecutor(
-        AsyncMock(side_effect=lambda _provider_id, _api_key_number: provider),
+        AsyncMock(side_effect=resolve_provider),
         responses_token_counter=lambda _request: 23,
     )
 
@@ -530,8 +480,12 @@ async def test_executor_uses_structural_provider_port_and_defers_stream_startup(
     provider = FakeProvider()
     routed = _routed_request()
     request = routed.request
+
+    def resolve_provider(_provider_id: str, _api_key_number: int):
+        return provider
+
     executor = ProviderExecutor(
-        AsyncMock(side_effect=lambda _provider_id, _api_key_number: provider),
+        AsyncMock(side_effect=resolve_provider),
         token_counter=lambda _messages, _system, _tools: 17,
     )
 
@@ -683,10 +637,12 @@ async def test_fallback_chain_preserves_exact_last_failure() -> None:
         "provider": ControlledProvider([first]),
         "second": ControlledProvider([second]),
     }
+
+    def resolve_provider(provider_id: str, _api_key_number: int):
+        return providers[provider_id]
+
     executor = ProviderExecutor(
-        AsyncMock(
-            side_effect=lambda provider_id, _api_key_number: providers[provider_id]
-        ),
+        AsyncMock(side_effect=resolve_provider),
     )
     stream = executor.stream_messages(
         _routed_request(_target("second", "model")),
@@ -854,10 +810,12 @@ async def test_primary_canonical_startup_failure_selects_fallback() -> None:
     primary = ExecutionFailureStreamConstructionProvider(primary_failure)
     fallback = ControlledProvider(["fallback-frame"])
     providers = {"provider": primary, "fallback": fallback}
+
+    def resolve_provider(provider_id: str, _api_key_number: int):
+        return providers[provider_id]
+
     executor = ProviderExecutor(
-        AsyncMock(
-            side_effect=lambda provider_id, _api_key_number: providers[provider_id]
-        ),
+        AsyncMock(side_effect=resolve_provider),
     )
 
     stream = executor.stream_messages(
@@ -886,10 +844,12 @@ async def test_nonretryable_stream_construction_failure_selects_fallback() -> No
     primary = ExecutionFailureStreamConstructionProvider(primary_failure)
     fallback = ControlledProvider(["fallback-frame"])
     providers = {"provider": primary, "fallback": fallback}
+
+    def resolve_provider(provider_id: str, _api_key_number: int):
+        return providers[provider_id]
+
     executor = ProviderExecutor(
-        AsyncMock(
-            side_effect=lambda provider_id, _api_key_number: providers[provider_id]
-        ),
+        AsyncMock(side_effect=resolve_provider),
     )
     stream = executor.stream_messages(
         _routed_request(_target("fallback", "model")),
@@ -938,10 +898,12 @@ async def test_lazy_fallback_startup_application_error_stops_unchanged() -> None
     startup_error = InvalidRequestError("fallback is misconfigured")
     fallback = ApplicationErrorValidationProvider(startup_error)
     providers = {"provider": primary, "fallback": fallback}
+
+    def resolve_provider(provider_id: str, _api_key_number: int):
+        return providers[provider_id]
+
     executor = ProviderExecutor(
-        AsyncMock(
-            side_effect=lambda provider_id, _api_key_number: providers[provider_id]
-        ),
+        AsyncMock(side_effect=resolve_provider),
     )
     stream = executor.stream_messages(
         _routed_request(_target("fallback", "model")),
@@ -960,36 +922,25 @@ async def test_lazy_fallback_startup_application_error_stops_unchanged() -> None
 @pytest.mark.asyncio
 async def test_candidate_requests_are_isolated_from_provider_mutation() -> None:
     class MutatingProvider(ControlledProvider):
+        @override
         async def stream_messages(
-            self,
-            request: MessagesRequest,
-            input_tokens: int = 0,
-            *,
-            request_id: str | None = None,
-            response_model: str | None = None,
-            reasoning: ReasoningPolicy,
-            request_headers: Mapping[str, str] | None = None,
-            model_info: ProviderModelInfo | None = None,
-            continuation: ContinuationSeed | None = None,
+            self, request: MessagesRequest | OpenAIResponsesRequest, call: ProviderCall
         ) -> AsyncIterator[StreamOutput]:
+            assert isinstance(request, MessagesRequest)
             request.messages[0].content = "mutated"
-            async for chunk in super().stream_messages(
-                request,
-                input_tokens,
-                request_id=request_id,
-                response_model=response_model,
-                reasoning=reasoning,
-            ):
+            async for chunk in super().stream_messages(request, call):
                 yield chunk
 
     primary = MutatingProvider([_execution_failure("primary")])
     fallback = FakeProvider()
     providers = {"provider": primary, "fallback": fallback}
     routed = _routed_request(_target("fallback", "model"))
+
+    def resolve_provider(provider_id: str, _api_key_number: int):
+        return providers[provider_id]
+
     executor = ProviderExecutor(
-        AsyncMock(
-            side_effect=lambda provider_id, _api_key_number: providers[provider_id]
-        ),
+        AsyncMock(side_effect=resolve_provider),
     )
 
     assert [
@@ -1010,8 +961,12 @@ async def test_candidate_requests_are_isolated_from_provider_mutation() -> None:
 async def test_closing_executor_stream_closes_provider_stream_once() -> None:
     provider = FakeProvider()
     routed = _routed_request()
+
+    def resolve_provider(_provider_id: str, _api_key_number: int):
+        return provider
+
     executor = ProviderExecutor(
-        AsyncMock(side_effect=lambda _provider_id, _api_key_number: provider),
+        AsyncMock(side_effect=resolve_provider),
         token_counter=lambda _messages, _system, _tools: 17,
     )
     stream = executor.stream_messages(
@@ -1058,8 +1013,12 @@ async def test_stream_construction_failure_remains_deferred_to_iteration() -> No
 async def test_executor_validation_is_deferred_until_iteration() -> None:
     provider = FailingValidationProvider()
     token_counter = MagicMock(return_value=17)
+
+    def resolve_provider(_provider_id: str, _api_key_number: int):
+        return provider
+
     executor = ProviderExecutor(
-        AsyncMock(side_effect=lambda _provider_id, _api_key_number: provider),
+        AsyncMock(side_effect=resolve_provider),
         token_counter=token_counter,
     )
 
@@ -1075,7 +1034,9 @@ async def test_executor_validation_is_deferred_until_iteration() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cleanup_warning_names_preserved_provider_failure(caplog) -> None:
+async def test_cleanup_warning_names_preserved_provider_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     failure = _execution_failure("primary overloaded")
     provider = CloseControlledProvider(
         failure,
@@ -1092,12 +1053,12 @@ async def test_cleanup_warning_names_preserved_provider_failure(caplog) -> None:
     assert exc_info.value is failure
     warnings = [record for record in caplog.records if record.levelname == "WARNING"]
     assert len(warnings) == 1
-    assert warnings[0].extra["event"] == "stream.input.close_failed"
-    assert warnings[0].extra["owner"] == "model_fallback"
-    assert warnings[0].extra["source"] == "application"
-    assert warnings[0].extra["close_exc_type"] == "RuntimeError"
-    assert warnings[0].extra["preserved_exc_type"] == "ExecutionFailure"
-    assert str(warnings[0].exc_info[1]) == "close failed"
+    assert record_extra(warnings[0])["event"] == "stream.input.close_failed"
+    assert record_extra(warnings[0])["owner"] == "model_fallback"
+    assert record_extra(warnings[0])["source"] == "application"
+    assert record_extra(warnings[0])["close_exc_type"] == "RuntimeError"
+    assert record_extra(warnings[0])["preserved_exc_type"] == "ExecutionFailure"
+    assert str(require_exception_info(warnings[0].exc_info)[1]) == "close failed"
 
 
 @pytest.mark.asyncio
@@ -1146,7 +1107,9 @@ async def test_cancelling_progress_wait_remains_cancellation() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_fallback_waits_for_provider_cleanup_and_obeys_cancellation(cancel):
+async def test_fallback_waits_for_provider_cleanup_and_obeys_cancellation(
+    cancel: bool,
+) -> None:
     close_wait = WaitStep()
     primary = CloseControlledProvider(
         _execution_failure("primary overloaded"), close_wait=close_wait
@@ -1187,7 +1150,7 @@ async def test_fallback_waits_for_provider_cleanup_and_obeys_cancellation(cancel
 
 
 @pytest.mark.asyncio
-async def test_empty_chunks_allow_caller_cancellation():
+async def test_empty_chunks_allow_caller_cancellation() -> None:
     provider = ControlledProvider([EMPTY_FOREVER])
     stream = _executor_stream(provider, request_id="empty-stream-cancel")
     async with asyncio.timeout(2):
@@ -1199,3 +1162,9 @@ async def test_empty_chunks_allow_caller_cancellation():
         with pytest.raises(asyncio.CancelledError):
             await task
     assert provider.stream_close_calls == 1
+
+
+def test_provider_call_repr_omits_client_headers() -> None:
+    call = provider_call("model", request_headers={"x-api-key": "client-secret"})
+
+    assert "client-secret" not in repr(call)

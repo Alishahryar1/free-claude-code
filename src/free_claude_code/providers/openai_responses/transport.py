@@ -1,6 +1,5 @@
 """Shared OpenAI Responses execution over the official SDK."""
 
-import asyncio
 import uuid
 from collections.abc import (
     AsyncIterator,
@@ -10,8 +9,9 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from contextlib import aclosing
 from functools import partial
-from typing import cast
+from typing import cast, override
 
 import httpx2
 from openai import AsyncOpenAI, AsyncStream
@@ -20,6 +20,7 @@ from openai.types.responses.response_create_params import ResponseCreateParamsSt
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import (
     ChatRequest,
@@ -31,7 +32,7 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.gemini import GeminiConversionError, GeminiRequest
 from free_claude_code.core.gemini.request import build_gemini_responses_request
 from free_claude_code.core.gemini.responses_stream import GeminiResponsesStream
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, normalize_empty_array_field
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     ResponsesConversionError,
@@ -47,12 +48,7 @@ from free_claude_code.core.openai_responses import (
 from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
-    ProviderExecution,
-    ProviderOperationKind,
-)
+from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
@@ -64,9 +60,6 @@ from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
     is_context_window_error_code,
     reports_context_window_incomplete,
-)
-from free_claude_code.providers.continuation import (
-    ContinuationRequest,
 )
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.endpoint_types import EndpointContext
@@ -82,7 +75,6 @@ from free_claude_code.providers.history_replay import (
 )
 from free_claude_code.providers.http import (
     ProviderAttemptScope,
-    maybe_await_aclose,
 )
 from free_claude_code.providers.openai_client import OpenAIRequestClient
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
@@ -145,21 +137,17 @@ class OpenAIResponsesTransport:
     def stream_messages(
         self,
         request: MessagesRequest,
+        call: ProviderCall,
         *,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
         can_disable_reasoning: bool = True,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
+        reasoning = call.reasoning
         prepared, wire_reasoning = prepare_messages_reasoning(
             request,
             reasoning,
-            model_info=model_info,
+            model_info=call.model_info,
             can_disable=can_disable_reasoning,
             normal_max_tokens=None,
         )
@@ -174,39 +162,33 @@ class OpenAIResponsesTransport:
         message_id = f"msg_{uuid.uuid4()}"
         return self._run_stream(
             body,
+            call,
             reasoning_correction=correction,
             endpoint_context=endpoint_context,
             extra_headers=dict(extra_headers or {}),
-            request_id=request_id,
-            response_model=response_model,
             presenter_factory=lambda pad_empty, origin: MessagesResponsesPresenter(
                 ResponsesProviderStream(
                     message_id=message_id,
-                    model=response_model,
-                    input_tokens=input_tokens,
+                    model=call.response_model,
+                    input_tokens=call.input_tokens,
                     origin=origin,
                     tool_names=tool_names,
                     log_raw_events=self._log_raw_sse_events,
                     pad_empty=pad_empty,
                 )
             ),
-            continuation=continuation,
         )
 
     def stream_gemini(
         self,
         request: GeminiRequest,
+        call: ProviderCall,
         *,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
         try:
-            prepared = build_gemini_responses_request(request, reasoning)
+            prepared = build_gemini_responses_request(request, call.reasoning)
         except GeminiConversionError as error:
             raise InvalidRequestError(str(error)) from error
         for field in self._omitted_request_fields - {"store", "include"}:
@@ -217,14 +199,12 @@ class OpenAIResponsesTransport:
         response_id = f"fcc_{uuid.uuid4().hex}"
         return self._run_stream(
             self._prepare_body(prepared.body),
-            request_id=request_id,
-            response_model=response_model,
+            call,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers,
-            continuation=continuation,
+            extra_headers=dict(extra_headers or {}),
             presenter_factory=lambda _pad_empty, origin: GeminiResponsesStream(
                 response_id=response_id,
-                model=response_model,
+                model=call.response_model,
                 include_thoughts=request.include_thoughts,
                 origin=origin,
                 tool_names=prepared.tool_names,
@@ -236,41 +216,31 @@ class OpenAIResponsesTransport:
     def stream_responses(
         self,
         request: OpenAIResponsesRequest,
+        call: ProviderCall,
         *,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
-        del input_tokens
-        body, tools = self._build_native_body(request, reasoning=reasoning)
+        body, tools = self._build_native_body(request, reasoning=call.reasoning)
         return self._run_stream(
             body,
+            call,
             endpoint_context=endpoint_context,
             extra_headers=dict(extra_headers or {}),
-            request_id=request_id,
-            response_model=response_model,
             presenter_factory=lambda _pad_empty, _origin: NativeResponsesPresenter(
-                public_model=response_model, tool_events=tools.event_adapter()
+                public_model=call.response_model, tool_events=tools.event_adapter()
             ),
-            continuation=continuation,
         )
 
     def stream_chat(
         self,
         request: ChatRequest,
+        call: ProviderCall,
         *,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
         endpoint_context: EndpointContext | None = None,
         extra_headers: Mapping[str, str] | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
+        reasoning = call.reasoning
         try:
             body = chat_responses_body(request)
             for field in self._omitted_request_fields - {"store", "include"}:
@@ -285,13 +255,11 @@ class OpenAIResponsesTransport:
             raise InvalidRequestError(str(error)) from error
         return self._run_stream(
             body,
-            request_id=request_id,
-            response_model=response_model,
+            call,
             endpoint_context=endpoint_context,
-            extra_headers=extra_headers,
-            continuation=continuation,
+            extra_headers=dict(extra_headers or {}),
             presenter_factory=lambda _pad_empty, origin: ChatResponsesStream(
-                model=response_model,
+                model=call.response_model,
                 origin=origin,
                 reserved_tool_ids=reserved,
                 include_usage=request.include_usage,
@@ -360,95 +328,44 @@ class OpenAIResponsesTransport:
     async def _run_stream(
         self,
         body: JsonObject,
+        call: ProviderCall,
         *,
-        request_id: str | None,
-        response_model: str,
         presenter_factory: ResponsesPresenterFactory,
         endpoint_context: EndpointContext | None = None,
-        extra_headers: Mapping[str, str] | None = None,
+        # Copied by the caller: this generator only runs when first iterated.
+        extra_headers: Mapping[str, str],
         reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
     ) -> AsyncIterator[StreamOutput]:
-        execution = self._admission.start_execution(
-            request_id=request_id, model=str(body["model"])
-        )
         endpoint = (
             RequestEndpoint(endpoint_context) if endpoint_context is not None else None
         )
         request_client = OpenAIRequestClient(self._endpoint_transport)
-        provider_stream = self._run_execution(
-            body,
-            reasoning_correction=reasoning_correction,
-            request_id=request_id,
-            response_model=response_model,
-            presenter_factory=presenter_factory,
-            execution=execution,
-            endpoint=endpoint,
-            request_client=request_client,
-            extra_headers=extra_headers,
-            continuation=continuation,
+        plan = AttemptPlan(
+            body=resolve_history_overrides(body),
+            admission=self._admission,
+            request_id=call.request_id,
+            continuation=call.continuation,
+            corrector=partial(self._corrector, reasoning_correction),
+            start=partial(
+                _ResponsesAttempt,
+                transport=self,
+                endpoint=endpoint,
+                request_client=request_client,
+                extra_headers=extra_headers,
+                presenter_factory=presenter_factory,
+            ),
+            reporting=FailureReporting(read_timeout_s=self._read_timeout_s),
+            provider_name=self._provider_name,
+            transport="responses",
+            gateway_model=call.response_model,
+            refreshable=endpoint,
         )
         try:
-            async for event in provider_stream:
-                yield event
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            execution.fail(error)
-            raise
-        else:
-            execution.succeed()
+            async with aclosing(run_attempts(plan)) as outputs:
+                async for output in outputs:
+                    yield output
         finally:
-            try:
-                await maybe_await_aclose(provider_stream)
-            finally:
-                try:
-                    await request_client.aclose()
-                finally:
-                    execution.abandon()
-
-    def _run_execution(
-        self,
-        body: JsonObject,
-        *,
-        request_id: str | None,
-        response_model: str,
-        presenter_factory: ResponsesPresenterFactory,
-        execution: ProviderExecution,
-        endpoint: RequestEndpoint | None = None,
-        request_client: OpenAIRequestClient,
-        extra_headers: Mapping[str, str] | None = None,
-        reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[StreamOutput]:
-        body = resolve_history_overrides(body)
-        continuation_request = ContinuationRequest("responses")
-        operation_kind = ProviderOperationKind.GENERATION
-        if continuation is not None:
-            body = continuation_request.build(body, continuation)
-            operation_kind = ProviderOperationKind.CONTINUATION
-        return run_attempts(
-            AttemptPlan(
-                body=body,
-                operation_kind=operation_kind,
-                execution=execution,
-                continuation=continuation_request,
-                corrector=partial(self._corrector, reasoning_correction),
-                start=partial(
-                    _ResponsesAttempt,
-                    transport=self,
-                    endpoint=endpoint,
-                    request_client=request_client,
-                    extra_headers=extra_headers,
-                    presenter_factory=presenter_factory,
-                ),
-                reporting=FailureReporting(read_timeout_s=self._read_timeout_s),
-                provider_name=self._provider_name,
-                transport="responses",
-                gateway_model=response_model,
-                refreshable=endpoint,
-            )
-        )
+            await request_client.aclose()
 
     def _corrector(self, reasoning: ReasoningCorrection | None) -> RequestCorrector:
         return RequestCorrector(
@@ -547,9 +464,11 @@ class _ResponsesAttempt(TransportAttempt):
         self._stopped = False
 
     @property
+    @override
     def normal_stop_seen(self) -> bool:
         return self._stopped
 
+    @override
     async def prepare(self) -> None:
         transport = self._transport
         endpoint = self._endpoint
@@ -577,6 +496,7 @@ class _ResponsesAttempt(TransportAttempt):
         self._presenter = self._presenter_factory(not self.context.continuing, origin)
         self._start_events = tuple(self._presenter.start())
 
+    @override
     async def stream(self, scope: ProviderAttemptScope) -> AsyncIterator[StreamOutput]:
         assert self._client is not None and self._presenter is not None
         transport = self._transport
@@ -605,6 +525,8 @@ class _ResponsesAttempt(TransportAttempt):
                 if self._start_events:
                     yield StreamOutput(self._start_events)
             payload = cast(JsonObject, upstream_event.to_dict(mode="json"))
+            if isinstance(response := payload.get("response"), dict):
+                normalize_empty_array_field(response, "output")
             failed = upstream_event.type in {
                 "response.failed",
                 "error",
@@ -649,9 +571,11 @@ class _ResponsesAttempt(TransportAttempt):
                 "Provider Responses stream ended without a terminal event."
             )
 
+    @override
     def resolution_error(self, error: Exception) -> Exception:
         return _effective_error(error)
 
+    @override
     def abandon(self, error: Exception) -> Iterator[StreamOutput]:
         if self._presenter is None:
             return
@@ -659,6 +583,7 @@ class _ResponsesAttempt(TransportAttempt):
             if frames := _present(self._presenter, group):
                 yield completed_output(frames)
 
+    @override
     def failure_payload(
         self, error: Exception, failure: ExecutionFailure
     ) -> JsonObject | None:
@@ -666,6 +591,7 @@ class _ResponsesAttempt(TransportAttempt):
             return None
         return self._presenter.failure_payload(error, failure)
 
+    @override
     def handoff(self) -> Iterator[StreamOutput]:
         if isinstance(self._presenter, GeminiResponsesStream):
             for event in self._presenter.handoff():

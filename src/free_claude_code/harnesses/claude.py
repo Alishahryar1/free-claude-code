@@ -6,6 +6,8 @@ from free_claude_code.harnesses.environment import client_environment
 
 CLAUDE_CODE_AUTO_COMPACT_WINDOW = "190000"
 CLAUDE_BINARY_NAME = "claude"
+# Claude drops host-managed credentials from background agents; FCC wrote it before.
+HOST_MANAGED = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 
 
 def claude_proxy_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
@@ -42,6 +44,6 @@ def build_claude_proxy_env(
         base_env,
         proxy_root_url=proxy_root_url,
         remove_prefixes=("ANTHROPIC_",),
-        remove_keys=("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",),
+        remove_keys=("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", HOST_MANAGED),
         updates=claude_proxy_values(proxy_root_url, auth_token),
     )

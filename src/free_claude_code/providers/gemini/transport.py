@@ -1,27 +1,21 @@
 """Native GenerateContent attempts using the shared execution/recovery owners."""
 
-import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
 from functools import partial
-from typing import Any
+from typing import override
 from urllib.parse import quote
 
 import httpx
 
 from free_claude_code.application.errors import InvalidRequestError
-from free_claude_code.core.anthropic.stream_contracts import SSEEvent
+from free_claude_code.application.ports import ProviderCall
+from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
-from free_claude_code.core.continuation_request import ContinuationRequest
 from free_claude_code.core.history_replay import HistoryReplayError
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, normalize_empty_array_field
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
-    ProviderExecution,
-    ProviderOperationKind,
-)
+from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
@@ -47,7 +41,7 @@ from .stream import GeminiStream
 
 async def _events(
     response: httpx.Response, *, read_timeout: float
-) -> AsyncIterator[dict[str, Any]]:
+) -> AsyncIterator[JsonObject]:
     async with aclosing(_decoded_events(response)) as source:
         while True:
             try:
@@ -60,7 +54,14 @@ async def _events(
                 )
             except StopAsyncIteration:
                 return
-            yield event.data
+            payload = event.data
+            if isinstance(candidates := payload.get("candidates"), list):
+                for candidate in candidates:
+                    if isinstance(candidate, dict) and isinstance(
+                        content := candidate.get("content"), dict
+                    ):
+                        normalize_empty_array_field(content, "parts")
+            yield payload
 
 
 async def _decoded_events(response: httpx.Response) -> AsyncGenerator[SSEEvent]:
@@ -86,69 +87,22 @@ class GeminiTransport:
         self._history_cache = history_cache
         self._read_timeout = read_timeout
 
-    async def stream(
+    def stream(
         self,
         body: JsonObject,
+        call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
-        request_id: str | None,
-        response_model: str,
         output_factory: Callable[[], ChatStreamOutput | None],
-        include_thoughts: bool = True,
         reasoning_correction: ReasoningCorrection | None = None,
-        continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[StreamOutput]:
-        execution = self._admission.start_execution(
-            request_id=request_id, model=str(body["model"])
-        )
-        run = self._run(
-            body,
-            execution=execution,
-            endpoint_context=endpoint_context,
-            response_model=response_model,
-            output_factory=output_factory,
-            include_thoughts=include_thoughts,
-            reasoning_correction=reasoning_correction,
-            continuation=continuation,
-        )
-        try:
-            async for event in run:
-                yield event
-        except asyncio.CancelledError, GeneratorExit:
-            raise
-        except Exception as error:
-            execution.fail(error)
-            raise
-        else:
-            execution.succeed()
-        finally:
-            await maybe_await_aclose(run)
-            execution.abandon()
-
-    def _run(
-        self,
-        body: JsonObject,
-        *,
-        execution: ProviderExecution,
-        endpoint_context: EndpointContext,
-        response_model: str,
-        output_factory: Callable[[], ChatStreamOutput | None],
-        include_thoughts: bool,
-        reasoning_correction: ReasoningCorrection | None,
-        continuation: ContinuationSeed | None,
     ) -> AsyncIterator[StreamOutput]:
         endpoint = RequestEndpoint(endpoint_context)
-        continuation_request = ContinuationRequest("gemini")
-        operation = ProviderOperationKind.GENERATION
-        if continuation is not None:
-            body = continuation_request.build(body, continuation)
-            operation = ProviderOperationKind.CONTINUATION
         return run_attempts(
             AttemptPlan(
                 body=body,
-                operation_kind=operation,
-                execution=execution,
-                continuation=continuation_request,
+                admission=self._admission,
+                request_id=call.request_id,
+                continuation=call.continuation,
                 corrector=partial(
                     RequestCorrector, "gemini", reasoning=reasoning_correction
                 ),
@@ -156,10 +110,9 @@ class GeminiTransport:
                     _GeminiAttempt,
                     transport=self,
                     endpoint=endpoint,
-                    continuation=continuation_request,
-                    response_model=response_model,
+                    response_model=call.response_model,
                     output_factory=output_factory,
-                    include_thoughts=include_thoughts,
+                    include_thoughts=call.reasoning.output_enabled,
                 ),
                 reporting=FailureReporting(
                     read_timeout_s=self._read_timeout,
@@ -168,7 +121,7 @@ class GeminiTransport:
                 ),
                 provider_name="GEMINI",
                 transport="gemini",
-                gateway_model=response_model,
+                gateway_model=call.response_model,
                 refreshable=endpoint,
             )
         )
@@ -183,7 +136,6 @@ class _GeminiAttempt(TransportAttempt):
         *,
         transport: GeminiTransport,
         endpoint: RequestEndpoint,
-        continuation: ContinuationRequest,
         response_model: str,
         output_factory: Callable[[], ChatStreamOutput | None],
         include_thoughts: bool,
@@ -191,7 +143,6 @@ class _GeminiAttempt(TransportAttempt):
         super().__init__(context)
         self._transport = transport
         self._endpoint = endpoint
-        self._continuation = continuation
         self._response_model = response_model
         self._output_factory = output_factory
         self._include_thoughts = include_thoughts
@@ -200,9 +151,11 @@ class _GeminiAttempt(TransportAttempt):
         self._origin: ReplayOrigin | None = None
 
     @property
+    @override
     def normal_stop_seen(self) -> bool:
         return self._presenter is not None and self._presenter.normal_stop_seen
 
+    @override
     async def prepare(self) -> None:
         context = self.context
         snapshot = await self._endpoint.resolve()
@@ -232,6 +185,7 @@ class _GeminiAttempt(TransportAttempt):
             },
         )
 
+    @override
     async def stream(self, scope: ProviderAttemptScope) -> AsyncIterator[StreamOutput]:
         assert self._request is not None and self._origin is not None
         history = self.context.history
@@ -242,36 +196,44 @@ class _GeminiAttempt(TransportAttempt):
         if not response.is_success:
             await response.aread()
             response.raise_for_status()
-        if "text/event-stream" not in response.headers.get("content-type", "").lower():
+        content_type: str = response.headers.get("content-type", "")
+        if "text/event-stream" not in content_type.lower():
             raise RetryableProviderProtocolError(
                 "Gemini upstream did not return an SSE stream"
             )
-        declarations = [
-            function
-            for tool in self.body.get("tools", [])
-            if isinstance(tool, dict)
-            for function in tool.get("functionDeclarations", [])
-            if isinstance(function, dict)
-        ]
+        tools = self.body.get("tools")
+        tool_defaults: dict[str, JsonObject] = {}
+        for tool in tools if isinstance(tools, list) else ():
+            if not isinstance(tool, dict):
+                continue
+            declarations = tool.get("functionDeclarations")
+            for declaration in declarations if isinstance(declarations, list) else ():
+                if not isinstance(declaration, dict):
+                    continue
+                name = str(declaration["name"])
+                parameters = declaration.get("parametersJsonSchema") or declaration.get(
+                    "parameters"
+                )
+                properties = (
+                    parameters.get("properties")
+                    if isinstance(parameters, dict)
+                    else None
+                )
+                tool_defaults[name] = {
+                    key: schema["default"]
+                    for key, schema in (
+                        properties.items() if isinstance(properties, dict) else ()
+                    )
+                    if isinstance(schema, dict) and "default" in schema
+                }
         presenter = self._presenter = GeminiStream(
             model=self._response_model,
             origin=self._origin,
             output=self._output_factory(),
-            tool_names=frozenset(str(tool["name"]) for tool in declarations),
-            tool_defaults={
-                str(tool["name"]): {
-                    name: schema["default"]
-                    for name, schema in (
-                        tool.get("parametersJsonSchema") or tool.get("parameters") or {}
-                    )
-                    .get("properties", {})
-                    .items()
-                    if isinstance(schema, dict) and "default" in schema
-                }
-                for tool in declarations
-            },
+            tool_names=frozenset(tool_defaults),
+            tool_defaults=tool_defaults,
             include_thoughts=self._include_thoughts,
-            continuation_context=self._continuation.sent_context(
+            continuation_context=self.context.continuation.sent_context(
                 self.sent_body,
                 source=source,
                 source_paths=paths,

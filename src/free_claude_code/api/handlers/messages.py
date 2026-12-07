@@ -1,6 +1,5 @@
 """Claude Messages API product flow."""
 
-import asyncio
 import sys
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
@@ -22,7 +21,7 @@ from free_claude_code.api.response_streams import (
     terminal_execution_error_response,
     trace_terminal_execution_error,
 )
-from free_claude_code.application.errors import ApplicationError
+from free_claude_code.application.errors import ApplicationError, InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor, TokenCounter
 from free_claude_code.application.ports import ModelInfoLookup, ProviderResolver
 from free_claude_code.application.response_collection import (
@@ -123,6 +122,8 @@ class MessagesHandler:
         request_id = request_id or new_request_id()
         try:
             require_non_empty_messages(request_data.messages)
+            if not request_data.model.strip():
+                raise InvalidRequestError("Messages model must not be empty.")
             routed = self._model_router.resolve_messages_request(request_data)
             routed = self._apply_message_routing_policies(routed)
             record_request_route(
@@ -171,10 +172,6 @@ class MessagesHandler:
                 message, error, _complete = await aggregate_anthropic_sse_to_message(
                     classifier_response(frames) if hide_reasoning else frames
                 )
-            except GeneratorExit:
-                raise
-            except asyncio.CancelledError:
-                raise
             except ApplicationError:
                 raise
             except ExecutionFailure as exc:

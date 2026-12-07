@@ -1,5 +1,8 @@
 """Pure, validated application settings schema."""
 
+from collections.abc import Mapping
+from functools import cache
+from types import MappingProxyType
 from typing import Annotated
 
 from pydantic import (
@@ -21,9 +24,9 @@ from .constants import (
 from .custom_providers import CustomProviderDefinition, decode_custom_providers
 from .model_refs import ModelFallback, ModelFallbacks
 from .provider_catalog import (
-    BEDROCK_DEFAULT_BASE,
     PROVIDER_CATALOG,
     SUPPORTED_PROVIDER_IDS,
+    ProviderDescriptor,
 )
 from .reasoning import ReasoningPreference
 
@@ -57,6 +60,42 @@ def _validate_model_ref(value: str) -> str:
     return value
 
 
+class ProviderSettings(BaseModel):
+    """One built-in provider's configured values."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    api_keys: ApiKeyList = ()
+    base_url: OptionalNonEmptyString = None
+    proxy: OptionalNonEmptyString = None
+    # Declared ProviderOption values by name: set values, else defaults.
+    options: Mapping[str, str] = Field(default_factory=dict)
+
+
+def _provider_values(
+    descriptor: ProviderDescriptor, env: Mapping[str, object]
+) -> dict[str, object]:
+    options: dict[str, str] = {}
+    for option in descriptor.options:
+        value = env.get(option.env)
+        text = value.strip() if isinstance(value, str) else ""
+        if text or option.default is not None:
+            options[option.name] = text or option.default or ""
+    return {
+        "api_keys": env.get(descriptor.credential_env or "", ()),
+        "base_url": env.get(descriptor.base_url_env or ""),
+        "proxy": env.get(descriptor.proxy_env or ""),
+        "options": options,
+    }
+
+
+def _unset_providers() -> dict[str, ProviderSettings]:
+    return {
+        provider_id: ProviderSettings.model_validate(_provider_values(descriptor, {}))
+        for provider_id, descriptor in PROVIDER_CATALOG.items()
+    }
+
+
 class Settings(BaseModel):
     """Validated application settings with no file or process I/O."""
 
@@ -71,6 +110,24 @@ class Settings(BaseModel):
     custom_providers: Annotated[
         tuple[CustomProviderDefinition, ...], BeforeValidator(decode_custom_providers)
     ] = Field(default=(), validation_alias="FCC_CUSTOM_PROVIDERS")
+
+    # Every catalog provider, keyed by provider ID.
+    providers: Mapping[str, ProviderSettings] = Field(default_factory=_unset_providers)
+
+    @model_validator(mode="before")
+    @classmethod
+    def collect_provider_settings(cls, value: object) -> object:
+        """Gather each catalog provider's env keys into its own settings."""
+        if not isinstance(value, Mapping):
+            return value
+        env: Mapping[str, object] = value
+        return {
+            **env,
+            "providers": {
+                provider_id: _provider_values(descriptor, env)
+                for provider_id, descriptor in PROVIDER_CATALOG.items()
+            },
+        }
 
     @property
     def provider_ids(self) -> tuple[str, ...]:
@@ -99,7 +156,7 @@ class Settings(BaseModel):
             "model_haiku",
             "model_fallbacks",
         ):
-            value = getattr(self, field)
+            value: str | tuple[ModelFallback, ...] | None = getattr(self, field)
             refs = value if isinstance(value, tuple) else (value,) if value else ()
             for ref in refs:
                 model_ref = ref.model if isinstance(ref, ModelFallback) else ref
@@ -113,8 +170,8 @@ class Settings(BaseModel):
                     descriptor = PROVIDER_CATALOG.get(provider_id)
                     if definition is not None:
                         keys = definition.api_keys
-                    elif descriptor is not None and descriptor.credential_attr:
-                        keys = getattr(self, descriptor.credential_attr)
+                    elif descriptor is not None and descriptor.credential_env:
+                        keys = self.providers[provider_id].api_keys
                     else:
                         raise ValueError(
                             f"MODEL_FALLBACKS: {provider_id} has no API key list."
@@ -127,251 +184,6 @@ class Settings(BaseModel):
                         )
         return self
 
-    # ==================== OpenAI Platform API ====================
-    openai_api_keys: ApiKeyList = Field(default=(), validation_alias="OPENAI_API_KEY")
-
-    # ==================== Azure OpenAI ====================
-    azure_openai_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="AZURE_OPENAI_API_KEY"
-    )
-    azure_openai_base_url: OptionalNonEmptyString = Field(
-        default=None, validation_alias="AZURE_OPENAI_BASE_URL"
-    )
-
-    # ==================== OpenRouter Config ====================
-    open_router_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="OPENROUTER_API_KEY"
-    )
-
-    # ==================== Mistral La Plateforme ====================
-    mistral_api_keys: ApiKeyList = Field(default=(), validation_alias="MISTRAL_API_KEY")
-
-    # ==================== Mistral Codestral (codestral.mistral.ai) ====================
-    codestral_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="CODESTRAL_API_KEY"
-    )
-
-    # ==================== DeepSeek Config ====================
-    deepseek_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="DEEPSEEK_API_KEY"
-    )
-
-    # ==================== Kimi Config ====================
-    kimi_api_keys: ApiKeyList = Field(default=(), validation_alias="KIMI_API_KEY")
-
-    # ==================== Kimi Code Subscription ====================
-    kimi_code_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="KIMI_CODE_API_KEY"
-    )
-
-    # ==================== Wafer Config ====================
-    wafer_api_keys: ApiKeyList = Field(default=(), validation_alias="WAFER_API_KEY")
-
-    # ==================== MiniMax Config ====================
-    minimax_api_keys: ApiKeyList = Field(default=(), validation_alias="MINIMAX_API_KEY")
-
-    # ==================== OpenCode Zen / OpenCode Go ====================
-    # Same key from opencode.ai/auth; Zen uses ``opencode_zen/``, Go uses ``opencode_go/``.
-    opencode_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="OPENCODE_API_KEY"
-    )
-
-    # ==================== Vercel AI Gateway ====================
-    vercel_ai_gateway_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="AI_GATEWAY_API_KEY"
-    )
-
-    # ==================== Amazon Bedrock Mantle ====================
-    bedrock_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="AWS_BEARER_TOKEN_BEDROCK"
-    )
-    bedrock_base_url: NonEmptyString = Field(
-        default=BEDROCK_DEFAULT_BASE,
-        validation_alias="BEDROCK_BASE_URL",
-    )
-
-    # ==================== Hugging Face Inference Providers ====================
-    huggingface_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="HUGGINGFACE_API_KEY"
-    )
-
-    # ==================== Cohere Compatibility API ====================
-    cohere_api_keys: ApiKeyList = Field(default=(), validation_alias="COHERE_API_KEY")
-
-    # ==================== SambaNova Cloud ====================
-    sambanova_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="SAMBANOVA_API_KEY"
-    )
-
-    # ==================== Kilo.ai Config ====================
-    kilo_api_keys: ApiKeyList = Field(default=(), validation_alias="KILO_API_KEY")
-
-    # ==================== Z.ai Coding Plan / General API ====================
-    zai_api_keys: ApiKeyList = Field(default=(), validation_alias="ZAI_API_KEY")
-
-    # ==================== TokenRouter Config ====================
-    tokenrouter_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="TOKENROUTER_API_KEY"
-    )
-
-    # ==================== NaraRoute Config ====================
-    nararoute_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="NARAROUTE_API_KEY"
-    )
-
-    # ==================== Poolside AI (OpenAI-compatible) ====================
-    poolside_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="POOLSIDE_API_KEY"
-    )
-
-    # ==================== LLM7.io (OpenAI-compatible) ====================
-    llm7_api_keys: ApiKeyList = Field(default=(), validation_alias="LLM7_API_KEY")
-
-    # ==================== Lightning AI (OpenAI-compatible) ====================
-    lightning_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="LIGHTNING_API_KEY"
-    )
-
-    # ==================== Experiential Labs (OpenAI-compatible) ====================
-    experiential_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="EXPLABS_API_KEY"
-    )
-
-    # ==================== Cheaper Inference (OpenAI-compatible) ====================
-    cheaperinference_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="CHEAPER_INFERENCE_API_KEY"
-    )
-
-    # ==================== OrcaRouter (OpenAI-compatible gateway) ====================
-    orcarouter_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="ORCAROUTER_API_KEY"
-    )
-
-    # ==================== Atlas Cloud (OpenAI-compatible gateway) ====================
-    atlascloud_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="ATLASCLOUD_API_KEY"
-    )
-
-    # ==================== xKiro (OpenAI-compatible gateway) ====================
-    xkiro_api_keys: ApiKeyList = Field(default=(), validation_alias="XKIRO_API_KEY")
-
-    # ==================== Opper (OpenAI-compatible) ====================
-    opper_api_keys: ApiKeyList = Field(default=(), validation_alias="OPPER_API_KEY")
-
-    # ==================== iFlytek Astron Token Plan ====================
-    iflytek_token_plan_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="IFLYTEK_TOKEN_PLAN_API_KEY"
-    )
-
-    # ==================== Fireworks AI Config ====================
-    fireworks_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="FIREWORKS_API_KEY"
-    )
-
-    # ==================== Novita AI Config ====================
-    novita_api_keys: ApiKeyList = Field(default=(), validation_alias="NOVITA_API_KEY")
-
-    # ==================== Cloudflare Workers AI Config ====================
-    cloudflare_api_tokens: ApiKeyList = Field(
-        default=(), validation_alias="CLOUDFLARE_API_TOKEN"
-    )
-    cloudflare_account_id: OptionalNonEmptyString = Field(
-        default=None, validation_alias="CLOUDFLARE_ACCOUNT_ID"
-    )
-
-    # ==================== Google Gemini (Google AI Studio) ====================
-    gemini_api_keys: ApiKeyList = Field(default=(), validation_alias="GEMINI_API_KEY")
-
-    # ==================== Google Vertex AI ====================
-    vertex_project_id: OptionalNonEmptyString = Field(
-        default=None, validation_alias="VERTEX_PROJECT_ID"
-    )
-    vertex_location: NonEmptyString = Field(
-        default="global", validation_alias="VERTEX_LOCATION"
-    )
-
-    # ==================== Groq (OpenAI-compatible) ====================
-    groq_api_keys: ApiKeyList = Field(default=(), validation_alias="GROQ_API_KEY")
-
-    # ==================== ClinePass (OpenAI-compatible) ====================
-    cline_api_keys: ApiKeyList = Field(default=(), validation_alias="CLINE_API_KEY")
-
-    # ==================== xAI / Grok (OpenAI-compatible) ====================
-    xai_api_keys: ApiKeyList = Field(default=(), validation_alias="XAI_API_KEY")
-
-    # ==================== Alibaba Cloud Model Studio ====================
-    anthropic_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="ANTHROPIC_API_KEY"
-    )
-    anthropic_workspace_id: OptionalNonEmptyString = Field(
-        default=None, validation_alias="ANTHROPIC_WORKSPACE_ID"
-    )
-    anthropic_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="ANTHROPIC_PROXY"
-    )
-    alibaba_cloud_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="ALIBABA_CLOUD_API_KEY"
-    )
-    alibaba_cloud_base_url: OptionalNonEmptyString = Field(
-        default=None, validation_alias="ALIBABA_CLOUD_BASE_URL"
-    )
-
-    # ==================== QwenCloud Token Plan (OpenAI-compatible) ====================
-    qwencloud_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="QWENCLOUD_API_KEY"
-    )
-
-    # ==================== QwenCloud Coding Plan (OpenAI-compatible) ====================
-    qwencloud_coding_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="QWENCLOUD_CODING_API_KEY"
-    )
-
-    # ==================== Together AI (OpenAI-compatible) ====================
-    together_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="TOGETHER_API_KEY"
-    )
-
-    # ==================== DeepInfra (OpenAI-compatible) ====================
-    deepinfra_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="DEEPINFRA_API_KEY"
-    )
-
-    # ==================== SiliconFlow (OpenAI-compatible) ====================
-    siliconflow_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="SILICONFLOW_API_KEY"
-    )
-
-    # ==================== Nebius Token Factory (OpenAI-compatible) ====================
-    nebius_api_keys: ApiKeyList = Field(default=(), validation_alias="NEBIUS_API_KEY")
-
-    # ==================== Chutes (OpenAI-compatible) ====================
-    chutes_api_keys: ApiKeyList = Field(default=(), validation_alias="CHUTES_API_KEY")
-
-    # ==================== Featherless AI (OpenAI-compatible) ====================
-    featherless_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="FEATHERLESS_API_KEY"
-    )
-
-    # ==================== Agnes AI (OpenAI-compatible) ====================
-    agnes_api_keys: ApiKeyList = Field(default=(), validation_alias="AGNES_API_KEY")
-
-    # ==================== ZenMux (OpenAI-compatible) ====================
-    zenmux_api_keys: ApiKeyList = Field(default=(), validation_alias="ZENMUX_API_KEY")
-
-    # ==================== W&B Inference (OpenAI-compatible) ====================
-    wandb_api_keys: ApiKeyList = Field(default=(), validation_alias="WANDB_API_KEY")
-
-    # ==================== Cerebras Inference (OpenAI-compatible) ====================
-    cerebras_api_keys: ApiKeyList = Field(
-        default=(), validation_alias="CEREBRAS_API_KEY"
-    )
-
-    # ==================== Scaleway (OpenAI-compatible) ====================
-    scw_secret_keys: ApiKeyList = Field(default=(), validation_alias="SCW_SECRET_KEY")
-
-    # ==================== Ollama Cloud ====================
-    ollama_api_keys: ApiKeyList = Field(default=(), validation_alias="OLLAMA_API_KEY")
-
     # ==================== Messaging Platform Selection ====================
     # Valid: "telegram" | "discord" | "none"
     messaging_platform: NonEmptyString = Field(
@@ -382,30 +194,6 @@ class Settings(BaseModel):
     )
     messaging_rate_window: float = Field(
         default=1.0, validation_alias="MESSAGING_RATE_WINDOW"
-    )
-
-    # ==================== NVIDIA NIM Config ====================
-    nvidia_nim_api_keys: ApiKeyList = Field(
-        default=(),
-        validation_alias="NVIDIA_NIM_API_KEY",
-    )
-
-    # ==================== LM Studio Config ====================
-    lm_studio_base_url: NonEmptyString = Field(
-        default="http://localhost:1234/v1",
-        validation_alias="LM_STUDIO_BASE_URL",
-    )
-
-    # ==================== Llama.cpp Config ====================
-    llamacpp_base_url: NonEmptyString = Field(
-        default="http://localhost:8080/v1",
-        validation_alias="LLAMACPP_BASE_URL",
-    )
-
-    # ==================== Ollama Config ====================
-    ollama_base_url: NonEmptyString = Field(
-        default="http://localhost:11434",
-        validation_alias="OLLAMA_BASE_URL",
     )
 
     # ==================== Model ====================
@@ -435,181 +223,6 @@ class Settings(BaseModel):
         validation_alias="MODEL_FALLBACKS",
     )
 
-    # ==================== Per-Provider Proxy ====================
-    openai_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="OPENAI_PROXY"
-    )
-    openai_api_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="OPENAI_API_PROXY"
-    )
-    xai_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="XAI_PROXY"
-    )
-    alibaba_cloud_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="ALIBABA_CLOUD_PROXY"
-    )
-    qwencloud_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="QWENCLOUD_PROXY"
-    )
-    qwencloud_coding_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="QWENCLOUD_CODING_PROXY"
-    )
-    together_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="TOGETHER_PROXY"
-    )
-    deepinfra_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="DEEPINFRA_PROXY"
-    )
-    siliconflow_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="SILICONFLOW_PROXY"
-    )
-    nebius_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="NEBIUS_PROXY"
-    )
-    chutes_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="CHUTES_PROXY"
-    )
-    featherless_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="FEATHERLESS_PROXY"
-    )
-    agnes_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="AGNES_PROXY"
-    )
-    zenmux_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="ZENMUX_PROXY"
-    )
-    wandb_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="WANDB_PROXY"
-    )
-    azure_openai_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="AZURE_OPENAI_PROXY"
-    )
-    nvidia_nim_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="NVIDIA_NIM_PROXY"
-    )
-    open_router_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="OPENROUTER_PROXY"
-    )
-    mistral_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="MISTRAL_PROXY"
-    )
-    codestral_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="CODESTRAL_PROXY"
-    )
-    lmstudio_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="LMSTUDIO_PROXY"
-    )
-    llamacpp_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="LLAMACPP_PROXY"
-    )
-    kimi_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="KIMI_PROXY"
-    )
-    kimi_code_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="KIMI_CODE_PROXY"
-    )
-    wafer_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="WAFER_PROXY"
-    )
-    minimax_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="MINIMAX_PROXY"
-    )
-    opencode_zen_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="OPENCODE_ZEN_PROXY"
-    )
-    opencode_go_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="OPENCODE_GO_PROXY"
-    )
-    vercel_ai_gateway_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="VERCEL_AI_GATEWAY_PROXY"
-    )
-    bedrock_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="BEDROCK_PROXY"
-    )
-    huggingface_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="HUGGINGFACE_PROXY"
-    )
-    cohere_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="COHERE_PROXY"
-    )
-    sambanova_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="SAMBANOVA_PROXY"
-    )
-    kilo_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="KILO_PROXY"
-    )
-    zai_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="ZAI_PROXY"
-    )
-    zai_api_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="ZAI_API_PROXY"
-    )
-    tokenrouter_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="TOKENROUTER_PROXY"
-    )
-    nararoute_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="NARAROUTE_PROXY"
-    )
-    poolside_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="POOLSIDE_PROXY"
-    )
-    llm7_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="LLM7_PROXY"
-    )
-    lightning_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="LIGHTNING_PROXY"
-    )
-    experiential_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="EXPLABS_PROXY"
-    )
-    cheaperinference_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="CHEAPER_INFERENCE_PROXY"
-    )
-    orcarouter_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="ORCAROUTER_PROXY"
-    )
-    atlascloud_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="ATLASCLOUD_PROXY"
-    )
-    xkiro_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="XKIRO_PROXY"
-    )
-    opper_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="OPPER_PROXY"
-    )
-    iflytek_token_plan_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="IFLYTEK_TOKEN_PLAN_PROXY"
-    )
-    fireworks_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="FIREWORKS_PROXY"
-    )
-    novita_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="NOVITA_PROXY"
-    )
-    cloudflare_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="CLOUDFLARE_PROXY"
-    )
-    gemini_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="GEMINI_PROXY"
-    )
-    vertex_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="VERTEX_PROXY"
-    )
-    groq_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="GROQ_PROXY"
-    )
-    cline_pass_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="CLINE_PASS_PROXY"
-    )
-    cerebras_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="CEREBRAS_PROXY"
-    )
-    scw_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="SCW_PROXY"
-    )
-    ollama_cloud_proxy: OptionalNonEmptyString = Field(
-        default=None, validation_alias="OLLAMA_CLOUD_PROXY"
-    )
     # ==================== Provider Rate Limiting ====================
     provider_rate_limit: int = Field(
         default=1, gt=0, validation_alias="PROVIDER_RATE_LIMIT"
@@ -858,10 +471,87 @@ class Settings(BaseModel):
         if (
             self.voice_note_enabled
             and self.whisper_device == "nvidia_nim"
-            and not self.nvidia_nim_api_keys
+            and not self.providers["nvidia_nim"].api_keys
         ):
             raise ValueError(
                 "NVIDIA_NIM_API_KEY is required when WHISPER_DEVICE is 'nvidia_nim'. "
                 "Set it in the Admin UI."
             )
         return self
+
+
+def _env_key_by_setting() -> Mapping[str, str]:
+    keys: dict[str, str] = {}
+    for name, field in Settings.model_fields.items():
+        if name == "providers":
+            continue
+        alias = field.validation_alias
+        if not isinstance(alias, str):
+            raise AssertionError(f"Settings field {name!r} needs one string alias")
+        keys[name] = alias
+    return MappingProxyType(keys)
+
+
+ENV_KEY_BY_SETTING = _env_key_by_setting()
+"""The environment key that sets each Settings field."""
+_SETTING_BY_ENV_KEY = {key: name for name, key in ENV_KEY_BY_SETTING.items()}
+_PROVIDER_ENV_KEYS = frozenset(
+    key
+    for descriptor in PROVIDER_CATALOG.values()
+    for key in (
+        descriptor.credential_env,
+        descriptor.base_url_env,
+        descriptor.proxy_env,
+        *(option.env for option in descriptor.options),
+    )
+    if key is not None
+)
+
+
+@cache
+def settings_env_keys() -> frozenset[str]:
+    """Return every environment key that sets a Settings value."""
+    return frozenset(ENV_KEY_BY_SETTING.values()) | _PROVIDER_ENV_KEYS
+
+
+def env_setting(settings: Settings, key: str) -> object:
+    """Return the effective typed value an env key sets, or None if none owns it."""
+    if (name := _SETTING_BY_ENV_KEY.get(key)) is not None:
+        value: object = getattr(settings, name)
+        return value
+    for descriptor in PROVIDER_CATALOG.values():
+        provider = settings.providers[descriptor.provider_id]
+        if key == descriptor.credential_env:
+            return provider.api_keys
+        if key == descriptor.base_url_env:
+            return provider.base_url or descriptor.default_base_url
+        if key == descriptor.proxy_env:
+            return provider.proxy
+        for option in descriptor.options:
+            if key == option.env:
+                return provider.options.get(option.name)
+    return None
+
+
+def env_setting_default(key: str) -> object:
+    """Return the value an env key resolves to when it is unset."""
+    if (name := _SETTING_BY_ENV_KEY.get(key)) is not None:
+        default: object = Settings.model_fields[name].get_default(
+            call_default_factory=True
+        )
+        return default
+    for descriptor in PROVIDER_CATALOG.values():
+        if key == descriptor.base_url_env:
+            return descriptor.default_base_url
+        for option in descriptor.options:
+            if key == option.env:
+                return option.default
+    return None
+
+
+def env_api_keys(settings: Settings, key: str) -> ApiKeyList:
+    """Return the key list a catalog credential env key sets."""
+    for descriptor in PROVIDER_CATALOG.values():
+        if descriptor.credential_env == key:
+            return settings.providers[descriptor.provider_id].api_keys
+    raise KeyError(key)

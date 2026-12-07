@@ -13,10 +13,18 @@ from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
 )
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningCapability, ReasoningPolicy
 from free_claude_code.providers.iflytek_token_plan import IFlytekTokenPlanProvider
 from free_claude_code.providers.runtime.config import build_provider_config
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
+from tests.wire_payload import (
+    decode_object,
+    object_array,
+    object_payload,
+    string_payload,
+)
 
 
 def test_subscription_credentials_use_token_plan_endpoint() -> None:
@@ -70,10 +78,12 @@ async def test_wire_preserves_tools_and_encodes_thinking(
 
     def respond(request: httpx2.Request) -> httpx2.Response:
         captured.append(request)
-        return httpx2.Response(
-            200,
-            headers={"content-type": "text/event-stream"},
-            text="data: [DONE]\n\n",
+        return _sse(
+            [
+                {"choices": [{"index": 0, "delta": {"content": "OK"}}]},
+                {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+            ],
+            model=model,
         )
 
     client = AsyncOpenAI(
@@ -106,23 +116,28 @@ async def test_wire_preserves_tools_and_encodes_thinking(
             "tool_choice": {"type": "auto"},
         }
     )
-    body = provider._chat._build_request_body(request, reasoning=reasoning)
+    model_info = next(
+        info for info in await provider.list_model_infos() if info.model_id == model
+    )
     try:
-        stream = await client.chat.completions.create(**body, stream=True)
-        await stream.close()
+        async for _ in provider.stream_messages(
+            request, provider_call(model, reasoning=reasoning, model_info=model_info)
+        ):
+            pass
     finally:
-        await client.close()
+        await provider.cleanup()
 
     assert len(captured) == 1
     wire = captured[0]
-    payload = json.loads(wire.content)
+    payload = decode_object(wire.content)
     assert str(wire.url) == f"{IFLYTEK_TOKEN_PLAN_DEFAULT_BASE}/chat/completions"
     assert wire.headers["authorization"] == "Bearer test-token-plan-key"
     assert payload["model"] == model
     assert payload["max_tokens"] == 4096
     assert payload["tool_choice"] == "auto"
-    assert payload["tools"][0]["function"]["name"] == "weather"
-    assert payload["tools"][0]["function"]["parameters"] == {
+    function = object_payload(object_array(payload["tools"])[0]["function"])
+    assert function["name"] == "weather"
+    assert function["parameters"] == {
         "type": "object",
         "properties": {"city": {"type": "string"}},
         "required": ["city"],
@@ -130,13 +145,13 @@ async def test_wire_preserves_tools_and_encodes_thinking(
     assert payload.get("thinking") == expected_thinking
 
 
-def _sse(chunks: list[dict]) -> httpx2.Response:
+def _sse(chunks: list[JsonObject], *, model: str = "spark-x2.5") -> httpx2.Response:
     frames = [
         {
             "id": "chat_1",
             "object": "chat.completion.chunk",
             "created": 0,
-            "model": "spark-x2.5",
+            "model": model,
             **chunk,
         }
         for chunk in chunks
@@ -152,7 +167,7 @@ def _sse(chunks: list[dict]) -> httpx2.Response:
 @pytest.mark.asyncio
 async def test_streamed_tool_turn_replays_reasoning_after_tool_result() -> None:
     captured: list[httpx2.Request] = []
-    tool_turn = [
+    tool_turn: list[JsonObject] = [
         {"choices": [{"index": 0, "delta": {"reasoning_content": "Need the city."}}]},
         {
             "choices": [
@@ -192,7 +207,7 @@ async def test_streamed_tool_turn_replays_reasoning_after_tool_result() -> None:
             "usage": {"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42},
         },
     ]
-    answer_turn = [
+    answer_turn: list[JsonObject] = [
         {"choices": [{"index": 0, "delta": {"content": "Sunny in Hefei."}}]},
         {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
     ]
@@ -238,8 +253,11 @@ async def test_streamed_tool_turn_replays_reasoning_after_tool_result() -> None:
                             "tools": tools,
                         }
                     ),
-                    reasoning=ReasoningPolicy.on(),
-                    model_info=model_info,
+                    provider_call(
+                        "spark-x2.5",
+                        reasoning=ReasoningPolicy.on(),
+                        model_info=model_info,
+                    ),
                 )
             ]
         )
@@ -282,56 +300,63 @@ async def test_streamed_tool_turn_replays_reasoning_after_tool_result() -> None:
                             "tools": tools,
                         }
                     ),
-                    reasoning=ReasoningPolicy.on(),
-                    model_info=model_info,
+                    provider_call(
+                        "spark-x2.5",
+                        reasoning=ReasoningPolicy.on(),
+                        model_info=model_info,
+                    ),
                 )
             ]
         )
         await provider.cleanup()
 
     events = [
-        json.loads(line[6:])
+        decode_object(line[6:])
         for line in first.splitlines()
         if line.startswith("data: {")
     ]
     deltas = [
-        event["delta"] for event in events if event["type"] == "content_block_delta"
+        object_payload(event["delta"])
+        for event in events
+        if event["type"] == "content_block_delta"
     ]
     assert {"type": "thinking_delta", "thinking": "Need the city."} in deltas
     tool_start = next(
-        event["content_block"]
+        object_payload(event["content_block"])
         for event in events
         if event["type"] == "content_block_start"
-        and event["content_block"]["type"] == "tool_use"
+        and object_payload(event["content_block"])["type"] == "tool_use"
     )
     assert tool_start["id"] == "call_1"
     assert tool_start["name"] == "weather"
     assert (
         "".join(
-            delta["partial_json"]
+            string_payload(delta["partial_json"])
             for delta in deltas
             if delta["type"] == "input_json_delta"
         )
         == '{"city":"Hefei"}'
     )
     terminal = next(event for event in events if event["type"] == "message_delta")
-    assert terminal["delta"]["stop_reason"] == "tool_use"
-    assert terminal["usage"]["output_tokens"] == 12
+    assert object_payload(terminal["delta"])["stop_reason"] == "tool_use"
+    assert object_payload(terminal["usage"])["output_tokens"] == 12
     assert "Sunny in Hefei." in second
 
     assert len(captured) == 2
-    first_payload = json.loads(captured[0].content)
+    first_payload = decode_object(captured[0].content)
     assert first_payload["thinking"] == {"type": "enabled"}
     assert first_payload["stream"] is True
-    replay = json.loads(captured[1].content)
+    replay = decode_object(captured[1].content)
     assert replay["thinking"] == {"type": "enabled"}
-    assistant, tool_message = replay["messages"][1], replay["messages"][2]
+    replay_messages = object_array(replay["messages"])
+    assistant, tool_message = replay_messages[1], replay_messages[2]
     assert assistant["role"] == "assistant"
     assert assistant["reasoning_content"] == "Need the city."
-    assert assistant["tool_calls"][0]["id"] == "call_1"
-    assert json.loads(assistant["tool_calls"][0]["function"]["arguments"]) == {
-        "city": "Hefei"
-    }
+    tool_call = object_array(assistant["tool_calls"])[0]
+    assert tool_call["id"] == "call_1"
+    assert decode_object(
+        string_payload(object_payload(tool_call["function"])["arguments"])
+    ) == {"city": "Hefei"}
     assert tool_message == {
         "role": "tool",
         "tool_call_id": "call_1",

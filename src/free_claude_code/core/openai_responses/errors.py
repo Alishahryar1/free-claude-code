@@ -50,19 +50,12 @@ def openai_error_payload(
 ) -> dict[str, Any]:
     """Return an OpenAI-compatible error envelope."""
 
-    return {
-        "error": {
-            "message": redact_sensitive_error_text(message),
-            "type": error_type,
-            "param": None,
-            "code": code,
-        }
-    }
+    return {"error": _openai_error(message=message, error_type=error_type, code=code)}
 
 
 def openai_error_from_failure(failure: ExecutionFailure) -> dict[str, Any]:
     """Return the inner OpenAI error object for a canonical failure."""
-    return openai_error_payload(
+    return _openai_error(
         message=failure.message,
         error_type=openai_error_type_for_failure(failure),
         code=(
@@ -70,7 +63,16 @@ def openai_error_from_failure(failure: ExecutionFailure) -> dict[str, Any]:
             if failure.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
             else None
         ),
-    )["error"]
+    )
+
+
+def _openai_error(*, message: str, error_type: str, code: str | None) -> dict[str, Any]:
+    return {
+        "message": redact_sensitive_error_text(message),
+        "type": error_type,
+        "param": None,
+        "code": code,
+    }
 
 
 def openai_failure_payload(failure: ExecutionFailure) -> dict[str, Any]:
