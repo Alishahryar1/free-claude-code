@@ -195,13 +195,11 @@ def _clear_process_config(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in (
         "MODEL",
         "MODEL_FALLBACKS",
-        "BEDROCK_BASE_URL",
         "BEDROCK_PROXY",
         "ANTHROPIC_AUTH_TOKEN",
         "PROXY_AUTH_ENABLED",
         "TELEGRAM_PROXY_URL",
         "FCC_ENV_FILE",
-        "CLOUDFLARE_ACCOUNT_ID",
         "GITHUB_MODELS_TOKEN",
         "HOST",
         "PORT",
@@ -215,10 +213,14 @@ def _clear_process_config(monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         monkeypatch.delenv(key, raising=False)
     for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.credential_env is not None:
-            monkeypatch.delenv(descriptor.credential_env, raising=False)
-        if descriptor.proxy_env is not None:
-            monkeypatch.delenv(descriptor.proxy_env, raising=False)
+        for key in (
+            descriptor.credential_env,
+            descriptor.base_url_env,
+            descriptor.proxy_env,
+            *(option.env for option in descriptor.options),
+        ):
+            if key is not None:
+                monkeypatch.delenv(key, raising=False)
 
 
 def _catalog_proxy_env_keys() -> tuple[str, ...]:
@@ -2495,6 +2497,7 @@ def test_admin_apply_clears_catalog_value_back_to_its_default(
     submitted: str | None,
 ) -> None:
     _set_home(monkeypatch, tmp_path)
+    monkeypatch.setenv(key, "from-shell")
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
