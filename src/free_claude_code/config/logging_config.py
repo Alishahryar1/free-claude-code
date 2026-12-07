@@ -7,6 +7,7 @@ Loguru's JSON stores exception metadata in ``record.exception`` and context in
 """
 
 import logging
+import sys
 import threading
 from pathlib import Path
 from typing import override
@@ -18,6 +19,8 @@ _current_path: Path | None = None
 _current_level = "INFO"
 _current_verbose: bool | None = None
 _sink_id: int | None = None
+_console_sink_id: int | None = None
+_current_console: bool = False
 
 _THIRD_PARTY_LOGGERS = (
     "openai",
@@ -88,6 +91,7 @@ def configure_logging(
     force: bool = False,
     verbose_third_party: bool = False,
     level: str = "INFO",
+    console: bool = False,
 ) -> None:
     """Configure loguru with JSON output to log_file and intercept stdlib logging.
 
@@ -98,8 +102,10 @@ def configure_logging(
 
     When ``verbose_third_party`` is false, managed noisy third-party loggers
     are capped at WARNING unless explicitly configured otherwise.
+
+    When ``console`` is true, also adds a human-readable console sink.
     """
-    global _configured, _current_path, _current_level, _current_verbose, _sink_id
+    global _configured, _current_path, _current_level, _current_verbose, _sink_id, _console_sink_id
 
     log_path = Path(log_file).expanduser().resolve()
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,6 +116,7 @@ def configure_logging(
         and log_path == _current_path
         and level == _current_level
         and verbose_third_party == _current_verbose
+        and console == _current_console
     ):
         return
 
@@ -120,15 +127,37 @@ def configure_logging(
 
         _sink_id = _add_file_sink(log_path, level)
 
+        if console:
+            _console_sink_id = logger.add(
+                sys.stderr,
+                level=level,
+                format="<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
+                colorize=True,
+            )
+
         intercept = InterceptHandler()
         logging.root.handlers = [intercept]
         logging.root.setLevel(logging.DEBUG)
 
         _set_third_party_levels(verbose_third_party)
-    elif log_path != _current_path or level != _current_level:
+    elif log_path != _current_path or level != _current_level or console != _current_console:
         if _sink_id is not None:
             logger.remove(_sink_id)
         _sink_id = _add_file_sink(log_path, level)
+
+        if console:
+            if _console_sink_id is not None:
+                logger.remove(_console_sink_id)
+            _console_sink_id = logger.add(
+                sys.stderr,
+                level=level,
+                format="<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
+                colorize=True,
+            )
+        elif _console_sink_id is not None:
+            logger.remove(_console_sink_id)
+            _console_sink_id = None
+
         if verbose_third_party != _current_verbose:
             _set_third_party_levels(verbose_third_party)
     else:
@@ -137,3 +166,4 @@ def configure_logging(
     _current_path = log_path
     _current_level = level
     _current_verbose = verbose_third_party
+    _current_console = console

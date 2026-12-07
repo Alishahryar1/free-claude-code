@@ -44,6 +44,7 @@ from .web_tools.client import HTTPWebToolsClient
 def build_asgi_app(
     settings: Settings,
     restart_callback: RestartCallback | None = None,
+    console_logging: bool = False,
 ) -> RuntimeASGIApp:
     """Construct the complete server application and its resource owner."""
     log_path = Path(os.getenv("LOG_FILE", server_log_path()))
@@ -51,6 +52,7 @@ def build_asgi_app(
         log_path,
         level=settings.log_level,
         verbose_third_party=settings.log_raw_api_payloads,
+        console=console_logging,
     )
     openai_auth = OpenAIAuthManager(proxy=settings.providers["openai"].proxy)
     copilot_auth = CopilotAuthManager()
