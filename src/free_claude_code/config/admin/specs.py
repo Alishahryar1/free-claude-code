@@ -7,10 +7,14 @@ from typing import Literal
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import env_setting_default, settings_env_keys
 
-_BASE_URL_ENV_KEYS = frozenset(
-    descriptor.base_url_env
+_CATALOG_DEFAULT_ENV_KEYS = frozenset(
+    key
     for descriptor in PROVIDER_CATALOG.values()
-    if descriptor.base_url_env
+    for key in (
+        descriptor.base_url_env,
+        *(option.env for option in descriptor.options if option.default is not None),
+    )
+    if key
 )
 
 type FieldType = Literal[
@@ -88,6 +92,6 @@ class ConfigFieldSpec:
         return (
             not self.settings_backed
             or self.resolved_default() is None
-            # Removing a provider base URL restores the catalog default.
-            or self.key in _BASE_URL_ENV_KEYS
+            # Removing a catalog-defaulted provider value restores that default.
+            or self.key in _CATALOG_DEFAULT_ENV_KEYS
         )
