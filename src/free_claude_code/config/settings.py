@@ -1,6 +1,7 @@
 """Pure, validated application settings schema."""
 
 from collections.abc import Mapping
+from functools import cache
 from types import MappingProxyType
 from typing import Annotated
 
@@ -507,6 +508,7 @@ _PROVIDER_ENV_KEYS = frozenset(
 )
 
 
+@cache
 def settings_env_keys() -> frozenset[str]:
     """Return every environment key that sets a Settings value."""
     return frozenset(ENV_KEY_BY_SETTING.values()) | _PROVIDER_ENV_KEYS
