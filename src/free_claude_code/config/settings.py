@@ -322,17 +322,17 @@ class Settings(BaseModel):
     voice_note_enabled: bool = Field(
         default=True, validation_alias="VOICE_NOTE_ENABLED"
     )
-    # Device: "cpu" | "cuda" | "nvidia_nim"
-    # - "cpu"/"cuda": local Whisper (requires voice_local extra: uv sync --extra voice_local)
+    # Device: "nvidia_nim" (default) | "cpu" | "cuda" (require voice_local extra)
     # - "nvidia_nim": NVIDIA NIM Whisper API (included in the standard installation)
+      # - Local Whisper (cpu/cuda) requires voice_local extra (not included in this build)
     whisper_device: NonEmptyString = Field(
-        default="cpu", validation_alias="WHISPER_DEVICE"
+        default="nvidia_nim", validation_alias="WHISPER_DEVICE"
     )
-    # Whisper model ID or short name (for local Whisper) or NVIDIA NIM model (for nvidia_nim)
+    # Whisper model ID (for nvidia_nim) or local Whisper model (requires voice_local extra)
     # Local Whisper: "tiny", "base", "small", "medium", "large-v2", "large-v3", "large-v3-turbo"
     # NVIDIA NIM: "nvidia/parakeet-ctc-1.1b-asr", "openai/whisper-large-v3", etc.
     whisper_model: NonEmptyString = Field(
-        default="base", validation_alias="WHISPER_MODEL"
+        default="openai/whisper-large-v3", validation_alias="WHISPER_MODEL"
     )
     # ==================== Bot Wrapper Config ====================
     telegram_bot_token: OptionalNonEmptyString = Field(
@@ -473,9 +473,10 @@ class Settings(BaseModel):
             and self.whisper_device == "nvidia_nim"
             and not self.providers["nvidia_nim"].api_keys
         ):
-            raise ValueError(
-                "NVIDIA_NIM_API_KEY is required when WHISPER_DEVICE is 'nvidia_nim'. "
-                "Set it in the Admin UI."
+            # Permitir arranque sin key; se validará al usar voice (runtime)
+            import logging
+            logging.getLogger(__name__).warning(
+                "NVIDIA_NIM_API_KEY no configurada. Voice notes no funcionará hasta que la agregues en Admin UI."
             )
         return self
 

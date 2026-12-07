@@ -44,7 +44,6 @@ from .web_tools.client import HTTPWebToolsClient
 def build_asgi_app(
     settings: Settings,
     restart_callback: RestartCallback | None = None,
-    console_logging: bool = False,
 ) -> RuntimeASGIApp:
     """Construct the complete server application and its resource owner."""
     log_path = Path(os.getenv("LOG_FILE", server_log_path()))
@@ -52,7 +51,6 @@ def build_asgi_app(
         log_path,
         level=settings.log_level,
         verbose_third_party=settings.log_raw_api_payloads,
-        console=console_logging,
     )
     openai_auth = OpenAIAuthManager(proxy=settings.providers["openai"].proxy)
     copilot_auth = CopilotAuthManager()
@@ -153,15 +151,11 @@ async def _create_transcriber(settings: Settings) -> Transcriber | None:
                     first_api_key(settings.providers["nvidia_nim"].api_keys)
                 ),
             )
-        from free_claude_code.messaging.transcription import TranscriptionService
-
-        return partial(
-            TranscriptionService,
-            model=settings.whisper_model,
-            device=settings.whisper_device,
-            huggingface_api_key=first_api_key(
-                settings.providers["huggingface"].api_keys
-            ),
+        # Local whisper (cpu/cuda) requires voice_local extra (torch, transformers, librosa)
+        # which is not included in this build. Only nvidia_nim is supported.
+        raise RuntimeError(
+            "Local Whisper transcription (cpu/cuda) requires the voice_local extra. "
+            "Install with: uv sync --extra voice_local"
         )
 
     constructor = await run_sync_owned(load)
@@ -170,5 +164,9 @@ async def _create_transcriber(settings: Settings) -> Transcriber | None:
 
 def _required_voice_key(api_key: str | None) -> str:
     if api_key is None:
-        raise AssertionError("NIM voice settings were not validated")
+        raise RuntimeError(
+            "NVIDIA_NIM_API_KEY no configurada. "
+            "Agregala en Admin UI: http://localhost:8082/admin -> Settings -> NVIDIA NIM"
+        )
     return api_key
+
