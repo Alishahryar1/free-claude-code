@@ -324,7 +324,7 @@ async def test_orcarouter_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["orcarouter"]
     settings = _make_settings(
         ORCAROUTER_API_KEY="orcarouter-token",
-        orcarouter_base_url="https://unused.example/v1",
+        ORCAROUTER_BASE_URL="https://unused.example/v1",
         ORCAROUTER_PROXY="http://proxy.test:8080",
     )
 
@@ -353,7 +353,7 @@ async def test_atlascloud_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["atlascloud"]
     settings = _make_settings(
         ATLASCLOUD_API_KEY="atlascloud-token",
-        atlascloud_base_url="https://unused.example/v1",
+        ATLASCLOUD_BASE_URL="https://unused.example/v1",
         ATLASCLOUD_PROXY="http://proxy.test:8080",
     )
 
@@ -854,7 +854,7 @@ def test_zai_provider_config_ignores_stale_base_url_setting() -> None:
 
     config = build_provider_config(
         descriptor,
-        _make_settings(zai_base_url="https://custom.zai.invalid/v1"),
+        _make_settings(ZAI_BASE_URL="https://custom.zai.invalid/v1"),
     )
 
     assert config.base_url == ZAI_CODING_DEFAULT_BASE
@@ -1661,7 +1661,7 @@ async def test_xkiro_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["xkiro"]
     settings = _make_settings(
         XKIRO_API_KEY="xkiro-token",
-        xkiro_base_url="https://unused.example/v1",
+        XKIRO_BASE_URL="https://unused.example/v1",
         XKIRO_PROXY="http://proxy.test:8080",
     )
 
