@@ -229,4 +229,4 @@ def test_removing_a_selected_key_fails_the_prospective_update() -> None:
     )
     assert not prepared.valid
     assert "Key 3" in " ".join(prepared.errors)
-    assert len(original.settings.groq_api_keys) == 3
+    assert len(original.settings.providers["groq"].api_keys) == 3

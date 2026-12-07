@@ -31,7 +31,7 @@ from tests.wire_payload import array_payload, object_array, object_payload
 async def runtime(request: pytest.FixtureRequest):
     settings = Settings(
         model="nvidia_nim/one",
-        nvidia_nim_api_keys="test",
+        NVIDIA_NIM_API_KEY="test",
         proxy_auth_token="managed",
         messaging_platform="none",
     )

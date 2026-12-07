@@ -217,22 +217,16 @@ def _clear_process_config(monkeypatch: pytest.MonkeyPatch) -> None:
     for descriptor in PROVIDER_CATALOG.values():
         if descriptor.credential_env is not None:
             monkeypatch.delenv(descriptor.credential_env, raising=False)
-        if descriptor.proxy_attr is None:
-            continue
-        alias = Settings.model_fields[descriptor.proxy_attr].validation_alias
-        if alias is not None:
-            monkeypatch.delenv(str(alias), raising=False)
+        if descriptor.proxy_env is not None:
+            monkeypatch.delenv(descriptor.proxy_env, raising=False)
 
 
 def _catalog_proxy_env_keys() -> tuple[str, ...]:
-    keys: list[str] = []
-    for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.proxy_attr is None:
-            continue
-        alias = Settings.model_fields[descriptor.proxy_attr].validation_alias
-        if alias is not None:
-            keys.append(str(alias))
-    return tuple(keys)
+    return tuple(
+        descriptor.proxy_env
+        for descriptor in PROVIDER_CATALOG.values()
+        if descriptor.proxy_env is not None
+    )
 
 
 @pytest.mark.parametrize(
@@ -956,7 +950,7 @@ def test_admin_models_include_configured_and_cached_canonical_slugs() -> None:
     settings = Settings(
         model="nvidia_nim/configured-model",
         model_opus="open_router/anthropic/configured-opus",
-        open_router_api_keys=normalize_api_keys("open-router-key"),
+        OPENROUTER_API_KEY=normalize_api_keys("open-router-key"),
     )
     app = create_test_app(settings)
     provider_manager_for_app(app).cache_model_infos(
@@ -989,7 +983,7 @@ def test_admin_model_refresh_returns_the_updated_canonical_catalog(
 ) -> None:
     settings = Settings(
         model="deepseek/deepseek-chat",
-        deepseek_api_keys=normalize_api_keys("deepseek-key"),
+        DEEPSEEK_API_KEY=normalize_api_keys("deepseek-key"),
     )
     app = create_test_app(settings)
     runtime = app_services(app).admin
@@ -2483,6 +2477,38 @@ def test_admin_apply_rejects_missing_required_value_without_writing(
     assert body["valid"] is False
     assert f"MESSAGING_PLATFORM: {message}" in array_payload(body["errors"])
     assert env_file.read_bytes() == baseline
+
+
+@pytest.mark.parametrize(
+    ("key", "saved"),
+    [
+        ("ALIBABA_CLOUD_BASE_URL", "https://custom.test/v1"),
+        ("VERTEX_LOCATION", "us-central1"),
+    ],
+)
+@pytest.mark.parametrize("submitted", [None, ""])
+def test_admin_apply_clears_catalog_value_back_to_its_default(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    key: str,
+    saved: str,
+    submitted: str | None,
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    _clear_process_config(monkeypatch)
+    env_file = tmp_path / ".fcc" / ".env"
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text(f"ANTHROPIC_AUTH_TOKEN=\n{key}={saved}\n", encoding="utf-8")
+    app = create_test_app()
+
+    response = post_config(
+        _local_client(app),
+        "/admin/api/config/apply",
+        json={"values": {key: submitted}},
+    )
+
+    assert response_object(response)["applied"] is True
+    assert key not in env_file.read_text("utf-8")
 
 
 def test_admin_apply_preserves_false_and_numeric_zero(

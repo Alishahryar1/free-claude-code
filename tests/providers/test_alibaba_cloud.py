@@ -81,7 +81,7 @@ def test_configuration_defaults_and_region_override() -> None:
     config = build_provider_config(descriptor, settings)
     assert config.api_key == "key"
     assert config.base_url == BASE_URL
-    assert descriptor.configuration_attrs() == ("alibaba_cloud_api_keys",)
+    assert descriptor.configuration_envs() == ("ALIBABA_CLOUD_API_KEY",)
 
     settings = Settings(
         ALIBABA_CLOUD_API_KEY="regional-key",
@@ -90,7 +90,7 @@ def test_configuration_defaults_and_region_override() -> None:
     )
     config = build_provider_config(descriptor, settings)
     assert config.api_key == "regional-key"
-    assert config.base_url == settings.alibaba_cloud_base_url
+    assert config.base_url == settings.providers["alibaba_cloud"].base_url
     assert config.proxy == "http://proxy.test:8080"
 
 

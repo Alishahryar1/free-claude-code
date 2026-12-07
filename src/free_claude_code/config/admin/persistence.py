@@ -17,7 +17,7 @@ from free_claude_code.config.errors import ConfigConflictError
 from free_claude_code.config.loader import ManagedConfigSnapshot
 from free_claude_code.config.model_refs import normalize_retired_model_settings
 from free_claude_code.config.provider_proxies import invalid_provider_proxy_keys
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.settings import Settings, env_api_keys, env_setting
 from free_claude_code.core.json_types import JsonObject
 
 from .credentials import (
@@ -130,20 +130,18 @@ def pending_restart_fields(active: Settings, prospective: Settings) -> tuple[str
     }
     pending = []
     for spec in FIELDS:
-        if spec.settings_attr is None or not (
+        if not spec.settings_backed or not (
             spec.restart_required
             or spec.session_sensitive
             or spec.key in voice_credentials
         ):
             continue
         if spec.field_type == "api_key_list":
-            before: object = first_api_key(active.credential_keys(spec.settings_attr))
-            after: object = first_api_key(
-                prospective.credential_keys(spec.settings_attr)
-            )
+            before: object = first_api_key(env_api_keys(active, spec.key))
+            after: object = first_api_key(env_api_keys(prospective, spec.key))
         else:
-            before = getattr(active, spec.settings_attr)
-            after = getattr(prospective, spec.settings_attr)
+            before = env_setting(active, spec.key)
+            after = env_setting(prospective, spec.key)
         if before != after:
             pending.append(spec.key)
     return tuple(pending)
@@ -167,12 +165,11 @@ def prepare_admin_update(
         spec = FIELD_BY_KEY.get(key)
         if spec is None or spec.field_type != "api_key_list":
             continue
-        assert spec.settings_attr is not None
         try:
             keys = resolve_credential_edit(
                 key,
-                snapshot.settings.credential_keys(spec.settings_attr),
-                snapshot.sources[spec.settings_attr].value,
+                env_api_keys(snapshot.settings, key),
+                snapshot.sources[key].value,
                 submitted,
                 revision_key,
                 key=key,
@@ -203,7 +200,7 @@ def prepare_admin_update(
             custom_keys = resolve_credential_edit(
                 "custom:" + (custom_provider.provider_id or "new"),
                 definition.api_keys if definition else (),
-                snapshot.sources["custom_providers"].value,
+                snapshot.sources["FCC_CUSTOM_PROVIDERS"].value,
                 submitted,
                 revision_key,
                 key="api_keys",

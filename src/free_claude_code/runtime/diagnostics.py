@@ -91,16 +91,8 @@ EXCLUDED_FIELDS = {
     "discord_bot_token",
     "allowed_discord_channels",
     "allowed_dir",
-    "cloudflare_account_id",
-    "anthropic_workspace_id",
-    "vertex_project_id",
-} | {d.credential_attr for d in PROVIDER_CATALOG.values() if d.credential_attr}
-URL_FIELDS = {
-    attr
-    for d in PROVIDER_CATALOG.values()
-    for attr in (d.base_url_attr, d.proxy_attr)
-    if attr
-} | {"telegram_proxy_url"}
+}
+URL_FIELDS = {"telegram_proxy_url"}
 HARNESS_NAMES = (
     "claude",
     "codex",
@@ -123,7 +115,7 @@ def classified_settings() -> set[str]:
         set(RUNTIME_FIELDS + ROUTING_FIELDS + REASONING_FIELDS + WEB_FIELDS)
         | EXCLUDED_FIELDS
         | URL_FIELDS
-        | {"vertex_location", "custom_providers"}
+        | {"providers", "custom_providers"}
     )
 
 
@@ -158,15 +150,15 @@ def settings_report(settings: Settings, accounts: dict[str, str]) -> dict[str, A
         row: JsonObject = {"configured": configured, "referenced": name in referenced}
         if descriptor.auth_kind is ProviderAuthKind.CONNECTED_ACCOUNT:
             row["saved_connection"] = account or "unavailable"
-        for key, attr in (
-            ("base_url", descriptor.base_url_attr),
-            ("proxy", descriptor.proxy_attr),
-        ):
-            if attr:
-                value: object = getattr(settings, attr)
-                row[key] = _url_summary(value if isinstance(value, str) else None)
+        provider = settings.providers[name]
+        if descriptor.base_url_env:
+            row["base_url"] = _url_summary(
+                provider.base_url or descriptor.default_base_url
+            )
+        if descriptor.proxy_env:
+            row["proxy"] = _url_summary(provider.proxy)
         if name == "vertex":
-            row["location"] = settings.vertex_location
+            row["location"] = provider.options["location"]
         providers[name] = row
     for definition in settings.custom_providers:
         providers[definition.provider_id] = {
