@@ -141,34 +141,42 @@ async def _drain_aiohttp_body_capped(
 
 
 def _text_encoding(charset: str | None) -> str:
-    """Return a usable codec name from a Content-Type charset, defaulting to utf-8."""
+    """Return a usable text codec name from a charset label, defaulting to utf-8."""
     if isinstance(charset, str) and charset:
         try:
-            return codecs.lookup(charset).name
+            name = codecs.lookup(charset).name
+            b"a".decode(name, "replace")  # rejects non-text codecs such as base64
+            return name
         except LookupError, ValueError:
             pass
     return "utf-8"
 
 
+_HTML_COMMENT = re.compile(rb"<!--.*?(?:-->|$)", re.DOTALL)
 _META_CHARSET = re.compile(
     rb"<meta\s[^>]*charset\s*=\s*[\"']?\s*([\w.:-]+)", re.IGNORECASE
 )
+# HTML decodes these labels as windows-1252, not as Python's latin-1 or ascii.
+_HTML_WINDOWS_1252_LABELS = frozenset({"iso8859-1", "ascii"})
 
 
 def _declared_html_charset(body: bytes) -> str | None:
     """Return the charset a <meta> tag declares in the first 1024 bytes, as browsers prescan.
 
-    A UTF-8 byte order mark wins over the tag, as in browsers. A page that can
-    declare UTF-16 in ASCII bytes is not UTF-16, so that maps to utf-8.
+    A UTF-8 byte order mark wins over the tag, and commented-out tags are
+    skipped, as in browsers. A page that can declare UTF-16 in ASCII bytes is
+    not UTF-16, so that maps to utf-8.
     """
     if body.startswith(codecs.BOM_UTF8):
         return "utf-8"
-    match = _META_CHARSET.search(body[:1024])
+    match = _META_CHARSET.search(_HTML_COMMENT.sub(b"", body[:1024]))
     if match is None:
         return None
-    charset = match.group(1).decode("ascii")
-    if _text_encoding(charset).startswith("utf-16"):
+    charset = _text_encoding(match.group(1).decode("ascii"))
+    if charset.startswith("utf-16"):
         return "utf-8"
+    if charset in _HTML_WINDOWS_1252_LABELS:
+        return "cp1252"
     return charset
 
 

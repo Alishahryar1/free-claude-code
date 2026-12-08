@@ -267,6 +267,21 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             "cr\u00e8me \u20ac",
         ),
         (
+            {"content-type": "text/html"},
+            None,
+            '<!-- <meta charset="windows-1252"> --><meta charset="utf-8">'
+            "<title>Caf\u00e9</title>".encode(),
+            "Caf\u00e9",
+            "",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            b'<meta charset="base64_codec"><title>Plain</title>',
+            "Plain",
+            "",
+        ),
+        (
             {"content-type": "text/html; charset=utf-8"},
             "utf-8",
             '<meta charset="iso-8859-1"><title>Caf\u00e9</title>'.encode(),
@@ -343,6 +358,8 @@ async def test_fetch_charset_and_content_type_handling(
         ("latin-1", "iso8859-1"),
         ("bogus", "utf-8"),
         ("invalid\x00null", "utf-8"),
+        ("base64", "utf-8"),
+        ("rot13", "utf-8"),
     ],
 )
 def test_text_encoding(charset: str | None, expected: str) -> None:
@@ -353,13 +370,19 @@ def test_text_encoding(charset: str | None, expected: str) -> None:
     ("body", "expected"),
     [
         (b"<html><head><title>No declaration</title>", None),
-        (b'<meta charset="Shift_JIS">', "Shift_JIS"),
+        (b'<meta charset="Shift_JIS">', "shift_jis"),
         (b"<META CHARSET=gbk>", "gbk"),
-        (b"<meta charset='euc-kr'/>", "euc-kr"),
+        (b"<meta charset='euc-kr'/>", "euc_kr"),
         (
             b'<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">',
-            "windows-1252",
+            "cp1252",
         ),
+        (b'<meta charset="iso-8859-1">', "cp1252"),
+        (b'<meta charset="us-ascii">', "cp1252"),
+        (b'<!-- <meta charset="windows-1252"> --><meta charset="utf-8">', "utf-8"),
+        (b'<!-- <meta charset="windows-1252">', None),
+        (b'<meta charset="base64_codec">', "utf-8"),
+        (b'<meta charset="bogus">', "utf-8"),
         (
             b'<meta name="viewport" content="width=device-width"><meta charset="koi8-r">',
             "koi8-r",
