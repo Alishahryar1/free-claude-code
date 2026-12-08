@@ -2,7 +2,6 @@
 
 import asyncio
 import codecs
-import re
 import socket
 from collections.abc import AsyncIterator
 from urllib.parse import urljoin, urlparse
@@ -31,7 +30,7 @@ from .egress import (
     StreamAddress,
     get_validated_stream_addrinfos_for_egress,
 )
-from .parsers import HTMLTextParser, SearchResultParser
+from .parsers import HTMLTextParser, MetaCharsetParser, SearchResultParser
 
 
 async def _iter_response_body_under_cap(
@@ -152,32 +151,45 @@ def _text_encoding(charset: str | None) -> str:
     return "utf-8"
 
 
-_HTML_COMMENT = re.compile(rb"<!--.*?(?:-->|$)", re.DOTALL)
-_META_CHARSET = re.compile(
-    rb"<meta\s[^>]*charset\s*=\s*[\"']?\s*([\w.:-]+)", re.IGNORECASE
+# HTML decodes these labels with a wider codec than Python's codec of the same
+# name (WHATWG Encoding Standard), e.g. iso-8859-1 as windows-1252.
+_HTML_DECODERS = {
+    "ascii": "cp1252",
+    "iso8859-1": "cp1252",
+    "iso8859-9": "cp1254",
+    "iso8859-11": "cp874",
+    "tis-620": "cp874",
+    "shift_jis": "cp932",
+    "gb2312": "gb18030",
+    "gbk": "gb18030",
+    "euc_kr": "cp949",
+    "big5": "big5hkscs",
+}
+_BOM_CODECS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
 )
-# HTML decodes these labels as windows-1252, not as Python's latin-1 or ascii.
-_HTML_WINDOWS_1252_LABELS = frozenset({"iso8859-1", "ascii"})
 
 
 def _declared_html_charset(body: bytes) -> str | None:
     """Return the charset a <meta> tag declares in the first 1024 bytes, as browsers prescan.
 
-    A UTF-8 byte order mark wins over the tag, and commented-out tags are
-    skipped, as in browsers. A page that can declare UTF-16 in ASCII bytes is
-    not UTF-16, so that maps to utf-8.
+    A byte order mark wins over the tag, as in browsers. A page that can
+    declare UTF-16 in ASCII bytes is not UTF-16, so that maps to utf-8.
     """
-    if body.startswith(codecs.BOM_UTF8):
-        return "utf-8"
-    match = _META_CHARSET.search(_HTML_COMMENT.sub(b"", body[:1024]))
-    if match is None:
+    for bom, codec in _BOM_CODECS:
+        if body.startswith(bom):
+            return codec
+    parser = MetaCharsetParser()
+    # latin-1 maps each byte to one character, so ASCII markup reads unchanged.
+    parser.feed(body[:1024].decode("latin-1"))
+    if parser.charset is None:
         return None
-    charset = _text_encoding(match.group(1).decode("ascii"))
+    charset = _text_encoding(parser.charset)
     if charset.startswith("utf-16"):
         return "utf-8"
-    if charset in _HTML_WINDOWS_1252_LABELS:
-        return "cp1252"
-    return charset
+    return _HTML_DECODERS.get(charset, charset)
 
 
 class HTTPWebToolsClient:

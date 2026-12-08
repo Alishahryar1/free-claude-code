@@ -261,6 +261,22 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
         (
             {"content-type": "text/html"},
             None,
+            '<meta charset="Shift_JIS"><title>\u2460 \u65e5\u672c</title>'.encode(
+                "cp932"
+            ),
+            "\u2460 \u65e5\u672c",
+            "",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            "<title>Caf\u00e9</title><p>cr\u00e8me</p>".encode("utf-16"),
+            "Caf\u00e9",
+            "cr\u00e8me",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
             b'<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">'
             b"<title>Caf\xe9</title><p>cr\xe8me \x80</p>",
             "Caf\u00e9",
@@ -370,9 +386,9 @@ def test_text_encoding(charset: str | None, expected: str) -> None:
     ("body", "expected"),
     [
         (b"<html><head><title>No declaration</title>", None),
-        (b'<meta charset="Shift_JIS">', "shift_jis"),
-        (b"<META CHARSET=gbk>", "gbk"),
-        (b"<meta charset='euc-kr'/>", "euc_kr"),
+        (b'<meta charset="Shift_JIS">', "cp932"),
+        (b"<META CHARSET=gbk>", "gb18030"),
+        (b"<meta charset='euc-kr'/>", "cp949"),
         (
             b'<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">',
             "cp1252",
@@ -381,6 +397,12 @@ def test_text_encoding(charset: str | None, expected: str) -> None:
         (b'<meta charset="us-ascii">', "cp1252"),
         (b'<!-- <meta charset="windows-1252"> --><meta charset="utf-8">', "utf-8"),
         (b'<!-- <meta charset="windows-1252">', None),
+        (b'<meta name="description" content="<!--"><meta charset="gbk">', "gb18030"),
+        (
+            b'<script>"<meta charset=windows-1252>"</script><meta charset="gbk">',
+            "gb18030",
+        ),
+        (b'<meta name="description" content="Set charset=latin1">', None),
         (b'<meta charset="base64_codec">', "utf-8"),
         (b'<meta charset="bogus">', "utf-8"),
         (
@@ -390,7 +412,9 @@ def test_text_encoding(charset: str | None, expected: str) -> None:
         (b'<meta charset="utf-16">', "utf-8"),
         (b'<meta charset="UTF-16LE">', "utf-8"),
         (b" " * 1024 + b'<meta charset="Shift_JIS">', None),
-        (b'\xef\xbb\xbf<meta charset="windows-1252">', "utf-8"),
+        (b'\xef\xbb\xbf<meta charset="windows-1252">', "utf-8-sig"),
+        (b"\xff\xfe<\x00m\x00", "utf-16"),
+        (b"\xfe\xff\x00<\x00m", "utf-16"),
         (b'<metadata charset="gbk">', None),
     ],
 )
