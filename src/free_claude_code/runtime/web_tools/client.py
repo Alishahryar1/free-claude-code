@@ -2,6 +2,7 @@
 
 import asyncio
 import codecs
+import re
 import socket
 from collections.abc import AsyncIterator
 from urllib.parse import urljoin, urlparse
@@ -149,6 +150,28 @@ def _text_encoding(charset: str | None) -> str:
     return "utf-8"
 
 
+_META_CHARSET = re.compile(
+    rb"<meta\s[^>]*charset\s*=\s*[\"']?\s*([\w.:-]+)", re.IGNORECASE
+)
+
+
+def _declared_html_charset(body: bytes) -> str | None:
+    """Return the charset a <meta> tag declares in the first 1024 bytes, as browsers prescan.
+
+    A UTF-8 byte order mark wins over the tag, as in browsers. A page that can
+    declare UTF-16 in ASCII bytes is not UTF-16, so that maps to utf-8.
+    """
+    if body.startswith(codecs.BOM_UTF8):
+        return "utf-8"
+    match = _META_CHARSET.search(body[:1024])
+    if match is None:
+        return None
+    charset = match.group(1).decode("ascii")
+    if _text_encoding(charset).startswith("utf-16"):
+        return "utf-8"
+    return charset
+
+
 class HTTPWebToolsClient:
     """Stateless adapter; each call owns its HTTP resources until completion."""
 
@@ -220,10 +243,13 @@ class HTTPWebToolsClient:
                     response.raise_for_status()
                     content_type = response.headers.get("content-type", "text/plain")
                     final_url = str(response.url)
-                    encoding = _text_encoding(response.charset)
                     body_bytes = await _read_aiohttp_body_capped(
                         response, constants.MAX_WEB_FETCH_RESPONSE_BYTES
                     )
+                    charset = response.charset
+                    if not charset and "html" in content_type.lower():
+                        charset = _declared_html_charset(body_bytes)
+                    encoding = _text_encoding(charset)
             finally:
                 await connector.close()
 
