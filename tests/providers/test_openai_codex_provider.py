@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 from typing import Any, override
 from unittest.mock import patch
@@ -528,21 +529,35 @@ async def test_provider_accepts_claude_client_controls_before_upstream_io() -> N
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("history", ["native", "unsigned", "no_thinking"])
-async def test_codex_replays_only_supported_reasoning_history(history: str) -> None:
+@pytest.mark.parametrize(
+    ("history", "reject_id"),
+    [
+        ("native", False),
+        ("native", True),
+        ("native_empty", True),
+        ("unsigned", False),
+        ("no_thinking", False),
+    ],
+)
+async def test_codex_replays_only_supported_reasoning_history(
+    history: str, reject_id: bool
+) -> None:
     requests: list[httpx2.Request] = []
     summary = [{"type": "summary_text", "text": "A summary"}]
     native: JsonObject = {
-        "id": "rs_test",
+        "id": "rs_a:rs_b" if reject_id else "rs_test",
         "type": "reasoning",
         "encrypted_content": "opaque-state",
         "summary": summary,
-        "content": [{"type": "reasoning_text", "text": "Prior reasoning"}],
+        "content": []
+        if history == "native_empty"
+        else [{"type": "reasoning_text", "text": "Prior reasoning"}],
     }
+    has_native = history in {"native", "native_empty"}
     blocks: list[JsonObject] = []
     if history != "no_thinking":
         thinking: JsonObject = {"type": "thinking", "thinking": "Prior reasoning"}
-        if history == "native":
+        if has_native:
             origin = ReplayOrigin("OpenAI", "responses", "", "", "gpt-test")
             thinking["signature"] = encode_replay(ReplayRecord(origin, native))
         blocks.append(thinking)
@@ -561,6 +576,18 @@ async def test_codex_replays_only_supported_reasoning_history(history: str) -> N
 
     def handler(upstream: httpx2.Request) -> httpx2.Response:
         requests.append(upstream)
+        if reject_id and len(requests) == 1:
+            return httpx2.Response(
+                400,
+                json={
+                    "error": {
+                        "message": "Invalid 'input[1].id': 'rs_a:rs_b'. Expected an ID that contains letters, numbers, underscores, or dashes",
+                        "code": "invalid_value",
+                        "param": "input[1].id",
+                    }
+                },
+                request=upstream,
+            )
         return httpx2.Response(
             200,
             text=_complete_stream("Follow-up answer"),
@@ -579,13 +606,18 @@ async def test_codex_replays_only_supported_reasoning_history(history: str) -> N
     finally:
         await provider.cleanup()
 
-    assert len(requests) == 1
-    items = object_array(decode_object(requests[0].content)["input"])
+    assert len(requests) == (2 if reject_id else 1)
+    items = object_array(decode_object(requests[-1].content)["input"])
     replayed = [item for item in items if item.get("type") == "reasoning"]
-    if history == "native":
-        assert replayed == [
-            {key: value for key, value in native.items() if key != "content"}
-        ]
+    if has_native:
+        expected = {key: value for key, value in native.items() if key != "content"}
+        if reject_id:
+            first_items = object_array(decode_object(requests[0].content)["input"])
+            assert first_items[1] == expected
+            repaired_id = string_payload(replayed[0]["id"])
+            assert re.fullmatch(r"rs_[A-Za-z0-9_-]+", repaired_id)
+            expected["id"] = repaired_id
+        assert replayed == [expected]
     else:
         assert not replayed
     assert [item["role"] for item in items if item.get("type") == "message"] == [
