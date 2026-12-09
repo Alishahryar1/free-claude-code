@@ -171,6 +171,21 @@ function Assert-NoFccProcessesRunning {
             $running += $commandName
         }
     }
+
+    $pythonProcesses = @()
+    try {
+        $pythonProcesses = @(
+            Get-CimInstance -ClassName Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -and $_.CommandLine -match 'free_claude_code\.cli\.windows_shim' }
+        )
+    }
+    catch {
+        $pythonProcesses = @()
+    }
+    foreach ($process in $pythonProcesses) {
+        $running += "Free Claude Code via Python (PID $($process.ProcessId))"
+    }
+
     if ($running.Count -gt 0) {
         throw "Free Claude Code is still running ($($running -join ', ')). Stop those processes, then rerun uninstall."
     }
@@ -240,25 +255,31 @@ function Disconnect-FccIntegrations {
         Write-Host "+ fcc-doctor --disconnect-integrations"
         return
     }
-    $doctorPath = $null
+    $doctorCandidates = @()
+    $shimDoctor = Join-Path $env:USERPROFILE "$FccHomeDirname\bin\fcc-doctor.cmd"
+    if (Test-Path -LiteralPath $shimDoctor -PathType Leaf) {
+        $doctorCandidates += $shimDoctor
+    }
     foreach ($extension in @(".exe", ".cmd", ".bat", "")) {
         $candidate = Join-Path $script:UvToolBin "fcc-doctor$extension"
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            $doctorPath = $candidate
-            break
+            $doctorCandidates += $candidate
         }
     }
-    if (-not $doctorPath) {
+    if ($doctorCandidates.Count -eq 0) {
         throw "FCC's integration cleanup command is unavailable. Update FCC first, or disconnect editor/app integrations manually and rerun with -KeepIntegrations. FCC data was not deleted."
     }
-    Write-Host "+ $(Format-Command -FilePath $doctorPath -Arguments @('--disconnect-integrations'))"
-    $result = Invoke-NativeResult -FilePath $doctorPath -Arguments @("--disconnect-integrations")
-    if (-not [string]::IsNullOrWhiteSpace($result.Output)) {
-        Write-Host $result.Output
+    foreach ($doctorPath in $doctorCandidates) {
+        Write-Host "+ $(Format-Command -FilePath $doctorPath -Arguments @('--disconnect-integrations'))"
+        $result = Invoke-NativeResult -FilePath $doctorPath -Arguments @("--disconnect-integrations")
+        if (-not [string]::IsNullOrWhiteSpace($result.Output)) {
+            Write-Host $result.Output
+        }
+        if ($result.ExitCode -eq 0) {
+            return
+        }
     }
-    if ($result.ExitCode -ne 0) {
-        throw "Editor/app integration cleanup failed. Correct the reported problem and retry. For older FCC versions, update first or disconnect manually and rerun with -KeepIntegrations. FCC and its data were not deleted."
-    }
+    throw "Editor/app integration cleanup failed. Correct the reported problem and retry. For older FCC versions, update first or disconnect manually and rerun with -KeepIntegrations. FCC and its data were not deleted."
 }
 
 function Confirm-FccCommandsRemoved {

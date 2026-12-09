@@ -2848,6 +2848,7 @@ exit /b 0
     )
     (fixtures / "fake-python.cmd").write_text(
         """@echo off
+if "%1"=="-P" shift
 >>"%CALL_LOG%" echo python:%*
 if "%FCC_BLOCK_PYTHON%"=="1" if "%3"=="fcc-server" if "%4"=="--version" (
     echo An Application Control policy has blocked this file. 1>&2
@@ -3106,11 +3107,33 @@ function Get-Process {
         }
     }
 }
+function Get-CimInstance {
+    [CmdletBinding()]
+    param([string] $ClassName, [string] $Filter)
+
+    if ([string]::IsNullOrWhiteSpace($env:FCC_RUNNING_PYTHON)) {
+        return
+    }
+    if ($ClassName -ne "Win32_Process") {
+        return
+    }
+    [pscustomobject] @{
+        ProcessId = 5151
+        Name = "python.exe"
+        CommandLine = "-m free_claude_code.cli.windows_shim $($env:FCC_RUNNING_PYTHON) --auto-started"
+    }
+}
 $installerSource = [IO.File]::ReadAllText($env:FCC_INSTALLER)
 $installerSource = $installerSource.Replace(
     '[Environment]::GetEnvironmentVariable("Path", "User")',
     '$env:FCC_TEST_USER_PATH'
 )
+if ($env:FCC_TEST_USER_PATH_OUT) {
+    $installerSource = $installerSource.Replace(
+        '[Environment]::SetEnvironmentVariable("Path", $updated, "User")',
+        '[IO.File]::WriteAllText($env:FCC_TEST_USER_PATH_OUT, $updated)'
+    )
+}
 if ($env:FCC_INSTALLER_ANSWERS) {
     $script:InstallerAnswers = (ConvertFrom-Json $env:FCC_INSTALLER_ANSWERS).answers
     $script:InstallerAnswerIndex = 0
@@ -3229,10 +3252,12 @@ $installer = [scriptblock]::Create($installerSource)
             "FCC_INSTALLER_ANSWERS": "",
             "FCC_INSTALLER_SCENARIO": "",
             "FCC_TEST_USER_PATH": "",
+            "FCC_TEST_USER_PATH_OUT": "",
             "FCC_INSTALLER_NO_USER_PATH": "1",
             "FCC_INSTALLER_PYTHON": "",
             "FCC_BLOCK_TRAMPOLINE": "",
             "FCC_BLOCK_PYTHON": "",
+            "FCC_RUNNING_PYTHON": "",
         }
     )
     env.pop("XDG_BIN_HOME", None)
@@ -4887,6 +4912,17 @@ def test_install_ps1_ignores_similarly_named_process(
     assert result.returncode == 0, result.stderr
 
 
+def test_install_ps1_detects_shim_launched_python_process(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.env["FCC_RUNNING_PYTHON"] = "fcc-desktop"
+
+    result = powershell_harness.run_functions("Assert-NoFccProcessesRunning")
+
+    assert result.returncode != 0
+    assert "Free Claude Code via Python (PID 5151)" in " ".join(result.stderr.split())
+
+
 def test_installers_use_native_clients_and_single_python_selection() -> None:
     shell = (_repo_root() / "scripts" / "install.sh").read_text(encoding="utf-8")
     powershell = (_repo_root() / "scripts" / "install.ps1").read_text(encoding="utf-8")
@@ -6283,13 +6319,13 @@ def test_install_ps1_falls_back_to_cmd_launchers_under_app_control(
         )
         assert lines[0] == "@echo off"
         assert (
-            f'"{interpreter}" -m free_claude_code.cli.windows_shim {command_name} %*'
+            f'"{interpreter}" -P -m free_claude_code.cli.windows_shim {command_name} %*'
             in lines
         )
         assert "exit /b %errorlevel%" in lines
     calls = powershell_harness.calls()
     assert calls.index("fcc-server:--version") < calls.index(
-        "python:-m free_claude_code.cli.windows_shim fcc-server --version"
+        "python:-P -m free_claude_code.cli.windows_shim fcc-server --version"
     )
     assert (home / ".fcc" / "app-icon.ico").read_text(
         encoding="utf-8"
@@ -6316,6 +6352,60 @@ def test_install_ps1_prefers_cmd_launchers_on_path_after_fallback(
     assert result.returncode == 0, result.stderr
     home = Path(powershell_harness.env["USERPROFILE"])
     assert f"resolved:{home / '.fcc' / 'bin' / 'fcc-server.cmd'}" in result.stdout
+
+
+def test_install_ps1_verifies_tool_bin_when_shims_precede_it_on_path(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.bin_dir / "opencode.cmd").unlink()
+    powershell_harness.env["FCC_BLOCK_TRAMPOLINE"] = "1"
+    powershell_harness.env["FCC_INSTALLER_PYTHON"] = str(
+        powershell_harness.fixtures / "fake-python.cmd"
+    )
+    home = Path(powershell_harness.env["USERPROFILE"])
+    fcc_bin = home / ".fcc" / "bin"
+    fcc_bin.mkdir(parents=True)
+    _write_executable(fcc_bin / "fcc-desktop.cmd", _batch_client("stale-fcc"))
+    powershell_harness.env["PATH"] = os.pathsep.join(
+        [
+            str(fcc_bin),
+            powershell_harness.env["PATH"],
+            str(powershell_harness.tool_bin),
+        ]
+    )
+
+    result = powershell_harness.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "Free Claude Code is installed and verified." in result.stdout
+    assert not any(call.startswith("stale-fcc:") for call in powershell_harness.calls())
+
+
+def test_install_ps1_prioritizes_shim_dir_in_user_path(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+    powershell_harness.env["FCC_INSTALLER_PYTHON"] = str(
+        powershell_harness.fixtures / "fake-python.cmd"
+    )
+    home = Path(powershell_harness.env["USERPROFILE"])
+    shim_dir = home / ".fcc" / "bin"
+    other = powershell_harness.tool_bin
+    output = powershell_harness.root / "user-path-out.txt"
+    powershell_harness.env["FCC_INSTALLER_NO_USER_PATH"] = ""
+    powershell_harness.env["FCC_TEST_USER_PATH"] = os.pathsep.join(
+        [str(other), str(shim_dir), str(other)]
+    )
+    powershell_harness.env["FCC_TEST_USER_PATH_OUT"] = str(output)
+
+    result = powershell_harness.run_functions(
+        "$uv = Get-ApplicationCommand 'uv'\nInstall-FccLaunchShims -UvPath $uv.Source"
+    )
+
+    assert result.returncode == 0, result.stderr
+    entries = output.read_text(encoding="utf-8").split(os.pathsep)
+    assert entries[0] == str(shim_dir)
+    assert sum(1 for entry in entries if entry == str(shim_dir)) == 1
 
 
 def test_install_ps1_log_failure_preserves_installation_failure(

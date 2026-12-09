@@ -557,7 +557,12 @@ function Prioritize-PathEntry {
     }
 
     $separator = [IO.Path]::PathSeparator
-    $env:Path = "$PathEntry$separator$env:Path"
+    $entries = @()
+    if (-not [string]::IsNullOrEmpty($env:Path)) {
+        $entries = @($env:Path -split [regex]::Escape([string] $separator) |
+            Where-Object { -not (Test-EquivalentPath -Left $_ -Right $PathEntry) })
+    }
+    $env:Path = (@($PathEntry) + $entries) -join $separator
 }
 
 function Test-PathEntryPresent {
@@ -591,15 +596,12 @@ function Add-UserPathEntry {
 
     $separator = [string][IO.Path]::PathSeparator
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if (Test-PathEntryPresent -PathValue $userPath -PathEntry $PathEntry) {
-        return
+    $entries = @()
+    if (-not [string]::IsNullOrWhiteSpace($userPath)) {
+        $entries = @($userPath -split [regex]::Escape($separator) |
+            Where-Object { -not (Test-EquivalentPath -Left $_ -Right $PathEntry) })
     }
-    $updated = if ([string]::IsNullOrWhiteSpace($userPath)) {
-        $PathEntry
-    }
-    else {
-        "$PathEntry$separator$userPath"
-    }
+    $updated = (@($PathEntry) + $entries) -join $separator
     [Environment]::SetEnvironmentVariable("Path", $updated, "User")
     Write-InstallLog "Prepended to the user PATH: $PathEntry"
 }
@@ -656,6 +658,20 @@ function Assert-NoFccProcessesRunning {
         foreach ($process in $processes) {
             $running += "$commandName (PID $($process.Id))"
         }
+    }
+
+    $pythonProcesses = @()
+    try {
+        $pythonProcesses = @(
+            Get-CimInstance -ClassName Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -and $_.CommandLine -match 'free_claude_code\.cli\.windows_shim' }
+        )
+    }
+    catch {
+        $pythonProcesses = @()
+    }
+    foreach ($process in $pythonProcesses) {
+        $running += "Free Claude Code via Python (PID $($process.ProcessId))"
     }
 
     if ($running.Count -gt 0) {
@@ -1550,7 +1566,7 @@ function Install-FccLaunchShims {
             $runtime = $guiInterpreter
         }
         $escapedRuntime = $runtime.Replace("%", "%%")
-        $launcherLine = '"{0}" -m free_claude_code.cli.windows_shim {1} %*' -f $escapedRuntime, $commandName
+        $launcherLine = '"{0}" -P -m free_claude_code.cli.windows_shim {1} %*' -f $escapedRuntime, $commandName
         $shimPath = Join-Path $shimDir "$commandName.cmd"
         $lines = @("@echo off", "setlocal", $launcherLine, "exit /b %errorlevel%")
         # cmd reads batch files with the system ANSI code page, not UTF-8.
@@ -1560,9 +1576,7 @@ function Install-FccLaunchShims {
     }
 
     # PATHEXT prefers .EXE over .CMD within one directory, so the shim dir must precede the uv bin dir.
-    if (-not (Test-PathEntryPresent -PathValue $env:Path -PathEntry $shimDir)) {
-        Prioritize-PathEntry $shimDir
-    }
+    Prioritize-PathEntry $shimDir
     Add-UserPathEntry $shimDir
     $script:LaunchShimDirectory = $shimDir
     $script:UseLaunchShims = $true
@@ -2053,18 +2067,32 @@ function Configure-AndConfirmFreeClaudeCode {
     )
     $installedCommands = @{}
     foreach ($commandName in @("fcc-desktop", "fcc-server", "fcc-claude", "fcc-codex", "fcc-pi", "fcc-opencode", "fcc-cline", "fcc-hermes", "fcc-dsh", "fcc-grok", "fcc-muse", "fcc-aider", "fcc-agy", "fcc-doctor", "fcc-update.cmd")) {
-        $command = Get-ApplicationCommand $commandName
-        if (-not $command) {
-            throw "Free Claude Code installation did not create '$commandName'."
+        # Resolve inside the uv tool bin directory; PATH may resolve the .cmd shims from ~/.fcc/bin.
+        $candidates = if ([IO.Path]::HasExtension($commandName)) {
+            @($commandName)
         }
-        $commandDirectory = ([IO.Path]::GetFullPath((Split-Path -Parent $command.Source))).TrimEnd(
+        else {
+            @("$commandName.exe", "$commandName.cmd", "$commandName.bat", $commandName, "$commandName.ps1")
+        }
+        $commandPath = $null
+        foreach ($candidate in $candidates) {
+            $candidatePath = Join-Path $toolBin $candidate
+            if (Test-Path -LiteralPath $candidatePath -PathType Leaf) {
+                $commandPath = $candidatePath
+                break
+            }
+        }
+        if (-not $commandPath) {
+            throw "Free Claude Code installation did not create '$commandName' in the uv tool bin directory."
+        }
+        $commandDirectory = ([IO.Path]::GetFullPath((Split-Path -Parent $commandPath))).TrimEnd(
             [IO.Path]::DirectorySeparatorChar,
             [IO.Path]::AltDirectorySeparatorChar
         )
         if (-not $commandDirectory.Equals($toolBinPath, [StringComparison]::OrdinalIgnoreCase)) {
-            throw "'$commandName' resolved outside the uv tool bin directory: $($command.Source)"
+            throw "'$commandName' resolved outside the uv tool bin directory: $commandPath"
         }
-        $installedCommands[$commandName] = $command.Source
+        $installedCommands[$commandName] = $commandPath
     }
 
     $script:PolicyBlocked = $false
@@ -2088,7 +2116,7 @@ function Configure-AndConfirmFreeClaudeCode {
     Start-InstallStep "Desktop integration"
     if ($script:UseLaunchShims) {
         $guiInterpreter = Get-FccToolPythonCommand -UvPath $uvCommand.Source -Pythonw
-        $desktopArguments = "-m free_claude_code.cli.windows_shim fcc-desktop"
+        $desktopArguments = "-P -m free_claude_code.cli.windows_shim fcc-desktop"
         Export-FccDesktopIcon `
             -DesktopCommand $guiInterpreter `
             -IconPath $iconPath `
