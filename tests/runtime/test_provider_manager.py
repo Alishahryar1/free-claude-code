@@ -37,8 +37,8 @@ class FakeRuntime(ProviderRuntime):
     async def resolve_provider(
         self, provider_id: str, api_key_number: int = 1
     ) -> BaseProvider:
-        if provider_id in {"lmstudio", "llamacpp", "ollama"}:
-            raise ConnectionError("Local fixture is offline")
+        if provider_id in {"lmstudio", "llamacpp", "minimax", "ollama"}:
+            raise ConnectionError("Fixture endpoint is offline")
         return cast(BaseProvider, self.provider)
 
     @override
@@ -876,10 +876,28 @@ async def test_cancelled_shutdown_reuses_the_same_owned_cleanup_task() -> None:
         ("ollama", {"OLLAMA_BASE_URL": "http://localhost:11434/"}, {}, True),
         ("ollama", {"OLLAMA_BASE_URL": "http://localhost:11434/v1"}, {}, True),
         ("ollama", {}, {"OLLAMA_BASE_URL": "http://localhost:11435"}, False),
+        (
+            "minimax",
+            {"MINIMAX_API_KEY": "fixture"},
+            {
+                "MINIMAX_API_KEY": "fixture",
+                "MINIMAX_BASE_URL": "https://api.minimax.cn/v1",
+            },
+            False,
+        ),
+        (
+            "minimax",
+            {"MINIMAX_API_KEY": "fixture"},
+            {
+                "MINIMAX_API_KEY": "fixture",
+                "MINIMAX_BASE_URL": "https://api.minimax.io/v1/",
+            },
+            True,
+        ),
     ],
 )
 @pytest.mark.asyncio
-async def test_local_model_cache_follows_the_effective_endpoint(
+async def test_model_cache_follows_the_effective_endpoint(
     provider_id: str,
     before: dict[str, str],
     after: dict[str, str],
