@@ -57,7 +57,6 @@ class ResponseBlockCompleter:
         chunks: list[str] = []
         text = "".join(state.text_parts)
         if text:
-            self._ledger.add_reasoning_text(text)
             chunks.append(
                 self._events.reasoning_text_done(
                     state.item_id, state.output_index, text
@@ -65,7 +64,6 @@ class ResponseBlockCompleter:
             )
         if state.summary_parts:
             summary = "".join(state.summary_parts)
-            self._ledger.add_reasoning_text(summary)
             chunks.extend(
                 [
                     self._events.reasoning_summary_text(
@@ -82,7 +80,7 @@ class ResponseBlockCompleter:
     def _complete_tool_block(self, state: ToolBlockState) -> list[str]:
         if state.kind == "custom":
             return self._complete_custom_tool_block(state)
-        arguments = "".join(state.argument_parts)
+        arguments = state.arguments
         item = tool_item(state, status="completed", arguments=arguments)
         chunks: list[str] = []
         if arguments:
@@ -103,9 +101,7 @@ class ResponseBlockCompleter:
         return chunks
 
     def _complete_custom_tool_block(self, state: ToolBlockState) -> list[str]:
-        input_text = custom_tool_input_text_from_arguments(
-            "".join(state.argument_parts)
-        )
+        input_text = custom_tool_input_text_from_arguments(state.arguments)
         item = tool_item(state, status="completed", input_text=input_text)
         self._ledger.commit_output(state.output_index, item)
         chunks: list[str] = []

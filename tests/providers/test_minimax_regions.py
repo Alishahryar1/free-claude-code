@@ -6,13 +6,11 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 
-from free_claude_code.config.api_keys import normalize_api_keys
 from free_claude_code.config.loader import ConfigSource, compose_settings_snapshot
 from free_claude_code.config.provider_catalog import (
     MINIMAX_DEFAULT_BASE,
     PROVIDER_CATALOG,
 )
-from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
 from free_claude_code.providers.openai_chat import (
@@ -20,6 +18,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
 )
 from free_claude_code.providers.runtime import build_provider_config
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission
 
 
@@ -41,13 +40,13 @@ def test_minimax_regional_settings_preserve_explicit_model_and_url(source, base_
     config = build_provider_config(PROVIDER_CATALOG["minimax"], snapshot.settings)
     assert config.base_url == base_url
     assert snapshot.settings.model == "minimax/MiniMax-M2.7"
-    assert snapshot.sources["minimax_base_url"] is source
+    assert snapshot.sources["MINIMAX_BASE_URL"] is source
 
 
 def test_minimax_default_endpoint():
     config = build_provider_config(
         PROVIDER_CATALOG["minimax"],
-        Settings(minimax_api_keys=normalize_api_keys("test-key")),
+        compose_settings_snapshot({}, {"MINIMAX_API_KEY": "test-key"}).settings,
     )
     assert config.base_url == MINIMAX_DEFAULT_BASE
 
@@ -58,7 +57,8 @@ def test_minimax_default_endpoint():
     [MINIMAX_DEFAULT_BASE, "https://api.minimaxi.com/v1", "https://proxy.example/v1"],
 )
 @pytest.mark.parametrize(
-    "model", ["MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "custom-model"]
+    "model",
+    ["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3", "MiniMax-M2.7", "custom-model"],
 )
 @pytest.mark.parametrize("control", [ReasoningControl.DEFAULT, ReasoningControl.OFF])
 async def test_minimax_sdk_wire_payload(base_url, model, control):
@@ -83,12 +83,12 @@ async def test_minimax_sdk_wire_payload(base_url, model, control):
 
     config = build_provider_config(
         PROVIDER_CATALOG["minimax"],
-        Settings(
-            minimax_base_url=base_url, minimax_api_keys=normalize_api_keys("test-key")
-        ),
+        compose_settings_snapshot(
+            {}, {"MINIMAX_BASE_URL": base_url, "MINIMAX_API_KEY": "test-key"}
+        ).settings,
     )
     content: list[dict[str, object]] = [{"type": "text", "text": "Hi"}]
-    if model in {"MiniMax-M3.1-Flash", "MiniMax-M3"}:
+    if model in {"MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3"}:
         content.append(
             {
                 "type": "image",
@@ -118,7 +118,8 @@ async def test_minimax_sdk_wire_payload(base_url, model, control):
         events = [
             event
             async for event in provider.stream_messages(
-                request, reasoning=ReasoningPolicy(control=control)
+                request,
+                provider_call(model, reasoning=ReasoningPolicy(control=control)),
             )
         ]
 
@@ -133,7 +134,7 @@ async def test_minimax_sdk_wire_payload(base_url, model, control):
     assert "thinking" not in payload
     assert "reasoning_effort" not in payload
     assert "extra_body" not in payload
-    if model in {"MiniMax-M3.1-Flash", "MiniMax-M3"}:
+    if model in {"MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3"}:
         assert payload["messages"][0]["content"][1] == {
             "type": "image_url",
             "image_url": {"url": "https://example.com/image.png"},

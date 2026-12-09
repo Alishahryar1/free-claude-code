@@ -13,8 +13,77 @@ from free_claude_code.core.anthropic.models import (
     MessagesRequest,
     TokenCountRequest,
 )
+from free_claude_code.core.gateway_model_ids import desktop_model_id
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningEffort
+
+
+@pytest.mark.parametrize(
+    "encoding,off",
+    [
+        ("", False),
+        ("anthropic/", False),
+        ("claude-3-freecc-no-thinking/", True),
+        ("desktop", False),
+        ("desktop", True),
+    ],
+)
+def test_retired_super_direct_ids_route_to_ultra_not_configured_default(
+    encoding: str, off: bool
+) -> None:
+    old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
+    new = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+    original = (
+        desktop_model_id(old, no_thinking=off)
+        if encoding == "desktop"
+        else encoding + old
+    )
+    settings = Settings(
+        MODEL="groq/default",
+        REASONING_POLICY="high",
+        MODEL_FALLBACKS=(
+            ModelFallback(model=new),
+            ModelFallback(model="groq/backup"),
+        ),
+    )
+    router = ModelRouter(settings)
+    route = router.resolve(original)
+    assert route.original_model == original
+    assert route.primary.provider_model_ref == new
+    assert route.primary.api_key_number == 1
+    assert [entry.target.provider_model_ref for entry in route.fallbacks] == [
+        "groq/backup"
+    ]
+    assert route.reasoning_preference is (
+        ReasoningPreference.OFF if off else ReasoningPreference.HIGH
+    )
+    messages = MessagesRequest(
+        model=original, max_tokens=100, messages=[Message(role="user", content="hi")]
+    )
+    responses = OpenAIResponsesRequest(model=original, input="hi")
+    count = TokenCountRequest(
+        model=original, messages=[Message(role="user", content="hi")]
+    )
+    for routed in (
+        router.resolve_messages_request(messages),
+        router.resolve_responses_request(responses),
+        router.resolve_token_count_request(count),
+    ):
+        assert routed.request.model == "nvidia/nemotron-3-ultra-550b-a55b"
+        assert routed.resolved == route
+    assert messages.model == responses.model == count.model == original
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "open_router/nvidia/nemotron-3-super-120b-a12b",
+        "nvidia_nim/nvidia/nemotron-3-super-120b-a12b-successor",
+    ],
+)
+def test_super_replacement_does_not_redirect_other_endpoints(ref: str) -> None:
+    route = ModelRouter(Settings()).resolve("anthropic/" + ref)
+    assert route.primary.provider_model_ref == ref
 
 
 @pytest.mark.parametrize(
@@ -24,7 +93,9 @@ from free_claude_code.core.reasoning import ReasoningControl, ReasoningEffort
 @pytest.mark.parametrize(
     "suffix", ["openai/gpt-4.1", "vendor/opus", "sonnet", "haiku", "fable"]
 )
-def test_retired_direct_ids_route_to_default_before_family_aliases(prefix, off, suffix):
+def test_retired_direct_ids_route_to_default_before_family_aliases(
+    prefix: str, off: bool, suffix: str
+) -> None:
     settings = Settings(
         MODEL="groq/default",
         MODEL_OPUS="deepseek/opus",
@@ -69,21 +140,22 @@ def test_retired_direct_ids_route_to_default_before_family_aliases(prefix, off, 
 
 @pytest.fixture
 def settings():
-    settings = Settings()
-    settings.model = "nvidia_nim/fallback-model"
-    settings.model_fable = None
-    settings.model_opus = None
-    settings.model_sonnet = None
-    settings.model_haiku = None
-    settings.reasoning_policy = ReasoningPreference.CLIENT
-    settings.reasoning_fable = ReasoningPreference.INHERIT
-    settings.reasoning_opus = ReasoningPreference.INHERIT
-    settings.reasoning_sonnet = ReasoningPreference.INHERIT
-    settings.reasoning_haiku = ReasoningPreference.INHERIT
+    settings = Settings(
+        model="nvidia_nim/fallback-model",
+        model_fable=None,
+        model_opus=None,
+        model_sonnet=None,
+        model_haiku=None,
+        reasoning_policy=ReasoningPreference.CLIENT,
+        reasoning_fable=ReasoningPreference.INHERIT,
+        reasoning_opus=ReasoningPreference.INHERIT,
+        reasoning_sonnet=ReasoningPreference.INHERIT,
+        reasoning_haiku=ReasoningPreference.INHERIT,
+    )
     return settings
 
 
-def test_model_router_resolves_default_model(settings):
+def test_model_router_resolves_default_model(settings: Settings) -> None:
     resolved = ModelRouter(settings).resolve("claude-3-opus")
 
     assert resolved.original_model == "claude-3-opus"
@@ -94,8 +166,10 @@ def test_model_router_resolves_default_model(settings):
     assert resolved.reasoning_preference is ReasoningPreference.CLIENT
 
 
-def test_model_router_applies_opus_override(settings):
-    settings.model_opus = "open_router/deepseek/deepseek-r1"
+def test_model_router_applies_opus_override(settings: Settings) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump() | {"model_opus": "open_router/deepseek/deepseek-r1"}
+    )
 
     request = MessagesRequest(
         model="claude-opus-4-20250514",
@@ -113,8 +187,10 @@ def test_model_router_applies_opus_override(settings):
     assert request.model == "claude-opus-4-20250514"
 
 
-def test_model_router_applies_fable_override(settings):
-    settings.model_fable = "open_router/anthropic/claude-fable-5"
+def test_model_router_applies_fable_override(settings: Settings) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump() | {"model_fable": "open_router/anthropic/claude-fable-5"}
+    )
 
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
@@ -132,11 +208,16 @@ def test_model_router_applies_fable_override(settings):
     assert routed.resolved.original_model == "claude-fable-5"
 
 
-def test_model_router_resolves_route_reasoning_preferences(settings):
-    settings.reasoning_policy = ReasoningPreference.OFF
-    settings.reasoning_fable = ReasoningPreference.HIGH
-    settings.reasoning_opus = ReasoningPreference.MAX
-    settings.reasoning_haiku = ReasoningPreference.OFF
+def test_model_router_resolves_route_reasoning_preferences(settings: Settings) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump()
+        | {
+            "reasoning_policy": ReasoningPreference.OFF,
+            "reasoning_fable": ReasoningPreference.HIGH,
+            "reasoning_opus": ReasoningPreference.MAX,
+            "reasoning_haiku": ReasoningPreference.OFF,
+        }
+    )
 
     router = ModelRouter(settings)
 
@@ -159,8 +240,10 @@ def test_model_router_resolves_route_reasoning_preferences(settings):
     assert router.resolve("claude-2.1").reasoning_preference is ReasoningPreference.OFF
 
 
-def test_model_router_applies_haiku_override(settings):
-    settings.model_haiku = "lmstudio/qwen2.5-7b"
+def test_model_router_applies_haiku_override(settings: Settings) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump() | {"model_haiku": "lmstudio/qwen2.5-7b"}
+    )
 
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
@@ -174,8 +257,11 @@ def test_model_router_applies_haiku_override(settings):
     assert routed.resolved.primary.provider_model_ref == "lmstudio/qwen2.5-7b"
 
 
-def test_model_router_applies_sonnet_override(settings):
-    settings.model_sonnet = "nvidia_nim/meta/llama-3.3-70b-instruct"
+def test_model_router_applies_sonnet_override(settings: Settings) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump()
+        | {"model_sonnet": "nvidia_nim/meta/llama-3.3-70b-instruct"}
+    )
 
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
@@ -192,7 +278,9 @@ def test_model_router_applies_sonnet_override(settings):
     )
 
 
-def test_model_router_routes_prefixed_provider_model_directly(settings):
+def test_model_router_routes_prefixed_provider_model_directly(
+    settings: Settings,
+) -> None:
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
             model="deepseek/deepseek-chat",
@@ -208,7 +296,7 @@ def test_model_router_routes_prefixed_provider_model_directly(settings):
     assert routed.resolved.primary.provider_model_ref == "deepseek/deepseek-chat"
 
 
-def test_model_router_routes_explicit_opencode_zen_prefix(settings):
+def test_model_router_routes_explicit_opencode_zen_prefix(settings: Settings) -> None:
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
             model="opencode_zen/kimi-k2.6",
@@ -222,7 +310,7 @@ def test_model_router_routes_explicit_opencode_zen_prefix(settings):
     assert routed.resolved.primary.provider_model_ref == "opencode_zen/kimi-k2.6"
 
 
-def test_model_router_routes_wafer_provider_model_directly(settings):
+def test_model_router_routes_wafer_provider_model_directly(settings: Settings) -> None:
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
             model="wafer/DeepSeek-V4-Pro",
@@ -237,7 +325,9 @@ def test_model_router_routes_wafer_provider_model_directly(settings):
     assert routed.resolved.primary.provider_model_ref == "wafer/DeepSeek-V4-Pro"
 
 
-def test_model_router_routes_minimax_provider_model_directly(settings):
+def test_model_router_routes_minimax_provider_model_directly(
+    settings: Settings,
+) -> None:
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
             model="minimax/MiniMax-M3",
@@ -252,7 +342,9 @@ def test_model_router_routes_minimax_provider_model_directly(settings):
     assert routed.resolved.primary.provider_model_ref == "minimax/MiniMax-M3"
 
 
-def test_model_router_routes_gateway_encoded_provider_model_directly(settings):
+def test_model_router_routes_gateway_encoded_provider_model_directly(
+    settings: Settings,
+) -> None:
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
             model="anthropic/nvidia_nim/deepseek-ai/deepseek-v4-pro",
@@ -274,7 +366,9 @@ def test_model_router_routes_gateway_encoded_provider_model_directly(settings):
     )
 
 
-def test_model_router_routes_no_thinking_gateway_model_directly(settings):
+def test_model_router_routes_no_thinking_gateway_model_directly(
+    settings: Settings,
+) -> None:
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
             model="claude-3-freecc-no-thinking/nvidia_nim/deepseek-ai/deepseek-v4-pro",
@@ -293,9 +387,16 @@ def test_model_router_routes_no_thinking_gateway_model_directly(settings):
     assert routed.reasoning.control is ReasoningControl.OFF
 
 
-def test_direct_provider_model_uses_root_policy_without_model_name_guessing(settings):
-    settings.reasoning_policy = ReasoningPreference.LOW
-    settings.reasoning_opus = ReasoningPreference.MAX
+def test_direct_provider_model_uses_root_policy_without_model_name_guessing(
+    settings: Settings,
+) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump()
+        | {
+            "reasoning_policy": ReasoningPreference.LOW,
+            "reasoning_opus": ReasoningPreference.MAX,
+        }
+    )
 
     routed = ModelRouter(settings).resolve_messages_request(
         MessagesRequest(
@@ -309,8 +410,10 @@ def test_direct_provider_model_uses_root_policy_without_model_name_guessing(sett
     assert routed.reasoning.effort is ReasoningEffort.LOW
 
 
-def test_model_router_routes_token_count_request(settings):
-    settings.model_haiku = "lmstudio/qwen2.5-7b"
+def test_model_router_routes_token_count_request(settings: Settings) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump() | {"model_haiku": "lmstudio/qwen2.5-7b"}
+    )
 
     request = TokenCountRequest(
         model="claude-3-haiku-20240307",
@@ -322,8 +425,13 @@ def test_model_router_routes_token_count_request(settings):
     assert request.model == "claude-3-haiku-20240307"
 
 
-def test_model_router_routes_responses_request_without_protocol_conversion(settings):
-    settings.model_fallbacks = (ModelFallback(model="open_router/vendor/fallback"),)
+def test_model_router_routes_responses_request_without_protocol_conversion(
+    settings: Settings,
+) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump()
+        | {"model_fallbacks": (ModelFallback(model="open_router/vendor/fallback"),)}
+    )
     request = OpenAIResponsesRequest(
         model="opencode_zen/responses-model",
         input=[{"role": "user", "content": "hello"}],
@@ -347,11 +455,18 @@ def test_model_router_routes_responses_request_without_protocol_conversion(setti
     assert request.model == "opencode_zen/responses-model"
 
 
-def test_model_router_appends_global_fallbacks_and_skips_only_primary(settings):
-    settings.model_fallbacks = (
-        ModelFallback(model="nvidia_nim/fallback-model"),
-        ModelFallback(model="nvidia_nim/alternate-model"),
-        ModelFallback(model="open_router/vendor/model-b"),
+def test_model_router_appends_global_fallbacks_and_skips_only_primary(
+    settings: Settings,
+) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump()
+        | {
+            "model_fallbacks": (
+                ModelFallback(model="nvidia_nim/fallback-model"),
+                ModelFallback(model="nvidia_nim/alternate-model"),
+                ModelFallback(model="open_router/vendor/model-b"),
+            )
+        }
     )
 
     resolved = ModelRouter(settings).resolve("claude-2.1")
@@ -367,7 +482,7 @@ def test_model_router_appends_global_fallbacks_and_skips_only_primary(settings):
 @pytest.mark.parametrize(
     "requested", ["claude-2.1", "nvidia_nim/primary", "claude-opus-4"]
 )
-def test_fallback_effort_does_not_change_primary_identity(requested):
+def test_fallback_effort_does_not_change_primary_identity(requested: str) -> None:
     settings = Settings(
         MODEL="nvidia_nim/primary",
         MODEL_OPUS="nvidia_nim/primary",
@@ -384,7 +499,9 @@ def test_fallback_effort_does_not_change_primary_identity(requested):
 
 
 @pytest.mark.parametrize("requested", ["claude-opus-4", "groq/primary"])
-def test_same_model_fallbacks_keep_alternate_keys_and_their_efforts(requested):
+def test_same_model_fallbacks_keep_alternate_keys_and_their_efforts(
+    requested: str,
+) -> None:
     settings = Settings(
         MODEL="groq/primary",
         MODEL_OPUS="groq/primary",
@@ -411,11 +528,16 @@ def test_same_model_fallbacks_keep_alternate_keys_and_their_efforts(requested):
 
 
 def test_direct_gateway_route_preserves_original_and_deduplicates_canonical_target(
-    settings,
-):
-    settings.model_fallbacks = (
-        ModelFallback(model="nvidia_nim/deepseek-ai/deepseek-v4-pro"),
-        ModelFallback(model="groq/vendor/model-b"),
+    settings: Settings,
+) -> None:
+    settings = Settings.model_validate(
+        settings.model_dump()
+        | {
+            "model_fallbacks": (
+                ModelFallback(model="nvidia_nim/deepseek-ai/deepseek-v4-pro"),
+                ModelFallback(model="groq/vendor/model-b"),
+            )
+        }
     )
     model = "anthropic/nvidia_nim/deepseek-ai/deepseek-v4-pro"
 
@@ -430,19 +552,21 @@ def test_direct_gateway_route_preserves_original_and_deduplicates_canonical_targ
     ] == ["groq/vendor/model-b"]
 
 
-def test_model_router_logs_mapping(settings):
+def test_model_router_logs_mapping(settings: Settings) -> None:
     with patch("free_claude_code.application.routing.logger.debug") as mock_log:
         ModelRouter(settings).resolve("claude-2.1")
 
     mock_log.assert_called()
-    args = mock_log.call_args[0]
+    args = mock_log.call_args.args
     assert "MODEL MAPPING" in args[0]
     assert args[1] == "claude-2.1"
     assert args[2] == "fallback-model"
 
 
-def test_model_router_preserves_typed_error_for_unknown_mapped_provider(settings):
-    settings.model = "unknown/model"
+def test_model_router_preserves_typed_error_for_unknown_mapped_provider(
+    settings: Settings,
+) -> None:
+    settings = settings.model_copy(update={"model": "unknown/model"})
 
     with pytest.raises(UnknownProviderError) as exc_info:
         ModelRouter(settings).resolve("claude-2.1")

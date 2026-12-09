@@ -1,15 +1,16 @@
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from free_claude_code.application.model_catalog import read_model_catalog
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.config.api_keys import normalize_api_keys
+from free_claude_code.application.ports import ProviderCall
+from free_claude_code.config.loader import compose_settings_snapshot
 from free_claude_code.config.model_refs import ModelFallback
-from free_claude_code.config.nim import NimSettings
 from free_claude_code.config.provider_catalog import (
     DEEPSEEK_DEFAULT_BASE,
     NVIDIA_NIM_DEFAULT_BASE,
@@ -17,8 +18,7 @@ from free_claude_code.config.provider_catalog import (
     WAFER_DEFAULT_BASE,
 )
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
-from free_claude_code.core.stream_recovery import ContinuationSeed
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.deepseek import DeepSeekProvider
 from free_claude_code.providers.model_listing import ModelListResponseError
@@ -28,6 +28,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.providers.runtime.model_cache import ProviderModelCache
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.mock_calls import positional_arguments
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
@@ -43,13 +44,7 @@ def _settings(
     model_sonnet: str | None = None,
     model_haiku: str | None = None,
     model_fallbacks: tuple[ModelFallback, ...] | None = None,
-    nvidia_nim_api_keys: str = "",
-    open_router_api_keys: str = "",
-    deepseek_api_keys: str = "",
-    wafer_api_keys: str = "",
-    opencode_api_keys: str = "",
-    zai_api_keys: str = "",
-    vertex_project_id: str = "",
+    **provider_env: str,
 ) -> Settings:
     return Settings.model_construct(
         model=model,
@@ -58,13 +53,7 @@ def _settings(
         model_sonnet=model_sonnet,
         model_haiku=model_haiku,
         model_fallbacks=model_fallbacks,
-        nvidia_nim_api_keys=normalize_api_keys(nvidia_nim_api_keys),
-        open_router_api_keys=normalize_api_keys(open_router_api_keys),
-        deepseek_api_keys=normalize_api_keys(deepseek_api_keys),
-        wafer_api_keys=normalize_api_keys(wafer_api_keys),
-        opencode_api_keys=normalize_api_keys(opencode_api_keys),
-        zai_api_keys=normalize_api_keys(zai_api_keys),
-        vertex_project_id=vertex_project_id,
+        providers=Settings.model_validate(provider_env).providers,
         log_api_error_tracebacks=False,
     )
 
@@ -82,10 +71,16 @@ def _manager(
     }
     return ProviderRuntimeManager(
         settings,
-        runtime_factory=lambda snapshot, admission_registry: ProviderRuntime(
-            snapshot,
-            admission_registry,
-            {(provider_id, 1): provider for provider_id, provider in providers.items()},
+        runtime_factory=lambda snapshot, admission_registry, history_cache=None: (
+            ProviderRuntime(
+                snapshot,
+                admission_registry,
+                None,
+                {
+                    (provider_id, 1): provider
+                    for provider_id, provider in providers.items()
+                },
+            )
         ),
     )
 
@@ -103,9 +98,7 @@ def test_provider_catalog_contract_is_metadata_only() -> None:
 async def test_nim_lists_openai_compatible_model_infos() -> None:
     config = make_provider_config(api_key="test-key", base_url=NVIDIA_NIM_DEFAULT_BASE)
     with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = NvidiaNimProvider(
-            config, nim_settings=NimSettings(), admission=immediate_admission()
-        )
+        provider = NvidiaNimProvider(config, admission=immediate_admission())
 
     with patch.object(
         provider._client.models,
@@ -127,14 +120,12 @@ async def test_nim_lists_openai_compatible_model_infos() -> None:
     ],
 )
 async def test_nim_exclusions_apply_only_to_hosted_nim_discovery(
-    provider_id, provider_base_url, filtered
+    provider_id: str, provider_base_url: str, filtered: bool
 ) -> None:
     config = make_provider_config(api_key="test-key", base_url=provider_base_url)
     with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
         provider = (
-            NvidiaNimProvider(
-                config, nim_settings=NimSettings(), admission=immediate_admission()
-            )
+            NvidiaNimProvider(config, admission=immediate_admission())
             if provider_id == "nvidia_nim"
             else DeepSeekProvider(config, admission=immediate_admission())
         )
@@ -142,12 +133,13 @@ async def test_nim_exclusions_apply_only_to_hosted_nim_discovery(
         "01-ai/yi-large",  # Observed model-specific 404.
         "meta/muse-glimmer-30b",
         "nvidia/cosmos-reason2-8b",
+        "nvidia/nemotron-3-super-120b-a12b",  # Deprecated hosted endpoint.
         "nvidia/ising-calibration-1-35b-a3b",  # Explicit retirement 410.
         "nvidia/llama-nemotron-embed-vl-1b-v2",  # Working embedding service.
         "nvidia/ai-synthetic-video-detector",
     )
     retained = (
-        "nvidia/nemotron-3-super-120b-a12b",
+        "nvidia/nemotron-3-ultra-550b-a55b",
         "nvidia/future-chat-model",
         "01-ai/yi-large-successor",  # Exact IDs, not substring matching.
         "deepseek-ai/deepseek-v4.1-flash",  # Timeouts are not exclusions.
@@ -170,12 +162,36 @@ async def test_nim_exclusions_apply_only_to_hosted_nim_discovery(
 
 
 @pytest.mark.asyncio
+async def test_super_migration_and_hosted_discovery_publish_ultra_catalog() -> None:
+    old = "nvidia/nemotron-3-super-120b-a12b"
+    new = "nvidia/nemotron-3-ultra-550b-a55b"
+    config = make_provider_config(api_key="test-key", base_url=NVIDIA_NIM_DEFAULT_BASE)
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+        provider = NvidiaNimProvider(config, admission=immediate_admission())
+    with patch.object(
+        provider._client.models,
+        "list",
+        new_callable=AsyncMock,
+        return_value=SimpleNamespace(
+            data=[SimpleNamespace(id=old), SimpleNamespace(id=new)]
+        ),
+    ):
+        infos = await provider.list_model_infos()
+    settings = compose_settings_snapshot({"MODEL": "nvidia_nim/" + old}, {}).settings
+    manager = _manager(settings)
+    manager.cache_model_infos("nvidia_nim", infos)
+    catalog = read_model_catalog(manager)
+    assert catalog.default_model_id == "nvidia_nim/" + new
+    assert [model.provider_model_ref for model in catalog.models] == [
+        "nvidia_nim/" + new
+    ]
+
+
+@pytest.mark.asyncio
 async def test_nim_exclusions_preserve_retained_metadata() -> None:
     config = make_provider_config(api_key="test-key", base_url=NVIDIA_NIM_DEFAULT_BASE)
     with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = NvidiaNimProvider(
-            config, nim_settings=NimSettings(), admission=immediate_admission()
-        )
+        provider = NvidiaNimProvider(config, admission=immediate_admission())
     retained = ProviderModelInfo(
         "nvidia/future-chat-model",
         supports_thinking=True,
@@ -196,9 +212,7 @@ async def test_nim_exclusions_preserve_retained_metadata() -> None:
 async def test_nim_exclusions_preserve_discovery_errors() -> None:
     config = make_provider_config(api_key="test-key", base_url=NVIDIA_NIM_DEFAULT_BASE)
     with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = NvidiaNimProvider(
-            config, nim_settings=NimSettings(), admission=immediate_admission()
-        )
+        provider = NvidiaNimProvider(config, admission=immediate_admission())
     with (
         patch.object(
             provider._client.models,
@@ -480,42 +494,24 @@ class FakeProvider(BaseProvider):
         return self._model_infos
 
     async def stream_messages(
-        self,
-        request: Any,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[str]:
+        self, request: Any, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
         if False:
-            yield ""
+            yield StreamOutput(("",))
 
     async def stream_responses(
-        self,
-        request: Any,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[str]:
+        self, request: Any, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
         if False:
-            yield ""
+            yield StreamOutput(("",))
 
 
 @pytest.mark.asyncio
 async def test_runtime_warm_caches_all_referenced_provider_models() -> None:
     settings = _settings(
         model_fallbacks=(ModelFallback(model="open_router/anthropic/claude-opus"),),
-        nvidia_nim_api_keys="nim-key",
-        open_router_api_keys="open-router-key",
+        NVIDIA_NIM_API_KEY="nim-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     nim = FakeProvider(_infos("nim-model"))
     router = FakeProvider(_infos("anthropic/claude-opus"))
@@ -543,7 +539,7 @@ async def test_runtime_warm_caches_all_referenced_provider_models() -> None:
 async def test_runtime_warm_treats_model_lists_as_discovery_metadata() -> None:
     settings = _settings(
         model_sonnet="nvidia_nim/nim-model",
-        nvidia_nim_api_keys="nim-key",
+        NVIDIA_NIM_API_KEY="nim-key",
     )
     runtime = _manager(
         settings,
@@ -561,8 +557,8 @@ async def test_runtime_warm_treats_model_lists_as_discovery_metadata() -> None:
 async def test_runtime_warm_reports_query_failures_without_blocking() -> None:
     settings = _settings(
         model_opus="open_router/anthropic/claude-opus",
-        nvidia_nim_api_keys="nim-key",
-        open_router_api_keys="open-router-key",
+        NVIDIA_NIM_API_KEY="nim-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     runtime = _manager(
         settings,
@@ -580,7 +576,11 @@ async def test_runtime_warm_reports_query_failures_without_blocking() -> None:
     assert result.refreshed_provider_ids == ("nvidia_nim",)
     assert result.failed_provider_ids == ("open_router",)
     assert runtime.cached_model_ids() == {"nvidia_nim": frozenset({"nim-model"})}
-    logged = " ".join(str(arg) for call in warning.call_args_list for arg in call.args)
+    logged = " ".join(
+        str(arg)
+        for call in warning.call_args_list
+        for arg in positional_arguments(call)
+    )
     assert "open_router" in logged
     assert "The provider returned an invalid model list." in logged
     assert "bad model-list shape" not in logged
@@ -613,8 +613,8 @@ async def test_runtime_warm_queries_referenced_providers_concurrently() -> None:
 @pytest.mark.asyncio
 async def test_startup_discovery_queries_each_successful_provider_once() -> None:
     settings = _settings(
-        nvidia_nim_api_keys="nim-key",
-        open_router_api_keys="open-router-key",
+        NVIDIA_NIM_API_KEY="nim-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     nim = FakeProvider(_infos("nim-model"))
     router = FakeProvider(_infos("anthropic/claude-sonnet"))
@@ -639,7 +639,7 @@ async def test_startup_discovery_queries_each_successful_provider_once() -> None
 
 @pytest.mark.asyncio
 async def test_failed_startup_discovery_remains_eligible_for_explicit_refresh() -> None:
-    settings = _settings(nvidia_nim_api_keys="nim-key")
+    settings = _settings(NVIDIA_NIM_API_KEY="nim-key")
     nim = FakeProvider(error=RuntimeError("upstream unavailable"))
     runtime = _manager(settings, {"nvidia_nim": nim})
 
@@ -657,7 +657,7 @@ async def test_runtime_refresh_model_list_cache_uses_configured_remote_keys_and_
 ):
     settings = _settings(
         model="lmstudio/local-qwen",
-        open_router_api_keys="open-router-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     runtime = _manager(
         settings,
@@ -685,7 +685,7 @@ async def test_runtime_refresh_model_list_cache_treats_vertex_project_as_configu
 ):
     settings = _settings(
         model="nvidia_nim/nim-model",
-        vertex_project_id="vertex-project",
+        VERTEX_PROJECT_ID="vertex-project",
     )
     runtime = _manager(
         settings,
@@ -705,7 +705,7 @@ async def test_runtime_refresh_model_list_cache_treats_vertex_project_as_configu
 async def test_runtime_refresh_model_list_cache_keeps_prior_cache_on_failure() -> None:
     settings = _settings(
         model="nvidia_nim/cached-model",
-        nvidia_nim_api_keys="nim-key",
+        NVIDIA_NIM_API_KEY="nim-key",
     )
     runtime = _manager(
         settings,

@@ -1,8 +1,9 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
+from typing import override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -13,6 +14,7 @@ from free_claude_code.application.connected_accounts import (
 )
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.admin.credentials import CredentialSubmission
 from free_claude_code.config.admin.persistence import PreparedAdminUpdate
 from free_claude_code.config.api_keys import normalize_api_keys
@@ -20,14 +22,14 @@ from free_claude_code.config.loader import ManagedConfigSnapshot
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
-from free_claude_code.core.stream_recovery import ContinuationSeed
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.messaging.command_context import StopOutcome
 from free_claude_code.messaging.platforms.ports import (
     InboundMessageHandler,
     MessagingPlatformComponents,
     MessagingStartupNotice,
 )
+from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.credential_validation import (
     CredentialCheck,
@@ -41,10 +43,16 @@ from tests.providers.support import make_provider_config
 
 
 class TrackingRuntime(ProviderRuntime):
-    def __init__(self, settings: Settings, admission_registry) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        admission_registry: ProviderAdmissionRegistry,
+        history_cache: object = None,
+    ) -> None:
         super().__init__(settings, admission_registry)
         self.cleanup_calls = 0
 
+    @override
     async def cleanup(self) -> None:
         self.cleanup_calls += 1
         await super().cleanup()
@@ -75,34 +83,16 @@ class AdminModelProvider(BaseProvider):
         return self._model_infos
 
     async def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[str]:
+        self, request: MessagesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
         if False:
-            yield ""
+            yield StreamOutput(("",))
 
     async def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[str]:
+        self, request: OpenAIResponsesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
         if False:
-            yield ""
+            yield StreamOutput(("",))
 
 
 class TrackingFactory:
@@ -111,7 +101,12 @@ class TrackingFactory:
         self.fail = False
         self.events: list[str] = []
 
-    def __call__(self, settings: Settings, admission_registry) -> ProviderRuntime:
+    def __call__(
+        self,
+        settings: Settings,
+        admission_registry: ProviderAdmissionRegistry,
+        history_cache: object = None,
+    ) -> ProviderRuntime:
         self.events.append(f"construct:{settings.model}")
         if self.fail:
             raise RuntimeError("candidate failed")
@@ -135,18 +130,21 @@ class TrackingTranscriber:
 
 
 class FailingTranscriber(TrackingTranscriber):
+    @override
     async def close(self) -> None:
         await super().close()
         raise RuntimeError("transcriber close failed")
 
 
 class CancelledTranscriber(TrackingTranscriber):
+    @override
     async def close(self) -> None:
         await super().close()
         raise asyncio.CancelledError
 
 
 class CancellingOnceTranscriber(TrackingTranscriber):
+    @override
     async def close(self) -> None:
         await super().close()
         if self.close_calls == 1:
@@ -195,19 +193,20 @@ class PersistentlyFailingMessagingRuntime(TrackingMessagingRuntime):
         super().__init__(events)
         self.fail_quiesce = True
 
+    @override
     async def quiesce(self) -> None:
         self.events.append("messaging.quiesce")
         if self.fail_quiesce:
             raise RuntimeError("quiesce failed")
 
 
-def _settings(model: str, *, port: int = 8082) -> Settings:
-    return Settings().model_copy(update={"model": model, "port": port})
+def _settings(model: str, *, port: int = 8082, **env: str) -> Settings:
+    return Settings.model_validate({"model": model, "port": port, **env})
 
 
 def _prepared(
     settings: Settings,
-    tmp_path,
+    tmp_path: Path,
     *,
     pending_fields: tuple[str, ...] = (),
 ) -> PreparedAdminUpdate:
@@ -235,15 +234,16 @@ def _applied_response(pending_fields: tuple[str, ...] = ()) -> dict[str, object]
 def _runtime_with_admin_provider(
     provider: BaseProvider,
 ) -> tuple[ApplicationRuntime, ProviderRuntimeManager]:
-    settings = _settings("nvidia_nim/fallback").model_copy(
-        update={"nvidia_nim_api_keys": normalize_api_keys("test-key")}
-    )
+    settings = _settings("nvidia_nim/fallback", NVIDIA_NIM_API_KEY="test-key")
     manager = ProviderRuntimeManager(
         settings,
-        runtime_factory=lambda snapshot, admission_registry: ProviderRuntime(
-            snapshot,
-            admission_registry,
-            {("nvidia_nim", 1): provider},
+        runtime_factory=lambda snapshot, admission_registry, history_cache=None: (
+            ProviderRuntime(
+                snapshot,
+                admission_registry,
+                None,
+                {("nvidia_nim", 1): provider},
+            )
         ),
     )
     return ApplicationRuntime(
@@ -348,7 +348,9 @@ async def test_stop_all_maps_messaging_outcome_to_application_count() -> None:
 
 
 @pytest.mark.asyncio
-async def test_provider_apply_constructs_before_commit_then_publishes(tmp_path) -> None:
+async def test_provider_apply_constructs_before_commit_then_publishes(
+    tmp_path: Path,
+) -> None:
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
         _settings("nvidia_nim/old"),
@@ -392,7 +394,9 @@ async def test_provider_apply_constructs_before_commit_then_publishes(tmp_path) 
 
 
 @pytest.mark.asyncio
-async def test_candidate_failure_never_commits_and_preserves_current(tmp_path) -> None:
+async def test_candidate_failure_never_commits_and_preserves_current(
+    tmp_path: Path,
+) -> None:
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
         _settings("nvidia_nim/old"),
@@ -423,7 +427,7 @@ async def test_candidate_failure_never_commits_and_preserves_current(tmp_path) -
 
 @pytest.mark.asyncio
 async def test_persistence_failure_closes_candidate_and_preserves_current(
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
@@ -457,7 +461,9 @@ async def test_persistence_failure_closes_candidate_and_preserves_current(
 
 
 @pytest.mark.asyncio
-async def test_restart_required_apply_commits_without_hot_publication(tmp_path) -> None:
+async def test_restart_required_apply_commits_without_hot_publication(
+    tmp_path: Path,
+) -> None:
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
         _settings("nvidia_nim/old"),
@@ -511,7 +517,9 @@ async def test_restart_required_apply_commits_without_hot_publication(tmp_path) 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pending", [(), ("PORT",)])
 @pytest.mark.parametrize("status", list(CredentialStatus))
-async def test_credential_checks_gate_both_apply_paths(tmp_path, pending, status):
+async def test_credential_checks_gate_both_apply_paths(
+    tmp_path: Path, pending: tuple[str, ...], status: CredentialStatus
+) -> None:
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
         _settings("nvidia_nim/old"), runtime_factory=factory
@@ -569,7 +577,7 @@ async def test_credential_checks_gate_both_apply_paths(tmp_path, pending, status
 
 
 @pytest.mark.asyncio
-async def test_cancelled_credential_check_never_commits(tmp_path):
+async def test_cancelled_credential_check_never_commits(tmp_path: Path) -> None:
     manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
     runtime = ApplicationRuntime(
         manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
@@ -626,7 +634,7 @@ async def test_close_drains_messaging_before_transcriber_and_is_idempotent() -> 
     assert runtime._messaging._transcriber is None
     assert runtime._messaging._messaging_runtime is None
     assert runtime._messaging._messaging_workflow is None
-    assert runtime.is_closed is True
+    assert runtime.is_closed
 
 
 @pytest.mark.asyncio
@@ -685,7 +693,7 @@ async def test_close_retries_runtime_before_closing_later_resources() -> None:
     ]
     assert runtime._messaging._messaging_runtime is None
     assert runtime._messaging._transcriber is None
-    assert runtime._closed is True
+    assert runtime._closed
 
 
 @pytest.mark.asyncio
@@ -790,7 +798,7 @@ async def test_close_retries_workflow_close_before_closing_delivery() -> None:
         "workflow.close",
         "messaging.close",
     ]
-    assert runtime._closed is True
+    assert runtime._closed
 
 
 @pytest.mark.asyncio
@@ -902,7 +910,7 @@ async def test_cancelled_application_close_remains_retryable() -> None:
 
     assert transcriber.close_calls == 2
     assert runtime._messaging._transcriber is None
-    assert runtime._closed is True
+    assert runtime._closed
 
 
 @pytest.mark.asyncio
@@ -1105,7 +1113,7 @@ async def test_public_start_retains_persistently_unclean_partial_messaging_graph
         "messaging.close",
         "transcriber.close",
     ]
-    assert runtime.is_closed is True
+    assert runtime.is_closed
 
 
 @pytest.mark.asyncio
@@ -1209,9 +1217,11 @@ async def test_composition_publishes_startup_notice_after_runtime_and_repair() -
     workflow.repair_restored_statuses = AsyncMock(
         side_effect=lambda: events.append("workflow.repair")
     )
-    workflow.publish_startup_notice = AsyncMock(
-        side_effect=lambda published: events.append("workflow.notice")
-    )
+
+    def side_effect_2(published: object):
+        return events.append("workflow.notice")
+
+    workflow.publish_startup_notice = AsyncMock(side_effect=side_effect_2)
     workflow.close = AsyncMock()
     cli_manager = MagicMock()
 
@@ -1246,7 +1256,9 @@ async def test_composition_publishes_startup_notice_after_runtime_and_repair() -
 
 
 @pytest.mark.asyncio
-async def test_folder_picker_is_stopped_before_http_shutdown_drains(monkeypatch):
+async def test_folder_picker_is_stopped_before_http_shutdown_drains(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import uvicorn
 
     from free_claude_code.cli.uvicorn_server import RuntimeServer
@@ -1255,7 +1267,7 @@ async def test_folder_picker_is_stopped_before_http_shutdown_drains(monkeypatch)
     started = asyncio.Event()
     signals = []
 
-    async def select(_initial, stop):
+    async def select(_initial, stop: asyncio.Event):
         signals.append(stop)
         started.set()
         await stop.wait()
@@ -1265,7 +1277,7 @@ async def test_folder_picker_is_stopped_before_http_shutdown_drains(monkeypatch)
     request = asyncio.create_task(runtime.pick_folder(None))
     await started.wait()
 
-    async def drain(_server, sockets=None):
+    async def drain(_server, sockets: object = None):
         assert signals[0].is_set()
         assert await request is None
 

@@ -22,6 +22,7 @@ from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.messaging.voice import Transcriber
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.github_copilot.auth import CopilotAuthManager
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.openai_codex.auth import OpenAIAuthManager
 from free_claude_code.providers.runtime.runtime import ProviderRuntime, create_provider
 
@@ -51,7 +52,7 @@ def build_asgi_app(
         level=settings.log_level,
         verbose_third_party=settings.log_raw_api_payloads,
     )
-    openai_auth = OpenAIAuthManager(proxy=settings.openai_proxy)
+    openai_auth = OpenAIAuthManager(proxy=settings.providers["openai"].proxy)
     copilot_auth = CopilotAuthManager()
     copilot_factory = partial(_load_copilot_provider, auth=copilot_auth)
     openai_factory = partial(_load_openai_provider, auth=openai_auth)
@@ -95,6 +96,7 @@ def build_asgi_app(
     services = ApiServices(
         requests=provider_manager,
         admin=runtime,
+        integrations=runtime.integrations,
         tasks=runtime,
         web_tools=HTTPWebToolsClient(),
         code=code_service,
@@ -109,8 +111,11 @@ def _load_openai_provider(*, auth: OpenAIAuthManager) -> ProviderFactory:
         config: ProviderConfig,
         _settings: Settings,
         admission: ProviderAdmissionController,
+        history_cache: HistoryModeCache | None = None,
     ) -> BaseProvider:
-        return OpenAICodexProvider(config, auth=auth, admission=admission)
+        return OpenAICodexProvider(
+            config, auth=auth, admission=admission, history_cache=history_cache
+        )
 
     return construct
 
@@ -122,8 +127,11 @@ def _load_copilot_provider(*, auth: CopilotAuthManager) -> ProviderFactory:
         config: ProviderConfig,
         _settings: Settings,
         admission: ProviderAdmissionController,
+        history_cache: HistoryModeCache | None = None,
     ) -> BaseProvider:
-        return GitHubCopilotProvider(config, auth=auth, admission=admission)
+        return GitHubCopilotProvider(
+            config, auth=auth, admission=admission, history_cache=history_cache
+        )
 
     return construct
 
@@ -140,7 +148,7 @@ async def _create_transcriber(settings: Settings) -> Transcriber | None:
                 NvidiaNimTranscriber,
                 model=settings.whisper_model,
                 api_key=_required_voice_key(
-                    first_api_key(settings.nvidia_nim_api_keys)
+                    first_api_key(settings.providers["nvidia_nim"].api_keys)
                 ),
             )
         from free_claude_code.messaging.transcription import TranscriptionService
@@ -149,7 +157,9 @@ async def _create_transcriber(settings: Settings) -> Transcriber | None:
             TranscriptionService,
             model=settings.whisper_model,
             device=settings.whisper_device,
-            huggingface_api_key=first_api_key(settings.huggingface_api_keys),
+            huggingface_api_key=first_api_key(
+                settings.providers["huggingface"].api_keys
+            ),
         )
 
     constructor = await run_sync_owned(load)

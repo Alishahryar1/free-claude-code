@@ -7,14 +7,16 @@ import openai
 import pytest
 from httpx2 import Request, Response
 
-from free_claude_code.config.nim import NimSettings
+from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
+    sdk_chat_chunk,
 )
 
 
@@ -36,7 +38,7 @@ def _connection_error(message: str = "connect failed") -> openai.APIConnectionEr
 
 @pytest.mark.parametrize("status_code", [500, 502, 503, 504])
 @pytest.mark.asyncio
-async def test_nim_stream_retries_on_openai_5xx_then_streams(status_code):
+async def test_nim_stream_retries_on_openai_5xx_then_streams(status_code: int) -> None:
     config = make_provider_config(
         api_key="test_key",
         base_url="https://test.api.nvidia.com/v1",
@@ -46,7 +48,6 @@ async def test_nim_stream_retries_on_openai_5xx_then_streams(status_code):
     )
     provider = NvidiaNimProvider(
         config,
-        nim_settings=NimSettings(),
         admission=immediate_admission(),
     )
     req = make_messages_request()
@@ -61,7 +62,7 @@ async def test_nim_stream_retries_on_openai_5xx_then_streams(status_code):
     mock_chunk.usage = None
 
     async def mock_stream():
-        yield mock_chunk
+        yield sdk_chat_chunk(mock_chunk)
 
     with (
         patch.object(
@@ -74,14 +75,18 @@ async def test_nim_stream_retries_on_openai_5xx_then_streams(status_code):
             _internal_5xx(status_code),
             SDKStreamDouble(mock_stream()),
         ]
-        events = [e async for e in provider.stream_messages(req)]
+        events = [
+            frame
+            async for e in provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
+        ]
 
     assert mock_create.await_count == 2
     assert any("Hi" in e for e in events)
 
 
 @pytest.mark.asyncio
-async def test_nim_stream_retries_on_pre_stream_connection_error_then_streams():
+async def test_nim_stream_retries_on_pre_stream_connection_error_then_streams() -> None:
     config = make_provider_config(
         api_key="test_key",
         base_url="https://test.api.nvidia.com/v1",
@@ -91,7 +96,6 @@ async def test_nim_stream_retries_on_pre_stream_connection_error_then_streams():
     )
     provider = NvidiaNimProvider(
         config,
-        nim_settings=NimSettings(),
         admission=immediate_admission(),
     )
     req = make_messages_request()
@@ -106,7 +110,7 @@ async def test_nim_stream_retries_on_pre_stream_connection_error_then_streams():
     mock_chunk.usage = None
 
     async def mock_stream():
-        yield mock_chunk
+        yield sdk_chat_chunk(mock_chunk)
 
     with (
         patch.object(
@@ -116,14 +120,18 @@ async def test_nim_stream_retries_on_pre_stream_connection_error_then_streams():
         ) as mock_create,
     ):
         mock_create.side_effect = [_connection_error(), SDKStreamDouble(mock_stream())]
-        events = [e async for e in provider.stream_messages(req)]
+        events = [
+            frame
+            async for e in provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
+        ]
 
     assert mock_create.await_count == 2
     assert any("Recovered" in e for e in events)
 
 
 @pytest.mark.asyncio
-async def test_nim_stream_connection_error_exhausted_emits_cause_chain():
+async def test_nim_stream_connection_error_exhausted_emits_cause_chain() -> None:
     config = make_provider_config(
         api_key="test_key",
         base_url="https://test.api.nvidia.com/v1",
@@ -133,7 +141,6 @@ async def test_nim_stream_connection_error_exhausted_emits_cause_chain():
     )
     provider = NvidiaNimProvider(
         config,
-        nim_settings=NimSettings(),
         admission=immediate_admission(),
     )
     req = make_messages_request()
@@ -146,12 +153,18 @@ async def test_nim_stream_connection_error_exhausted_emits_cause_chain():
             new_callable=AsyncMock,
             side_effect=error,
         ) as mock_create,
-        patch("free_claude_code.providers.openai_chat.transport.trace_event") as trace,
+        patch("free_claude_code.providers.attempt_loop.loop.trace_event") as trace,
         pytest.raises(ExecutionFailure) as exc_info,
     ):
-        [e async for e in provider.stream_messages(req, request_id="req_conn")]
+        [
+            frame
+            async for e in provider.stream_messages(
+                req, provider_call(req.model, request_id="req_conn")
+            )
+            for frame in e.frames
+        ]
 
-    assert mock_create.await_count == 5
+    assert mock_create.await_count == PROVIDER_MAX_ATTEMPTS_DEFAULT
     error_traces = [
         call.kwargs
         for call in trace.call_args_list
@@ -174,9 +187,9 @@ async def test_nim_stream_connection_error_exhausted_emits_cause_chain():
 )
 @pytest.mark.asyncio
 async def test_nim_stream_openai_5xx_exhausted_emits_user_message(
-    status_code,
-    expect_substr,
-):
+    status_code: int,
+    expect_substr: str,
+) -> None:
     config = make_provider_config(
         api_key="test_key",
         base_url="https://test.api.nvidia.com/v1",
@@ -186,7 +199,6 @@ async def test_nim_stream_openai_5xx_exhausted_emits_user_message(
     )
     provider = NvidiaNimProvider(
         config,
-        nim_settings=NimSettings(),
         admission=immediate_admission(),
     )
     req = make_messages_request()
@@ -200,7 +212,11 @@ async def test_nim_stream_openai_5xx_exhausted_emits_user_message(
     ):
         mock_create.side_effect = _internal_5xx(status_code)
         with pytest.raises(ExecutionFailure) as exc_info:
-            [e async for e in provider.stream_messages(req)]
+            [
+                frame
+                async for e in provider.stream_messages(req, provider_call(req.model))
+                for frame in e.frames
+            ]
 
-    assert mock_create.await_count == 5
+    assert mock_create.await_count == PROVIDER_MAX_ATTEMPTS_DEFAULT
     assert expect_substr in exc_info.value.message.lower()

@@ -9,11 +9,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from free_claude_code.core.trace import extract_claude_session_id_from_headers
 
+from .generation_paths import generation_api
+
 REQUEST_ID_HEADER = "request-id"
 OPENAI_REQUEST_ID_HEADER = "x-request-id"
 _REQUEST_ID_STATE_ATTRIBUTE = "fcc_request_id"
 _OPENAI_REQUEST_ID_PATHS = frozenset(
-    {"/v1/responses", "/v1/models", "/muse-code/models"}
+    {"/v1/responses", "/v1/chat/completions", "/v1/models", "/muse-code/models"}
 )
 
 
@@ -34,17 +36,18 @@ class RequestCorrelationMiddleware:
             return
 
         request_id = new_request_id()
-        state = scope.setdefault("state", {})
+        state: dict[str, object] = scope.setdefault("state", {})
         state[_REQUEST_ID_STATE_ATTRIBUTE] = request_id
-        method = scope.get("method", "")
-        path = scope.get("path", "")
+        method: str = scope.get("method", "")
+        path: str = scope.get("path", "")
         request_headers = Headers(scope=scope)
         claude_sid = extract_claude_session_id_from_headers(request_headers)
 
         async def send_with_correlation(message: Message) -> None:
             if message["type"] == "http.response.start":
                 message = dict(message)
-                raw_headers = list(message.get("headers", ()))
+                headers: list[tuple[bytes, bytes]] = message.get("headers", [])
+                raw_headers = list(headers)
                 _set_request_id_headers(
                     MutableHeaders(raw=raw_headers),
                     request_id=request_id,
@@ -96,5 +99,5 @@ def _set_request_id_headers(
     path: str,
 ) -> None:
     headers[REQUEST_ID_HEADER] = request_id
-    if path in _OPENAI_REQUEST_ID_PATHS:
+    if path in _OPENAI_REQUEST_ID_PATHS or generation_api(path) == "gemini":
         headers[OPENAI_REQUEST_ID_HEADER] = request_id

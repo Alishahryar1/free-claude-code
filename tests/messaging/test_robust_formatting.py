@@ -2,13 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from free_claude_code.messaging.rendering.telegram_markdown import (
-    escape_md_v2,
-    escape_md_v2_code,
-    mdv2_bold,
-    mdv2_code_inline,
-    render_markdown_to_mdv2,
-)
+from free_claude_code.messaging.rendering.markdown import TELEGRAM_MARKDOWN_V2
 from free_claude_code.messaging.transcript import RenderCtx, TranscriptBuffer
 
 
@@ -22,15 +16,15 @@ def handler():
 
 def _ctx() -> RenderCtx:
     return RenderCtx(
-        bold=mdv2_bold,
-        code_inline=mdv2_code_inline,
-        escape_code=escape_md_v2_code,
-        escape_text=escape_md_v2,
-        render_markdown=render_markdown_to_mdv2,
+        bold=TELEGRAM_MARKDOWN_V2.bold,
+        code_inline=TELEGRAM_MARKDOWN_V2.code_inline,
+        escape_code=TELEGRAM_MARKDOWN_V2.escape_code,
+        escape_text=TELEGRAM_MARKDOWN_V2.escape,
+        render_markdown=TELEGRAM_MARKDOWN_V2.render,
     )
 
 
-def test_truncation_closes_code_blocks(handler):
+def test_truncation_closes_code_blocks(handler: object) -> None:
     """Verify that truncation correctly closes open code blocks."""
     t = TranscriptBuffer()
     t.apply(
@@ -53,7 +47,7 @@ def test_truncation_closes_code_blocks(handler):
     assert msg.endswith("```") or "✅ *Complete*" in msg.split("```")[-1]
 
 
-def test_truncation_preserves_status(handler):
+def test_truncation_preserves_status(handler: object) -> None:
     """Verify that status is still appended after truncation."""
     status = "READY_STATUS"
     t = TranscriptBuffer()
@@ -64,7 +58,7 @@ def test_truncation_preserves_status(handler):
     assert status in msg
 
 
-def test_empty_components_with_status(handler):
+def test_empty_components_with_status(handler: object) -> None:
     """Verify message building with just a status."""
     status = "Simple Status"
     t = TranscriptBuffer()
@@ -72,25 +66,20 @@ def test_empty_components_with_status(handler):
     assert msg == "\n\nSimple Status"
 
 
-def test_render_markdown_unclosed_markdown():
+def test_render_markdown_unclosed_markdown() -> None:
     """Malformed markdown (e.g. unclosed *) does not crash and produces acceptable output."""
-    from free_claude_code.messaging.rendering.telegram_markdown import (
-        render_markdown_to_mdv2,
-    )
+    from free_claude_code.messaging.rendering.markdown import TELEGRAM_MARKDOWN_V2
 
     md = "*bold without close"
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert out is not None
     assert "bold" in out
 
 
-def test_escape_md_v2_unicode_emoji():
+def test_escape_md_v2_unicode_emoji() -> None:
     """Unicode and emoji pass through correctly (no special char escaping needed)."""
-    from free_claude_code.messaging.rendering.telegram_markdown import (
-        escape_md_v2,
-        escape_md_v2_code,
-    )
+    from free_claude_code.messaging.rendering.markdown import TELEGRAM_MARKDOWN_V2
 
     text = "Hello 世界 🎉 café"
-    assert escape_md_v2(text) == text
-    assert escape_md_v2_code(text) == text
+    assert TELEGRAM_MARKDOWN_V2.escape(text) == text
+    assert TELEGRAM_MARKDOWN_V2.escape_code(text) == text

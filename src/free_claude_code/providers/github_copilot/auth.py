@@ -116,7 +116,7 @@ class CopilotAuthManager:
         self._closed = False
         try:
             self._read_state()
-        except OSError, ValueError, UnicodeError:
+        except OSError, ValueError:
             self._enabled = False
             self._identity = None
             self._last_error = (
@@ -400,8 +400,6 @@ class CopilotAuthManager:
                 self._enabled = True
                 self._broker = broker
                 self._last_error = None
-        except asyncio.CancelledError:
-            raise
         except Exception as error:
             if self._attempt_id == attempt and not self._closed:
                 self._last_error = (

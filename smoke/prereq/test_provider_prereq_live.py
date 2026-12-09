@@ -3,11 +3,6 @@ import time
 import httpx
 import pytest
 
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    text_content,
-    thinking_content,
-)
 from smoke.lib.config import ProviderModel, SmokeConfig
 from smoke.lib.e2e import ProviderMatrixDriver
 from smoke.lib.http import collect_message_stream, conversation_headers, message_payload
@@ -15,6 +10,11 @@ from smoke.lib.server import start_server
 from smoke.lib.skips import (
     skip_if_upstream_unavailable_events,
     skip_if_upstream_unavailable_exception,
+)
+from tests.stream_contracts import (
+    assert_anthropic_stream_contract,
+    text_content,
+    thinking_content,
 )
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("providers")]

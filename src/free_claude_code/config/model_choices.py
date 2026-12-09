@@ -2,7 +2,7 @@
 
 # Gateway IDs are only shown when discovered; never synthesize gateway routes.
 _MINIMAX_CHOICES = {
-    "minimax": ("MiniMax-", ("MiniMax-M3.1-Flash", "MiniMax-M3")),
+    "minimax": ("MiniMax-", ("MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3")),
     "open_router": (
         "minimax/minimax-",
         ("minimax/minimax-m3.1-flash:free", "minimax/minimax-m3"),
@@ -41,6 +41,6 @@ def model_choice_order(provider: str, model: str) -> tuple[str, int]:
     """Place Flash first within MiniMax's current choices."""
     policy = _MINIMAX_CHOICES.get(provider)
     current = policy[1] if policy else ()
-    if len(current) == 2 and model in current:
-        return current[1].casefold(), current.index(model)
+    if len(current) > 1 and model in current:
+        return current[-1].casefold(), current.index(model)
     return model.casefold(), 0

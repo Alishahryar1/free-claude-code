@@ -14,7 +14,7 @@ from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
 
 
-def test_custom_display_names_sort_as_labels_without_changing_model_identity():
+def test_custom_display_names_sort_as_labels_without_changing_model_identity() -> None:
     names = ["Team/West", "/Gateway", "Team", "z"]
     definitions = tuple(
         CustomProviderDefinition(
@@ -49,7 +49,7 @@ def test_custom_display_names_sort_as_labels_without_changing_model_identity():
     )
 
 
-def test_catalog_sorts_components_and_preserves_exact_identity_and_default():
+def test_catalog_sorts_components_and_preserves_exact_identity_and_default() -> None:
     settings = Settings.model_construct(
         model="open_router/Zulu",
         model_fable=None,
@@ -102,7 +102,7 @@ def test_catalog_sorts_components_and_preserves_exact_identity_and_default():
     )
 
 
-def test_catalog_retains_configured_models_and_enriches_each_reference_once():
+def test_catalog_retains_configured_models_and_enriches_each_reference_once() -> None:
     settings = Settings.model_construct(
         model="open_router/shared",
         model_opus="open_router/shared",
@@ -164,6 +164,22 @@ def test_unverified_flash_gateway_is_not_synthesized(provider, m3, legacy):
     infos = tuple(ProviderModelInfo(f"{provider}/{model}") for model in (legacy, m3))
     catalog = read_model_catalog(ModelCatalogSnapshot(Settings(model=current), infos))
     assert [model.provider_model_ref for model in catalog.models] == [current]
+
+
+def test_minimax_m4_discovery_and_order():
+    models = ("MiniMax-M3", "MiniMax-M4", "MiniMax-M3.1-Flash")
+    refs = tuple(f"minimax/{model}" for model in models)
+    catalog = read_model_catalog(
+        ModelCatalogSnapshot(
+            Settings(model=refs[1]), tuple(ProviderModelInfo(ref) for ref in refs)
+        )
+    )
+    assert [model.provider_model_ref for model in catalog.models] == [
+        refs[2],
+        refs[1],
+        refs[0],
+    ]
+    assert catalog.default_model_id == refs[1]
 
 
 def test_minimax_unknown_model_still_resolves_as_explicit_selection():

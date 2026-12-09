@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -21,13 +22,20 @@ from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime import provider_manager
-from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from free_claude_code.runtime.provider_manager import (
+    ModelCatalogPublisher,
+    ProviderRuntimeManager,
+)
+from tests.assertions import require_present
 from tests.runtime.catalog_support import finish_discovery, finish_publication
+from tests.wire_payload import object_payload
 
 LOCAL_IDS = ("lmstudio", "llamacpp", "ollama")
 
 
-def provider(*ids, error=None):
+def provider(
+    *ids: str, error: Exception | Callable[[], Awaitable[object]] | None = None
+):
     value = MagicMock(spec=BaseProvider)
     value.list_model_infos = AsyncMock(
         return_value=frozenset(ProviderModelInfo(model) for model in ids),
@@ -37,7 +45,12 @@ def provider(*ids, error=None):
     return value
 
 
-def manager_for(settings=None, providers=None, **kwargs):
+def manager_for(
+    settings: Settings | None = None,
+    providers: dict[str, MagicMock] | None = None,
+    *,
+    model_catalog_publisher: ModelCatalogPublisher | None = None,
+):
     settings = settings or Settings()
     providers = providers or {name: provider(name + "-model") for name in LOCAL_IDS}
     all_providers = {
@@ -47,17 +60,18 @@ def manager_for(settings=None, providers=None, **kwargs):
     }
     return ProviderRuntimeManager(
         settings,
-        runtime_factory=lambda snapshot, registry: ProviderRuntime(
+        runtime_factory=lambda snapshot, registry, history_cache=None: ProviderRuntime(
             snapshot,
             registry,
+            None,
             {(name, 1): value for name, value in all_providers.items()},
         ),
-        **kwargs,
+        model_catalog_publisher=model_catalog_publisher,
     )
 
 
 @pytest.mark.asyncio
-async def test_startup_discovers_unselected_locals_once_and_publishes_them():
+async def test_startup_discovers_unselected_locals_once_and_publishes_them() -> None:
     providers = {name: provider(name + "-model") for name in LOCAL_IDS}
     publisher = MagicMock()
     manager = manager_for(providers=providers, model_catalog_publisher=publisher)
@@ -83,7 +97,9 @@ async def test_startup_discovers_unselected_locals_once_and_publishes_them():
 
 
 @pytest.mark.asyncio
-async def test_cancelled_local_waiter_preserves_probe_and_refresh_recovers_inventory():
+async def test_cancelled_local_waiter_preserves_probe_and_refresh_recovers_inventory() -> (
+    None
+):
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def held():
@@ -120,12 +136,12 @@ async def test_cancelled_local_waiter_preserves_probe_and_refresh_recovers_inven
 
 
 @pytest.mark.asyncio
-async def test_shutdown_cancels_owned_local_probes_and_cleans_providers():
+async def test_shutdown_cancels_owned_local_probes_and_cleans_providers() -> None:
     started = set()
     cancelled = set()
     ready = asyncio.Event()
 
-    def held(name):
+    def held(name: str):
         async def list_models():
             started.add(name)
             if started == set(LOCAL_IDS):
@@ -151,8 +167,8 @@ async def test_shutdown_cancels_owned_local_probes_and_cleans_providers():
 
 @pytest.mark.asyncio
 async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_readiness(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         provider_manager, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05, raising=False
     )
@@ -160,7 +176,7 @@ async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_read
     cancelled = set()
     all_started = asyncio.Event()
 
-    def held(name):
+    def held(name: str):
         async def list_models():
             entered.add(name)
             if len(entered) == len(LOCAL_IDS):
@@ -188,7 +204,10 @@ async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_read
         status = manager.catalog_status()
         assert status["catalog"] == "ready"
         assert status["catalog_file"] == "ready"
-        assert all(status["providers"][name] == "unavailable" for name in LOCAL_IDS)
+        assert all(
+            object_payload(status["providers"])[name] == "unavailable"
+            for name in LOCAL_IDS
+        )
     finally:
         await manager.close()
 
@@ -198,8 +217,8 @@ async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_read
 )
 @pytest.mark.asyncio
 async def test_optional_absence_is_quiet_but_shared_manual_test_keeps_failure(
-    failure, caplog
-):
+    failure: Exception, caplog: pytest.LogCaptureFixture
+) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def fail():
@@ -223,7 +242,10 @@ async def test_optional_absence_is_quiet_but_shared_manual_test_keeps_failure(
         assert result.failed_provider_ids == ("ollama",)
         assert "private-url" not in str(result.failure_messages)
         assert providers["ollama"].list_model_infos.await_count == 1
-        assert manager.catalog_status()["providers"]["ollama"] == "unavailable"
+        assert (
+            object_payload(manager.catalog_status()["providers"])["ollama"]
+            == "unavailable"
+        )
         assert not [record for record in caplog.records if record.levelno >= 30]
     finally:
         release.set()
@@ -235,8 +257,8 @@ async def test_optional_absence_is_quiet_but_shared_manual_test_keeps_failure(
     ["managed_default", "process_default", "url", "proxy", "model", "fallback"],
 )
 @pytest.mark.asyncio
-async def test_explicit_local_configuration_reports_failure(intent):
-    default_url = Settings().ollama_base_url
+async def test_explicit_local_configuration_reports_failure(intent: str) -> None:
+    default_url = require_present(PROVIDER_CATALOG["ollama"].default_base_url)
     expected_provider = "lmstudio" if intent == "proxy" else "ollama"
     if intent == "managed_default":
         settings = compose_settings_snapshot(
@@ -248,21 +270,24 @@ async def test_explicit_local_configuration_reports_failure(intent):
         ).settings
     else:
         changes = {
-            "url": {"ollama_base_url": "http://localhost:11435"},
-            "proxy": {"lmstudio_proxy": "http://localhost:8000"},
+            "url": {"OLLAMA_BASE_URL": "http://localhost:11435"},
+            "proxy": {"LMSTUDIO_PROXY": "http://localhost:8000"},
             "model": {"model": "ollama/test-model"},
             "fallback": {
                 "model_fallbacks": (ModelFallback(model="ollama/test-model"),)
             },
         }
-        settings = Settings().model_copy(update=changes[intent])
+        settings = Settings.model_validate(changes[intent])
     providers = {name: provider(error=ConnectionError()) for name in LOCAL_IDS}
     manager = manager_for(settings, providers)
     try:
         result = await manager.refresh_model_list_cache()
         assert result.failed_provider_ids == (expected_provider,)
         assert expected_provider in result.failure_messages
-        assert manager.catalog_status()["providers"][expected_provider] == "failed"
+        assert (
+            object_payload(manager.catalog_status()["providers"])[expected_provider]
+            == "failed"
+        )
     finally:
         await manager.close()
 
@@ -280,7 +305,9 @@ async def test_explicit_local_configuration_reports_failure(intent):
     ],
 )
 @pytest.mark.asyncio
-async def test_responding_or_broken_optional_provider_reports_real_errors(failure):
+async def test_responding_or_broken_optional_provider_reports_real_errors(
+    failure: Exception,
+) -> None:
     providers = {
         name: provider(error=failure if name == "ollama" else ConnectionError())
         for name in LOCAL_IDS
@@ -290,34 +317,34 @@ async def test_responding_or_broken_optional_provider_reports_real_errors(failur
         result = await manager.refresh_model_list_cache()
         assert result.failed_provider_ids == ("ollama",)
         assert "private-response" not in str(result.failure_messages)
-        assert manager.catalog_status()["providers"]["ollama"] == "failed"
+        assert (
+            object_payload(manager.catalog_status()["providers"])["ollama"] == "failed"
+        )
     finally:
         await manager.close()
 
 
 @pytest.mark.parametrize(
-    ("local_id", "attr"),
+    ("local_id", "key"),
     [
-        (name, attr)
+        (name, key)
         for name in LOCAL_IDS
-        for attr in (
-            PROVIDER_CATALOG[name].base_url_attr,
-            PROVIDER_CATALOG[name].proxy_attr,
+        for key in (
+            PROVIDER_CATALOG[name].base_url_env,
+            PROVIDER_CATALOG[name].proxy_env,
         )
-        if attr is not None
+        if key is not None
     ],
 )
 @pytest.mark.asyncio
 async def test_local_endpoint_change_discards_old_inventory_on_failed_rediscovery(
-    local_id, attr
-):
+    local_id: str, key: str
+) -> None:
     providers = {name: provider(error=ConnectionError()) for name in LOCAL_IDS}
     manager = manager_for(providers=providers)
     try:
         manager.cache_model_infos(local_id, {ProviderModelInfo("old-server-model")})
-        settings = manager.current_settings().model_copy(
-            update={attr: "http://localhost:9999"}
-        )
+        settings = Settings.model_validate({key: "http://localhost:9999"})
         await manager.replace(settings, commit=AsyncMock())
         await finish_discovery(manager)
         assert local_id not in manager.cached_model_ids()
@@ -330,8 +357,8 @@ async def test_local_endpoint_change_discards_old_inventory_on_failed_rediscover
 
 @pytest.mark.asyncio
 async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_quiet(
-    monkeypatch, caplog
-):
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     monkeypatch.setattr(provider_manager, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05)
     controller = ProviderAdmissionController(
         provider_name="ollama",
@@ -389,8 +416,8 @@ async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_
 )
 @pytest.mark.asyncio
 async def test_local_deadline_preserves_actual_failure_during_admission_backoff(
-    monkeypatch, failure
-):
+    monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
     monkeypatch.setattr(provider_manager, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05)
     controller = ProviderAdmissionController(
         provider_name="ollama",

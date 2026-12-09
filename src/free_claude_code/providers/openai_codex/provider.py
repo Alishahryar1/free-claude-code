@@ -1,28 +1,31 @@
 """ChatGPT Codex provider backed by shared SDK Responses execution."""
 
-import asyncio
 import sys
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from importlib.metadata import PackageNotFoundError, version
-from typing import Any
+from typing import override
 
 import httpx2
 from openai import AsyncOpenAI
 from packaging.version import Version
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
-from free_claude_code.core.stream_recovery import ContinuationSeed
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
+    ProviderCorrectionAction,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.endpoint import RequestEndpoint
-from free_claude_code.providers.failure_policy import provider_authentication_status
+from free_claude_code.providers.failure_classification import classify
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.model_listing import (
     optional_input_modalities,
@@ -31,7 +34,11 @@ from free_claude_code.providers.model_listing import (
 )
 from free_claude_code.providers.openai_client import OpenAIRequestClient
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
-from free_claude_code.providers.request_recovery import RequestRecovery
+from free_claude_code.providers.stream_failure_resolution import (
+    Repair,
+    Stage,
+    repairs,
+)
 
 from .auth import OpenAIAuthManager
 from .endpoint import CodexEndpointContext
@@ -52,9 +59,10 @@ class OpenAICodexProvider(BaseProvider):
         *,
         auth: OpenAIAuthManager,
         admission: ProviderAdmissionController,
+        history_cache: HistoryModeCache | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
-        super().__init__(config)
+        super().__init__(config, history_cache=history_cache)
         self._auth = auth
         self._admission = admission
         self._client_headers = {
@@ -82,6 +90,7 @@ class OpenAICodexProvider(BaseProvider):
         self._responses = OpenAIResponsesTransport(
             client=self._client,
             admission=admission,
+            history_cache=self._history_cache,
             provider_name="OpenAI",
             read_timeout_s=config.http_read_timeout,
             log_raw_sse_events=config.log_raw_sse_events,
@@ -104,12 +113,12 @@ class OpenAICodexProvider(BaseProvider):
         """Discover models visible to the currently connected ChatGPT account."""
         return _model_infos(await self._list_models_payload())
 
-    async def _list_models_payload(self) -> Any:
+    async def _list_models_payload(self) -> object:
         """Admit each catalog GET while borrowing request-scoped SDK credentials."""
-        execution = self._admission.start_execution()
+        execution = self._admission.start_execution(model=None)
         endpoint = RequestEndpoint(self._endpoint())
         request_client = OpenAIRequestClient(self._pool)
-        recovery = RequestRecovery(execution, endpoint=endpoint)
+        refreshed = False
         try:
             while execution.can_attempt:
                 scope: ProviderAttemptScope | None = None
@@ -135,18 +144,32 @@ class OpenAICodexProvider(BaseProvider):
                     await attempt.accept()
                     execution.succeed()
                     return payload
-                except asyncio.CancelledError:
-                    raise
                 except Exception as error:
                     if scope is not None:
-                        if await recovery.retry_authentication(
-                            error, provider_authentication_status(error), scope.attempt
+                        found = repairs(
+                            stage=Stage.OPEN,
+                            auth_status=classify(error).auth_status,
+                            can_refresh=endpoint.can_refresh,
+                            refreshed=refreshed,
+                            content_released=None,
+                            attempt_content_released=False,
+                            normal_stop_seen=False,
+                            continuing=False,
+                        )
+                        if (
+                            Repair.REFRESH in found
+                            and await scope.attempt.correct(error)
+                            is ProviderCorrectionAction.RETRY
                         ):
+                            refreshed = True
+                            endpoint.request_refresh()
                             continue
                         if not scope.attempt.accepted:
                             decision = await scope.attempt.fail(error)
                             if decision.retry_allowed:
                                 continue
+                            if decision.error is not error:
+                                raise decision.error from error
                     execution.fail(error)
                     raise
                 finally:
@@ -162,48 +185,33 @@ class OpenAICodexProvider(BaseProvider):
                 execution.abandon()
 
     def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[str]:
+        self, request: MessagesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
         return self._responses.stream_messages(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            endpoint_context=self._endpoint(session_id=str(uuid.uuid4())),
-            model_info=model_info,
-            continuation=continuation,
+            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
+        )
+
+    @override
+    def stream_chat(
+        self, request: ChatRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        return self._responses.stream_chat(
+            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
+        )
+
+    @override
+    def stream_gemini(
+        self, request: GeminiRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        return self._responses.stream_gemini(
+            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
         )
 
     def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[str]:
+        self, request: OpenAIResponsesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
         return self._responses.stream_responses(
-            request,
-            input_tokens=input_tokens,
-            request_id=request_id,
-            response_model=response_model or request.model,
-            reasoning=reasoning,
-            endpoint_context=self._endpoint(session_id=str(uuid.uuid4())),
-            continuation=continuation,
+            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
         )
 
 
@@ -226,7 +234,7 @@ async def _endpoint_required() -> str:
     )
 
 
-def _model_infos(payload: Any) -> frozenset[ProviderModelInfo]:
+def _model_infos(payload: object) -> frozenset[ProviderModelInfo]:
     if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
         raise ValueError("OpenAI model-list response is missing the models array.")
     infos: set[ProviderModelInfo] = set()

@@ -8,7 +8,7 @@ from loguru import logger
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from free_claude_code.core.anthropic.stream_contracts import SSEEvent
+from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
 from free_claude_code.core.request_outcomes import (
     RequestOutcome,
@@ -17,11 +17,17 @@ from free_claude_code.core.request_outcomes import (
     record_request_failure,
 )
 
+from .generation_paths import generation_api
+
 _FAILURE_EVENTS = frozenset({"error", "response.error", "response.failed"})
 
 
 def _observe_event(event: SSEEvent) -> None:
-    kind = event.event or event.data.get("type")
+    kind = (
+        event.event
+        or event.data.get("type")
+        or ("error" if "error" in event.data else None)
+    )
     if not isinstance(kind, str) or kind not in _FAILURE_EVENTS:
         return
     response = event.data.get("response")
@@ -29,7 +35,7 @@ def _observe_event(event: SSEEvent) -> None:
     error = payload.get("error")
     error = error if isinstance(error, dict) else payload
     reason = error.get("code") or error.get("type")
-    record_request_failure(reason if isinstance(reason, str) else str(kind))
+    record_request_failure(reason if isinstance(reason, str) else kind)
 
 
 class RequestOutcomeMiddleware:
@@ -39,10 +45,11 @@ class RequestOutcomeMiddleware:
         self._app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path: str = scope.get("path", "")
         if (
             scope["type"] != "http"
             or scope.get("method") != "POST"
-            or scope.get("path") not in {"/v1/messages", "/v1/responses"}
+            or generation_api(path) is None
         ):
             await self._app(scope, receive, send)
             return
@@ -70,18 +77,23 @@ class RequestOutcomeMiddleware:
                 raise
             if message["type"] == "http.response.start":
                 status_code = message["status"]
+                raw_headers: list[tuple[bytes, bytes]] = message.get("headers", [])
                 if (
-                    Headers(raw=message.get("headers", []))
+                    Headers(raw=raw_headers)
                     .get("content-type", "")
                     .startswith("text/event-stream")
                 ):
-                    decoder = AnthropicSSEDecoder(event_names=_FAILURE_EVENTS)
-            elif message["type"] == "http.response.body":
-                completed = not message.get("more_body", False)
-                if decoder is not None:
-                    text = text_decoder.decode(
-                        message.get("body", b""), final=completed
+                    decoder = AnthropicSSEDecoder(
+                        event_names=None
+                        if generation_api(path) == "gemini"
+                        else _FAILURE_EVENTS
                     )
+            elif message["type"] == "http.response.body":
+                more_body: bool = message.get("more_body", False)
+                completed = not more_body
+                if decoder is not None:
+                    body: bytes = message.get("body", b"")
+                    text = text_decoder.decode(body, final=completed)
                     for event in decoder.feed(text):
                         _observe_event(event)
                     if completed:
@@ -114,9 +126,7 @@ class RequestOutcomeMiddleware:
                 result = "success"
             logger.bind(
                 event="request.completed",
-                wire_api="responses"
-                if scope["path"] == "/v1/responses"
-                else "messages",
+                wire_api=generation_api(path),
                 provider_id=outcome.provider_id,
                 model=outcome.model,
                 status_code=status_code,

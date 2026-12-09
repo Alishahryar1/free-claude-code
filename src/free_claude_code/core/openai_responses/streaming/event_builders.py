@@ -37,11 +37,6 @@ class ResponseEventBuilder:
             {"type": "response.incomplete", "response": response},
         )
 
-    def response_failed(self, response: dict[str, Any]) -> str:
-        return format_response_sse_event(
-            "response.failed", self.response_failed_payload(response)
-        )
-
     def response_failed_payload(self, response: dict[str, Any]) -> JsonObject:
         ((_, payload),) = self._project(
             "response.failed",
@@ -240,8 +235,11 @@ class ResponseEventBuilder:
     def _project(
         self, event_type: str, data: dict[str, Any]
     ) -> Iterable[tuple[str, JsonObject]]:
-        data["sequence_number"] = self._next_sequence_number
-        self._next_sequence_number += 1
-        if self._transform is not None:
-            return self._transform(event_type, cast(JsonObject, data))
-        return ((event_type, cast(JsonObject, data)),)
+        events = (
+            self._transform(event_type, cast(JsonObject, data))
+            if self._transform is not None
+            else ((event_type, cast(JsonObject, data)),)
+        )
+        for kind, payload in events:
+            yield kind, {**payload, "sequence_number": self._next_sequence_number}
+            self._next_sequence_number += 1

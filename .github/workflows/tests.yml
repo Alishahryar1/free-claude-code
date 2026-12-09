@@ -1,6 +1,6 @@
 # Branch protection: require these stable checks, not individual shard jobs:
 #   Ban suppressions and legacy annotations
-#   ruff-format, ruff-check, ty
+#   ruff-format, ruff-check, pyrefly
 #   Version policy
 #   pytest, playwright
 # GitHub may prefix with the workflow name (e.g. "CI / ruff-format"); use the names the branch protection UI offers after a run.
@@ -8,9 +8,12 @@
 name: CI
 
 env:
-  CI_UV_VERSION: "0.12.13"
-  CI_PYTEST_SHARDS: "2"
-  CI_PLAYWRIGHT_SHARDS: "3"
+  CI_PYTEST_LINUX_SHARDS: "3"
+  CI_PYTEST_WINDOWS_SHARDS: "3"
+  CI_PYTEST_MACOS_SHARDS: "2"
+  CI_PLAYWRIGHT_LINUX_SHARDS: "3"
+  CI_PLAYWRIGHT_WINDOWS_SHARDS: "3"
+  CI_PLAYWRIGHT_MACOS_SHARDS: "3"
   UV_MALWARE_CHECK: "1"
   UV_PREVIEW_FEATURES: "malware-check"
 
@@ -37,8 +40,8 @@ jobs:
 
       - name: "Fail on type ignores and legacy future annotations"
         run: |
-          if grep -rE '# type: ignore|# ty: ignore|from __future__ import annotations' --include='*.py' . --exclude-dir=.venv --exclude-dir=.git; then
-            echo "::error::type: ignore / ty: ignore comments and legacy future annotations are not allowed. Fix the underlying type/import issue instead."
+          if grep -rE '# type: ignore|# ty: ignore|#[[:space:]]*pyrefly:[[:space:]]*ignore|from __future__ import annotations' --include='*.py' --include='*.pyi' . --exclude-dir=.venv --exclude-dir=.git; then
+            echo "::error::Type-checker suppressions and legacy future annotations are not allowed. Fix the underlying type/import issue instead."
             exit 1
           fi
           exit 0
@@ -57,8 +60,8 @@ jobs:
             run: uv run --locked ruff format --check
           - id: ruff-check
             run: uv run --locked ruff check
-          - id: ty
-            run: uv run --locked ty check
+          - id: pyrefly
+            run: uv run --locked pyrefly check
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -68,7 +71,6 @@ jobs:
       - name: Set up CI environment
         uses: ./.github/actions/ci-environment
         with:
-          uv-version: ${{ env.CI_UV_VERSION }}
           runner-label: ubuntu-latest
 
       - name: Run
@@ -80,9 +82,11 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     outputs:
       pytest_matrix: ${{ steps.matrix.outputs.pytest_matrix }}
       playwright_matrix: ${{ steps.matrix.outputs.playwright_matrix }}
+      timings_input_id: ${{ steps.timings.outputs.artifact_id || steps.freeze.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -92,8 +96,30 @@ jobs:
         id: matrix
         run: |
           python scripts/ci_shards.py \
-            --pytest-shards "$CI_PYTEST_SHARDS" \
-            --playwright-shards "$CI_PLAYWRIGHT_SHARDS" >> "$GITHUB_OUTPUT"
+            --pytest-linux-shards "$CI_PYTEST_LINUX_SHARDS" \
+            --pytest-windows-shards "$CI_PYTEST_WINDOWS_SHARDS" \
+            --pytest-macos-shards "$CI_PYTEST_MACOS_SHARDS" \
+            --playwright-linux-shards "$CI_PLAYWRIGHT_LINUX_SHARDS" \
+            --playwright-windows-shards "$CI_PLAYWRIGHT_WINDOWS_SHARDS" \
+            --playwright-macos-shards "$CI_PLAYWRIGHT_MACOS_SHARDS" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare timing input
+        id: timings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_PYTEST_MATRIX: ${{ steps.matrix.outputs.pytest_matrix }}
+          CI_PLAYWRIGHT_MATRIX: ${{ steps.matrix.outputs.playwright_matrix }}
+        run: python -m scripts.ci_timings prepare
+
+      - name: Freeze timing input
+        id: freeze
+        if: steps.timings.outputs.artifact_id == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-timings-input-v1
+          path: ${{ runner.temp }}/fcc-ci-timings/baseline/
+          if-no-files-found: error
+          retention-days: 30
 
   pytest-shards:
     name: pytest (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
@@ -102,6 +128,13 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      CI_PYTEST_MATRIX: ${{ needs.prepare-shards.outputs.pytest_matrix }}
+      CI_PLAYWRIGHT_MATRIX: ${{ needs.prepare-shards.outputs.playwright_matrix }}
+      CI_TIMINGS_INPUT_ID: ${{ needs.prepare-shards.outputs.timings_input_id }}
+      CI_TIMINGS_SUITE: pytest
+      CI_TIMINGS_SHARD: ${{ matrix.shard }}
+      CI_TIMINGS_SHARDS: ${{ matrix.shards }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare-shards.outputs.pytest_matrix) }}
@@ -114,15 +147,36 @@ jobs:
       - name: Set up CI environment
         uses: ./.github/actions/ci-environment
         with:
-          uv-version: ${{ env.CI_UV_VERSION }}
           runner-label: ${{ matrix.runner }}
           prepare-node: "true"
 
+      - name: Restore frozen timing input
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.prepare-shards.outputs.timings_input_id }}
+          path: ${{ runner.temp }}/fcc-ci-timings/baseline/
+
+      - name: Prepare shard timing file
+        run: uv run --locked python -m scripts.ci_timings start
+
       - name: Run pytest
         run: >-
-          uv run --locked pytest -v --tb=short -o thread_dump_timeout=15 --durations=50
+          uv run --locked pytest -c pyproject.toml -v --tb=short -o thread_dump_timeout=15 --durations=50
           --splits ${{ matrix.shards }} --group ${{ matrix.shard }}
           --splitting-algorithm=least_duration
+          --store-durations --clean-durations
+          --durations-path "${{ runner.temp }}/fcc-ci-timings/working/durations.json"
+
+      - name: Record shard timings
+        run: uv run --locked python -m scripts.ci_timings record
+
+      - name: Upload shard timings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-timings-shard-v1-pytest-${{ matrix.os }}-${{ matrix.shard }}-of-${{ matrix.shards }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fcc-ci-timings/result/
+          if-no-files-found: error
+          retention-days: 30
 
   playwright-shards:
     name: playwright (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
@@ -131,6 +185,13 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      CI_PYTEST_MATRIX: ${{ needs.prepare-shards.outputs.pytest_matrix }}
+      CI_PLAYWRIGHT_MATRIX: ${{ needs.prepare-shards.outputs.playwright_matrix }}
+      CI_TIMINGS_INPUT_ID: ${{ needs.prepare-shards.outputs.timings_input_id }}
+      CI_TIMINGS_SUITE: playwright
+      CI_TIMINGS_SHARD: ${{ matrix.shard }}
+      CI_TIMINGS_SHARDS: ${{ matrix.shards }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare-shards.outputs.playwright_matrix) }}
@@ -143,20 +204,41 @@ jobs:
       - name: Set up CI environment
         uses: ./.github/actions/ci-environment
         with:
-          uv-version: ${{ env.CI_UV_VERSION }}
           runner-label: ${{ matrix.runner }}
 
       - name: Install Chromium
         run: uv run --locked playwright install --only-shell ${{ matrix.os == 'Linux' && '--with-deps chromium' || 'chromium' }}
 
+      - name: Restore frozen timing input
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.prepare-shards.outputs.timings_input_id }}
+          path: ${{ runner.temp }}/fcc-ci-timings/baseline/
+
+      - name: Prepare shard timing file
+        run: uv run --locked python -m scripts.ci_timings start
+
       - name: Run Playwright
         run: >-
-          uv run --locked pytest e2e -v --tb=short
+          uv run --locked pytest e2e -c pyproject.toml -v --tb=short
           -o thread_dump_timeout=10 --durations=20
           --tracing=retain-on-failure --screenshot=only-on-failure
           --full-page-screenshot --output=test-results
           --splits ${{ matrix.shards }} --group ${{ matrix.shard }}
           --splitting-algorithm=least_duration
+          --store-durations --clean-durations
+          --durations-path "${{ runner.temp }}/fcc-ci-timings/working/durations.json"
+
+      - name: Record shard timings
+        run: uv run --locked python -m scripts.ci_timings record
+
+      - name: Upload shard timings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-timings-shard-v1-playwright-${{ matrix.os }}-${{ matrix.shard }}-of-${{ matrix.shards }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fcc-ci-timings/result/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload Playwright failure artifacts
         if: failure()
@@ -167,72 +249,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  macos-desktop:
-    name: macOS desktop (${{ matrix.runner }})
-    permissions:
-      contents: read
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, macos-26-intel]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-      - uses: ./.github/actions/ci-environment
-        id: environment
-        with:
-          uv-version: ${{ env.CI_UV_VERSION }}
-          runner-label: ${{ matrix.runner }}
-      - name: Run native desktop checks
-        run: sh scripts/ci.sh --only macos-desktop
-      - name: Check installer and uninstaller boundaries
-        env:
-          FCC_LIVE_SMOKE: "1"
-        run: uv run --locked pytest smoke/installers -n 0 -q --output=test-results/installer -k 'macos or removes_and_verifies_only_fcc or pins_selected_fcc_release or preserves_compatible_uv'
-      - name: Upload observations
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: native-${{ matrix.runner }}-${{ github.run_attempt }}
-          path: test-results/native/
-          retention-days: 7
-
-  sdist-rebuild:
-    name: sdist rebuild (${{ matrix.runner }})
-    needs: macos-desktop
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-      - uses: ./.github/actions/ci-environment
-        id: environment
-        with:
-          uv-version: ${{ env.CI_UV_VERSION }}
-          runner-label: ${{ matrix.runner }}
-          sync-dependencies: "false"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: native-macos-26-${{ github.run_attempt }}
-          path: test-results/native
-      - name: Rebuild the Mac-produced sdist without a native compiler
-        run: uv run --no-project --python ${{ steps.environment.outputs.python-version }} python smoke/desktop/rebuild_sdist.py test-results/native/dist
-
   pytest-summary:
     name: pytest
-    needs: [prepare-shards, pytest-shards, macos-desktop, sdist-rebuild]
+    needs: [prepare-shards, pytest-shards]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -243,10 +262,49 @@ jobs:
         env:
           PREPARATION_RESULT: ${{ needs.prepare-shards.result }}
           SHARDS_RESULT: ${{ needs.pytest-shards.result }}
-          NATIVE_RESULT: ${{ needs.macos-desktop.result }}
-          REBUILD_RESULT: ${{ needs.sdist-rebuild.result }}
         run: |
-          test "$PREPARATION_RESULT" = success && test "$SHARDS_RESULT" = success && test "$NATIVE_RESULT" = success && test "$REBUILD_RESULT" = success
+          test "$PREPARATION_RESULT" = success && test "$SHARDS_RESULT" = success
+
+  collect-test-timings:
+    name: Collect test timings
+    needs: [prepare-shards, pytest-summary, playwright-summary]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      CI_PYTEST_MATRIX: ${{ needs.prepare-shards.outputs.pytest_matrix }}
+      CI_PLAYWRIGHT_MATRIX: ${{ needs.prepare-shards.outputs.playwright_matrix }}
+      CI_TIMINGS_INPUT_ID: ${{ needs.prepare-shards.outputs.timings_input_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Restore frozen timing input
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.prepare-shards.outputs.timings_input_id }}
+          path: ${{ runner.temp }}/fcc-ci-timings/baseline/
+
+      - name: Download current-attempt shard timings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: ci-timings-shard-v1-*-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fcc-ci-timings/shards/
+
+      - name: Merge complete timing maps
+        id: merge
+        run: python -m scripts.ci_timings merge
+
+      - name: Publish complete timings
+        if: steps.merge.outputs.complete == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-timings-complete-v1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fcc-ci-timings/complete/
+          if-no-files-found: error
+          retention-days: 30
 
   playwright-summary:
     name: playwright

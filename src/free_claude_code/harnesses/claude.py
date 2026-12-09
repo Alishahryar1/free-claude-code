@@ -6,6 +6,8 @@ from free_claude_code.harnesses.environment import client_environment
 
 CLAUDE_CODE_AUTO_COMPACT_WINDOW = "190000"
 CLAUDE_BINARY_NAME = "claude"
+# Claude drops host-managed credentials from background agents; FCC wrote it before.
+HOST_MANAGED = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 
 
 def claude_proxy_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
@@ -18,7 +20,12 @@ def claude_proxy_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
         "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": CLAUDE_CODE_AUTO_COMPACT_WINDOW,
-        "DISABLE_AUTOUPDATER": "1",
+        # Keep Claude waiting while FCC handles provider recovery.
+        "CLAUDE_ENABLE_STREAM_WATCHDOG": "0",
+        "CLAUDE_ENABLE_BYTE_WATCHDOG": "0",
+        "API_FORCE_IDLE_TIMEOUT": "0",
+        # Zero retains Claude's 5-minute non-streaming timeout. Use its timer cap.
+        "API_TIMEOUT_MS": "2147483647",
         "DISABLE_FEEDBACK_COMMAND": "1",
         "DISABLE_ERROR_REPORTING": "1",
     }
@@ -37,6 +44,6 @@ def build_claude_proxy_env(
         base_env,
         proxy_root_url=proxy_root_url,
         remove_prefixes=("ANTHROPIC_",),
-        remove_keys=("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",),
+        remove_keys=("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", HOST_MANAGED),
         updates=claude_proxy_values(proxy_root_url, auth_token),
     )

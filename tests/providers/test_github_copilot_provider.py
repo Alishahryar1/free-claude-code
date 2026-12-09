@@ -2,9 +2,10 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import override
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -14,18 +15,14 @@ import pytest
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.history_replay import (
     ReplayOrigin,
     ReplayRecord,
     encode_replay,
 )
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
 )
@@ -35,6 +32,7 @@ from free_claude_code.core.reasoning import (
     ReasoningEffort,
     ReasoningPolicy,
 )
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.anthropic_messages.request_policy import (
     MessagesModelCapabilities,
@@ -54,8 +52,13 @@ from free_claude_code.providers.openai_chat import OpenAIChatTransport
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
+from tests.provider_calls import provider_call
 from tests.providers.copilot_support import FakeRuntime, FakeSession
-from tests.providers.support import immediate_admission, make_provider_config
+from tests.providers.support import (
+    continuation_seed,
+    immediate_admission,
+    make_provider_config,
+)
 from tests.providers.test_anthropic_messages_transport import _events as messages_events
 from tests.providers.test_anthropic_messages_transport import _sse as messages_sse
 from tests.providers.test_openai_responses_transport import (
@@ -65,6 +68,13 @@ from tests.providers.test_openai_responses_transport import (
 from tests.providers.test_openai_responses_transport import (
     _sse as responses_sse,
 )
+from tests.stream_contracts import assert_anthropic_stream_contract, text_content
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_array,
+    object_payload,
+)
 
 
 @pytest.mark.asyncio
@@ -72,8 +82,8 @@ from tests.providers.test_openai_responses_transport import (
 @pytest.mark.parametrize("responses", [False, True])
 @pytest.mark.parametrize("seeded", [False, True])
 async def test_conversion_runs_once_under_current_account_lease(
-    tmp_path, egress, responses, seeded
-):
+    tmp_path: Path, egress: CopilotEgress, responses: bool, seeded: bool
+) -> None:
     harness = Harness(tmp_path, egress)
     cls, name = {
         (CopilotEgress.CHAT, False): (OpenAIChatTransport, "_build_request_body"),
@@ -92,9 +102,15 @@ async def test_conversion_runs_once_under_current_account_lease(
         (CopilotEgress.MESSAGES, False): (AnthropicMessagesTransport, "_messages_body"),
         (CopilotEgress.MESSAGES, True): (AnthropicMessagesTransport, "_responses_body"),
     }[egress, responses]
-    original = getattr(cls, name)
+    original: Callable[..., object] = getattr(cls, name)
 
-    def build(transport, *args, **kwargs):
+    def build(
+        transport: AnthropicMessagesTransport
+        | OpenAIChatTransport
+        | OpenAIResponsesTransport,
+        *args: object,
+        **kwargs: object,
+    ):
         assert harness.runtime.session_calls == 1
         assert not harness.runtime.sessions[0].closed
         assert harness.provider._active == 1
@@ -106,17 +122,18 @@ async def test_conversion_runs_once_under_current_account_lease(
             assert "ok" in await collect(
                 harness.stream(
                     responses,
-                    continuation=ContinuationSeed("Prefix text", "Prior reasoning")
+                    continuation=continuation_seed("Prefix text", "Prior reasoning")
                     if seeded
                     else None,
                 )
             )
         assert conversion.call_count == len(harness.seen) == 1
         if seeded:
-            body = json.loads(harness.seen[0].content)
+            body = decode_object(harness.seen[0].content)
             history = body.get("messages", body.get("input"))
-            assert "Prefix text" in str(history[-2])
-            assert "Prior reasoning" in str(history[-1])
+            assert "Prefix text" in str(array_payload(history)[-2])
+            assert "Prior reasoning" in str(array_payload(history)[:-1])
+            assert "Prior reasoning" not in str(array_payload(history)[-1])
         assert harness.provider._active == 0
     finally:
         await harness.close()
@@ -133,11 +150,13 @@ class Wire(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         self.read_gate.set()
         self.read_entered = asyncio.Event()
 
+    @override
     async def __aiter__(self) -> AsyncIterator[bytes]:
         self.read_entered.set()
         await self.read_gate.wait()
         yield self.content
 
+    @override
     async def aclose(self) -> None:
         self.close_entered.set()
         await self.close_gate.wait()
@@ -166,6 +185,7 @@ class Runtime(FakeRuntime):
             ),
         )
 
+    @override
     async def session(self, model_id: str) -> FakeSession:
         session = await super().session(model_id)
         session.value = CopilotEndpoint(
@@ -298,20 +318,20 @@ class Harness:
         reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
         history: bool = False,
         continuation: ContinuationSeed | None = None,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[StreamOutput]:
         request = _request(responses, self.runtime.name, history=history)
         if isinstance(request, MessagesRequest):
             return self.provider.stream_messages(
                 request,
-                response_model="public-alias",
-                reasoning=reasoning,
-                continuation=continuation,
+                provider_call(
+                    "public-alias", reasoning=reasoning, continuation=continuation
+                ),
             )
         return self.provider.stream_responses(
             request,
-            response_model="public-alias",
-            reasoning=reasoning,
-            continuation=continuation,
+            provider_call(
+                "public-alias", reasoning=reasoning, continuation=continuation
+            ),
         )
 
     async def close(self) -> None:
@@ -324,8 +344,8 @@ class Harness:
 @pytest.mark.parametrize("egress", list(CopilotEgress))
 @pytest.mark.parametrize("supports_off", [False, True])
 async def test_classifier_uses_current_lease_controls_and_clears_raw_hints(
-    tmp_path, egress, supports_off
-):
+    tmp_path: Path, egress: CopilotEgress, supports_off: bool
+) -> None:
     harness = Harness(tmp_path, egress)
     current = harness.runtime.available[0]
     efforts = ("none", "high") if supports_off else ("high",)
@@ -352,17 +372,22 @@ async def test_classifier_uses_current_lease_controls_and_clears_raw_hints(
     )
     try:
         output = [
-            event
+            frame
             async for event in harness.provider.stream_messages(
                 request,
-                reasoning=ReasoningPolicy.prefer_off(),
-                model_info=ProviderModelInfo(
-                    harness.runtime.name, reasoning_capability=ReasoningCapability.NONE
+                provider_call(
+                    request.model,
+                    reasoning=ReasoningPolicy.prefer_off(),
+                    model_info=ProviderModelInfo(
+                        harness.runtime.name,
+                        reasoning_capability=ReasoningCapability.NONE,
+                    ),
                 ),
             )
+            for frame in event.frames
         ]
         assert text_content(parse_sse_text("".join(output))) == "ok"
-        body = json.loads(harness.seen[0].content)
+        body = decode_object(harness.seen[0].content)
         if egress is CopilotEgress.MESSAGES:
             assert body["thinking"] == {"type": "disabled"}
             assert body["max_tokens"] == (64 if supports_off else 4096)
@@ -482,8 +507,8 @@ def _request(
     )
 
 
-async def collect(stream: AsyncIterator[str]) -> str:
-    return "".join([event async for event in stream])
+async def collect(stream: AsyncIterator[StreamOutput]) -> str:
+    return "".join([frame async for event in stream for frame in event.frames])
 
 
 @pytest.mark.asyncio
@@ -510,7 +535,7 @@ async def test_six_cells_use_metadata_and_preserve_text_usage_public_model_and_h
             "x-api-key" if egress is CopilotEgress.MESSAGES else "authorization"
         )
         assert "account-secret" in request.headers[credential]
-        body = json.loads(request.content)
+        body = decode_object(request.content)
         assert body["model"] == harness.runtime.name
         assert body["stream"] is True
         raw = request.content.decode()
@@ -521,14 +546,21 @@ async def test_six_cells_use_metadata_and_preserve_text_usage_public_model_and_h
         assert not harness.runtime.sessions[0].closed
         if responses:
             assert events[-1].event == "response.completed"
-            assert events[-1].data["response"]["model"] == "public-alias"
-            assert events[-1].data["response"]["usage"]["output_tokens"] == 2
+            assert (
+                object_payload(events[-1].data["response"])["model"] == "public-alias"
+            )
+            assert (
+                object_payload(object_payload(events[-1].data["response"])["usage"])[
+                    "output_tokens"
+                ]
+                == 2
+            )
             assert "ok" in "".join(event.raw for event in events)
         else:
             assert_anthropic_stream_contract(events)
             assert text_content(events) == "ok"
-            assert events[0].data["message"]["model"] == "public-alias"
-            assert events[-2].data["usage"]["output_tokens"] == 2
+            assert object_payload(events[0].data["message"])["model"] == "public-alias"
+            assert object_payload(events[-2].data["usage"])["output_tokens"] == 2
     finally:
         await harness.close()
 
@@ -572,11 +604,13 @@ async def test_non_messages_controls_use_advertised_efforts(
     harness = Harness(tmp_path, egress)
     try:
         await collect(harness.stream(responses, reasoning=policy))
-        body = json.loads(harness.seen[0].content)
+        body = decode_object(harness.seen[0].content)
         if egress is CopilotEgress.CHAT:
             assert body.get("reasoning_effort") == wire_effort
         else:
-            assert body.get("reasoning", {}).get("effort") == wire_effort
+            assert (
+                object_payload(body.get("reasoning", {})).get("effort") == wire_effort
+            )
     finally:
         await harness.close()
 
@@ -624,10 +658,13 @@ async def test_native_messages_uses_capabilities_and_exact_budget(
         )
         await collect(
             harness.provider.stream_messages(
-                request, reasoning=ReasoningPolicy.on(budget_tokens=1024)
+                request,
+                provider_call(
+                    request.model, reasoning=ReasoningPolicy.on(budget_tokens=1024)
+                ),
             )
         )
-        body = json.loads(harness.seen[0].content)
+        body = decode_object(harness.seen[0].content)
         assert body["max_tokens"] == 4096
         assert body["thinking"] == {"type": "enabled", "budget_tokens": 1024}
     finally:
@@ -668,12 +705,18 @@ async def test_native_reasoning_carrier_replays_only_to_messages_egress(
     )
     try:
         if egress is CopilotEgress.MESSAGES:
-            await collect(harness.provider.stream_responses(request))
-            body = json.loads(harness.seen[0].content)
-            assert body["messages"][0]["content"][0] == block
+            await collect(
+                harness.provider.stream_responses(request, provider_call(request.model))
+            )
+            body = decode_object(harness.seen[0].content)
+            assert (
+                array_payload(object_array(body["messages"])[0]["content"])[0] == block
+            )
         else:
-            await collect(harness.provider.stream_responses(request))
-            body = json.loads(harness.seen[0].content)
+            await collect(
+                harness.provider.stream_responses(request, provider_call(request.model))
+            )
+            body = load_json_value(harness.seen[0].content)
             wire = json.dumps(body)
             assert "[Earlier reasoning]" not in wire
             assert "private reasoning" in wire
@@ -762,7 +805,7 @@ async def test_auto_is_never_resolved_by_an_inference_turn(tmp_path: Path) -> No
     try:
         with pytest.raises(InvalidRequestError, match="concrete"):
             harness.provider.stream_responses(
-                OpenAIResponsesRequest(model="auto", input="hi")
+                OpenAIResponsesRequest(model="auto", input="hi"), provider_call("auto")
             )
         assert not harness.seen and harness.runtime.session_calls == 0
     finally:

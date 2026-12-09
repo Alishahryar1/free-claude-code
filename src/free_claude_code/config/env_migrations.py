@@ -27,7 +27,7 @@ from .env_files import (
 from .model_refs import normalize_retired_model_settings
 from .paths import legacy_env_paths, managed_env_path
 from .provider_catalog import PROVIDER_CATALOG
-from .settings import Settings
+from .settings import ENV_KEY_BY_SETTING, Settings, settings_env_keys
 
 CONFIG_SCHEMA_VERSION = "2"
 LEGACY_HUGGINGFACE_TOKEN_ENV = "HF_TOKEN"
@@ -135,20 +135,6 @@ _RETIRED_ENV_KEYS = frozenset(
 )
 
 
-def settings_env_keys() -> frozenset[str]:
-    """Return the explicit environment aliases owned by Settings."""
-
-    keys: set[str] = set()
-    for name, field in Settings.model_fields.items():
-        if name == "nim":
-            continue
-        alias = field.validation_alias
-        if not isinstance(alias, str):
-            raise AssertionError(f"Settings field {name!r} needs one string alias")
-        keys.add(alias)
-    return frozenset(keys)
-
-
 def smoke_env_keys() -> frozenset[str]:
     """Return catalog-derived and special live-smoke configuration keys."""
 
@@ -180,13 +166,14 @@ def secret_env_keys() -> frozenset[str]:
         if name.endswith(("_api_key", "_proxy", "_token"))
     }
     secret_attrs.update({"telegram_proxy_url", "proxy_auth_token", "custom_providers"})
-    secret_attrs.update(
-        descriptor.credential_attr
+    provider_secrets = {
+        key
         for descriptor in PROVIDER_CATALOG.values()
-        if descriptor.credential_attr is not None
-    )
-    return frozenset(
-        str(Settings.model_fields[name].validation_alias) for name in secret_attrs
+        for key in (descriptor.credential_env, descriptor.proxy_env)
+        if key is not None
+    }
+    return (
+        frozenset(ENV_KEY_BY_SETTING[name] for name in secret_attrs) | provider_secrets
     )
 
 
@@ -311,7 +298,7 @@ def _log_model_repairs(before: Mapping[str, str], after: Mapping[str, str]) -> N
     changed = sorted(key for key in before if before[key] != after.get(key))
     if changed:
         logger.info(
-            "Repaired retired provider selections in managed config: {}",
+            "Repaired retired model selections in managed config: {}",
             ", ".join(changed),
         )
 
@@ -429,12 +416,6 @@ def migrate_env_setting_in_text(
     if not changed:
         return text, False
     return "".join(lines), True
-
-
-def env_text_needs_migration(text: str, migration: EnvMigration) -> bool:
-    """Return whether one setting migration would change text."""
-
-    return migrate_env_setting_in_text(text, migration)[1]
 
 
 def _legacy_base_path() -> Path | None:

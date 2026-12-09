@@ -1,22 +1,29 @@
 """Real SDK response ownership across provider stream boundaries."""
 
 import asyncio
+import json
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
+from typing import Literal, overload, override
 from unittest.mock import patch
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, AsyncStream
+from openai.types.chat import ChatCompletionChunk
 from starlette.responses import StreamingResponse
 
 from free_claude_code.api.response_streams import (
     anthropic_sse_streaming_response,
     openai_responses_sse_streaming_response,
 )
-from free_claude_code.config.nim import NimSettings
 from free_claude_code.core.async_iterators import AsyncCloseable
+from free_claude_code.core.chat_completions.response import chat_failure
+from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
@@ -24,14 +31,12 @@ from free_claude_code.providers.admission import (
 from free_claude_code.providers.mistral import MistralProvider
 from free_claude_code.providers.mistral.reasoning import normalize_mistral_stream
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
-from free_claude_code.providers.nvidia_nim.native_tool_stream import (
-    NimNativeToolProtocolError,
-    normalize_nim_native_tool_stream,
-)
+from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
-from free_claude_code.providers.request_recovery import RequestRecovery
+from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from tests.api.test_response_streams import _json_error, _serve
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import make_provider_config, profiled_provider
 from tests.providers.test_openai_responses_transport import (
@@ -41,8 +46,72 @@ from tests.providers.test_openai_responses_transport import (
 )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["chat", "responses"])
+async def test_sdk_reader_only_discards_identifiable_pings(kind: str) -> None:
+    payloads: list[JsonObject] = [
+        {},
+        {"choices": []},
+        {"choices": [{"index": 0, "delta": {"role": "assistant"}}]},
+        {"usage": None},
+        {"usage": {"total_tokens": 3}},
+        {"type": "response.in_progress", "opaque": {"state": "retained"}},
+        {"choices": [{"index": 0, "delta": {"reasoning_content": "thought"}}]},
+        {
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [{"index": 0, "function": {"arguments": "{"}}]
+                    },
+                }
+            ]
+        },
+    ]
+    ping = 'event: ping\ndata: {"type":"ping"}\n\n'
+    wire = "".join(ping + "data: " + json.dumps(event) + "\n\n" for event in payloads)
+    # The SDK loses arbitrary SSE names. An unnamed empty object must survive.
+    wire += "event: ping\ndata: {}\n\n"
+    async with AsyncOpenAI(
+        api_key="test",
+        http_client=httpx2.AsyncClient(
+            transport=httpx2.MockTransport(
+                lambda request: httpx2.Response(
+                    200, headers={"content-type": "text/event-stream"}, content=wire
+                )
+            )
+        ),
+    ) as client:
+        if kind == "chat":
+            adapter = OpenAIStreamAdapter(
+                await client.chat.completions.create(
+                    model="model", messages=[], stream=True
+                ),
+                read_timeout_s=1,
+            )
+        else:
+            adapter = OpenAIStreamAdapter(
+                await client.responses.create(
+                    model="model", input="hello", stream=True
+                ),
+                read_timeout_s=1,
+            )
+        try:
+            result = [event.model_dump(exclude_unset=True) async for event in adapter]
+        finally:
+            await adapter.aclose()
+        assert result == [*payloads, {}]
+
+
 class ResponseBody(httpx2.AsyncByteStream):
-    def __init__(self, prefix=b"", suffix=b"", *, close_error=None, block_close=False):
+    def __init__(
+        self,
+        prefix: bytes = b"",
+        suffix: bytes = b"",
+        *,
+        close_error: Exception | None = None,
+        block_close: bool = False,
+    ):
         self.prefix = prefix
         self.suffix = suffix
         self.read_started = asyncio.Event()
@@ -53,6 +122,7 @@ class ResponseBody(httpx2.AsyncByteStream):
         self.block_close = block_close
         self.close_count = 0
 
+    @override
     async def __aiter__(self):
         if self.prefix:
             yield self.prefix
@@ -60,6 +130,7 @@ class ResponseBody(httpx2.AsyncByteStream):
         await self.read_release.wait()
         yield self.suffix
 
+    @override
     async def aclose(self):
         self.close_count += 1
         self.close_started.set()
@@ -69,7 +140,7 @@ class ResponseBody(httpx2.AsyncByteStream):
             raise self.close_error
 
 
-def _chat_chunk(text, *, finish_reason=None):
+def _chat_chunk(text: bool | int | str, *, finish_reason: str | None = None):
     return _sse(
         {
             "id": "chat_test",
@@ -83,7 +154,7 @@ def _chat_chunk(text, *, finish_reason=None):
     ).encode()
 
 
-def _chunks(kind, text):
+def _chunks(kind: str, text: str):
     if kind == "responses":
         return _sse(_text_delta(text)).encode(), _sse(_completed_event()).encode()
     return _chat_chunk(text), _chat_chunk(
@@ -91,14 +162,57 @@ def _chunks(kind, text):
     ) + b"data: [DONE]\n\n"
 
 
-def _response(body):
+def _response(body: ResponseBody):
     return httpx2.Response(
         200, headers={"content-type": "text/event-stream"}, stream=body
     )
 
 
+@overload
 @asynccontextmanager
-async def _harness(kind, handler):
+def _harness(
+    kind: Literal["chat", "mistral", "nim"],
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> AsyncGenerator[
+    tuple[OpenAIChatProvider, AsyncOpenAI, ProviderAdmissionController]
+]: ...
+
+
+@overload
+@asynccontextmanager
+def _harness(
+    kind: Literal["responses"],
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> AsyncGenerator[
+    tuple[OpenAIResponsesTransport, AsyncOpenAI, ProviderAdmissionController]
+]: ...
+
+
+@overload
+@asynccontextmanager
+def _harness(
+    kind: Literal["chat", "mistral", "nim", "responses"],
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> AsyncGenerator[
+    tuple[
+        OpenAIChatProvider | OpenAIResponsesTransport,
+        AsyncOpenAI,
+        ProviderAdmissionController,
+    ]
+]: ...
+
+
+@asynccontextmanager
+async def _harness(
+    kind: Literal["chat", "mistral", "nim", "responses"],
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> AsyncGenerator[
+    tuple[
+        OpenAIChatProvider | OpenAIResponsesTransport,
+        AsyncOpenAI,
+        ProviderAdmissionController,
+    ]
+]:
     client = AsyncOpenAI(
         api_key="test",
         base_url="https://provider.invalid/v1",
@@ -114,18 +228,25 @@ async def _harness(kind, handler):
         max_delay=0.0,
         jitter=0.0,
     )
-    retained_sdk_streams = []
+    retained_sdk_streams: list[AsyncStream[object]] = []
     endpoint = client.responses if kind == "responses" else client.chat.completions
-    create = endpoint.create
 
-    async def retain_stream(**kwargs):
-        stream = await create(**kwargs)
-        retained_sdk_streams.append(stream)
-        return stream
+    def retaining_streams[**P, Result](
+        create: Callable[P, Awaitable[Result]],
+    ) -> Callable[P, Awaitable[Result]]:
+        async def retain(*args: P.args, **kwargs: P.kwargs) -> Result:
+            stream = await create(*args, **kwargs)
+            assert isinstance(stream, AsyncStream)
+            retained_sdk_streams.append(stream)
+            return stream
+
+        return retain
 
     try:
         with (
-            patch.object(endpoint, "create", side_effect=retain_stream),
+            patch.object(
+                endpoint, "create", side_effect=retaining_streams(endpoint.create)
+            ),
             patch(
                 "free_claude_code.providers.openai_chat.provider.create_chat_client",
                 return_value=client,
@@ -145,9 +266,7 @@ async def _harness(kind, handler):
             elif kind == "mistral":
                 provider = MistralProvider(config, admission=admission)
             elif kind == "nim":
-                provider = NvidiaNimProvider(
-                    config, nim_settings=NimSettings(), admission=admission
-                )
+                provider = NvidiaNimProvider(config, admission=admission)
             else:
                 provider = profiled_provider("cerebras", config, admission=admission)
             yield provider, client, admission
@@ -158,24 +277,40 @@ async def _harness(kind, handler):
         await client.close()
 
 
-def _public_stream(provider, wire):
-    kwargs = {}
+def _public_stream(
+    provider: OpenAIChatProvider | OpenAIResponsesTransport,
+    wire: Literal["messages", "responses"],
+) -> AsyncIterator[StreamOutput]:
     if isinstance(provider, OpenAIResponsesTransport):
-        kwargs = {
-            "input_tokens": 1,
-            "request_id": "lifecycle",
-            "response_model": "model",
-            "reasoning": DEFAULT_REASONING_POLICY,
-        }
-    request = (
-        make_messages_request("model")
-        if wire == "messages"
-        else OpenAIResponsesRequest(model="model", input="hello")
+        if wire == "messages":
+            return provider.stream_messages(
+                make_messages_request("model"),
+                provider_call(
+                    "model",
+                    request_id="lifecycle",
+                    reasoning=DEFAULT_REASONING_POLICY,
+                    input_tokens=1,
+                ),
+            )
+        return provider.stream_responses(
+            OpenAIResponsesRequest(model="model", input="hello"),
+            provider_call(
+                "model",
+                request_id="lifecycle",
+                reasoning=DEFAULT_REASONING_POLICY,
+                input_tokens=1,
+            ),
+        )
+    if wire == "messages":
+        return provider.stream_messages(
+            make_messages_request("model"), provider_call("model")
+        )
+    return provider.stream_responses(
+        OpenAIResponsesRequest(model="model", input="hello"), provider_call("model")
     )
-    return getattr(provider, f"stream_{wire}")(request, **kwargs)
 
 
-async def _assert_admission_available(admission):
+async def _assert_admission_available(admission: ProviderAdmissionController):
     async with asyncio.timeout(1):
         attempt = await admission.start_execution().open_attempt(
             ProviderOperationKind.GENERATION
@@ -187,13 +322,17 @@ async def _assert_admission_available(admission):
 @pytest.mark.parametrize("kind", ["chat", "mistral", "nim", "responses"])
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 @pytest.mark.parametrize("termination", ["close", "cancel", "complete"])
-async def test_sdk_body_lifetime(kind, wire, termination):
+async def test_sdk_body_lifetime(
+    kind: Literal["chat", "mistral", "nim", "responses"],
+    wire: Literal["messages", "responses"],
+    termination: str,
+) -> None:
     prefix, suffix = _chunks(kind, "x" * 70_000)
     body = ResponseBody(prefix if termination != "cancel" else b"", suffix)
     if termination == "complete":
         body.read_release.set()
 
-    def handler(request):
+    def handler(request: httpx2.Request):
         if request.url.path.endswith("/health"):
             return httpx2.Response(200, json={"ok": True})
         return _response(body)
@@ -208,14 +347,16 @@ async def test_sdk_body_lifetime(kind, wire, termination):
         task = None
         try:
             if termination == "cancel":
-                task = asyncio.create_task(anext(stream))
+                task = asyncio.ensure_future(anext(stream))
                 await asyncio.wait_for(body.read_started.wait(), timeout=2)
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await task
             elif termination == "complete":
                 async with asyncio.timeout(2):
-                    output = "".join([event async for event in stream])
+                    output = "".join(
+                        [frame async for event in stream for frame in event.frames]
+                    )
                 assert "x" * 100 in output
             else:
                 async with asyncio.timeout(2):
@@ -238,13 +379,22 @@ async def test_sdk_body_lifetime(kind, wire, termination):
 
 
 @pytest.mark.asyncio
-async def test_cancelled_normalizer_construction_cleanup_releases_admission():
+async def test_cancelled_normalizer_construction_cleanup_releases_admission() -> None:
     body = ResponseBody(block_close=True)
-    async with _harness("chat", lambda request: _response(body)) as (
+
+    def callback(request: object):
+        return _response(body)
+
+    async with _harness("chat", callback) as (
         provider,
         client,
         admission,
     ):
+
+        async def consume():
+            async for _ in _public_stream(provider, "messages"):
+                pass
+
         task = None
         with patch.object(
             provider._behavior,
@@ -252,13 +402,7 @@ async def test_cancelled_normalizer_construction_cleanup_releases_admission():
             side_effect=ValueError("invalid normalization"),
         ):
             try:
-                task = asyncio.create_task(
-                    provider._chat._create_stream(
-                        {"model": "model", "messages": []},
-                        RequestRecovery(admission.start_execution()),
-                        ProviderOperationKind.GENERATION,
-                    )
-                )
+                task = asyncio.create_task(consume())
                 await asyncio.wait_for(body.close_started.wait(), timeout=2)
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
@@ -274,7 +418,61 @@ async def test_cancelled_normalizer_construction_cleanup_releases_admission():
 
 
 @pytest.mark.asyncio
-async def test_mistral_cleanup_preserves_normalization_error():
+@pytest.mark.parametrize("wire", ["messages", "responses"])
+async def test_cancelled_retry_cleanup_releases_recovery_ownership(
+    wire: Literal["messages", "responses"],
+) -> None:
+    failed_body = ResponseBody(block_close=True)
+    healthy_body = ResponseBody(*_chunks("chat", "recovered"))
+    healthy_body.read_release.set()
+    bodies = iter((failed_body, healthy_body))
+
+    def callback(request: object):
+        return _response(next(bodies))
+
+    async with _harness("chat", callback) as (
+        provider,
+        client,
+        admission,
+    ):
+
+        async def consume():
+            return "".join(
+                [
+                    frame
+                    async for packet in _public_stream(provider, wire)
+                    for frame in packet.frames
+                ]
+            )
+
+        task = None
+        try:
+            with patch.object(
+                provider._behavior,
+                "normalize_stream",
+                side_effect=TimeoutError("retryable stream setup failure"),
+            ):
+                task = asyncio.create_task(consume())
+                await asyncio.wait_for(failed_body.close_started.wait(), 2)
+                assert admission._episodes["model"].leader is not None
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            assert not admission._episodes
+            assert admission._capacity._active_attempts == 0
+            async with asyncio.timeout(2):
+                assert "recovered" in await consume()
+            assert not client.is_closed()
+            assert failed_body.close_count == 1
+        finally:
+            failed_body.close_release.set()
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_mistral_cleanup_preserves_normalization_error() -> None:
     body = ResponseBody(
         _chat_chunk("hello"), close_error=RuntimeError("cleanup secret-token")
     )
@@ -289,7 +487,7 @@ async def test_mistral_cleanup_preserves_normalization_error():
     sdk_stream = await client.chat.completions.create(
         model="model", messages=[], stream=True
     )
-    source = OpenAIStreamAdapter(sdk_stream)
+    source = OpenAIStreamAdapter(sdk_stream, read_timeout_s=2)
     stream = normalize_mistral_stream(source)
     original = ValueError("invalid normalization")
     try:
@@ -317,20 +515,32 @@ async def test_mistral_cleanup_preserves_normalization_error():
         await client.close()
 
 
+class _RejectingNormalizedStream:
+    def __init__(self, source: OpenAIStreamAdapter[ChatCompletionChunk]):
+        self.source = source
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        chunk = await anext(self.source)
+        if chunk.choices and chunk.choices[0].delta.content == "reject normalization":
+            raise RetryableProviderProtocolError("invalid normalized chunk")
+        return chunk
+
+    async def aclose(self):
+        await self.source.aclose()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-async def test_nim_parser_failure_closes_response_before_retry(wire):
-    namespace = "]<]minimax[>["
-    malformed = (
-        f"{namespace}<tool_call>"
-        f'{namespace}<invoke name="">'
-        f"{namespace}</invoke>"
-        f"{namespace}</tool_call>"
-    )
-    body = ResponseBody(_chat_chunk(malformed, finish_reason="stop"))
+async def test_normalization_failure_closes_response_before_retry(
+    wire: Literal["messages", "responses"],
+) -> None:
+    body = ResponseBody(_chat_chunk("reject normalization"))
     requests = 0
 
-    def handler(request):
+    def handler(request: object):
         nonlocal requests
         requests += 1
         if requests == 1:
@@ -344,10 +554,27 @@ async def test_nim_parser_failure_closes_response_before_retry(wire):
         )
 
     async with _harness("nim", handler) as (provider, client, admission):
-        async with asyncio.timeout(2):
-            output = "".join([event async for event in _public_stream(provider, wire)])
+
+        def side_effect_2(
+            stream: OpenAIStreamAdapter[ChatCompletionChunk], body: object
+        ):
+            return _RejectingNormalizedStream(stream)
+
+        with patch.object(
+            provider._behavior,
+            "normalize_stream",
+            side_effect=side_effect_2,
+        ):
+            async with asyncio.timeout(2):
+                output = "".join(
+                    [
+                        frame
+                        async for packet in _public_stream(provider, wire)
+                        for frame in packet.frames
+                    ]
+                )
         assert "recovered" in output
-        assert namespace not in output
+        assert "reject normalization" not in output
         assert requests == 2
         assert not client.is_closed()
         await _assert_admission_available(admission)
@@ -355,13 +582,13 @@ async def test_nim_parser_failure_closes_response_before_retry(wire):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-async def test_stopped_first_nim_chunk_returns_public_error_and_releases_admission(
-    wire,
-):
-    body = ResponseBody(_chat_chunk("]<]minimax[>[<tool_call>", finish_reason="length"))
+async def test_rejected_first_stopped_chunk_returns_error_and_releases_admission(
+    wire: Literal["messages", "responses"],
+) -> None:
+    body = ResponseBody(_chat_chunk("reject normalization", finish_reason="length"))
     requests = 0
 
-    def handler(request):
+    def handler(request: object):
         nonlocal requests
         requests += 1
         if requests == 1:
@@ -377,18 +604,31 @@ async def test_stopped_first_nim_chunk_returns_public_error_and_releases_admissi
     async with _harness("nim", handler) as (provider, client, admission):
         options = {"pre_start_error_response": _json_error, "request_id": "raw-stop"}
         source = _public_stream(provider, wire)
-        async with asyncio.timeout(2):
-            response = await (
-                anthropic_sse_streaming_response(
-                    source, pre_start_error_response=_json_error, request_id="raw-stop"
+
+        def side_effect_2(
+            stream: OpenAIStreamAdapter[ChatCompletionChunk], body: object
+        ):
+            return _RejectingNormalizedStream(stream)
+
+        with patch.object(
+            provider._behavior,
+            "normalize_stream",
+            side_effect=side_effect_2,
+        ):
+            async with asyncio.timeout(2):
+                response = await (
+                    anthropic_sse_streaming_response(
+                        source,
+                        pre_start_error_response=_json_error,
+                        request_id="raw-stop",
+                    )
+                    if wire == "messages"
+                    else openai_responses_sse_streaming_response(
+                        source, headers={}, **options
+                    )
                 )
-                if wire == "messages"
-                else openai_responses_sse_streaming_response(
-                    source, headers={}, **options
-                )
-            )
-            if isinstance(response, StreamingResponse):
-                await _serve(response)
+                if isinstance(response, StreamingResponse):
+                    await _serve(response)
         assert response.status_code >= 400
         assert requests == 1
         assert body.close_count == 1 and not client.is_closed()
@@ -398,24 +638,26 @@ async def test_stopped_first_nim_chunk_returns_public_error_and_releases_admissi
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reject_normalization", [False, True])
 async def test_sdk_observer_runs_before_normalization_without_owning_cleanup(
-    reject_normalization,
-):
-    text = "]<]minimax[>[<tool_call>" if reject_normalization else "hello"
+    reject_normalization: bool,
+) -> None:
+    text = "reject normalization" if reject_normalization else "hello"
     body = ResponseBody(_chat_chunk(text, finish_reason="stop"))
-    seen = []
-    async with _harness("nim", lambda _: _response(body)) as (_, client, admission):
+    seen: list[ChatCompletionChunk] = []
+
+    def callback(_: object):
+        return _response(body)
+
+    async with _harness("nim", callback) as (_, client, admission):
         sdk_stream = await client.chat.completions.create(
             model="model", messages=[], stream=True
         )
-        source = OpenAIStreamAdapter(sdk_stream, on_event=seen.append)
+        source = OpenAIStreamAdapter(sdk_stream, read_timeout_s=2, on_event=seen.append)
         normalized = (
-            normalize_nim_native_tool_stream(source, {})
-            if reject_normalization
-            else source
+            _RejectingNormalizedStream(source) if reject_normalization else source
         )
         try:
             if reject_normalization:
-                with pytest.raises(NimNativeToolProtocolError):
+                with pytest.raises(RetryableProviderProtocolError):
                     await anext(normalized)
             else:
                 event = await anext(normalized)
@@ -430,19 +672,83 @@ async def test_sdk_observer_runs_before_normalization_without_owning_cleanup(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "operation",
-    [
-        ProviderOperationKind.GENERATION,
-        ProviderOperationKind.CONTINUATION,
-        ProviderOperationKind.TOOL_REPAIR,
-    ],
-)
-async def test_normalizer_construction_failure_closes_response_before_retry(operation):
-    bodies = [ResponseBody(), ResponseBody()]
+async def test_chunk_transform_runs_before_observer_and_returns_same_event() -> None:
+    body = ResponseBody(_chat_chunk(0, finish_reason="stop"))
+    seen = []
+
+    def transform(chunk: ChatCompletionChunk):
+        choice = chunk.choices[0]
+        return chunk.model_copy(
+            update={
+                "choices": [
+                    choice.model_copy(
+                        update={
+                            "delta": choice.delta.model_copy(update={"content": "0"}),
+                        }
+                    )
+                ]
+            }
+        )
+
+    def callback(_: object):
+        return _response(body)
+
+    async with _harness("chat", callback) as (_, client, _):
+        sdk_stream = await client.chat.completions.create(
+            model="model", messages=[], stream=True
+        )
+        source = OpenAIStreamAdapter(
+            sdk_stream,
+            read_timeout_s=2,
+            on_event=seen.append,
+            transform_event=transform,
+        )
+        try:
+            event = await anext(source)
+            assert seen == [event]
+            assert seen[0] is event
+            assert event.choices[0].delta.content == "0"
+        finally:
+            await source.aclose()
+        assert body.close_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", ["messages", "responses"])
+async def test_chunk_transform_failure_releases_response_without_retry(
+    wire: Literal["messages", "responses"],
+) -> None:
+    body = ResponseBody(_chat_chunk(True))
+    requests = 0
+
+    def handler(_):
+        nonlocal requests
+        requests += 1
+        return _response(body)
+
+    async with _harness("chat", handler) as (provider, client, admission):
+        with (
+            patch.object(
+                provider._behavior,
+                "normalize_chunk",
+                side_effect=chat_failure("invalid text"),
+            ),
+            pytest.raises(ExecutionFailure, match="invalid text"),
+        ):
+            async for _ in _public_stream(provider, wire):
+                pass
+        assert requests == 1
+        assert body.close_count == 1 and not client.is_closed()
+        await _assert_admission_available(admission)
+
+
+@pytest.mark.asyncio
+async def test_normalizer_construction_failure_closes_response_before_retry() -> None:
+    bodies = [ResponseBody(), ResponseBody(*_chunks("chat", "recovered"))]
+    bodies[1].read_release.set()
     remaining = iter(bodies)
 
-    def handler(request):
+    def handler(request: object):
         body = next(remaining)
         if body is bodies[1]:
             assert bodies[0].close_count == 1
@@ -452,11 +758,13 @@ async def test_normalizer_construction_failure_closes_response_before_retry(oper
         normalize = provider._behavior.normalize_stream
         calls = 0
 
-        def fail_once(stream, body):
+        def fail_once(
+            stream: OpenAIStreamAdapter[ChatCompletionChunk], body: Mapping[str, object]
+        ):
             nonlocal calls
             calls += 1
             if calls == 1:
-                raise NimNativeToolProtocolError("invalid normalization")
+                raise RetryableProviderProtocolError("invalid normalization")
             assert bodies[0].close_count == 1
             return normalize(stream, body)
 
@@ -464,17 +772,16 @@ async def test_normalizer_construction_failure_closes_response_before_retry(oper
             provider._behavior, "normalize_stream", side_effect=fail_once
         ):
             async with asyncio.timeout(2):
-                stream, _, attempt, _ = await provider._chat._create_stream(
-                    {"model": "model", "messages": []},
-                    RequestRecovery(admission.start_execution()),
-                    operation,
+                frames = "".join(
+                    [
+                        frame
+                        async for packet in _public_stream(provider, "messages")
+                        for frame in packet.frames
+                    ]
                 )
-        try:
-            assert calls == 2
-            assert bodies[0].close_count == 1
-            assert not client.is_closed()
-        finally:
-            await stream.aclose()
-            await attempt.aclose()
+        assert "recovered" in frames
+        assert calls == 2
+        assert bodies[0].close_count == 1
         assert bodies[1].close_count == 1
+        assert not client.is_closed()
         await _assert_admission_available(admission)
