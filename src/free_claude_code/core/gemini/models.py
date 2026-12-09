@@ -138,7 +138,10 @@ class ThinkingConfig(GeminiModel):
     include_thoughts: bool = False
     thinking_budget: int | None = Field(default=None, ge=-1)
     thinking_level: (
-        Literal["THINKING_LEVEL_UNSPECIFIED", "MINIMAL", "LOW", "MEDIUM", "HIGH"] | None
+        Literal[
+            "THINKING_LEVEL_UNSPECIFIED", "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"
+        ]
+        | None
     ) = None
 
     @model_validator(mode="after")
@@ -231,6 +234,8 @@ class GeminiRequest(GeminiModel):
     tools: list[Tool] = Field(default_factory=list)
     tool_config: ToolConfig = Field(default_factory=ToolConfig)
     generation_config: GenerationConfig = Field(default_factory=GenerationConfig)
+    # Antigravity's client session hint; Google's API does not define it upstream.
+    session_id: str | None = Field(default=None, exclude=True)
 
     @model_validator(mode="after")
     def validate_request(self) -> Self:

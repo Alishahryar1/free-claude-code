@@ -1,8 +1,8 @@
 """Direct Gemini presentation of the shared Chat stream assembler."""
 
 from copy import deepcopy
+from typing import override
 
-from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini.replay import CallReplay
 from free_claude_code.core.gemini.response import (
     GeminiOutput,
@@ -37,17 +37,13 @@ class GeminiChatStreamOutput(ChatStreamOutput):
         )
         self._tool_names = tool_names
 
+    @override
     def capture_reasoning_record(
         self,
         native: JsonObject,
         *,
         replay_owner: int | None = None,
-        completed: bool = True,
     ) -> bool:
-        if not completed:
-            if replay_owner is not None:
-                self._gemini.discard(replay_owner)
-            return True
         assert self.replay_origin is not None
         self._gemini.capture(
             ReplayRecord(self.replay_origin, deepcopy(native)), source=replay_owner
@@ -147,6 +143,3 @@ class GeminiChatStreamOutput(ChatStreamOutput):
             else "STOP"
         )
         return self._gemini.finish(reason, metadata)
-
-    def _finish_failure(self, failure: ExecutionFailure) -> list[str]:
-        return self._gemini.failure(failure.status_code, failure.message)

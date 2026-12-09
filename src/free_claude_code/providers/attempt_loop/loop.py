@@ -7,20 +7,26 @@ body), then admission's verdict, then a clean restart, then public recovery of
 delivered content, and finally the terminal failure.
 """
 
-import asyncio
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
-from dataclasses import dataclass, field
+from contextlib import aclosing
+from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from loguru import logger
 
-from free_claude_code.core.continuation_request import ContinuationRequest
+from free_claude_code.core.continuation_request import (
+    ContinuationRequest,
+    UpstreamProtocol,
+)
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.core.trace import close_stream_input, trace_event
 from free_claude_code.providers.admission import (
+    ProviderAdmissionController,
     ProviderAttempt,
     ProviderCorrectionAction,
     ProviderExecution,
@@ -76,19 +82,21 @@ class AttemptPlan:
     """Everything one provider request's attempts need."""
 
     body: JsonObject
-    operation_kind: ProviderOperationKind
-    execution: ProviderExecution
-    continuation: ContinuationRequest
+    admission: ProviderAdmissionController
+    request_id: str | None
     corrector: Callable[[], RequestCorrector]
     start: Callable[[AttemptContext], TransportAttempt]
     reporting: FailureReporting
     provider_name: str
-    transport: str
+    transport: UpstreamProtocol
     gateway_model: str
+    # Delivered output a previous execution left for this one to continue.
+    continuation: ContinuationSeed | None = None
     # The credential owner a rejected attempt may refresh, once per request.
     refreshable: RequestEndpoint | None = None
-    sent_fields: Mapping[str, Any] = field(default_factory=dict)
-    sent_payload: Callable[[], Mapping[str, Any]] | None = None
+    # Trace fields and payload, read from the body before any attempt prepares it.
+    sent_fields: Callable[[JsonObject], Mapping[str, Any]] | None = None
+    sent_payload: Callable[[JsonObject], Mapping[str, Any]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,15 +123,47 @@ type _Resolution = _Retry | _Continue | _Handoff | _Fail
 
 
 async def run_attempts(plan: AttemptPlan) -> AsyncGenerator[StreamOutput]:
-    """Stream the first attempt that succeeds, or raise the terminal failure."""
-    shell = _Shell(plan)
-    execution = plan.execution
+    """Stream the first attempt that succeeds, or raise the terminal failure.
+
+    The request's admission execution starts on first iteration and ends here,
+    whether the attempts succeed, fail or the consumer stops reading.
+    """
+    request = ContinuationRequest(plan.transport)
     body = plan.body
-    operation_kind = plan.operation_kind
+    operation_kind = ProviderOperationKind.GENERATION
+    if plan.continuation is not None:
+        body = request.build(body, plan.continuation)
+        operation_kind = ProviderOperationKind.CONTINUATION
+    execution = plan.admission.start_execution(
+        request_id=plan.request_id, model=str(plan.body["model"])
+    )
+    try:
+        async with aclosing(
+            _attempts(plan, execution, request, body, operation_kind)
+        ) as outputs:
+            async for output in outputs:
+                yield output
+    except Exception as error:
+        execution.fail(error)
+        raise
+    else:
+        execution.succeed()
+    finally:
+        execution.abandon()
+
+
+async def _attempts(
+    plan: AttemptPlan,
+    execution: ProviderExecution,
+    request: ContinuationRequest,
+    body: JsonObject,
+    operation_kind: ProviderOperationKind,
+) -> AsyncGenerator[StreamOutput]:
+    shell = _Shell(plan, execution, request)
     corrections = plan.corrector()
     history = RequestHistory()
     trace_event(
-        plan.sent_payload,
+        partial(plan.sent_payload, body) if plan.sent_payload is not None else None,
         stage="provider",
         event="provider.request.sent",
         source="provider",
@@ -133,12 +173,14 @@ async def run_attempts(plan: AttemptPlan) -> AsyncGenerator[StreamOutput]:
         gateway_model=plan.gateway_model,
         downstream_model=body.get("model"),
         transport=plan.transport,
-        **plan.sent_fields,
+        **(plan.sent_fields(body) if plan.sent_fields is not None else {}),
     )
     source: SourceRecoveryState | None = None
     while execution.can_attempt:
         source = SourceRecoveryState(execution, previous=source)
-        attempt = plan.start(AttemptContext(body, operation_kind, history, source))
+        attempt = plan.start(
+            AttemptContext(body, operation_kind, history, source, request)
+        )
         scope: ProviderAttemptScope | None = None
         stream: AsyncIterator[StreamOutput] | None = None
         try:
@@ -153,8 +195,6 @@ async def run_attempts(plan: AttemptPlan) -> AsyncGenerator[StreamOutput]:
                 yield output
             shell.trace("provider.response.completed", attempt.completed_fields())
             return
-        except asyncio.CancelledError, GeneratorExit:
-            raise
         except Exception as raw_error:
             if not attempt.resolvable(raw_error):
                 raise
@@ -209,8 +249,15 @@ async def run_attempts(plan: AttemptPlan) -> AsyncGenerator[StreamOutput]:
 class _Shell:
     """Carry out the effects of one request's failure decisions."""
 
-    def __init__(self, plan: AttemptPlan) -> None:
+    def __init__(
+        self,
+        plan: AttemptPlan,
+        execution: ProviderExecution,
+        request: ContinuationRequest,
+    ) -> None:
         self._plan = plan
+        self._execution = execution
+        self._request = request
         self._refreshed = False
 
     async def resolve(
@@ -225,7 +272,7 @@ class _Shell:
         source: SourceRecoveryState,
     ) -> _Resolution:
         plan = self._plan
-        execution = plan.execution
+        execution = self._execution
         delivery = execution.delivery
         content_released = None if delivery is None else delivery.content_released
         error = attempt.resolution_error(raw_error)
@@ -316,7 +363,7 @@ class _Shell:
             recovered = public_recovery(
                 execution,
                 body=attempt.body,
-                request=plan.continuation,
+                request=self._request,
                 retryable=retryable,
                 normal_stop_seen=normal_stop_seen,
                 source=source,
@@ -376,7 +423,7 @@ class _Shell:
             error,
             provider_name=plan.provider_name,
             read_timeout_s=reporting.read_timeout_s,
-            request_id=plan.execution.request_id,
+            request_id=self._execution.request_id,
             provider_failure_override=reporting.failure_override,
             upstream_evidence=reporting.upstream_evidence,
         )
@@ -389,13 +436,13 @@ class _Shell:
         if reporting.trace_error_message:
             fields["error_message"] = finalized.message
         self.trace("provider.response.error", fields)
-        if plan.execution.delivery is None:
+        if self._execution.delivery is None:
             return finalized
         return public_stream_failure(
             finalized,
             source=source,
             body=attempt.body,
-            protocol=plan.continuation.protocol,
+            protocol=plan.transport,
             normal_stop_seen=attempt.normal_stop_seen,
             responses_failure_payload=attempt.failure_payload(raw_error, finalized),
         )
@@ -407,7 +454,7 @@ class _Shell:
             event=event,
             source="provider",
             provider=plan.provider_name,
-            request_id=plan.execution.request_id,
+            request_id=self._execution.request_id,
             transport=plan.transport,
             **fields,
         )

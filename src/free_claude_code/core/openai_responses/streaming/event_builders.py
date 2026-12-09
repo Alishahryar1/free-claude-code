@@ -37,11 +37,6 @@ class ResponseEventBuilder:
             {"type": "response.incomplete", "response": response},
         )
 
-    def response_failed(self, response: dict[str, Any]) -> str:
-        return format_response_sse_event(
-            "response.failed", self.response_failed_payload(response)
-        )
-
     def response_failed_payload(self, response: dict[str, Any]) -> JsonObject:
         ((_, payload),) = self._project(
             "response.failed",

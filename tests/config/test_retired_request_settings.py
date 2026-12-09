@@ -14,11 +14,11 @@ from free_claude_code.config.loader import compose_settings_snapshot
     ],
 )
 @pytest.mark.parametrize("source", ["managed", "process", "both"])
-def test_retired_request_setting_is_ignored(key, source):
+def test_retired_request_setting_is_ignored(key: str, source: str) -> None:
     managed = {key: "true"} if source in {"managed", "both"} else {}
     process = {key: "obsolete-invalid-boolean"} if source in {"process", "both"} else {}
 
     snapshot = compose_settings_snapshot(managed, process)
 
     assert key.lower() not in snapshot.settings.model_dump()
-    assert key.lower() not in snapshot.sources
+    assert key not in snapshot.sources

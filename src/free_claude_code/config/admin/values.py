@@ -8,6 +8,7 @@ from free_claude_code.config.custom_providers import REASONING_FORMATS
 from free_claude_code.config.loader import ConfigSource, ManagedConfigSnapshot
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
+from free_claude_code.config.settings import env_api_keys, env_setting
 from free_claude_code.core.json_types import JsonObject
 
 from .credentials import credential_projection
@@ -29,9 +30,9 @@ def normalize_for_env(value: object, *, key: str | None = None) -> str | None:
 
     if value is None:
         return None
-    if key in _CREDENTIAL_KEYS and isinstance(value, list | tuple):
+    if key in _CREDENTIAL_KEYS and isinstance(value, (list, tuple)):
         return encode_api_keys(normalize_api_keys(value))
-    if key == "MODEL_FALLBACKS" and isinstance(value, list | tuple):
+    if key == "MODEL_FALLBACKS" and isinstance(value, (list, tuple)):
         return (
             json.dumps(
                 [
@@ -51,7 +52,8 @@ def normalize_for_env(value: object, *, key: str | None = None) -> str | None:
     if isinstance(value, Enum):
         return str(value.value)
     if isinstance(value, tuple) and all(isinstance(item, str) for item in value):
-        return ",".join(value)
+        items: tuple[str, ...] = value
+        return ",".join(items)
     return str(value).strip()
 
 
@@ -75,11 +77,10 @@ def load_value_state(snapshot: ManagedConfigSnapshot) -> ValueState:
     managed = snapshot.managed
     state: ValueState = {}
     for field in FIELDS:
-        if field.settings_attr is not None:
-            value = normalize_for_env(
-                getattr(snapshot.settings, field.settings_attr), key=field.key
-            )
-            source = snapshot.sources[field.settings_attr].value
+        if field.settings_backed:
+            setting = env_setting(snapshot.settings, field.key)
+            value = normalize_for_env(setting, key=field.key)
+            source = snapshot.sources[field.key].value
         elif field.key in snapshot.process:
             value = snapshot.process[field.key].strip() or None
             source = ConfigSource.PROCESS.value
@@ -106,10 +107,9 @@ def load_config_response(
         raw_value = entry.value
         value = display_value(field, raw_value)
         if field.field_type == "api_key_list":
-            assert field.settings_attr is not None
             value = credential_projection(
                 field.key,
-                getattr(snapshot.settings, field.settings_attr),
+                env_api_keys(snapshot.settings, field.key),
                 source,
                 revision_key,
             )
@@ -159,13 +159,13 @@ def load_config_response(
                 "api_keys": credential_projection(
                     "custom:" + item.provider_id,
                     item.api_keys,
-                    snapshot.sources["custom_providers"].value,
+                    snapshot.sources["FCC_CUSTOM_PROVIDERS"].value,
                     revision_key,
                 )
             }
             for item in snapshot.settings.custom_providers
         ],
-        "custom_providers_locked": snapshot.sources["custom_providers"]
+        "custom_providers_locked": snapshot.sources["FCC_CUSTOM_PROVIDERS"]
         == ConfigSource.PROCESS,
         "custom_reasoning_formats": {
             key: list(values) for key, values in REASONING_FORMATS.items()

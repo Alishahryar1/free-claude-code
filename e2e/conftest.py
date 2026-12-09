@@ -5,7 +5,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -18,7 +18,9 @@ from e2e.server_shutdown import join_server
 from free_claude_code.api.app import create_app
 from free_claude_code.api.ports import ApiServices
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config import env_migrations, paths
+from free_claude_code.config.admin.credentials import CredentialSubmission
 from free_claude_code.config.env_migrations import recognized_env_keys
 from free_claude_code.config.loader import (
     ManagedConfigStore,
@@ -106,38 +108,20 @@ class _ModelListingProvider(BaseProvider):
         return self._model_infos
 
     async def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation=None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         if False:
             yield StreamOutput(("",))
 
     async def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation=None,
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         if False:
             yield StreamOutput(("",))
 
 
 @pytest.fixture
-def code_control(tmp_path):
+def code_control(tmp_path: Path):
     return CodeControl(tmp_path / "code")
 
 
@@ -167,8 +151,8 @@ def admin_base_url(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     code_control: CodeControl,
-    admin_client_files,
-    provider_load_guard,
+    admin_client_files: object,
+    provider_load_guard: object,
 ) -> Iterator[str]:
     """Serve one fully isolated Admin application on an OS-assigned port."""
 
@@ -226,14 +210,17 @@ def admin_base_url(
     monkeypatch.setenv("VOICE_NOTE_ENABLED", "false")
     monkeypatch.setenv("FCC_OPEN_BROWSER", "false")
     monkeypatch.setenv("PROXY_AUTH_ENABLED", "false")
-    for key, value in getattr(request, "param", {}).items():
+    overrides: dict[str, str] = getattr(request, "param", {})
+    for key, value in overrides.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(paths, "config_dir_path", lambda: config_dir)
     monkeypatch.setattr(env_migrations, "legacy_env_paths", lambda: ())
     monkeypatch.setattr(env_migrations, "verified_checkout_env_path", lambda: None)
     clear_settings_cache()
 
-    async def verified_credentials(settings, submissions):
+    async def verified_credentials(
+        settings: object, submissions: Sequence[CredentialSubmission]
+    ):
         return tuple(
             CredentialCheck(
                 submission.key,
@@ -322,16 +309,23 @@ def admin_base_url(
         code_service=code_control.service,
         database=code_control.database,
     )
+
+    async def pick_folder(
+        picker: NativeFolderPicker, initial: str | None, stop: asyncio.Event
+    ) -> str | None:
+        return await code_control.folder_picker.select(initial, stop)
+
     monkeypatch.setattr(
         NativeFolderPicker,
         "_select",
-        lambda _picker, initial, stop: code_control.folder_picker.select(initial, stop),
+        pick_folder,
     )
     app = RuntimeASGIApp(
         create_app(
             ApiServices(
                 requests=manager,
                 admin=runtime,
+                integrations=runtime.integrations,
                 tasks=runtime,
                 web_tools=StubWebToolsClient(),
                 code=code_control.service,
@@ -361,7 +355,8 @@ def admin_base_url(
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
     listener.listen(128)
-    port = listener.getsockname()[1]
+    address: tuple[str, int] = listener.getsockname()
+    port = address[1]
     server = uvicorn.Server(
         uvicorn.Config(
             app,
@@ -394,7 +389,9 @@ def admin_base_url(
     )
     thread.start()
 
-    deadline = time.monotonic() + 5.0
+    # Each xdist worker's first start is cold (imports, disk cache), and busy
+    # macOS runners have taken over 5s; the limit only catches a hung startup.
+    deadline = time.monotonic() + 30.0
     try:
         while not server.started:
             if not thread.is_alive():

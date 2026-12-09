@@ -23,17 +23,19 @@ dependencies = [
     "tiktoken>=0.13.0",
     "python-telegram-bot>=22.8",
     "discord.py>=2.7.1",
-    "openai>=3.49.0",
+    "openai>=3.51.0",
     "loguru>=0.8.0",
     "aiohttp>=3.14.5",
     "jsonschema>=4.25.0",
     "json5>=0.17.3",
     "tomlkit>=0.15.2",
     "google-auth[requests]>=2.56.3",
+    # cryptography 49+ ships no Intel macOS wheels, so uv would build it from source.
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "requests[socks]>=2.34.2",
     "pystray>=0.19.5; sys_platform == 'win32' or sys_platform == 'darwin'",
     "Pillow>=13.0.0; sys_platform == 'win32' or sys_platform == 'darwin'",
-    "github-copilot-sdk>=1.0.31",
+    "github-copilot-sdk>=1.0.34",
     "simplejson>=4.3.0",
     "grpcio>=1.85.1",
     "grpcio-tools>=1.85.1",
@@ -64,9 +66,9 @@ fcc-desktop = "free_claude_code.cli.desktop_entrypoint:launch"
 [project.optional-dependencies]
 voice_local = [
     "torch>=2.14.1",
-    "transformers>=5.22.2",
+    "transformers>=5.23.0",
     "accelerate>=1.15.0",
-    "librosa>=1.0.0",
+    "librosa>=1.0.1",
 ]
 
 [tool.hatch.version]
@@ -98,15 +100,19 @@ explicit = true
 dev = [
     # pytest 9.2 breaks xdist provider grouping: pytest-dev/pytest#15303.
     "pytest>=9.1.1,<9.2",
-    "pytest-asyncio>=1.4.1.post1",
+    "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
-    "ty>=0.0.101",
-    "ruff>=0.17.4",
+    "pyrefly==1.5.0",
+    "ruff>=0.17.5",
     "pytest-xdist>=3.8.0",
     "pytest-playwright>=0.10.0",
     "pyyaml>=6.0.3",
     "pytest-split>=0.11.0",
-    "google-genai>=3.2.0",
+    "google-genai>=3.3.0",
+    "types-jsonschema>=4.26.0.20261006",
+    "types-pyperclip>=1.11.0.20260508",
+    "types-pyyaml>=6.0.12.20261113",
+    "types-simplejson>=4.3.0.20261112",
 ]
 
 [tool.ruff]
@@ -165,15 +171,28 @@ markers = [
     "xdist_group(name): group smoke provider items under pytest-xdist --dist=loadgroup",
 ]
 
-[tool.ty.environment]
+[tool.pyrefly]
+preset = "strict"
+min-severity = "warn"
+enabled-ignores = []
 python-version = "3.14"
-
-[tool.ty.analysis]
+search-path = ["src", "."]
 # Optional voice_local extra: torch, transformers, librosa for local whisper transcription
-allowed-unresolved-imports = [
+ignore-missing-imports = [
     "torch",
+    "torch.**",
     "transformers",
+    "transformers.**",
     "librosa",
+    "librosa.**",
     "pystray",
+    "pystray.**",
     "PIL",
+    "PIL.**",
 ]
+
+[tool.pyrefly.errors]
+explicit-any-use = "error"
+no-any-return = "error"
+unknown-return-type = "error"
+unknown-attribute-type = "error"

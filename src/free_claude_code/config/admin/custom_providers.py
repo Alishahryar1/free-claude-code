@@ -27,7 +27,7 @@ def merge_custom_provider(
     snapshot: ManagedConfigSnapshot,
     mutation: CustomProviderMutation,
 ) -> str:
-    if snapshot.sources["custom_providers"] == ConfigSource.PROCESS:
+    if snapshot.sources["FCC_CUSTOM_PROVIDERS"] == ConfigSource.PROCESS:
         raise ValueError("Custom providers are managed by the process environment")
     definitions = {
         item.provider_id: item for item in snapshot.settings.custom_providers
@@ -37,7 +37,7 @@ def merge_custom_provider(
         if provider_id is not None:
             raise ValueError("Provider IDs are assigned by FCC")
         provider_id = "custom_" + uuid4().hex
-        values = {}
+        values: JsonObject = {}
     else:
         if provider_id is None:
             raise ValueError("A provider ID is required")

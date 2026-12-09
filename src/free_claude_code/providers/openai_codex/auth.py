@@ -21,6 +21,7 @@ from free_claude_code.application.connected_accounts import (
 )
 from free_claude_code.config.paths import openai_auth_lock_path, openai_auth_path
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
+from free_claude_code.core.json_types import JsonValue, load_json_value
 
 from .login import (
     OPENAI_CODEX_ORIGINATOR,
@@ -100,9 +101,12 @@ class _Credentials:
         if not isinstance(payload, dict):
             raise ValueError("credential document must be an object")
         required = ("access_token", "refresh_token", "id_token", "account_id")
-        values = {key: payload.get(key) for key in required}
-        if not all(isinstance(value, str) and value for value in values.values()):
-            raise ValueError("credential document is missing a token field")
+        values: dict[str, str] = {}
+        for key in required:
+            value = payload.get(key)
+            if not isinstance(value, str) or not value:
+                raise ValueError("credential document is missing a token field")
+            values[key] = value
         expires_at = payload.get("expires_at")
         if not isinstance(expires_at, int) or isinstance(expires_at, bool):
             raise ValueError("credential document is missing expires_at")
@@ -134,7 +138,7 @@ def _read_saved_credentials(path: Path) -> _Credentials | None:
     if not path.is_file():
         return None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = load_json_value(path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict) or payload.get("version") != 1:
             raise ValueError("credential document has an unsupported schema")
         return _Credentials.from_json(payload.get("credentials"))
@@ -383,8 +387,6 @@ class OpenAIAuthManager:
         for attempt in range(_UNAUTHORIZED_REFRESH_TOTAL_ATTEMPTS):
             try:
                 return await self._refresh_locked(current)
-            except asyncio.CancelledError:
-                raise
             except httpx.HTTPError as error:
                 if (
                     not _is_transient_refresh_error(error)
@@ -420,8 +422,6 @@ class OpenAIAuthManager:
             grant = await grant_awaitable
             credentials = await self._exchange_code(grant)
             await self._write_credentials(credentials)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             async with self._state_lock:
                 self._last_error = (
@@ -451,7 +451,7 @@ class OpenAIAuthManager:
             },
         )
         response.raise_for_status()
-        payload = response.json()
+        payload: JsonValue = response.json()
         return _credentials_from_token_response(payload)
 
     async def _refresh_locked(self, current: _Credentials) -> _Credentials:
@@ -486,7 +486,7 @@ class OpenAIAuthManager:
                 )
                 raise OpenAIReconnectRequired(self._last_error)
             response.raise_for_status()
-            payload = response.json()
+            payload: JsonValue = response.json()
             refreshed = _credentials_from_token_response(payload, previous=current)
             await asyncio.to_thread(self._write_credentials_unlocked, refreshed)
             self._credentials = refreshed
@@ -577,7 +577,7 @@ class OpenAIAuthManager:
 
 
 def _credentials_from_token_response(
-    payload: Any,
+    payload: JsonValue,
     *,
     previous: _Credentials | None = None,
 ) -> _Credentials:
@@ -590,9 +590,13 @@ def _credentials_from_token_response(
         access_token = access_token or previous.access_token
         refresh_token = refresh_token or previous.refresh_token
         id_token = id_token or previous.id_token
-    if not all(
-        isinstance(value, str) and value
-        for value in (access_token, refresh_token, id_token)
+    if not (
+        isinstance(access_token, str)
+        and access_token
+        and isinstance(refresh_token, str)
+        and refresh_token
+        and isinstance(id_token, str)
+        and id_token
     ):
         raise OpenAILoginError("OpenAI token response is missing credentials.")
     return _Credentials.from_tokens(
@@ -606,8 +610,8 @@ def _jwt_claims(token: str) -> dict[str, Any]:
     try:
         encoded = token.split(".")[1]
         encoded += "=" * (-len(encoded) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(encoded))
-    except (IndexError, ValueError, json.JSONDecodeError) as exc:
+        payload = load_json_value(base64.urlsafe_b64decode(encoded))
+    except (IndexError, ValueError) as exc:
         raise OpenAILoginError("OpenAI returned an invalid identity token.") from exc
     if not isinstance(payload, dict):
         raise OpenAILoginError("OpenAI returned invalid identity claims.")

@@ -14,7 +14,7 @@ from free_claude_code.core.diagnostics import format_user_error_preview
 
 from ..limiter import MessagingRateLimiter
 from ..models import IncomingMessage, MessageScope
-from ..rendering.telegram_markdown import escape_md_v2
+from ..rendering.markdown import TELEGRAM_MARKDOWN_V2
 from ..voice import Transcriber, VoiceCancellationResult
 from .ports import InboundMessageHandler
 from .telegram_inbound import (
@@ -30,6 +30,8 @@ try:
         Application,
         CommandHandler,
         ContextTypes,
+        ExtBot,
+        JobQueue,
         MessageHandler,
         filters,
     )
@@ -67,7 +69,17 @@ class TelegramRuntime:
         if not self.bot_token:
             logger.warning("TELEGRAM_BOT_TOKEN not set")
 
-        self._application: Application | None = None
+        self._application: (
+            Application[
+                ExtBot[None],
+                ContextTypes.DEFAULT_TYPE,
+                dict[object, object],
+                dict[object, object],
+                dict[object, object],
+                JobQueue[ContextTypes.DEFAULT_TYPE],
+            ]
+            | None
+        ) = None
         self._message_handler: InboundMessageHandler | None = None
         self._connected = False
         self._limiter = limiter
@@ -266,7 +278,7 @@ class TelegramRuntime:
             with contextlib.suppress(Exception):
                 await self.outbound.send_message(
                     incoming.chat_id,
-                    f"❌ *{escape_md_v2('Error:')}* {escape_md_v2(format_user_error_preview(e))}",
+                    f"❌ *{TELEGRAM_MARKDOWN_V2.escape('Error:')}* {TELEGRAM_MARKDOWN_V2.escape(format_user_error_preview(e))}",
                     reply_to=incoming.message_id,
                     message_thread_id=incoming.message_thread_id,
                     parse_mode="MarkdownV2",
