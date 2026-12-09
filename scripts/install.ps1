@@ -75,6 +75,9 @@ $script:InstallStageNumber = 0
 $script:InstallStageCount = 0
 $script:FccVerified = $false
 $script:DesktopReady = $false
+$script:UseLaunchShims = $false
+$script:PolicyBlocked = $false
+$script:LaunchShimDirectory = ""
 $script:HeadroomPath = ""
 $FccCommands = @(
     # Include retired entry points so updates reject older FCC processes before replacement.
@@ -95,6 +98,22 @@ $FccCommands = @(
     "fcc-update",
     "fcc-init",
     "free-claude-code"
+)
+$FccLaunchCommands = @(
+    "fcc-desktop",
+    "fcc-server",
+    "fcc-claude",
+    "fcc-codex",
+    "fcc-pi",
+    "fcc-opencode",
+    "fcc-cline",
+    "fcc-hermes",
+    "fcc-dsh",
+    "fcc-grok",
+    "fcc-muse",
+    "fcc-aider",
+    "fcc-agy",
+    "fcc-doctor"
 )
 
 function Show-Usage {
@@ -210,25 +229,45 @@ function Show-InstallReport {
     if ($script:InstallLog) { Write-Host "Installer log: $script:InstallLog" }
 }
 
-function Write-WindowsLaunchGuidance {
-    param([string] $FilePath, [Exception] $Exception, [string] $Stderr = "")
+function Test-WindowsPolicyFailure {
+    param([Exception] $Exception = $null, [string] $Stderr = "")
 
-    $policyFailure = $Stderr -match '\(os error (4551|1260)\)'
+    if ($Stderr -match '\(os error (4551|1260)\)') {
+        return $true
+    }
+    if ($Stderr -match 'Application Control policy has blocked' -or $Stderr -match '0xc0e90002') {
+        return $true
+    }
     for ($cause = $Exception; $null -ne $cause; $cause = $cause.InnerException) {
         if ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -in @(4551, 1260)) {
-            $policyFailure = $true
+            return $true
         }
         # Start-Process on Windows PowerShell drops the native error code.
         foreach ($code in @(4551, 1260)) {
             if ($cause.Message.Contains([ComponentModel.Win32Exception]::new($code).Message)) {
-                $policyFailure = $true
+                return $true
             }
         }
     }
-    if ($policyFailure) {
+    return $false
+}
+
+function Write-WindowsLaunchGuidance {
+    param([string] $FilePath, [Exception] $Exception, [string] $Stderr = "")
+
+    if (Test-WindowsPolicyFailure -Exception $Exception -Stderr $Stderr) {
         $guidance = @"
-Windows application policy prevented this command from running: '$FilePath'.
-Inspect recent policy events to identify the blocked file, then ask your administrator to allow the required application:
+Windows Application Control blocked this command: '$FilePath'.
+
+Free Claude Code's Windows launchers and Python runtime are not digitally signed.
+The installer falls back to .cmd launchers that run Free Claude Code with the
+profile's own Python. If this message appeared during verification, Windows is
+also blocking that Python runtime; in that case use a Python installed from
+python.org, or ask your administrator whether this policy can be relaxed.
+Fully signed FCC builds need release signing infrastructure and are not
+available yet.
+
+Inspect recent policy events:
 Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3077,3089; StartTime=(Get-Date).AddMinutes(-15)} | Format-List TimeCreated,Id,Message
 "@
         Write-Host $guidance
@@ -410,7 +449,8 @@ function Invoke-NativeCommand {
 function Invoke-Utf8NativeCapture {
     param(
         [string] $FilePath,
-        [string[]] $Arguments = @()
+        [string[]] $Arguments = @(),
+        [switch] $ProbePolicy
     )
 
     $commandText = Format-Command -FilePath $FilePath -Arguments $Arguments
@@ -428,7 +468,12 @@ function Invoke-Utf8NativeCapture {
     }
     catch {
         Write-InstallLog $_.Exception.Message
-        Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $_.Exception
+        if ($ProbePolicy -and (Test-WindowsPolicyFailure -Exception $_.Exception -Stderr $_.Exception.Message)) {
+            $script:PolicyBlocked = $true
+        }
+        else {
+            Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $_.Exception
+        }
         throw
     }
     finally {
@@ -441,7 +486,12 @@ function Invoke-Utf8NativeCapture {
     Write-InstallLog "Exit code ${exitCode}: $commandText`n$output`n$stderr"
     if ($null -eq $exitCode -or $exitCode -ne 0) {
         $cause = if ($errors.Count) { $errors[0].Exception } else { $null }
-        Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $cause -Stderr $stderr
+        if ($ProbePolicy -and (Test-WindowsPolicyFailure -Exception $cause -Stderr $stderr)) {
+            $script:PolicyBlocked = $true
+        }
+        else {
+            Write-WindowsLaunchGuidance -FilePath $FilePath -Exception $cause -Stderr $stderr
+        }
         throw "Command failed with exit code ${exitCode}: $commandText`n$output`n$stderr"
     }
 
@@ -508,6 +558,50 @@ function Prioritize-PathEntry {
 
     $separator = [IO.Path]::PathSeparator
     $env:Path = "$PathEntry$separator$env:Path"
+}
+
+function Test-PathEntryPresent {
+    param(
+        [string] $PathValue,
+        [string] $PathEntry
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PathValue) -or [string]::IsNullOrWhiteSpace($PathEntry)) {
+        return $false
+    }
+    $separator = [regex]::Escape([string][IO.Path]::PathSeparator)
+    foreach ($entry in ($PathValue -split $separator)) {
+        if (Test-EquivalentPath -Left $entry -Right $PathEntry) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Add-UserPathEntry {
+    param([string] $PathEntry)
+
+    if ([string]::IsNullOrWhiteSpace($PathEntry)) {
+        return
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:FCC_INSTALLER_NO_USER_PATH)) {
+        Write-InstallLog "Skipping the user PATH update because FCC_INSTALLER_NO_USER_PATH is set."
+        return
+    }
+
+    $separator = [string][IO.Path]::PathSeparator
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (Test-PathEntryPresent -PathValue $userPath -PathEntry $PathEntry) {
+        return
+    }
+    $updated = if ([string]::IsNullOrWhiteSpace($userPath)) {
+        $PathEntry
+    }
+    else {
+        "$PathEntry$separator$userPath"
+    }
+    [Environment]::SetEnvironmentVariable("Path", $updated, "User")
+    Write-InstallLog "Prepended to the user PATH: $PathEntry"
 }
 
 function Add-KnownBinDirectories {
@@ -1415,6 +1509,65 @@ function Add-UvToolBinDirectory {
     return $toolBin
 }
 
+function Get-FccToolPythonCommand {
+    param(
+        [string] $UvPath,
+        [switch] $Pythonw
+    )
+
+    # The smoke tests point this seam at a fake interpreter so they never touch a real tool env.
+    if (-not [string]::IsNullOrWhiteSpace($env:FCC_INSTALLER_PYTHON)) {
+        return $env:FCC_INSTALLER_PYTHON
+    }
+
+    $executable = if ($Pythonw) { "pythonw.exe" } else { "python.exe" }
+    $toolsRoot = Invoke-Utf8NativeCapture -FilePath $UvPath -Arguments @("tool", "dir")
+    if ([string]::IsNullOrWhiteSpace($toolsRoot)) {
+        throw "uv returned an empty tool directory."
+    }
+    $interpreter = Join-Path $toolsRoot "free-claude-code\Scripts\$executable"
+    if (-not (Test-Path -LiteralPath $interpreter -PathType Leaf)) {
+        throw "Free Claude Code's tool environment does not contain '$interpreter'."
+    }
+    return $interpreter
+}
+
+function Install-FccLaunchShims {
+    param([string] $UvPath)
+
+    $shimDir = Join-Path $env:USERPROFILE ".fcc\bin"
+    Write-Host "Windows Application Control blocked the uv launchers; installing .cmd launchers in $shimDir."
+    if ($DryRun) {
+        return
+    }
+
+    $interpreter = Get-FccToolPythonCommand -UvPath $UvPath
+    $guiInterpreter = Get-FccToolPythonCommand -UvPath $UvPath -Pythonw
+    New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
+    foreach ($commandName in $FccLaunchCommands) {
+        $runtime = $interpreter
+        if ($commandName -eq "fcc-desktop") {
+            $runtime = $guiInterpreter
+        }
+        $escapedRuntime = $runtime.Replace("%", "%%")
+        $launcherLine = '"{0}" -m free_claude_code.cli.windows_shim {1} %*' -f $escapedRuntime, $commandName
+        $shimPath = Join-Path $shimDir "$commandName.cmd"
+        $lines = @("@echo off", "setlocal", $launcherLine, "exit /b %errorlevel%")
+        # cmd reads batch files with the system ANSI code page, not UTF-8.
+        [IO.File]::WriteAllLines($shimPath, $lines, [Text.Encoding]::GetEncoding(0))
+        Write-Host "+ wrote $(Format-Argument $shimPath)"
+        Write-InstallLog "Wrote launcher: $shimPath"
+    }
+
+    # PATHEXT prefers .EXE over .CMD within one directory, so the shim dir must precede the uv bin dir.
+    if (-not (Test-PathEntryPresent -PathValue $env:Path -PathEntry $shimDir)) {
+        Prioritize-PathEntry $shimDir
+    }
+    Add-UserPathEntry $shimDir
+    $script:LaunchShimDirectory = $shimDir
+    $script:UseLaunchShims = $true
+}
+
 function Ensure-Aider {
     $command = Get-ApplicationCommand "aider"
     if ((-not $command) -and (-not $DryRun)) {
@@ -1831,20 +1984,28 @@ function Install-FreeClaudeCode {
 function Export-FccDesktopIcon {
     param(
         [string] $DesktopCommand,
-        [string] $IconPath
+        [string] $IconPath,
+        [string] $Arguments = ""
     )
 
-    $arguments = @("--export-icon", $IconPath)
-    $commandText = Format-Command -FilePath $DesktopCommand -Arguments $arguments
+    $displayArguments = @(
+        @($Arguments) + @("--export-icon", $IconPath) |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    )
+    $commandText = Format-Command -FilePath $DesktopCommand -Arguments $displayArguments
     Write-Host "+ $commandText"
     if ($DryRun) {
         return
     }
 
+    $argumentList = '--export-icon "{0}"' -f $IconPath
+    if (-not [string]::IsNullOrWhiteSpace($Arguments)) {
+        $argumentList = "$Arguments $argumentList"
+    }
     # PowerShell does not wait when directly invoking a Windows GUI executable.
     $process = Start-Process `
         -FilePath $DesktopCommand `
-        -ArgumentList @("--export-icon", ('"' + $IconPath + '"')) `
+        -ArgumentList $argumentList `
         -WindowStyle Hidden `
         -Wait `
         -PassThru
@@ -1906,9 +2067,38 @@ function Configure-AndConfirmFreeClaudeCode {
         $installedCommands[$commandName] = $command.Source
     }
 
-    Write-Host (Invoke-Utf8NativeCapture -FilePath $installedCommands["fcc-server"] -Arguments @("--version"))
+    $script:PolicyBlocked = $false
+    try {
+        Write-Host (Invoke-Utf8NativeCapture -FilePath $installedCommands["fcc-server"] -Arguments @("--version") -ProbePolicy)
+    }
+    catch {
+        if (-not $script:PolicyBlocked) {
+            throw
+        }
+        Install-FccLaunchShims -UvPath $uvCommand.Source
+        $shimServer = Join-Path $script:LaunchShimDirectory "fcc-server.cmd"
+        try {
+            Write-Host (Invoke-Utf8NativeCapture -FilePath $shimServer -Arguments @("--version"))
+        }
+        catch {
+            throw "Windows Application Control is also blocking Free Claude Code's Python runtime. Use a Python interpreter installed from python.org, ask an administrator whether this policy can be relaxed, or wait for fully signed FCC builds, which need release signing infrastructure. $($_.Exception.Message)"
+        }
+    }
     $script:FccVerified = $true
     Start-InstallStep "Desktop integration"
+    if ($script:UseLaunchShims) {
+        $guiInterpreter = Get-FccToolPythonCommand -UvPath $uvCommand.Source -Pythonw
+        $desktopArguments = "-m free_claude_code.cli.windows_shim fcc-desktop"
+        Export-FccDesktopIcon `
+            -DesktopCommand $guiInterpreter `
+            -IconPath $iconPath `
+            -Arguments $desktopArguments
+        Install-FccDesktopShortcuts `
+            -DesktopCommand $guiInterpreter `
+            -IconPath $iconPath `
+            -Arguments $desktopArguments
+        return
+    }
     Export-FccDesktopIcon `
         -DesktopCommand $installedCommands["fcc-desktop"] `
         -IconPath $iconPath
@@ -1941,15 +2131,20 @@ function Test-EquivalentPath {
 function Install-FccDesktopShortcuts {
     param(
         [string] $DesktopCommand,
-        [string] $IconPath
+        [string] $IconPath,
+        [string] $Arguments = ""
     )
 
     $shortcutPaths = @(
         (Join-Path $env:USERPROFILE "Desktop\Free Claude Code.lnk"),
         (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Free Claude Code.lnk")
     )
+    $targetText = $DesktopCommand
+    if (-not [string]::IsNullOrWhiteSpace($Arguments)) {
+        $targetText = "$DesktopCommand $Arguments"
+    }
     foreach ($shortcutPath in $shortcutPaths) {
-        Write-Host "+ create shortcut $(Format-Argument $shortcutPath) -> $(Format-Argument $DesktopCommand)"
+        Write-Host "+ create shortcut $(Format-Argument $shortcutPath) -> $(Format-Argument $targetText)"
     }
     if ($DryRun) {
         return
@@ -1961,6 +2156,12 @@ function Install-FccDesktopShortcuts {
             try {
                 $existingShortcut = $shell.CreateShortcut($shortcutPath)
                 $isFccShortcut = Test-EquivalentPath -Left $existingShortcut.TargetPath -Right $DesktopCommand
+                if (-not $isFccShortcut) {
+                    $isFccShortcut = [IO.Path]::GetFileName($existingShortcut.TargetPath) -eq "fcc-desktop.exe"
+                }
+                if (-not $isFccShortcut) {
+                    $isFccShortcut = $existingShortcut.Arguments -match 'free_claude_code\.cli\.windows_shim\s+fcc-desktop'
+                }
             }
             catch {
                 $isFccShortcut = $false
@@ -1974,6 +2175,7 @@ function Install-FccDesktopShortcuts {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
         $shortcut = $shell.CreateShortcut($shortcutPath)
         $shortcut.TargetPath = $DesktopCommand
+        $shortcut.Arguments = $Arguments
         $shortcut.WorkingDirectory = $env:USERPROFILE
         $shortcut.IconLocation = "$IconPath,0"
         $shortcut.Description = "Run Free Claude Code in the background"
@@ -1984,6 +2186,9 @@ function Install-FccDesktopShortcuts {
 
 function Show-InstallerNextSteps {
     Write-Host "`nFree Claude Code is installed and verified."
+    if ($script:UseLaunchShims) {
+        Write-Host "Windows Application Control blocked the uv launchers; Free Claude Code runs through .cmd launchers instead."
+    }
     if ($script:DesktopReady) {
         Write-Host "Open the Free Claude Code desktop shortcut to run it in the background."
     }

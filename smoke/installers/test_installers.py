@@ -2601,6 +2601,7 @@ if "%1"=="--version" goto version
 if "%1"=="tool" if "%2"=="install" goto install
 if "%1"=="tool" if "%2"=="update-shell" goto update_shell
 if "%1"=="tool" if "%2"=="dir" if "%3"=="--bin" goto tool_bin
+if "%1"=="tool" if "%2"=="dir" goto tool_dir
 exit /b 59
 :version
 if "%FCC_RUNNING_PHASE%"=="late" type nul > "%FCC_PROCESS_MARKER%"
@@ -2644,6 +2645,9 @@ if "%FAIL_STEP%"=="path-update" exit /b 54
 exit /b 0
 :tool_bin
 echo %UV_BIN_DIR%
+exit /b 0
+:tool_dir
+echo %FAKE_TOOL_DIR%
 exit /b 0
 """
 
@@ -2780,12 +2784,17 @@ def powershell_harness(
     bin_dir = tmp_path / "bin"
     fixtures = tmp_path / "fixtures"
     tool_bin = tmp_path / "tool-bin"
+    tool_dir = tmp_path / "tool-dir"
     home = tmp_path / "home"
     local_app_data = tmp_path / "local-app-data"
     app_data = tmp_path / "app-data"
     log = tmp_path / "calls.log"
-    for path in (bin_dir, fixtures, tool_bin, home, local_app_data, app_data):
+    for path in (bin_dir, fixtures, tool_bin, tool_dir, home, local_app_data, app_data):
         path.mkdir(parents=True)
+    scripts_dir = tool_dir / "free-claude-code" / "Scripts"
+    scripts_dir.mkdir(parents=True)
+    for interpreter in ("python.exe", "pythonw.exe"):
+        (scripts_dir / interpreter).write_text("fake interpreter\n", encoding="utf-8")
     (fixtures / "pyproject.toml").write_text(
         (_repo_root() / "pyproject.toml").read_text(encoding="utf-8"), encoding="utf-8"
     )
@@ -2828,7 +2837,31 @@ if "%FCC_NAME%"=="fcc-desktop" if "%1"=="--export-icon" (
     if not exist "%~dp2" mkdir "%~dp2"
     echo fake icon>"%~2"
 )
+if "%FCC_BLOCK_TRAMPOLINE%"=="1" if "%FCC_NAME%"=="fcc-server" if "%1"=="--version" (
+    echo An Application Control policy has blocked this file. 1>&2
+    exit /b 1
+)
 if "%FCC_NAME%"=="fcc-server" if "%1"=="--version" echo free-claude-code 3.5.18
+exit /b 0
+""",
+        encoding="utf-8",
+    )
+    (fixtures / "fake-python.cmd").write_text(
+        """@echo off
+>>"%CALL_LOG%" echo python:%*
+if "%FCC_BLOCK_PYTHON%"=="1" if "%3"=="fcc-server" if "%4"=="--version" (
+    echo An Application Control policy has blocked this file. 1>&2
+    exit /b 1
+)
+if "%1"=="-m" if "%2"=="free_claude_code.cli.windows_shim" if "%3"=="fcc-server" if "%4"=="--version" (
+    echo free-claude-code 3.5.18
+    exit /b 0
+)
+if "%1"=="-m" if "%2"=="free_claude_code.cli.windows_shim" if "%3"=="fcc-desktop" if "%4"=="--export-icon" (
+    if not exist "%~dp5" mkdir "%~dp5"
+    echo fake shim icon>"%~5"
+    exit /b 0
+)
 exit /b 0
 """,
         encoding="utf-8",
@@ -3182,6 +3215,7 @@ $installer = [scriptblock]::Create($installerSource)
             "FCC_INSTALL_VERSION": RELEASE_VERSION,
             "_FCC_INSTALLER_RELEASE": RELEASE_VERSION,
             "FAKE_TOOL_BIN": str(tool_bin),
+            "FAKE_TOOL_DIR": str(tool_dir),
             "FAKE_NPM_PREFIX": str(npm_prefix),
             "FCC_INSTALLER": str(_repo_root() / "scripts" / "install.ps1"),
             "FCC_PROCESS_MARKER": str(tmp_path / "fcc-process-ready"),
@@ -3195,6 +3229,10 @@ $installer = [scriptblock]::Create($installerSource)
             "FCC_INSTALLER_ANSWERS": "",
             "FCC_INSTALLER_SCENARIO": "",
             "FCC_TEST_USER_PATH": "",
+            "FCC_INSTALLER_NO_USER_PATH": "1",
+            "FCC_INSTALLER_PYTHON": "",
+            "FCC_BLOCK_TRAMPOLINE": "",
+            "FCC_BLOCK_PYTHON": "",
         }
     )
     env.pop("XDG_BIN_HOME", None)
@@ -6169,6 +6207,10 @@ def test_install_ps1_explains_child_policy_failure_without_doctor(
 ) -> None:
     powershell_harness.add_installed_clients()
     powershell_harness.add_uv(UV_MINIMUM)
+    powershell_harness.env["FCC_INSTALLER_PYTHON"] = str(
+        powershell_harness.fixtures / "fake-python.cmd"
+    )
+    powershell_harness.env["FCC_BLOCK_PYTHON"] = "1"
     fixture = powershell_harness.fixtures / "fcc-command.cmd"
     fixture.write_text(
         "@echo off\n"
@@ -6189,6 +6231,7 @@ def test_install_ps1_explains_child_policy_failure_without_doctor(
     assert "Get-WinEvent" in output
     assert "CodeIntegrity/Operational" in output
     assert "3077" in output
+    assert "Python runtime" in output
     assert not any(
         call.startswith("fcc-doctor:") for call in powershell_harness.calls()
     )
@@ -6196,6 +6239,83 @@ def test_install_ps1_explains_child_policy_failure_without_doctor(
     logs = list((home / ".fcc" / "logs").glob("install-*.log"))
     assert len(logs) == 1
     assert "os error 4551" in logs[0].read_text(encoding="utf-8-sig")
+
+
+def test_install_ps1_resolves_tool_environment_python(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+
+    result = powershell_harness.run_functions(
+        'Write-Output (Get-FccToolPythonCommand -UvPath "uv")\n'
+        'Write-Output (Get-FccToolPythonCommand -UvPath "uv" -Pythonw)'
+    )
+
+    assert result.returncode == 0, result.stderr
+    scripts_dir = (
+        Path(powershell_harness.env["FAKE_TOOL_DIR"]) / "free-claude-code" / "Scripts"
+    )
+    assert str(scripts_dir / "python.exe") in result.stdout
+    assert str(scripts_dir / "pythonw.exe") in result.stdout
+
+
+def test_install_ps1_falls_back_to_cmd_launchers_under_app_control(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.bin_dir / "opencode.cmd").unlink()
+    powershell_harness.env["FCC_BLOCK_TRAMPOLINE"] = "1"
+    powershell_harness.env["FCC_INSTALLER_PYTHON"] = str(
+        powershell_harness.fixtures / "fake-python.cmd"
+    )
+
+    result = powershell_harness.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "Free Claude Code is installed and verified." in result.stdout
+    assert ".cmd launchers instead" in result.stdout
+    home = Path(powershell_harness.env["USERPROFILE"])
+    interpreter = powershell_harness.fixtures / "fake-python.cmd"
+    for command_name in ("fcc-server", "fcc-desktop"):
+        lines = (
+            (home / ".fcc" / "bin" / f"{command_name}.cmd")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        )
+        assert lines[0] == "@echo off"
+        assert (
+            f'"{interpreter}" -m free_claude_code.cli.windows_shim {command_name} %*'
+            in lines
+        )
+        assert "exit /b %errorlevel%" in lines
+    calls = powershell_harness.calls()
+    assert calls.index("fcc-server:--version") < calls.index(
+        "python:-m free_claude_code.cli.windows_shim fcc-server --version"
+    )
+    assert (home / ".fcc" / "app-icon.ico").read_text(
+        encoding="utf-8"
+    ).strip() == "fake shim icon"
+    assert (home / "Desktop" / "Free Claude Code.lnk").is_file()
+
+
+def test_install_ps1_prefers_cmd_launchers_on_path_after_fallback(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+    powershell_harness.env["FCC_BLOCK_TRAMPOLINE"] = "1"
+    powershell_harness.env["FCC_INSTALLER_PYTHON"] = str(
+        powershell_harness.fixtures / "fake-python.cmd"
+    )
+
+    result = powershell_harness.run_functions(
+        "Install-FreeClaudeCode\n"
+        "Configure-AndConfirmFreeClaudeCode\n"
+        "$command = Get-ApplicationCommand 'fcc-server'\n"
+        'Write-Output "resolved:$($command.Source)"'
+    )
+
+    assert result.returncode == 0, result.stderr
+    home = Path(powershell_harness.env["USERPROFILE"])
+    assert f"resolved:{home / '.fcc' / 'bin' / 'fcc-server.cmd'}" in result.stdout
 
 
 def test_install_ps1_log_failure_preserves_installation_failure(
