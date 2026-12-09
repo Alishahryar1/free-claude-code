@@ -758,6 +758,22 @@ function Get-Process {
         }
     }
 }
+function Get-CimInstance {
+    [CmdletBinding()]
+    param([string] $ClassName, [string] $Filter)
+
+    if ([string]::IsNullOrWhiteSpace($env:FCC_RUNNING_PYTHON)) {
+        return
+    }
+    if ($ClassName -ne "Win32_Process") {
+        return
+    }
+    [pscustomobject] @{
+        ProcessId = 5151
+        Name = "python.exe"
+        CommandLine = "-m free_claude_code.cli.windows_shim $($env:FCC_RUNNING_PYTHON) --auto-started"
+    }
+}
 $installerSource = [IO.File]::ReadAllText($env:FCC_UNINSTALLER)
 $installerSource = $installerSource.Replace(
     '[Environment]::GetEnvironmentVariable("Path", "User")',
@@ -822,6 +838,7 @@ if ($env:UNINSTALL_KEEP_INTEGRATIONS -eq "1") {
             "FCC_TEST_USER_PATH": "",
             "FCC_TEST_USER_PATH_OUT": "",
             "FCC_INSTALLER_NO_USER_PATH": "1",
+            "FCC_RUNNING_PYTHON": "",
         }
     )
     return PowerShellUninstallHarness(
@@ -1106,6 +1123,38 @@ def test_uninstall_ps1_rejects_running_fcc_before_mutation(
         for name in FCC_COMMANDS
     )
     assert powershell_uninstall_harness.calls() == []
+
+
+def test_uninstall_ps1_rejects_shim_launched_python_process(
+    powershell_uninstall_harness: PowerShellUninstallHarness,
+) -> None:
+    powershell_uninstall_harness.env["FCC_RUNNING_PYTHON"] = "fcc-desktop"
+
+    result = powershell_uninstall_harness.run()
+
+    assert result.returncode != 0
+    assert "Free Claude Code via Python (PID 5151)" in " ".join(result.stderr.split())
+    assert powershell_uninstall_harness.fcc_home.exists()
+    assert powershell_uninstall_harness.calls() == []
+
+
+def test_uninstall_ps1_uses_shim_doctor_for_integration_cleanup(
+    powershell_uninstall_harness: PowerShellUninstallHarness,
+) -> None:
+    shim_dir = powershell_uninstall_harness.fcc_home / "bin"
+    shim_dir.mkdir()
+    (shim_dir / "fcc-doctor.cmd").write_text(
+        '@echo off\necho shim-doctor:%*>>"%CALL_LOG%"\nexit /b 0\n',
+        encoding="utf-8",
+    )
+
+    result = powershell_uninstall_harness.run(include_doctor=False)
+
+    assert result.returncode == 0, result.stderr
+    calls = powershell_uninstall_harness.calls()
+    assert "shim-doctor:--disconnect-integrations" in calls
+    assert "uv:tool uninstall free-claude-code" in calls
+    assert not powershell_uninstall_harness.fcc_home.exists()
 
 
 def test_uninstallers_guard_running_commands_and_preserve_shared_owners() -> None:

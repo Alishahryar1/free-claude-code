@@ -759,6 +759,7 @@ def test_startup_budget_starts_after_the_lock_is_acquired(
 def test_server_command_selects_platform_owner(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform: str, command_name: str
 ) -> None:
+    monkeypatch.delenv("FCC_LAUNCH_SHIM", raising=False)
     executable = tmp_path / "bin" / "python"
     executable.parent.mkdir()
     monkeypatch.setattr(
@@ -771,9 +772,47 @@ def test_server_command_selects_platform_owner(
     assert common.server_command() == [str(sibling), "--auto-started"]
 
 
+def test_server_command_uses_shim_dispatcher_on_windows(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    executable = tmp_path / "bin" / "python.exe"
+    executable.parent.mkdir()
+    executable.write_text("")
+    monkeypatch.setattr(
+        common, "sys", SimpleNamespace(executable=str(executable), platform="win32")
+    )
+    monkeypatch.setenv("FCC_LAUNCH_SHIM", "1")
+
+    assert common.server_command() == [
+        str(executable),
+        "-P",
+        "-m",
+        "free_claude_code.cli.windows_shim",
+        "fcc-desktop",
+        "--auto-started",
+    ]
+
+
+def test_server_command_prefers_pythonw_for_shim_owner(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    executable = tmp_path / "bin" / "python.exe"
+    executable.parent.mkdir()
+    executable.write_text("")
+    pythonw = executable.with_name("pythonw.exe")
+    pythonw.write_text("")
+    monkeypatch.setattr(
+        common, "sys", SimpleNamespace(executable=str(executable), platform="win32")
+    )
+    monkeypatch.setenv("FCC_LAUNCH_SHIM", "1")
+
+    assert common.server_command()[0] == str(pythonw)
+
+
 def test_missing_installed_owner_does_not_fallback_to_python(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.delenv("FCC_LAUNCH_SHIM", raising=False)
     executable = tmp_path / "bin" / "python"
     executable.parent.mkdir()
     monkeypatch.setattr(
