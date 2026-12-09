@@ -133,6 +133,36 @@ function Add-KnownUvPaths {
     Add-PathEntry (Join-Path $env:USERPROFILE ".cargo\bin")
 }
 
+function Remove-UserPathEntry {
+    param([string] $PathEntry)
+
+    if ([string]::IsNullOrWhiteSpace($PathEntry)) {
+        return
+    }
+    if ($DryRun) {
+        Write-Host "+ remove $(Format-Argument $PathEntry) from the user PATH"
+        return
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:FCC_INSTALLER_NO_USER_PATH)) {
+        Write-Host "Skipping the user PATH update because FCC_INSTALLER_NO_USER_PATH is set."
+        return
+    }
+
+    $separator = [string][IO.Path]::PathSeparator
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ([string]::IsNullOrWhiteSpace($userPath)) {
+        return
+    }
+    $entries = @($userPath -split [regex]::Escape($separator))
+    $remaining = @($entries | Where-Object { -not (Test-EquivalentPath -Left $_ -Right $PathEntry) })
+    if ($remaining.Count -eq $entries.Count) {
+        return
+    }
+    $updatedPath = $remaining -join $separator
+    [Environment]::SetEnvironmentVariable("Path", $updatedPath, "User")
+    Write-Host "+ Removed $(Format-Argument $PathEntry) from the user PATH"
+}
+
 function Assert-NoFccProcessesRunning {
     $running = @()
     foreach ($commandName in $FccCommands) {
@@ -274,8 +304,14 @@ function Test-EquivalentPath {
 }
 
 function Test-FccDesktopShortcutTarget {
-    param([string] $TargetPath)
+    param(
+        [string] $TargetPath,
+        [string] $Arguments = ""
+    )
 
+    if ($Arguments -match 'free_claude_code\.cli\.windows_shim\s+fcc-desktop') {
+        return $true
+    }
     foreach ($extension in @("", ".exe", ".cmd", ".bat", ".ps1")) {
         $expectedTarget = Join-Path $script:UvToolBin "fcc-desktop$extension"
         if (Test-EquivalentPath -Left $TargetPath -Right $expectedTarget) {
@@ -297,7 +333,7 @@ function Remove-FccDesktopShortcuts {
         }
         try {
             $shortcut = $shell.CreateShortcut($shortcutPath)
-            $isFccShortcut = Test-FccDesktopShortcutTarget -TargetPath $shortcut.TargetPath
+            $isFccShortcut = Test-FccDesktopShortcutTarget -TargetPath $shortcut.TargetPath -Arguments $shortcut.Arguments
         }
         catch {
             $isFccShortcut = $false
@@ -314,6 +350,7 @@ function Remove-FccDesktopShortcuts {
 }
 
 function Purge-FccHome {
+    Remove-UserPathEntry (Join-Path $env:USERPROFILE "$FccHomeDirname\bin")
     $fccHome = Join-Path $env:USERPROFILE $FccHomeDirname
     if (-not (Test-Path -LiteralPath $fccHome)) {
         Write-Host "No FCC config directory at $fccHome; skipping purge."
