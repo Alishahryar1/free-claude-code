@@ -97,6 +97,8 @@ ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
 XKIRO_DEFAULT_BASE = "https://api.xkiro.com/v1"
 # Opper OpenAI-compatible Chat Completions gateway.
 OPPER_DEFAULT_BASE = "https://api.opper.ai/v3/compat"
+# bf16.ai OpenAI-compatible 1M-context uncensored inference API.
+BF16_DEFAULT_BASE = "https://api.bf16.ai/v1"
 # Agnes AI OpenAI-compatible Chat Completions API.
 AGNES_DEFAULT_BASE = "https://apihub.agnes-ai.com/v1"
 # ZenMux OpenAI-compatible Chat Completions gateway.
@@ -781,6 +783,16 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_url="https://platform.opper.ai/",
         default_base_url=OPPER_DEFAULT_BASE,
         proxy_env="OPPER_PROXY",
+    ),
+    "bf16": ProviderDescriptor(
+        provider_id="bf16",
+        display_name="BF16",
+        website_url="https://bf16.ai/",
+        logo_filename="bf16.svg",
+        credential_env="BF16_API_KEY",
+        credential_url="https://bf16.ai/dashboard/keys",
+        default_base_url=BF16_DEFAULT_BASE,
+        proxy_env="BF16_PROXY",
     ),
     "ollama_cloud": ProviderDescriptor(
         provider_id="ollama_cloud",

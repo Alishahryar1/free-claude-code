@@ -14,6 +14,7 @@ from free_claude_code.config.provider_catalog import (
     AGNES_DEFAULT_BASE,
     ATLASCLOUD_DEFAULT_BASE,
     BEDROCK_DEFAULT_BASE,
+    BF16_DEFAULT_BASE,
     CHEAPERINFERENCE_DEFAULT_BASE,
     CHUTES_DEFAULT_BASE,
     CLINE_DEFAULT_BASE,
@@ -126,6 +127,7 @@ _BASE_ENV: dict[str, object] = {
     "ORCAROUTER_API_KEY": "test_orcarouter_key",
     "ATLASCLOUD_API_KEY": "test_atlascloud_key",
     "XKIRO_API_KEY": "test_xkiro_key",
+    "BF16_API_KEY": "test_bf16_key",
     "KIMI_API_KEY": "test_kimi_key",
     "KIMI_CODE_API_KEY": "test_kimi_code_key",
     "FIREWORKS_API_KEY": "test_fireworks_key",
@@ -1135,6 +1137,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "orcarouter": OpenAIChatProvider,
         "atlascloud": OpenAIChatProvider,
         "xkiro": OpenAIChatProvider,
+        "bf16": OpenAIChatProvider,
         "opencode_go": OpenCodeProvider,
         "vercel": OpenAIChatProvider,
         "bedrock": OpenAIChatProvider,
@@ -1681,6 +1684,35 @@ async def test_xkiro_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.proxy_env == "XKIRO_PROXY"
     assert config.api_key == "xkiro-token"
     assert config.base_url == XKIRO_DEFAULT_BASE
+    assert config.proxy == "http://proxy.test:8080"
+    assert isinstance(provider, OpenAIChatProvider)
+
+
+@pytest.mark.asyncio
+async def test_bf16_provider_config_uses_key_base_and_proxy() -> None:
+    descriptor = PROVIDER_CATALOG["bf16"]
+    settings = _make_settings(
+        BF16_API_KEY="bf16-token",
+        BF16_BASE_URL="https://unused.example/v1",
+        BF16_PROXY="http://proxy.test:8080",
+    )
+
+    config = build_provider_config(descriptor, settings)
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+        provider = await create_provider(
+            "bf16",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+
+    assert descriptor.display_name == "BF16"
+    assert descriptor.credential_env == "BF16_API_KEY"
+    assert descriptor.credential_url == "https://bf16.ai/dashboard/keys"
+    assert descriptor.default_base_url == BF16_DEFAULT_BASE
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "BF16_PROXY"
+    assert config.api_key == "bf16-token"
+    assert config.base_url == BF16_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
     assert isinstance(provider, OpenAIChatProvider)
 

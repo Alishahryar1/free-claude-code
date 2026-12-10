@@ -314,6 +314,13 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "Create one at xkiro.com/dashboard/api/keys."
         ),
     },
+    "BF16_API_KEY": {
+        "label": "BF16 API Keys",
+        "description": (
+            "bf16.ai API key for api.bf16.ai/v1 (1M-context uncensored open-weight "
+            "models). Create one at bf16.ai/dashboard/keys."
+        ),
+    },
     "AGNES_API_KEY": {
         "label": "Agnes AI API Keys",
         "description": (
