@@ -314,6 +314,14 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "Create one at xkiro.com/dashboard/api/keys."
         ),
     },
+    "NODECODE_API_KEY": {
+        "label": "Nodecode API Keys",
+        "description": (
+            "Nodecode OpenAI-compatible API key for api.nodecode.ai/v1 "
+            "(Cyber v1, 1M-context reasoning and tool-calling model). "
+            "Keys begin with sk-nc-; create one at nodecode.ai/account/keys."
+        ),
+    },
     "AGNES_API_KEY": {
         "label": "Agnes AI API Keys",
         "description": (

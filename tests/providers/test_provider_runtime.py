@@ -26,6 +26,7 @@ from free_claude_code.config.provider_catalog import (
     LLM7_DEFAULT_BASE,
     MINIMAX_DEFAULT_BASE,
     NEBIUS_DEFAULT_BASE,
+    NODECODE_DEFAULT_BASE,
     OLLAMA_CLOUD_DEFAULT_BASE,
     OPPER_DEFAULT_BASE,
     ORCAROUTER_DEFAULT_BASE,
@@ -95,6 +96,7 @@ _BASE_ENV: dict[str, object] = {
     "NEBIUS_API_KEY": "test_nebius_key",
     "SCW_SECRET_KEY": "test_scw_key",
     "OPPER_API_KEY": "test_opper_key",
+    "NODECODE_API_KEY": "test_nodecode_key",
     "CHUTES_API_KEY": "test_chutes_key",
     "FEATHERLESS_API_KEY": "test_featherless_key",
     "MISTRAL_API_KEY": "test_mistral_key",
@@ -344,6 +346,36 @@ async def test_orcarouter_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.proxy_env == "ORCAROUTER_PROXY"
     assert config.api_key == "orcarouter-token"
     assert config.base_url == ORCAROUTER_DEFAULT_BASE
+    assert config.proxy == "http://proxy.test:8080"
+    assert isinstance(provider, OpenAIChatProvider)
+
+
+@pytest.mark.asyncio
+async def test_nodecode_provider_config_uses_key_base_and_proxy() -> None:
+    descriptor = PROVIDER_CATALOG["nodecode"]
+    settings = _make_settings(
+        NODECODE_API_KEY="sk-nc-token",
+        NODECODE_BASE_URL="https://unused.example/v1",
+        NODECODE_PROXY="http://proxy.test:8080",
+    )
+
+    config = build_provider_config(descriptor, settings)
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+        provider = await create_provider(
+            "nodecode",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+
+    assert descriptor.display_name == "Nodecode"
+    assert descriptor.website_url == "https://nodecode.ai/abliterated"
+    assert descriptor.credential_env == "NODECODE_API_KEY"
+    assert descriptor.credential_url == "https://nodecode.ai/account/keys"
+    assert descriptor.default_base_url == NODECODE_DEFAULT_BASE
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "NODECODE_PROXY"
+    assert config.api_key == "sk-nc-token"
+    assert config.base_url == NODECODE_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
     assert isinstance(provider, OpenAIChatProvider)
 
@@ -1108,6 +1140,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "nebius": OpenAIChatProvider,
         "scaleway": OpenAIChatProvider,
         "opper": OpenAIChatProvider,
+        "nodecode": OpenAIChatProvider,
         "chutes": OpenAIChatProvider,
         "featherless": OpenAIChatProvider,
         "azure_openai": OpenAIChatProvider,

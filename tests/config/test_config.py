@@ -719,6 +719,7 @@ def test_configured_chat_model_refs_are_unique() -> None:
         ("open_router/deepseek/r1", "open_router", "deepseek/r1"),
         ("xkiro/qwen/qwen3.7-flash:free", "xkiro", "qwen/qwen3.7-flash:free"),
         ("ollama_cloud/qwen3-coder:480b", "ollama_cloud", "qwen3-coder:480b"),
+        ("nodecode/nodecode-cyber-v1", "nodecode", "nodecode-cyber-v1"),
     ],
 )
 def test_model_ref_parsing(model_ref: str, provider: str, model: str) -> None:

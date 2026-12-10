@@ -382,6 +382,54 @@ def test_orcarouter_is_not_enabled_without_explicit_credential(
     assert config.provider_smoke_models() == []
 
 
+def test_nodecode_provider_configuration_uses_documented_cyber_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FCC_SMOKE_MODEL_NODECODE", raising=False)
+    config = _smoke_config(
+        settings=_settings(
+            NODECODE_API_KEY="sk-nc-test-key",
+        )
+    )
+
+    assert config.has_provider_configuration("nodecode")
+    models = config.provider_smoke_models()
+    assert [model.provider for model in models] == ["nodecode"]
+    assert models[0].full_model == "nodecode/nodecode-cyber-v1"
+    assert models[0].source == "provider_default"
+
+
+def test_nodecode_smoke_override_accepts_model_with_or_without_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(
+        NODECODE_API_KEY="sk-nc-test-key",
+    )
+    for override in (
+        "nodecode-cyber-v1",
+        "nodecode/nodecode-cyber-v1",
+    ):
+        monkeypatch.setenv("FCC_SMOKE_MODEL_NODECODE", override)
+        models = _smoke_config(settings=settings).provider_smoke_models()
+
+        assert [model.provider for model in models] == ["nodecode"]
+        assert models[0].full_model == "nodecode/nodecode-cyber-v1"
+        assert models[0].source == "FCC_SMOKE_MODEL_NODECODE"
+
+
+def test_nodecode_is_not_enabled_without_explicit_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FCC_SMOKE_MODEL_NODECODE", raising=False)
+    config = _smoke_config(
+        provider_matrix=frozenset({"nodecode"}),
+        settings=_settings(NODECODE_API_KEY=""),
+    )
+
+    assert not config.has_provider_configuration("nodecode")
+    assert config.provider_smoke_models() == []
+
+
 def test_xai_provider_smoke_uses_current_grok_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

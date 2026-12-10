@@ -68,6 +68,7 @@ CASES: list[tuple[str, str, JsonValue, int | None]] = [
     ("nararoute", "https://router.bynara.id/v1/models", {"data": []}, 401),
     ("experiential", "https://api.experientiallabs.ai/v1/models", {"data": []}, 401),
     ("orcarouter", "https://api.orcarouter.ai/v1/models", {"data": []}, 401),
+    ("nodecode", "https://api.nodecode.ai/v1/models", {"data": []}, 401),
     (
         "xkiro",
         "https://api.xkiro.com/v1/usage",
