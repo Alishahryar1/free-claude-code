@@ -11,16 +11,15 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    parse_sse_text,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.openai_api.provider import OpenAIAPIProvider
 from free_claude_code.providers.runtime.config import build_provider_config
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
+from tests.stream_contracts import text_content
 from tests.wire_payload import decode_object, object_payload
 
 
@@ -121,11 +120,13 @@ async def test_key_one_authenticates_discovery_and_failure_never_tries_later_key
                         model="gpt-test",
                         max_tokens=64,
                         messages=[{"role": "user", "content": "Hello"}],
-                    )
+                    ),
+                    provider_call("gpt-test"),
                 )
                 if ingress == "messages"
                 else provider.stream_responses(
-                    OpenAIResponsesRequest(model="gpt-test", input="Hello")
+                    OpenAIResponsesRequest(model="gpt-test", input="Hello"),
+                    provider_call("gpt-test"),
                 )
             )
             await _collect(stream)
@@ -165,7 +166,8 @@ async def test_api_key_provider_uses_public_responses_endpoint(
                             "max_tokens": 64,
                             "messages": [{"role": "user", "content": "hello"}],
                         }
-                    )
+                    ),
+                    provider_call("gpt-test"),
                 )
             )
             assert text_content(parse_sse_text(output)) == "hello"
@@ -179,7 +181,8 @@ async def test_api_key_provider_uses_public_responses_endpoint(
                             "max_output_tokens": 64,
                             "metadata": {"source": "api-key-test"},
                         }
-                    )
+                    ),
+                    provider_call("gpt-test"),
                 )
             )
             assert "response.completed" in output
@@ -301,7 +304,8 @@ async def test_api_key_provider_preserves_tool_calls() -> None:
                                 }
                             ],
                         }
-                    )
+                    ),
+                    provider_call("gpt-test"),
                 )
             )
         )

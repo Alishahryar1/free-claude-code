@@ -13,16 +13,13 @@ from openai.types.chat import ChatCompletionChunk
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import CLINE_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    parse_sse_text,
-    text_content,
-    thinking_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import decode_replay
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
@@ -33,6 +30,7 @@ from tests.providers.support import (
     profiled_provider,
     sdk_chat_chunk,
 )
+from tests.stream_contracts import text_content, thinking_content
 from tests.wire_payload import array_payload, object_payload, string_payload
 
 
@@ -292,9 +290,9 @@ def test_build_request_body_preserves_readable_and_native_reasoning(
     assert object_payload(assistant)["reasoning"] == "Need a tool."
     assert "reasoning_content" not in object_payload(assistant)
     assert (
-        cline_pass_provider._profile.reasoning_delta(
+        cline_pass_provider._profile.native_reasoning_delta(
             SimpleNamespace(reasoning="next thought", reasoning_content="ignored")
-        )
+        )[1]
         == "next thought"
     )
 
@@ -327,7 +325,7 @@ async def test_stream_uses_upstream_sse_and_preserves_reasoning_details(
                 frame
                 async for event in cline_pass_provider.stream_messages(
                     _request(),
-                    reasoning=ReasoningPolicy.on(),
+                    provider_call("cline-pass/kimi-k3", reasoning=ReasoningPolicy.on()),
                 )
                 for frame in event.frames
             ]

@@ -137,9 +137,9 @@ def test_build_request_body_uses_native_reasoning_field_and_keeps_tools(
         "content": "print('hello')",
     }
     assert (
-        wandb_provider._profile.reasoning_delta(
+        wandb_provider._profile.native_reasoning_delta(
             SimpleNamespace(reasoning="new thought")
-        )
+        )[1]
         == "new thought"
     )
 

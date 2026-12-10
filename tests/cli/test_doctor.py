@@ -11,8 +11,9 @@ import pytest
 from free_claude_code.cli import doctor
 from free_claude_code.config import paths
 from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.server_urls import local_proxy_root_url
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.settings import Settings, env_setting
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.openai_codex import auth as openai_auth
 from free_claude_code.runtime import diagnostics
@@ -346,10 +347,22 @@ def test_complete_report_reads_real_files_without_mutation(
 
 
 def test_every_credential_and_private_identifier_is_excluded() -> None:
-    values = dict.fromkeys(diagnostics.EXCLUDED_FIELDS, "private-canary")
-    encoded = json.dumps(
-        diagnostics.settings_report(Settings.model_validate(values), {})
+    private_provider_keys = [
+        key
+        for descriptor in PROVIDER_CATALOG.values()
+        for key in (
+            descriptor.credential_env,
+            *(option.env for option in descriptor.options if option.default is None),
+        )
+        if key
+    ]
+    values = dict.fromkeys(
+        [*diagnostics.EXCLUDED_FIELDS, *private_provider_keys], "private-canary"
     )
+    settings = Settings.model_validate(values)
+    encoded = json.dumps(diagnostics.settings_report(settings, {}))
+    # Every provider canary must reach settings, or the check below is vacuous.
+    assert all(env_setting(settings, key) for key in private_provider_keys)
     assert "private-canary" not in encoded
 
 

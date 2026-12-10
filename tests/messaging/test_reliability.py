@@ -90,21 +90,15 @@ async def test_telegram_no_retry_on_bad_request(
 
 def test_handler_build_message_hardening() -> None:
     # Formatting hardening now lives in TranscriptBuffer rendering.
-    from free_claude_code.messaging.rendering.telegram_markdown import (
-        escape_md_v2,
-        escape_md_v2_code,
-        mdv2_bold,
-        mdv2_code_inline,
-        render_markdown_to_mdv2,
-    )
+    from free_claude_code.messaging.rendering.markdown import TELEGRAM_MARKDOWN_V2
     from free_claude_code.messaging.transcript import RenderCtx, TranscriptBuffer
 
     ctx = RenderCtx(
-        bold=mdv2_bold,
-        code_inline=mdv2_code_inline,
-        escape_code=escape_md_v2_code,
-        escape_text=escape_md_v2,
-        render_markdown=render_markdown_to_mdv2,
+        bold=TELEGRAM_MARKDOWN_V2.bold,
+        code_inline=TELEGRAM_MARKDOWN_V2.code_inline,
+        escape_code=TELEGRAM_MARKDOWN_V2.escape_code,
+        escape_text=TELEGRAM_MARKDOWN_V2.escape,
+        render_markdown=TELEGRAM_MARKDOWN_V2.render,
     )
 
     # Case 1: Empty transcript + no status => empty string.
@@ -126,21 +120,15 @@ def test_handler_build_message_hardening() -> None:
 
 def test_render_output_never_exceeds_4096() -> None:
     """Transcript render with various status lengths never exceeds Telegram 4096 limit."""
-    from free_claude_code.messaging.rendering.telegram_markdown import (
-        escape_md_v2,
-        escape_md_v2_code,
-        mdv2_bold,
-        mdv2_code_inline,
-        render_markdown_to_mdv2,
-    )
+    from free_claude_code.messaging.rendering.markdown import TELEGRAM_MARKDOWN_V2
     from free_claude_code.messaging.transcript import RenderCtx, TranscriptBuffer
 
     ctx = RenderCtx(
-        bold=mdv2_bold,
-        code_inline=mdv2_code_inline,
-        escape_code=escape_md_v2_code,
-        escape_text=escape_md_v2,
-        render_markdown=render_markdown_to_mdv2,
+        bold=TELEGRAM_MARKDOWN_V2.bold,
+        code_inline=TELEGRAM_MARKDOWN_V2.code_inline,
+        escape_code=TELEGRAM_MARKDOWN_V2.escape_code,
+        escape_text=TELEGRAM_MARKDOWN_V2.escape,
+        render_markdown=TELEGRAM_MARKDOWN_V2.render,
     )
 
     t = TranscriptBuffer()

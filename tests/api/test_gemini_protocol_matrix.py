@@ -80,6 +80,82 @@ def test_caller_native_signature_is_rejected_before_inference(
 @pytest.mark.parametrize(
     "wire", ["openai_chat", "openai_responses", "anthropic_messages"]
 )
+def test_skip_validator_signature_on_a_tool_call_reaches_inference(wire: str) -> None:
+    # Antigravity CLI 1.5.20 signs calls FCC left unsigned with Google's placeholder.
+    placeholder = base64.b64encode(b"skip_thought_signature_validator").decode()
+    sent = []
+
+    def reply(request: httpx.Request | httpx2.Request):
+        sent.append(request.content.decode())
+        response = httpx.Response if wire == "anthropic_messages" else httpx2.Response
+        return response(
+            200, text=completion(wire), headers={"content-type": "text/event-stream"}
+        )
+
+    configured = definition(api_format=wire)
+    instance = provider(configured, openai_handler=reply, messages_handler=reply)
+    app = create_test_app(
+        Settings(
+            MODEL=f"{configured.provider_id}/model", custom_providers=(configured,)
+        ),
+        providers={configured.provider_id: instance},
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1beta/models/public:generateContent",
+            json={
+                "contents": [
+                    {"role": "user", "parts": [{"text": "run echo"}]},
+                    {
+                        "role": "model",
+                        "parts": [
+                            {
+                                "functionCall": {
+                                    "id": "call-1",
+                                    "name": "run_command",
+                                    "args": {"CommandLine": "echo hi"},
+                                },
+                                "thoughtSignature": placeholder,
+                            }
+                        ],
+                    },
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "functionResponse": {
+                                    "id": "call-1",
+                                    "name": "run_command",
+                                    "response": {"output": "hi"},
+                                }
+                            }
+                        ],
+                    },
+                ],
+                "tools": [
+                    {
+                        "functionDeclarations": [
+                            {
+                                "name": "run_command",
+                                "parametersJsonSchema": {
+                                    "type": "object",
+                                    "properties": {"CommandLine": {"type": "string"}},
+                                },
+                            }
+                        ]
+                    }
+                ],
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert len(sent) == 1
+    assert "call-1" in sent[0]
+    assert placeholder not in sent[0]
+
+
+@pytest.mark.parametrize(
+    "wire", ["openai_chat", "openai_responses", "anthropic_messages"]
+)
 @pytest.mark.parametrize("streaming", [False, True])
 def test_full_http_to_upstream_matrix_keeps_route_controls_and_credentials(
     wire: str, streaming: bool

@@ -4,6 +4,7 @@ import pytest
 
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.json_types import JsonObject
+from tests.provider_calls import provider_call
 from tests.providers.test_history_transports import _harness
 
 
@@ -54,7 +55,7 @@ async def test_direct_chat_preserves_native_request_and_stream_through_sdk() -> 
         chunks = [
             frame
             async for event in provider.stream_chat(
-                ChatRequest.model_validate(request), response_model="public"
+                ChatRequest.model_validate(request), provider_call("public")
             )
             for frame in event.frames
         ]

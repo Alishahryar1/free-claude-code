@@ -11,7 +11,7 @@ from free_claude_code.core.diagnostics import format_user_error_preview
 
 from ..limiter import MessagingRateLimiter
 from ..models import IncomingMessage, MessageScope
-from ..rendering.discord_markdown import format_status_discord
+from ..rendering.markdown import DISCORD_MARKDOWN
 from ..voice import Transcriber, VoiceCancellationResult
 from .discord_inbound import (
     discord_text_message_from_event,
@@ -203,7 +203,9 @@ class DiscordRuntime:
             with contextlib.suppress(Exception):
                 await self.outbound.send_message(
                     channel_id,
-                    format_status_discord("Error:", format_user_error_preview(e)),
+                    DISCORD_MARKDOWN.format_status(
+                        "❌", "Error:", format_user_error_preview(e)
+                    ),
                     reply_to=str(message.id),
                 )
 

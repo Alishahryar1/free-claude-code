@@ -16,7 +16,10 @@ from free_claude_code.application.model_metadata import (
 from free_claude_code.application.ports import ModelCatalogPort, ModelCatalogSnapshot
 from free_claude_code.application.readiness import InitializationWait
 from free_claude_code.config.model_refs import split_provider_model_ref
-from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
+from free_claude_code.config.provider_catalog import (
+    PROVIDER_CATALOG,
+    ProviderDescriptor,
+)
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.core.json_types import JsonObject
@@ -28,11 +31,11 @@ from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.model_listing import model_infos_from_ids
 from free_claude_code.providers.runtime.discovery import (
-    _provider_query_failure_reason,
     is_optional_local_failure,
     is_optional_local_provider,
     model_cache_provider_ids_for_settings,
     model_list_provider_ids_for_settings,
+    provider_query_failure_reason,
     referenced_provider_ids,
 )
 from free_claude_code.providers.runtime.model_cache import ProviderModelCache
@@ -48,6 +51,21 @@ LOCAL_DISCOVERY_TIMEOUT_SECONDS = 5.0
 # A laptop boot often beats Wi-Fi/VPN; a failed remote discovery heals itself
 # (~14 min of tries) instead of leaving the catalog empty until the next restart.
 DISCOVERY_RETRY_DELAYS_SECONDS = (15.0, 30.0, 60.0, 120.0, 300.0, 300.0)
+
+
+def _local_endpoint(
+    settings: Settings, descriptor: ProviderDescriptor
+) -> tuple[str | None, str | None]:
+    provider = settings.providers[descriptor.provider_id]
+    url = provider.base_url or descriptor.default_base_url
+    # Deferred so startup does not load the OpenAI SDK.
+    from free_claude_code.providers.openai_chat import OPENAI_CHAT_PROFILES
+
+    # Compare the URL the adapter calls: llama.cpp and Ollama append /v1, all strip "/".
+    profile = OPENAI_CHAT_PROFILES.get(descriptor.provider_id)
+    if url is not None:
+        url = (profile.base_url(url) if profile else url).rstrip("/")
+    return url, provider.proxy
 
 
 class ModelCatalogPublisher(Protocol):
@@ -320,12 +338,15 @@ class ProviderRuntimeManager:
             ):
                 async with asyncio.timeout(timeout):
                     infos = await provider.list_model_infos()
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
             message = _provider_query_failure_reason(exc)
             optional = is_optional_local_failure(
                 generation.settings, provider_id, message
+            message = provider_query_failure_reason(exc)
+            log = (
+                logger.debug
+                if is_optional_local_failure(generation.settings, provider_id, message)
+                else logger.warning
             )
             log = logger.debug if optional else logger.warning
             log(
@@ -414,20 +435,15 @@ class ProviderRuntimeManager:
                 for provider_id in generation.initial_ids
             )
             results = await asyncio.gather(*tasks, return_exceptions=True)
-            if tasks != tuple(
-                generation.catalog_tasks[provider_id]
-                for provider_id in generation.initial_ids
-            ):
-                continue
-            for result in results:
-                if isinstance(result, asyncio.CancelledError):
-                    raise result
-            generation.initial_complete = True
-            if generation.initial_complete and tasks == tuple(
+            if tasks == tuple(
                 generation.catalog_tasks[provider_id]
                 for provider_id in generation.initial_ids
             ):
                 break
+        for result in results:
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+        generation.initial_complete = True
         failures = {
             provider: message
             for result in results
@@ -643,8 +659,6 @@ class ProviderRuntimeManager:
                     if publisher is not None and self._published_version != version:
                         snapshot = generation.snapshot()
                         await run_sync_owned(partial(publisher.publish, snapshot))
-                except asyncio.CancelledError:
-                    raise
                 except Exception as exc:
                     generation.file_state = "failed"
                     logger.warning(
@@ -701,15 +715,8 @@ class ProviderRuntimeManager:
                     if (
                         descriptor is not None
                         and descriptor.local
-                        and any(
-                            attr is not None
-                            and getattr(previous.settings, attr)
-                            != getattr(settings, attr)
-                            for attr in (
-                                descriptor.base_url_attr,
-                                descriptor.proxy_attr,
-                            )
-                        )
+                        and _local_endpoint(previous.settings, descriptor)
+                        != _local_endpoint(settings, descriptor)
                     ):
                         cache.remove_provider(provider_id)
                         cache.add_provider(provider_id)
@@ -734,7 +741,7 @@ class ProviderRuntimeManager:
                 self._trace_retired(previous, reason=reason)
                 self._start_pass(candidate)
             if previous.active_leases == 0:
-                await self._close_generation(previous, forced=False)
+                await self._close_generation(previous)
             return candidate.generation_id
 
     def begin_shutdown(self) -> None:
@@ -779,7 +786,7 @@ class ProviderRuntimeManager:
                 await asyncio.gather(self._encoder_task, return_exceptions=True)
             await asyncio.gather(*(g.drained.wait() for g in generations))
             generation_results = await asyncio.gather(
-                *(self._close_generation(g, forced=False) for g in generations)
+                *(self._close_generation(g) for g in generations)
             )
             unpublished_closed = await self._retry_unpublished_cleanup()
             if not all(generation_results) or not unpublished_closed:
@@ -808,14 +815,12 @@ class ProviderRuntimeManager:
         if generation.active_leases == 0:
             generation.drained.set()
             if generation.retired and not self._closing:
-                await self._close_generation(generation, forced=False)
+                await self._close_generation(generation)
 
     async def _cleanup_unpublished(self, runtime: ProviderRuntime) -> bool:
         self._unpublished.add(runtime)
         try:
             await runtime.cleanup()
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
             logger.warning(
                 "Unpublished provider generation cleanup failed: exc_type={}",
@@ -833,12 +838,7 @@ class ProviderRuntimeManager:
                 all_closed = False
         return all_closed
 
-    async def _close_generation(
-        self,
-        generation: _ProviderGeneration,
-        *,
-        forced: bool,
-    ) -> bool:
+    async def _close_generation(self, generation: _ProviderGeneration) -> bool:
         if generation.closed:
             return True
         if generation.active_leases != 0:
@@ -846,25 +846,18 @@ class ProviderRuntimeManager:
         task = generation.cleanup_task
         if task is None:
             task = asyncio.create_task(
-                self._run_generation_cleanup(generation, forced=forced),
+                self._run_generation_cleanup(generation),
                 name=f"provider-generation-cleanup-{generation.generation_id}",
             )
             generation.cleanup_task = task
         return await asyncio.shield(task)
 
-    async def _run_generation_cleanup(
-        self,
-        generation: _ProviderGeneration,
-        *,
-        forced: bool,
-    ) -> bool:
+    async def _run_generation_cleanup(self, generation: _ProviderGeneration) -> bool:
         task = asyncio.current_task()
         try:
             try:
                 await self._cancel_generation_work(generation)
                 await generation.runtime.cleanup()
-            except asyncio.CancelledError:
-                raise
             except Exception as exc:
                 logger.warning(
                     "Provider generation cleanup failed: generation_id={} exc_type={}",
@@ -882,7 +875,6 @@ class ProviderRuntimeManager:
                 source="runtime",
                 generation_id=generation.generation_id,
                 active_leases=generation.active_leases,
-                forced=forced,
                 outcome="ok",
             )
             return True

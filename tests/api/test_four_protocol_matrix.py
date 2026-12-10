@@ -17,7 +17,7 @@ from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import GEMINI_DEFAULT_BASE
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
 from free_claude_code.core.gemini.response import GeminiResponseAccumulator
 from free_claude_code.core.json_types import JsonObject, JsonValue

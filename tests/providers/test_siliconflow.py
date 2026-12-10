@@ -194,9 +194,9 @@ def test_build_request_body_replays_reasoning_content_verbatim(
         "reasoning_content": "Need the tool.",
     }
     assert (
-        siliconflow_provider._profile.reasoning_delta(
+        siliconflow_provider._profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
-        )
+        )[1]
         == "next thought"
     )
 

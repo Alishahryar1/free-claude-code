@@ -396,9 +396,9 @@ def test_native_relay_synthesizes_one_failed_terminal_with_public_identity() -> 
         retryable=True,
     )
 
-    event_type, payload = _event_payload(relay.synthesize_failure(failure))
+    payload = relay.failure_payload(failure)
 
-    assert event_type == "response.failed"
+    assert payload["type"] == "response.failed"
     response = payload["response"]
     assert isinstance(response, dict)
     assert response["id"] == "resp_upstream"

@@ -1,17 +1,67 @@
 """Installed Claude launcher: native command handling with an FCC connection."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from free_claude_code.harnesses.claude import CLAUDE_BINARY_NAME, build_claude_proxy_env
+from free_claude_code.harnesses.config_file import decode_json
 from free_claude_code.harnesses.launch import PreparedLaunch
 from free_claude_code.harnesses.resources import LaunchResources
 
-from .runner import HarnessSpec, LaunchContext, launch_harness
+from .runner import HarnessSpec, LaunchContext, LaunchError, launch_harness
+
+# Claude applies settings-file env over FCC's, so these send requests elsewhere.
+_PROVIDER_SWITCHES = {
+    f"CLAUDE_CODE_USE_{name}"
+    for name in (
+        "BEDROCK",
+        "VERTEX",
+        "FOUNDRY",
+        "ANTHROPIC_AWS",
+        "ANTHROPIC_GOOGLE_CLOUD",
+        "MANTLE",
+        "GATEWAY",
+    )
+}
+
+
+def _routes_requests(key: str) -> bool:
+    key = key.upper()
+    return key.startswith("ANTHROPIC_") or key in _PROVIDER_SWITCHES
+
+
+def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
+    config = Path(base_env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    project = Path.cwd() / ".claude"
+    found = []
+    for path in dict.fromkeys(
+        (
+            config / "settings.json",
+            project / "settings.json",
+            project / "settings.local.json",
+        )
+    ):
+        try:
+            document = decode_json(path.read_text(encoding="utf-8-sig"))
+        except OSError, ValueError:
+            continue  # Claude ignores a missing or invalid settings file too.
+        env = document.get("env") if isinstance(document, dict) else None
+        if isinstance(env, dict):
+            keys = [key for key in env if _routes_requests(key)]
+            if keys:
+                found.append(f"{path}: {', '.join(keys)}")
+    return found
 
 
 def _configure(
     ctx: LaunchContext, args: list[str], _files: LaunchResources
 ) -> PreparedLaunch:
+    if found := _bypassing_settings(ctx.base_env):
+        raise LaunchError(
+            "Claude Code settings would send requests past Free Claude Code. "
+            'Remove these keys from the "env" block, then run fcc-claude again:\n  '
+            + "\n  ".join(found)
+        )
     return PreparedLaunch(
         [ctx.binary_path, *args],
         build_claude_proxy_env(

@@ -31,6 +31,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
     create_openai_chat_provider,
 )
+from tests.provider_calls import provider_call
 from tests.wire_payload import (
     decode_object,
     int_payload,
@@ -64,46 +65,28 @@ def stream_provider_request(
     wire: str,
     request: ChatRequest | MessagesRequest | OpenAIResponsesRequest | GeminiRequest,
     *,
-    request_id: str | None = None,
+    request_id: str = "test-request",
     response_model: str | None = None,
     reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
     continuation: ContinuationSeed | None = None,
 ) -> AsyncIterator[StreamOutput]:
-    if wire == "messages":
-        assert isinstance(request, MessagesRequest)
-        return provider.stream_messages(
-            request,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            continuation=continuation,
-        )
-    if wire == "responses":
-        assert isinstance(request, OpenAIResponsesRequest)
-        return provider.stream_responses(
-            request,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            continuation=continuation,
-        )
-    if wire == "gemini":
-        assert isinstance(request, GeminiRequest)
-        return provider.stream_gemini(
-            request,
-            request_id=request_id,
-            response_model=response_model,
-            reasoning=reasoning,
-            continuation=continuation,
-        )
-    assert wire == "chat" and isinstance(request, ChatRequest)
-    return provider.stream_chat(
-        request,
+    call = provider_call(
+        response_model or request.model,
         request_id=request_id,
-        response_model=response_model,
         reasoning=reasoning,
         continuation=continuation,
     )
+    if wire == "messages":
+        assert isinstance(request, MessagesRequest)
+        return provider.stream_messages(request, call)
+    if wire == "responses":
+        assert isinstance(request, OpenAIResponsesRequest)
+        return provider.stream_responses(request, call)
+    if wire == "gemini":
+        assert isinstance(request, GeminiRequest)
+        return provider.stream_gemini(request, call)
+    assert wire == "chat" and isinstance(request, ChatRequest)
+    return provider.stream_chat(request, call)
 
 
 def sdk_chat_chunk(value: object) -> ChatCompletionChunk:

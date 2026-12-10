@@ -36,6 +36,7 @@ from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from tests.api.test_response_streams import _json_error, _serve
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import make_provider_config, profiled_provider
 from tests.providers.test_openai_responses_transport import (
@@ -284,22 +285,28 @@ def _public_stream(
         if wire == "messages":
             return provider.stream_messages(
                 make_messages_request("model"),
-                input_tokens=1,
-                request_id="lifecycle",
-                response_model="model",
-                reasoning=DEFAULT_REASONING_POLICY,
+                provider_call(
+                    "model",
+                    request_id="lifecycle",
+                    reasoning=DEFAULT_REASONING_POLICY,
+                    input_tokens=1,
+                ),
             )
         return provider.stream_responses(
             OpenAIResponsesRequest(model="model", input="hello"),
-            input_tokens=1,
-            request_id="lifecycle",
-            response_model="model",
-            reasoning=DEFAULT_REASONING_POLICY,
+            provider_call(
+                "model",
+                request_id="lifecycle",
+                reasoning=DEFAULT_REASONING_POLICY,
+                input_tokens=1,
+            ),
         )
     if wire == "messages":
-        return provider.stream_messages(make_messages_request("model"))
+        return provider.stream_messages(
+            make_messages_request("model"), provider_call("model")
+        )
     return provider.stream_responses(
-        OpenAIResponsesRequest(model="model", input="hello")
+        OpenAIResponsesRequest(model="model", input="hello"), provider_call("model")
     )
 
 

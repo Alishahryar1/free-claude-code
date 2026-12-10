@@ -770,3 +770,22 @@ class TestDiscordDeliveryRetry:
 
         assert channel.send.await_count == 1
         discord_sleeps.assert_not_awaited()
+
+
+@pytest.mark.skipif(not DISCORD_AVAILABLE, reason="discord.py not installed")
+@pytest.mark.asyncio
+async def test_handler_error_reply_uses_the_shared_error_status() -> None:
+    platform = _discord_runtime("token", "123")
+    platform._message_handler = AsyncMock(side_effect=RuntimeError("boom"))
+    message = MagicMock()
+    message.author.bot = False
+    message.channel.id = 123
+    message.id = 7
+    message.content = "hello"
+    message.reference = None
+
+    with patch.object(platform.outbound, "send_message", AsyncMock()) as send:
+        await platform._on_discord_message(message)
+
+    assert send.await_args is not None
+    assert send.await_args.args[1] == "❌ **Error:** boom"

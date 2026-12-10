@@ -37,6 +37,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.test_anthropic_messages_transport import Endpoint, _events, _sse
 from tests.providers.test_openai_responses_transport import (
@@ -167,34 +168,36 @@ async def upstream(
                     "max_tokens": 100,
                     "messages": [{"role": "user", "content": "hello"}],
                 },
+                provider_call("public", request_id="keepalive"),
                 endpoint_context=Endpoint(),
                 headers={},
-                public_model="public",
-                request_id="keepalive",
             )
         if isinstance(transport, GeminiTransport):
             return transport.stream(
                 {"model": "model", "contents": [{"parts": [{"text": "hello"}]}]},
+                provider_call("public", request_id="keepalive"),
                 endpoint_context=Endpoint(),
-                request_id="keepalive",
-                response_model="public",
                 output_factory=lambda: None,
             )
         if isinstance(transport, AnthropicMessagesTransport):
             return transport.stream_messages(
                 make_messages_request("model"),
-                request_id="keepalive",
-                response_model="public",
-                reasoning=ReasoningPolicy.provider_default(),
+                provider_call(
+                    "public",
+                    request_id="keepalive",
+                    reasoning=ReasoningPolicy.provider_default(),
+                ),
                 endpoint_context=Endpoint(),
             )
         assert isinstance(transport, (OpenAIChatTransport, OpenAIResponsesTransport))
         return transport.stream_messages(
             make_messages_request("model"),
-            request_id="keepalive",
-            response_model="public",
-            reasoning=ReasoningPolicy.provider_default(),
-            input_tokens=0,
+            provider_call(
+                "public",
+                request_id="keepalive",
+                reasoning=ReasoningPolicy.provider_default(),
+                input_tokens=0,
+            ),
         )
 
     try:

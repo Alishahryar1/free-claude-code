@@ -8,7 +8,7 @@ from openai import AsyncOpenAI
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
@@ -16,6 +16,7 @@ from free_claude_code.providers.admission_registry import ProviderAdmissionRegis
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from free_claude_code.providers.runtime.runtime import create_provider
 from tests.core.openai_responses.test_client_tool_discovery import AGENTS, SEARCH
+from tests.provider_calls import provider_call
 from tests.providers.test_opencode import (
     _catalog_payload,
     _provider_with_wire_transports,
@@ -294,10 +295,10 @@ async def test_provider_discovery_call_and_result_round_trip(
                     await create_provider(
                         provider_id,
                         Settings(
-                            open_router_api_keys="test",
-                            nvidia_nim_api_keys="test",
-                            groq_api_keys="test",
-                            mistral_api_keys="test",
+                            OPENROUTER_API_KEY="test",
+                            NVIDIA_NIM_API_KEY="test",
+                            GROQ_API_KEY="test",
+                            MISTRAL_API_KEY="test",
                         ),
                         ProviderAdmissionRegistry(
                             ProviderAdmissionLimits(
@@ -333,7 +334,9 @@ async def test_provider_discovery_call_and_result_round_trip(
         output = "".join(
             [
                 frame
-                async for chunk in provider.stream_responses(request)
+                async for chunk in provider.stream_responses(
+                    request, provider_call(request.model)
+                )
                 for frame in chunk.frames
             ]
         )

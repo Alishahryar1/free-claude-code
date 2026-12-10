@@ -24,11 +24,7 @@ from free_claude_code.application.routing import (
 )
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    assert_anthropic_stream_contract,
-    parse_sse_text,
-    text_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.history_replay import ReplayOrigin, prepare_history
 from free_claude_code.core.json_types import JsonObject, load_json_value
@@ -51,6 +47,7 @@ from free_claude_code.providers.opencode.catalog import (
 )
 from tests.api.test_response_streams import _serve
 from tests.api.test_tool_call_buffer import _response
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     capture_openai_chat_wire_body,
     immediate_admission,
@@ -58,6 +55,7 @@ from tests.providers.support import (
     reasoning_for,
     without_empty_reasoning,
 )
+from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -278,9 +276,9 @@ def _provider_with_wire_transports(
         return_value=generation_client,
     ):
         provider = create_opencode_provider(
-            "opencode_zen",
             _config(),
-            immediate_admission(
+            provider_id="opencode_zen",
+            admission=immediate_admission(
                 provider_name="opencode_zen",
                 max_attempts=max_attempts,
             ),
@@ -295,8 +293,7 @@ async def _collect(provider: OpenCodeProvider, model: str, **overrides: object) 
             frame
             async for chunk in provider.stream_messages(
                 _request(model, **overrides),
-                input_tokens=2,
-                request_id="req_opencode",
+                provider_call(model, request_id="req_opencode", input_tokens=2),
             )
             for frame in chunk.frames
         ]
@@ -313,8 +310,9 @@ async def _collect_responses(
             frame
             async for chunk in provider.stream_responses(
                 _responses_request(model, **overrides),
-                input_tokens=2,
-                request_id="req_opencode_responses",
+                provider_call(
+                    model, request_id="req_opencode_responses", input_tokens=2
+                ),
             )
             for frame in chunk.frames
         ]
@@ -332,9 +330,9 @@ def test_client_identifies_as_first_party_opencode_user_agent(
         patch("httpx.AsyncClient"),
     ):
         create_opencode_provider(
-            provider_id,
             _config(),
-            immediate_admission(provider_name=provider_id),
+            provider_id=provider_id,
+            admission=immediate_admission(provider_name=provider_id),
         )
 
     assert mock_openai.call_args.kwargs["default_headers"] == {"User-Agent": "opencode"}
@@ -743,7 +741,9 @@ async def test_responses_tool_search_accepts_optional_codex_arguments() -> None:
         body = "".join(
             [
                 frame
-                async for chunk in provider.stream_responses(request)
+                async for chunk in provider.stream_responses(
+                    request, provider_call(request.model)
+                )
                 for frame in chunk.frames
             ]
         )
@@ -1356,9 +1356,9 @@ def test_build_request_body_replays_tool_reasoning_natively(
         patch("httpx.AsyncClient"),
     ):
         provider = create_opencode_provider(
-            provider_id,
             _config(),
-            immediate_admission(provider_name=provider_id),
+            provider_id=provider_id,
+            admission=immediate_admission(provider_name=provider_id),
         )
     request = MessagesRequest.model_validate(
         {
@@ -1424,9 +1424,9 @@ async def test_tool_only_history_sends_empty_reasoning_content_on_wire(
         patch("httpx.AsyncClient"),
     ):
         provider = create_opencode_provider(
-            provider_id,
             _config(),
-            immediate_admission(provider_name=provider_id),
+            provider_id=provider_id,
+            admission=immediate_admission(provider_name=provider_id),
         )
     request = MessagesRequest.model_validate(
         {

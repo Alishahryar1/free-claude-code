@@ -16,6 +16,7 @@ from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.runtime import build_provider_config
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission
 from tests.wire_payload import decode_object, object_array, object_payload
 
@@ -80,7 +81,7 @@ def test_configuration_defaults_and_region_override() -> None:
     config = build_provider_config(descriptor, settings)
     assert config.api_key == "key"
     assert config.base_url == BASE_URL
-    assert descriptor.configuration_attrs() == ("alibaba_cloud_api_keys",)
+    assert descriptor.configuration_envs() == ("ALIBABA_CLOUD_API_KEY",)
 
     settings = Settings(
         ALIBABA_CLOUD_API_KEY="regional-key",
@@ -89,7 +90,7 @@ def test_configuration_defaults_and_region_override() -> None:
     )
     config = build_provider_config(descriptor, settings)
     assert config.api_key == "regional-key"
-    assert config.base_url == settings.alibaba_cloud_base_url
+    assert config.base_url == settings.providers["alibaba_cloud"].base_url
     assert config.proxy == "http://proxy.test:8080"
 
 
@@ -354,7 +355,8 @@ async def test_chat_stream_preserves_reasoning_tools_and_usage(wire: str) -> Non
                     max_tokens=2048,
                     messages=[{"role": "user", "content": "Inspect the README."}],
                     tools=[{"name": "inspect", "input_schema": schema}],
-                )
+                ),
+                provider_call("qwen-coder"),
             )
             if wire == "messages"
             else provider.stream_responses(
@@ -365,7 +367,8 @@ async def test_chat_stream_preserves_reasoning_tools_and_usage(wire: str) -> Non
                     tools=[
                         {"type": "function", "name": "inspect", "parameters": schema}
                     ],
-                )
+                ),
+                provider_call("qwen-coder"),
             )
         )
         output = "".join([frame async for event in stream for frame in event.frames])

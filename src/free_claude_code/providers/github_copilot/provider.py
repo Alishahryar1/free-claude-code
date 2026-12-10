@@ -2,7 +2,7 @@
 
 import asyncio
 import sys
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import replace
 from typing import override
@@ -13,14 +13,13 @@ from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
@@ -144,92 +143,36 @@ class GitHubCopilotProvider(BaseProvider):
     def stream_messages(
         self,
         request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         self._check_model(request.model)
-        return self._dispatch(
-            request,
-            input_tokens,
-            request_id,
-            response_model or request.model,
-            reasoning,
-            continuation=continuation,
-        )
+        return self._dispatch(request, call)
 
     @override
     def stream_chat(
         self,
         request: ChatRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         self._check_model(request.model)
-        return self._dispatch(
-            request,
-            input_tokens,
-            request_id,
-            response_model or request.model,
-            reasoning,
-            continuation=continuation,
-        )
+        return self._dispatch(request, call)
 
     @override
     def stream_gemini(
         self,
         request: GeminiRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         self._check_model(request.model)
-        return self._dispatch(
-            request,
-            input_tokens,
-            request_id,
-            response_model or request.model,
-            reasoning,
-            continuation=continuation,
-        )
+        return self._dispatch(request, call)
 
     def stream_responses(
         self,
         request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         self._check_model(request.model)
-        return self._dispatch(
-            request,
-            input_tokens,
-            request_id,
-            response_model or request.model,
-            reasoning,
-            continuation=continuation,
-        )
+        return self._dispatch(request, call)
 
     def _chat(self, model: CopilotModel) -> OpenAIChatTransport:
         cached = self._chats.get(model.info.model_id)
@@ -251,17 +194,14 @@ class GitHubCopilotProvider(BaseProvider):
     async def _dispatch(
         self,
         request: MessagesRequest | OpenAIResponsesRequest | GeminiRequest | ChatRequest,
-        input_tokens: int,
-        request_id: str | None,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        continuation: ContinuationSeed | None = None,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         async with self._condition:
             self._check_model(request.model)
             self._active += 1
         try:
             async with self._auth.lease(request.model) as lease:
+                call = replace(call, model_info=lease.model.info)
                 selected: AsyncIterator[StreamOutput] | None = None
                 http: httpx.AsyncClient | None = None
                 try:
@@ -288,45 +228,33 @@ class GitHubCopilotProvider(BaseProvider):
                         if isinstance(request, ChatRequest):
                             selected = native.stream_chat(
                                 request,
+                                call,
                                 endpoint_context=endpoint,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=reasoning,
-                                model_info=lease.model.info,
-                                continuation=continuation,
                             )
                         elif isinstance(request, GeminiRequest):
                             selected = native.stream_gemini(
                                 request,
+                                call,
                                 endpoint_context=endpoint,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=reasoning,
-                                model_info=lease.model.info,
-                                continuation=continuation,
                             )
                         elif isinstance(request, MessagesRequest):
                             selected = native.stream_messages(
                                 request,
+                                call,
                                 endpoint_context=endpoint,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=reasoning,
-                                model_info=lease.model.info,
-                                continuation=continuation,
                             )
                         else:
                             selected = native.stream_responses(
                                 request,
+                                call,
                                 endpoint_context=endpoint,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=reasoning,
-                                continuation=continuation,
                             )
                     else:
-                        resolved = non_messages_reasoning(
-                            request, reasoning, lease.model
+                        resolved_call = replace(
+                            call,
+                            reasoning=non_messages_reasoning(
+                                request, call.reasoning, lease.model
+                            ),
                         )
                         transport = (
                             self._responses
@@ -336,57 +264,35 @@ class GitHubCopilotProvider(BaseProvider):
                         if isinstance(request, ChatRequest):
                             selected = transport.stream_chat(
                                 request,
-                                input_tokens=input_tokens,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=resolved,
+                                resolved_call,
                                 endpoint_context=lease,
-                                continuation=continuation,
                             )
                         elif isinstance(request, GeminiRequest):
                             selected = transport.stream_gemini(
                                 request,
-                                input_tokens=input_tokens,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=resolved,
+                                resolved_call,
                                 endpoint_context=lease,
-                                continuation=continuation,
                             )
                         elif isinstance(request, MessagesRequest):
                             if lease.egress is CopilotEgress.RESPONSES:
                                 selected = self._responses.stream_messages(
                                     request,
-                                    input_tokens=input_tokens,
-                                    request_id=request_id,
-                                    response_model=response_model,
-                                    reasoning=resolved,
+                                    resolved_call,
                                     endpoint_context=lease,
-                                    model_info=lease.model.info,
                                     can_disable_reasoning="none"
                                     in (lease.model.supported_efforts or ()),
-                                    continuation=continuation,
                                 )
                             else:
                                 selected = self._chat(lease.model).stream_messages(
                                     request,
-                                    input_tokens=input_tokens,
-                                    request_id=request_id,
-                                    response_model=response_model,
-                                    reasoning=resolved,
+                                    resolved_call,
                                     endpoint_context=lease,
-                                    model_info=lease.model.info,
-                                    continuation=continuation,
                                 )
                         else:
                             selected = transport.stream_responses(
                                 request,
-                                input_tokens=input_tokens,
-                                request_id=request_id,
-                                response_model=response_model,
-                                reasoning=resolved,
+                                resolved_call,
                                 endpoint_context=lease,
-                                continuation=continuation,
                             )
                     while True:
                         try:
@@ -401,7 +307,7 @@ class GitHubCopilotProvider(BaseProvider):
                                 selected,
                                 http,
                                 active_error=sys.exception(),
-                                request_id=request_id,
+                                request_id=call.request_id,
                             )
                         )
                     )

@@ -42,6 +42,7 @@ from tests.application.test_execution import (
     _routed_responses_request,
     _target,
 )
+from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
@@ -169,14 +170,21 @@ def stream_request(
         request = input_request(wire)
     if isinstance(request, MessagesRequest):
         return provider.stream_messages(
-            request, reasoning=reasoning, continuation=continuation
+            request,
+            provider_call(
+                request.model, reasoning=reasoning, continuation=continuation
+            ),
         )
     if isinstance(request, GeminiRequest):
         return provider.stream_gemini(
-            request, reasoning=reasoning, continuation=continuation
+            request,
+            provider_call(
+                request.model, reasoning=reasoning, continuation=continuation
+            ),
         )
     return provider.stream_responses(
-        request, reasoning=reasoning, continuation=continuation
+        request,
+        provider_call(request.model, reasoning=reasoning, continuation=continuation),
     )
 
 
@@ -560,7 +568,9 @@ async def test_stream_messages_text(lmstudio_provider: LMStudioProvider) -> None
 
         events = [
             frame
-            async for event in lmstudio_provider.stream_messages(req)
+            async for event in lmstudio_provider.stream_messages(
+                req, provider_call(req.model)
+            )
             for frame in event.frames
         ]
 
@@ -599,8 +609,7 @@ async def test_stream_messages_passes_exact_reasoning_budget_via_extra_body(
         events = [
             frame
             async for event in lmstudio_provider.stream_messages(
-                req,
-                reasoning=policy,
+                req, provider_call(req.model, reasoning=policy)
             )
             for frame in event.frames
         ]

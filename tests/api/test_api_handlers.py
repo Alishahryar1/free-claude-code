@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from typing import Any, override
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,6 +13,7 @@ from free_claude_code.api.handlers import (
 )
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import (
     Message,
@@ -25,7 +26,6 @@ from free_claude_code.core.json_types import load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import object_payload
 
@@ -59,48 +59,30 @@ class FakeProvider:
         return frozenset({ProviderModelInfo("test-model")})
 
     async def stream_messages(
-        self,
-        request: MessagesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         self.requests.append(request)
         self.stream_kwargs.append(
             {
-                "input_tokens": input_tokens,
-                "request_id": request_id,
-                "response_model": response_model,
-                "reasoning": reasoning,
+                "input_tokens": call.input_tokens,
+                "request_id": call.request_id,
+                "response_model": call.response_model,
+                "reasoning": call.reasoning,
             }
         )
         for event in self.events:
             yield StreamOutput((event,))
 
     async def stream_responses(
-        self,
-        request: OpenAIResponsesRequest,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         self.responses_requests.append(request)
         self.stream_kwargs.append(
             {
-                "input_tokens": input_tokens,
-                "request_id": request_id,
-                "response_model": response_model,
-                "reasoning": reasoning,
+                "input_tokens": call.input_tokens,
+                "request_id": call.request_id,
+                "response_model": call.response_model,
+                "reasoning": call.reasoning,
             }
         )
         yield StreamOutput(
@@ -176,13 +158,7 @@ async def test_messages_handler_startup_invalid_request_stays_http_error(
     class RejectStartupProvider(FakeProvider):
         @override
         def stream_messages(
-            self,
-            request: MessagesRequest,
-            input_tokens: int = 0,
-            *,
-            reasoning: ReasoningPolicy,
-            model_info: ProviderModelInfo | None = None,
-            **kwargs: object,
+            self, request: MessagesRequest, call: ProviderCall
         ) -> AsyncIterator[StreamOutput]:
             raise InvalidRequestError("bad tool shape")
 
@@ -492,24 +468,15 @@ async def test_messages_handler_stream_false_provider_exception_keeps_status() -
     class FailingProvider(FakeProvider):
         @override
         async def stream_messages(
-            self,
-            request: MessagesRequest,
-            input_tokens: int = 0,
-            *,
-            request_id: str | None = None,
-            response_model: str | None = None,
-            reasoning: ReasoningPolicy,
-            request_headers: Mapping[str, str] | None = None,
-            model_info: ProviderModelInfo | None = None,
-            continuation: ContinuationSeed | None = None,
+            self, request: MessagesRequest, call: ProviderCall
         ) -> AsyncIterator[StreamOutput]:
             self.requests.append(request)
             self.stream_kwargs.append(
                 {
-                    "input_tokens": input_tokens,
-                    "request_id": request_id,
-                    "response_model": response_model,
-                    "reasoning": reasoning,
+                    "input_tokens": call.input_tokens,
+                    "request_id": call.request_id,
+                    "response_model": call.response_model,
+                    "reasoning": call.reasoning,
                 }
             )
             raise ExecutionFailure(

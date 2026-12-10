@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import SSEEvent, parse_sse_text
+from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.history_replay import (
     ReplayOrigin,
     ReplayRecord,
@@ -26,6 +26,7 @@ from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_hidden_stream_retries import delivered, partial_tool
 from tests.api.test_tool_call_buffer import _response
 from tests.api.test_tool_call_buffer_transports import _tools
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     assistant_history_text,
     immediate_admission,
@@ -549,7 +550,11 @@ async def test_native_passthrough_continuation_closes_original_connection() -> N
     p = provider(reply)
     try:
         result = await delivered(
-            p.stream_native_messages(NativeMessagesRequest(native_body(True))),
+            p.stream_native_messages(
+                NativeMessagesRequest(native_body(True)),
+                provider_call("claude-test"),
+                reasoning_override=None,
+            ),
             "messages",
         )
         events = parse_sse_text(result)
@@ -712,7 +717,12 @@ async def test_cancellation_during_continuation_closes_both_attempts() -> None:
 
     p = provider(reply)
     response = await _response(
-        "messages", p.stream_native_messages(NativeMessagesRequest(native_body(True)))
+        "messages",
+        p.stream_native_messages(
+            NativeMessagesRequest(native_body(True)),
+            provider_call("claude-test"),
+            reasoning_override=None,
+        ),
     )
     try:
 

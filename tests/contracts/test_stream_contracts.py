@@ -6,19 +6,19 @@ integration tests.
 from collections.abc import Iterable
 
 from free_claude_code.core.anthropic import (
-    AnthropicStreamLedger,
     ContentType,
     ThinkTagParser,
 )
-from free_claude_code.core.anthropic.stream_contracts import (
+from free_claude_code.core.anthropic.sse import parse_sse_text
+from free_claude_code.core.anthropic.streaming import format_sse_event
+from free_claude_code.core.anthropic.thinking import ContentChunk
+from tests.stream_contracts import (
+    ScriptedLedger,
     assert_anthropic_stream_contract,
     event_names,
-    parse_sse_text,
     text_content,
     thinking_content,
 )
-from free_claude_code.core.anthropic.streaming import format_sse_event
-from free_claude_code.core.anthropic.thinking import ContentChunk
 
 
 def test_interleaved_thinking_text_blocks_are_valid() -> None:
@@ -43,14 +43,13 @@ def test_split_think_tags_preserve_text_and_thinking() -> None:
 
 
 def test_mixed_reasoning_content_and_think_tags_keep_order() -> None:
-    builder = AnthropicStreamLedger("msg_contract", "contract-model")
+    builder = ScriptedLedger("msg_contract", "contract-model")
     chunks = [builder.message_start()]
-    chunks.extend(builder.ensure_thinking_block())
-    chunks.append(builder.emit_thinking_delta("reasoning field"))
+    chunks.extend(builder.thinking("reasoning field"))
     chunks.extend(
         _events_from_text_chunks([" visible <think>tagged</think> done"], builder)
     )
-    chunks.extend(builder.close_all_blocks())
+    chunks.extend(builder.close())
     chunks.append(builder.message_delta("end_turn", 10))
     chunks.append(builder.message_stop())
 
@@ -119,28 +118,24 @@ def test_enable_thinking_false_suppresses_reasoning_only() -> None:
 def _interleaved_thinking_text_events(
     parts: tuple[str, str, str, str],
 ) -> Iterable[str]:
-    builder = AnthropicStreamLedger("msg_contract", "contract-model")
+    builder = ScriptedLedger("msg_contract", "contract-model")
     yield builder.message_start()
-    yield from builder.ensure_thinking_block()
-    yield builder.emit_thinking_delta(parts[0])
-    yield from builder.ensure_text_block()
-    yield builder.emit_text_delta(parts[1])
-    yield from builder.ensure_thinking_block()
-    yield builder.emit_thinking_delta(parts[2])
-    yield from builder.ensure_text_block()
-    yield builder.emit_text_delta(parts[3])
-    yield from builder.close_all_blocks()
+    yield from builder.thinking(parts[0])
+    yield from builder.text(parts[1])
+    yield from builder.thinking(parts[2])
+    yield from builder.text(parts[3])
+    yield from builder.close()
     yield builder.message_delta("end_turn", 20)
     yield builder.message_stop()
 
 
 def _events_from_text_chunks(
     chunks: list[str],
-    builder: AnthropicStreamLedger | None = None,
+    builder: ScriptedLedger | None = None,
     *,
     enable_thinking: bool = True,
 ) -> list[str]:
-    sse = builder or AnthropicStreamLedger("msg_contract", "contract-model")
+    sse = builder or ScriptedLedger("msg_contract", "contract-model")
     out: list[str] = [] if builder else [sse.message_start()]
     parser = ThinkTagParser()
 
@@ -152,14 +147,14 @@ def _events_from_text_chunks(
         out.extend(_emit_parser_parts(sse, [remaining], enable_thinking))
 
     if builder is None:
-        out.extend(sse.close_all_blocks())
+        out.extend(sse.close())
         out.append(sse.message_delta("end_turn", 20))
         out.append(sse.message_stop())
     return out
 
 
 def _emit_parser_parts(
-    builder: AnthropicStreamLedger,
+    builder: ScriptedLedger,
     parts: Iterable[ContentChunk],
     enable_thinking: bool,
 ) -> list[str]:
@@ -167,11 +162,9 @@ def _emit_parser_parts(
     for part in parts:
         if part.type == ContentType.THINKING:
             if enable_thinking:
-                out.extend(builder.ensure_thinking_block())
-                out.append(builder.emit_thinking_delta(part.content))
+                out.extend(builder.thinking(part.content))
             continue
-        out.extend(builder.ensure_text_block())
-        out.append(builder.emit_text_delta(part.content))
+        out.extend(builder.text(part.content))
     return out
 
 

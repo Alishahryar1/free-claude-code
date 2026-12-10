@@ -27,6 +27,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatRequestPolicy,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.wire_payload import decode_object
 
@@ -118,26 +119,30 @@ def _transport(
 
 
 def _stream(
-    transport: OpenAIChatProvider | OpenAIResponsesTransport,
+    provider: OpenAIChatProvider | OpenAIResponsesTransport,
     context: Context,
     *,
     responses_ingress: bool,
 ) -> AsyncIterator[StreamOutput]:
+    # Endpoint contexts are a transport input; providers own theirs.
+    transport = provider._chat if isinstance(provider, OpenAIChatProvider) else provider
     if responses_ingress:
         return transport.stream_responses(
             OpenAIResponsesRequest(model="upstream", input="hi"),
-            input_tokens=1,
-            request_id=None,
-            response_model="public",
-            reasoning=DEFAULT_REASONING_POLICY,
+            provider_call(
+                "public",
+                reasoning=DEFAULT_REASONING_POLICY,
+                input_tokens=1,
+            ),
             endpoint_context=context,
         )
     return transport.stream_messages(
         MessagesRequest(model="upstream", messages=[{"role": "user", "content": "hi"}]),
-        input_tokens=1,
-        request_id=None,
-        response_model="public",
-        reasoning=DEFAULT_REASONING_POLICY,
+        provider_call(
+            "public",
+            reasoning=DEFAULT_REASONING_POLICY,
+            input_tokens=1,
+        ),
         endpoint_context=context,
     )
 
@@ -420,10 +425,12 @@ async def test_stream_authentication_precedes_overlapping_request_correction(
         context = Context("a")
         try:
             await _consume(
-                provider.stream_messages(
+                provider._chat.stream_messages(
                     request,
+                    provider_call(
+                        request.model, reasoning=ReasoningPolicy.prefer_off()
+                    ),
                     endpoint_context=context,
-                    reasoning=ReasoningPolicy.prefer_off(),
                 )
             )
         finally:

@@ -21,7 +21,7 @@ OPENAI_RESPONSES_SSE_HEADERS: dict[str, str] = {
 }
 
 
-def _canonical_position(value: JsonValue) -> int | None:
+def canonical_position(value: JsonValue) -> int | None:
     if value is None:
         return 0
     if isinstance(value, int):
@@ -37,7 +37,7 @@ def _canonical_position(value: JsonValue) -> int | None:
 
 def responses_event_index(value: JsonValue) -> int:
     """Read a Responses position, treating null like an omitted index."""
-    return json_index(_canonical_position(value))
+    return json_index(canonical_position(value))
 
 
 def format_response_sse_event(event_type: str, data: Mapping[str, Any]) -> str:

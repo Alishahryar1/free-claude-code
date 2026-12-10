@@ -137,10 +137,11 @@ class VertexProvider(GoogleOpenAIProvider):
         )
         try:
             try:
-                return response.json()
+                payload: JsonValue = response.json()
             except ValueError as exc:
                 raise ModelListResponseError(
                     "VERTEX model-list response is malformed: invalid JSON"
                 ) from exc
+            return payload
         finally:
             await maybe_await_aclose(response)

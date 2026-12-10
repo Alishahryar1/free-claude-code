@@ -9,10 +9,7 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.messaging.command_context import StopOutcome
 from free_claude_code.messaging.models import IncomingMessage, MessageScope
 from free_claude_code.messaging.node_event_pipeline import process_parsed_cli_event
-from free_claude_code.messaging.rendering.telegram_markdown import (
-    escape_md_v2,
-    render_markdown_to_mdv2,
-)
+from free_claude_code.messaging.rendering.markdown import TELEGRAM_MARKDOWN_V2
 from free_claude_code.messaging.trees import (
     CancellationReason,
     CancellationResult,
@@ -73,7 +70,7 @@ def _decision(*, position: int | None = None) -> QueueDecision:
 
 
 def test_render_markdown_to_mdv2_empty_returns_empty() -> None:
-    assert render_markdown_to_mdv2("") == ""
+    assert TELEGRAM_MARKDOWN_V2.render("") == ""
 
 
 def test_render_markdown_to_mdv2_covers_common_structures() -> None:
@@ -88,7 +85,7 @@ def test_render_markdown_to_mdv2_covers_common_structures() -> None:
         "![alt](http://example.com/img.png)\n\n"
         "```python\nprint('x')\n```\n"
     )
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "*Heading*" in out
     assert "_em_" in out
     assert "*strong*" in out
@@ -98,14 +95,14 @@ def test_render_markdown_to_mdv2_covers_common_structures() -> None:
     assert "3\\." in out
     assert "> quote" in out
     assert "[link]" in out
-    assert escape_md_v2("alt (http://example.com/img.png)") in out
+    assert TELEGRAM_MARKDOWN_V2.escape("alt (http://example.com/img.png)") in out
     assert "```" in out
 
 
 def test_render_markdown_to_mdv2_escapes_image_fallback_as_plain_text() -> None:
-    out = render_markdown_to_mdv2("![alt](http://x.com/a_b.png)")
+    out = TELEGRAM_MARKDOWN_V2.render("![alt](http://x.com/a_b.png)")
 
-    assert out == escape_md_v2("alt (http://x.com/a_b.png)")
+    assert out == TELEGRAM_MARKDOWN_V2.escape("alt (http://x.com/a_b.png)")
     assert "(" not in out.replace("\\(", "")
     assert ")" not in out.replace("\\)", "")
     assert "." not in out.replace("\\.", "")
@@ -113,22 +110,22 @@ def test_render_markdown_to_mdv2_escapes_image_fallback_as_plain_text() -> None:
 
 
 def test_render_markdown_to_mdv2_escapes_image_without_alt_text() -> None:
-    out = render_markdown_to_mdv2("![](http://x.com/a-b.png)")
+    out = TELEGRAM_MARKDOWN_V2.render("![](http://x.com/a-b.png)")
 
-    assert out == escape_md_v2("http://x.com/a-b.png")
+    assert out == TELEGRAM_MARKDOWN_V2.escape("http://x.com/a-b.png")
     assert "." not in out.replace("\\.", "")
     assert "-" not in out.replace("\\-", "")
 
 
 def test_render_markdown_to_mdv2_escapes_image_embedded_in_text() -> None:
-    out = render_markdown_to_mdv2("see ![d](https://e.com/d-1.png) here")
+    out = TELEGRAM_MARKDOWN_V2.render("see ![d](https://e.com/d-1.png) here")
 
-    assert escape_md_v2("d (https://e.com/d-1.png)") in out
+    assert TELEGRAM_MARKDOWN_V2.escape("d (https://e.com/d-1.png)") in out
 
 
 def test_render_markdown_to_mdv2_renders_table_as_code_block() -> None:
     md = "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAfter.\n"
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "```" in out
     assert "| a" in out
     assert "| b" in out
@@ -138,7 +135,7 @@ def test_render_markdown_to_mdv2_renders_table_as_code_block() -> None:
 
 def test_render_markdown_to_mdv2_table_without_blank_line_still_renders() -> None:
     md = "Here's a table:\n| a | b |\n|---|---|\n| 1 | 2 |\n"
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "Here's a table" in out
     assert "```" in out
     assert "| a" in out
@@ -149,7 +146,7 @@ def test_render_markdown_to_mdv2_table_escapes_backticks_and_backslashes_in_cell
     None
 ):
     md = "| a | b |\n|---|---|\n| \\\\ | `` ` `` |\n"
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "```" in out
     # In Telegram code blocks we escape backslashes and backticks.
     assert "\\\\" in out  # rendered cell backslash becomes double-backslash
@@ -158,7 +155,7 @@ def test_render_markdown_to_mdv2_table_escapes_backticks_and_backslashes_in_cell
 
 def test_render_markdown_to_mdv2_table_inside_list_keeps_bullet_prefix() -> None:
     md = "-\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n"
-    out = render_markdown_to_mdv2(md)
+    out = TELEGRAM_MARKDOWN_V2.render(md)
     assert "```" in out
     assert out.lstrip().startswith("\\-")
     assert out.find("\\-") < out.find("```")

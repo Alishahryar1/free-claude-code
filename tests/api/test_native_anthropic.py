@@ -213,7 +213,7 @@ def test_compatibility_ingress_still_rejects_unknown_blocks() -> None:
 
 
 def test_leading_pings_allow_exhausted_primary_to_reach_native_fallback() -> None:
-    from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+    from free_claude_code.core.anthropic.sse import parse_sse_text
     from tests.providers.test_anthropic_messages_transport import Wire, _events, _sse
 
     calls = []
@@ -256,7 +256,7 @@ def test_leading_pings_allow_exhausted_primary_to_reach_native_fallback() -> Non
 
 
 def test_stream_failure_after_metadata_exhausts_then_uses_fallback() -> None:
-    from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+    from free_claude_code.core.anthropic.sse import parse_sse_text
     from tests.providers.test_anthropic_messages_transport import _events, _sse
 
     requests = []

@@ -48,11 +48,11 @@ class OutcomeProvider:
         self.result = result
         self.started = asyncio.Event()
 
-    async def stream_messages(self, request: object, **kwargs: object):
+    async def stream_messages(self, request: object, call: object):
         async for chunk in self._stream("messages"):
             yield chunk
 
-    async def stream_responses(self, request: object, **kwargs: object):
+    async def stream_responses(self, request: object, call: object):
         async for chunk in self._stream("responses"):
             yield chunk
 
@@ -442,7 +442,7 @@ async def test_successful_named_events_skip_json_decoding(
         pass
 
     with patch(
-        "free_claude_code.core.anthropic.stream_contracts.json.loads", wraps=json.loads
+        "free_claude_code.core.anthropic.sse.json.loads", wraps=json.loads
     ) as loads:
         await RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))(
             _http_scope("/v1/responses"), receive, send

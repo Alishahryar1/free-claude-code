@@ -475,7 +475,7 @@ async def _exercise_child_review(
         )
         changed.raise_for_status()
         session = response_object(changed)
-        queue = asyncio.Queue()
+        queue: asyncio.Queue[JsonObject] = asyncio.Queue()
 
         async def send(text: str) -> str:
             response = await client.post(
@@ -488,14 +488,16 @@ async def _exercise_child_review(
                 },
             )
             response.raise_for_status()
-            return response.json()["id"]
+            turn_id: str = response.json()["id"]
+            return turn_id
 
         async def event() -> JsonObject:
             while True:
                 value = await queue.get()
                 if value.get("session_id") == session_id:
-                    assert value.get("prompt", {}).get("status") != "pending", value
-                    run = value.get("run") or {}
+                    prompt = object_payload(value.get("prompt", {}))
+                    assert prompt.get("status") != "pending", value
+                    run = object_payload(value.get("run") or {})
                     assert run.get("status") not in {"failed", "interrupted"}, value
                     return value
 
@@ -651,10 +653,8 @@ def test_codex_modes_free_provider_e2e(
         for key in ("prompt", "completion")
     ), "Selected model is not free"
     descriptor = PROVIDER_CATALOG[provider]
-    assert descriptor.credential_attr and descriptor.credential_env
-    key = first_api_key(
-        smoke_config.settings.credential_keys(descriptor.credential_attr)
-    )
+    assert descriptor.credential_env
+    key = first_api_key(smoke_config.settings.providers[provider].api_keys)
     if not key:
         pytest.skip("missing_env: OpenRouter key is unavailable")
     env, unset = _environment(tmp_path, model)

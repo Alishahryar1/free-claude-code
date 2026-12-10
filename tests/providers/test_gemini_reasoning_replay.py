@@ -10,6 +10,7 @@ from free_claude_code.core.gemini.replay import decode_bundle
 from free_claude_code.core.history_replay import readable_reasoning
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.deepseek.client import _PROFILE, DeepSeekChatBehavior
+from tests.provider_calls import provider_call
 from tests.providers.test_gemini_review_regressions import transport
 from tests.providers.test_gemini_transport import chat_response, collect, gemini_request
 
@@ -60,7 +61,7 @@ async def test_native_fallback_field_and_computation_policy(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}}
                 ),
-                reasoning=policy,
+                provider_call("model", reasoning=policy),
             )
         )
     parts = value["candidates"][0]["content"]["parts"]
@@ -123,7 +124,7 @@ async def test_mixed_native_and_structured_reasoning_retains_distinct_text(
     ) as client:
         value, _ = await collect(
             transport(client, DeepSeekChatBehavior(profile)).stream_gemini(
-                gemini_request()
+                gemini_request(), provider_call("model")
             )
         )
     bundle = decode_bundle(
@@ -163,7 +164,8 @@ async def test_equal_independent_groups_are_not_deduplicated(structured: bool) -
             transport(client, DeepSeekChatBehavior(profile)).stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}}
-                )
+                ),
+                provider_call("model"),
             )
         )
     parts = value["candidates"][0]["content"]["parts"]
@@ -189,7 +191,8 @@ async def test_parsed_think_tags_do_not_become_native_reasoning_fields() -> None
             transport(client, DeepSeekChatBehavior(_PROFILE)).stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}}
-                )
+                ),
+                provider_call("model"),
             )
         )
     parts = value["candidates"][0]["content"]["parts"]
@@ -226,7 +229,8 @@ async def test_abandoned_invisible_attempt_does_not_publish_its_reasoning(
             transport(client, DeepSeekChatBehavior(_PROFILE)).stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}}
-                )
+                ),
+                provider_call("model"),
             )
         )
     assert calls == 2

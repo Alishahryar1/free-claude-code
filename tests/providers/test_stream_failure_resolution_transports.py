@@ -15,6 +15,8 @@ import httpx2
 import pytest
 from loguru import logger
 
+from tests.provider_calls import provider_call
+
 if TYPE_CHECKING:
     from loguru import Message
 
@@ -108,8 +110,7 @@ async def _drain_gemini(provider: GeminiProvider) -> None:
             frame
             async for chunk in provider.stream_messages(
                 gemini_ingress_request("messages"),
-                response_model="public",
-                request_id="matrix",
+                provider_call("public", request_id="matrix"),
             )
             for frame in chunk.frames
         ]
@@ -232,9 +233,8 @@ async def test_gemini_inband_authentication_failure_refreshes_once(
                 frame
                 async for chunk in transport.stream(
                     {"model": "gemini-test", "contents": [{"parts": [{"text": "hi"}]}]},
+                    provider_call("public", request_id="refresh"),
                     endpoint_context=context,
-                    request_id="refresh",
-                    response_model="public",
                     output_factory=lambda: None,
                 )
                 for frame in chunk.frames

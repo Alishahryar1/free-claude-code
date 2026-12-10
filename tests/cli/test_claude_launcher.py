@@ -1,6 +1,8 @@
 """Claude owns permission options and prompt interpretation."""
 
+import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -31,8 +33,68 @@ def test_claude_owns_permission_selection(
     assert env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"
     assert env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] == "1"
     assert env["CLAUDE_CODE_AUTO_MODE_SERVER"] == "0"
-    # Settings-file provider, endpoint and auth values cannot bypass FCC.
-    assert env["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] == "1"
+    # Claude drops host-managed credentials from background agents.
+    assert "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" not in env
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        "config/settings.json",
+        "project/.claude/settings.json",
+        "project/.claude/settings.local.json",
+    ],
+)
+def test_claude_refuses_settings_env_that_bypasses_fcc(
+    settings: str,
+    launch_capture: LaunchCapture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
+    (tmp_path / "project").mkdir()
+    monkeypatch.chdir(tmp_path / "project")
+    path = tmp_path / settings
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "env": {
+                    "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
+                    "CLAUDE_CODE_USE_BEDROCK": "1",
+                    "API_TIMEOUT_MS": "1000",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    launch("claude", [], exit_code=1)
+    assert launch_capture.commands == []
+    error = capsys.readouterr().err
+    assert f"{path}: ANTHROPIC_BASE_URL, CLAUDE_CODE_USE_BEDROCK" in error
+    assert "API_TIMEOUT_MS" not in error
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '{"env": {"API_TIMEOUT_MS": "1000", "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"}}',
+        '["not", "settings"]',
+        "{",
+    ],
+)
+def test_claude_starts_when_settings_do_not_route_requests(
+    source: str,
+    launch_capture: LaunchCapture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/settings.json").write_text(source, encoding="utf-8")
+    launch("claude", [])
+    assert launch_capture.commands == [["claude"]]
 
 
 @pytest.mark.parametrize("retry_value", [None, "1"])

@@ -159,9 +159,9 @@ def test_build_request_body_replays_prior_reasoning_content(
         "reasoning_content": "Work through it.",
     }
     assert (
-        xai_provider._profile.reasoning_delta(
+        xai_provider._profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
-        )
+        )[1]
         == "next thought"
     )
 
