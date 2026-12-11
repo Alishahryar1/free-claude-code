@@ -38,6 +38,7 @@ from free_claude_code.config.provider_catalog import (
     SILICONFLOW_DEFAULT_BASE,
     SUPPORTED_PROVIDER_IDS,
     TOGETHER_DEFAULT_BASE,
+    TRUSTEDROUTER_DEFAULT_BASE,
     VERCEL_AI_GATEWAY_DEFAULT_BASE,
     WANDB_INFERENCE_DEFAULT_BASE,
     XAI_DEFAULT_BASE,
@@ -126,6 +127,7 @@ _BASE_ENV: dict[str, object] = {
     "CHEAPER_INFERENCE_API_KEY": "test_cheaperinference_key",
     "ORCAROUTER_API_KEY": "test_orcarouter_key",
     "ATLASCLOUD_API_KEY": "test_atlascloud_key",
+    "TRUSTEDROUTER_API_KEY": "test_trustedrouter_key",
     "XKIRO_API_KEY": "test_xkiro_key",
     "KIMI_API_KEY": "test_kimi_key",
     "KIMI_CODE_API_KEY": "test_kimi_code_key",
@@ -374,6 +376,35 @@ async def test_atlascloud_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.proxy_env == "ATLASCLOUD_PROXY"
     assert config.api_key == "atlascloud-token"
     assert config.base_url == ATLASCLOUD_DEFAULT_BASE
+    assert config.proxy == "http://proxy.test:8080"
+    assert isinstance(provider, OpenAIChatProvider)
+
+
+@pytest.mark.asyncio
+async def test_trustedrouter_provider_config_uses_key_base_and_proxy() -> None:
+    descriptor = PROVIDER_CATALOG["trustedrouter"]
+    settings = _make_settings(
+        TRUSTEDROUTER_API_KEY="trustedrouter-token",
+        TRUSTEDROUTER_BASE_URL="https://unused.example/v1",
+        TRUSTEDROUTER_PROXY="http://proxy.test:8080",
+    )
+
+    config = build_provider_config(descriptor, settings)
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+        provider = await create_provider(
+            "trustedrouter",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+
+    assert descriptor.display_name == "TrustedRouter"
+    assert descriptor.credential_env == "TRUSTEDROUTER_API_KEY"
+    assert descriptor.credential_url == "https://trustedrouter.com/console/api-keys"
+    assert descriptor.default_base_url == TRUSTEDROUTER_DEFAULT_BASE
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "TRUSTEDROUTER_PROXY"
+    assert config.api_key == "trustedrouter-token"
+    assert config.base_url == TRUSTEDROUTER_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
     assert isinstance(provider, OpenAIChatProvider)
 
@@ -1135,6 +1166,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "cheaperinference": OpenAIChatProvider,
         "orcarouter": OpenAIChatProvider,
         "atlascloud": OpenAIChatProvider,
+        "trustedrouter": OpenAIChatProvider,
         "xkiro": OpenAIChatProvider,
         "opencode_go": OpenCodeProvider,
         "vercel": OpenAIChatProvider,

@@ -93,6 +93,8 @@ CHEAPERINFERENCE_DEFAULT_BASE = "https://api.cheaperinference.com/v1"
 ORCAROUTER_DEFAULT_BASE = "https://api.orcarouter.ai/v1"
 # Atlas Cloud OpenAI-compatible multi-provider gateway.
 ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
+# TrustedRouter OpenAI-compatible multi-provider gateway.
+TRUSTEDROUTER_DEFAULT_BASE = "https://api.trustedrouter.com/v1"
 # xKiro OpenAI-compatible multi-provider gateway.
 XKIRO_DEFAULT_BASE = "https://api.xkiro.com/v1"
 # Opper OpenAI-compatible Chat Completions gateway.
@@ -761,6 +763,16 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_url="https://console.atlascloud.ai/api-keys",
         default_base_url=ATLASCLOUD_DEFAULT_BASE,
         proxy_env="ATLASCLOUD_PROXY",
+    ),
+    "trustedrouter": ProviderDescriptor(
+        provider_id="trustedrouter",
+        display_name="TrustedRouter",
+        website_url="https://trustedrouter.com/",
+        logo_filename="trustedrouter.svg",
+        credential_env="TRUSTEDROUTER_API_KEY",
+        credential_url="https://trustedrouter.com/console/api-keys",
+        default_base_url=TRUSTEDROUTER_DEFAULT_BASE,
+        proxy_env="TRUSTEDROUTER_PROXY",
     ),
     "xkiro": ProviderDescriptor(
         provider_id="xkiro",
