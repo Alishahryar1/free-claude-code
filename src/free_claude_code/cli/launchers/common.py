@@ -108,6 +108,19 @@ def server_command() -> list[str]:
     """Run the installed platform owner with its normal process identity."""
 
     name = "fcc-desktop" if sys.platform in {"win32", "darwin"} else "fcc-server"
+    if sys.platform == "win32" and os.environ.get("FCC_LAUNCH_SHIM") == "1":
+        interpreter = Path(sys.executable)
+        windowed = interpreter.with_name("pythonw.exe")
+        if windowed.is_file():
+            interpreter = windowed
+        return [
+            str(interpreter),
+            "-P",
+            "-m",
+            "free_claude_code.cli.windows_shim",
+            name,
+            "--auto-started",
+        ]
     suffix = ".exe" if sys.platform == "win32" else ""
     sibling = Path(sys.executable).parent / f"{name}{suffix}"
     if sibling.is_file() and os.access(sibling, os.X_OK):

@@ -133,6 +133,36 @@ function Add-KnownUvPaths {
     Add-PathEntry (Join-Path $env:USERPROFILE ".cargo\bin")
 }
 
+function Remove-UserPathEntry {
+    param([string] $PathEntry)
+
+    if ([string]::IsNullOrWhiteSpace($PathEntry)) {
+        return
+    }
+    if ($DryRun) {
+        Write-Host "+ remove $(Format-Argument $PathEntry) from the user PATH"
+        return
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:FCC_INSTALLER_NO_USER_PATH)) {
+        Write-Host "Skipping the user PATH update because FCC_INSTALLER_NO_USER_PATH is set."
+        return
+    }
+
+    $separator = [string][IO.Path]::PathSeparator
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ([string]::IsNullOrWhiteSpace($userPath)) {
+        return
+    }
+    $entries = @($userPath -split [regex]::Escape($separator))
+    $remaining = @($entries | Where-Object { -not (Test-EquivalentPath -Left $_ -Right $PathEntry) })
+    if ($remaining.Count -eq $entries.Count) {
+        return
+    }
+    $updatedPath = $remaining -join $separator
+    [Environment]::SetEnvironmentVariable("Path", $updatedPath, "User")
+    Write-Host "+ Removed $(Format-Argument $PathEntry) from the user PATH"
+}
+
 function Assert-NoFccProcessesRunning {
     $running = @()
     foreach ($commandName in $FccCommands) {
@@ -141,6 +171,21 @@ function Assert-NoFccProcessesRunning {
             $running += $commandName
         }
     }
+
+    $pythonProcesses = @()
+    try {
+        $pythonProcesses = @(
+            Get-CimInstance -ClassName Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -and $_.CommandLine -match 'free_claude_code\.cli\.windows_shim' }
+        )
+    }
+    catch {
+        $pythonProcesses = @()
+    }
+    foreach ($process in $pythonProcesses) {
+        $running += "Free Claude Code via Python (PID $($process.ProcessId))"
+    }
+
     if ($running.Count -gt 0) {
         throw "Free Claude Code is still running ($($running -join ', ')). Stop those processes, then rerun uninstall."
     }
@@ -210,25 +255,31 @@ function Disconnect-FccIntegrations {
         Write-Host "+ fcc-doctor --disconnect-integrations"
         return
     }
-    $doctorPath = $null
+    $doctorCandidates = @()
+    $shimDoctor = Join-Path $env:USERPROFILE "$FccHomeDirname\bin\fcc-doctor.cmd"
+    if (Test-Path -LiteralPath $shimDoctor -PathType Leaf) {
+        $doctorCandidates += $shimDoctor
+    }
     foreach ($extension in @(".exe", ".cmd", ".bat", "")) {
         $candidate = Join-Path $script:UvToolBin "fcc-doctor$extension"
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            $doctorPath = $candidate
-            break
+            $doctorCandidates += $candidate
         }
     }
-    if (-not $doctorPath) {
+    if ($doctorCandidates.Count -eq 0) {
         throw "FCC's integration cleanup command is unavailable. Update FCC first, or disconnect editor/app integrations manually and rerun with -KeepIntegrations. FCC data was not deleted."
     }
-    Write-Host "+ $(Format-Command -FilePath $doctorPath -Arguments @('--disconnect-integrations'))"
-    $result = Invoke-NativeResult -FilePath $doctorPath -Arguments @("--disconnect-integrations")
-    if (-not [string]::IsNullOrWhiteSpace($result.Output)) {
-        Write-Host $result.Output
+    foreach ($doctorPath in $doctorCandidates) {
+        Write-Host "+ $(Format-Command -FilePath $doctorPath -Arguments @('--disconnect-integrations'))"
+        $result = Invoke-NativeResult -FilePath $doctorPath -Arguments @("--disconnect-integrations")
+        if (-not [string]::IsNullOrWhiteSpace($result.Output)) {
+            Write-Host $result.Output
+        }
+        if ($result.ExitCode -eq 0) {
+            return
+        }
     }
-    if ($result.ExitCode -ne 0) {
-        throw "Editor/app integration cleanup failed. Correct the reported problem and retry. For older FCC versions, update first or disconnect manually and rerun with -KeepIntegrations. FCC and its data were not deleted."
-    }
+    throw "Editor/app integration cleanup failed. Correct the reported problem and retry. For older FCC versions, update first or disconnect manually and rerun with -KeepIntegrations. FCC and its data were not deleted."
 }
 
 function Confirm-FccCommandsRemoved {
@@ -274,8 +325,14 @@ function Test-EquivalentPath {
 }
 
 function Test-FccDesktopShortcutTarget {
-    param([string] $TargetPath)
+    param(
+        [string] $TargetPath,
+        [string] $Arguments = ""
+    )
 
+    if ($Arguments -match 'free_claude_code\.cli\.windows_shim\s+fcc-desktop') {
+        return $true
+    }
     foreach ($extension in @("", ".exe", ".cmd", ".bat", ".ps1")) {
         $expectedTarget = Join-Path $script:UvToolBin "fcc-desktop$extension"
         if (Test-EquivalentPath -Left $TargetPath -Right $expectedTarget) {
@@ -297,7 +354,7 @@ function Remove-FccDesktopShortcuts {
         }
         try {
             $shortcut = $shell.CreateShortcut($shortcutPath)
-            $isFccShortcut = Test-FccDesktopShortcutTarget -TargetPath $shortcut.TargetPath
+            $isFccShortcut = Test-FccDesktopShortcutTarget -TargetPath $shortcut.TargetPath -Arguments $shortcut.Arguments
         }
         catch {
             $isFccShortcut = $false
@@ -314,6 +371,7 @@ function Remove-FccDesktopShortcuts {
 }
 
 function Purge-FccHome {
+    Remove-UserPathEntry (Join-Path $env:USERPROFILE "$FccHomeDirname\bin")
     $fccHome = Join-Path $env:USERPROFILE $FccHomeDirname
     if (-not (Test-Path -LiteralPath $fccHome)) {
         Write-Host "No FCC config directory at $fccHome; skipping purge."
