@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers.admission import ProviderOperationKind
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
@@ -21,11 +22,13 @@ from tests.runtime.test_provider_manager import RuntimeFactory
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protection", ["concurrency", "rate", "recovery"])
 async def test_replacement_cannot_bypass_existing_protection(protection: str) -> None:
-    settings = Settings(
-        nvidia_nim_api_keys="test-key",
-        provider_rate_limit=1 if protection == "rate" else 1000,
-        provider_rate_window=60,
-        provider_max_concurrency=1,
+    settings = settings_from_env(
+        {
+            "NVIDIA_NIM_API_KEY": "test-key",
+            "PROVIDER_RATE_LIMIT": 1 if protection == "rate" else 1000,
+            "PROVIDER_RATE_WINDOW": 60,
+            "PROVIDER_MAX_CONCURRENCY": 1,
+        }
     )
     manager = ProviderRuntimeManager(settings)
     old_lease = await manager.acquire()
@@ -166,8 +169,12 @@ async def test_blocked_publication_keeps_old_limits_until_generation_switch() ->
 async def test_old_lazy_construction_uses_current_limits_and_survives_retirement() -> (
     None
 ):
-    settings = Settings(
-        nvidia_nim_api_keys="test", provider_rate_limit=1000, provider_max_concurrency=1
+    settings = settings_from_env(
+        {
+            "NVIDIA_NIM_API_KEY": "test",
+            "PROVIDER_RATE_LIMIT": 1000,
+            "PROVIDER_MAX_CONCURRENCY": 1,
+        }
     )
     manager = ProviderRuntimeManager(settings)
     old_lease = await manager.acquire()
@@ -289,7 +296,9 @@ async def test_history_cache_survives_settings_and_key_replacement_but_clears_on
     from free_claude_code.core.history_replay import HistoryMode, ReplayOrigin
     from free_claude_code.providers.history_negotiation import HistoryNegotiation
 
-    settings = Settings(nvidia_nim_api_keys="first-key", provider_rate_limit=1000000)
+    settings = settings_from_env(
+        {"NVIDIA_NIM_API_KEY": "first-key", "PROVIDER_RATE_LIMIT": 1000000}
+    )
     manager = ProviderRuntimeManager(settings)
     lease = await manager.acquire()
     cache = manager._history_cache
@@ -317,8 +326,8 @@ async def test_history_cache_survives_settings_and_key_replacement_but_clears_on
         with patch.object(
             NvidiaNimProvider, "list_model_infos", AsyncMock(return_value=frozenset())
         ):
-            replacement = Settings(
-                nvidia_nim_api_keys="second-key", provider_rate_limit=1000000
+            replacement = settings_from_env(
+                {"NVIDIA_NIM_API_KEY": "second-key", "PROVIDER_RATE_LIMIT": 1000000}
             )
             await manager.replace(replacement, commit=AsyncMock())
             new = cast(
@@ -350,9 +359,11 @@ async def test_exceptional_factories_retain_history_cache_across_replacement(
     custom = definition(
         api_format=kind if kind != "anthropic" else "openai_chat", api_key="first"
     )
-    settings = Settings(
-        anthropic_api_keys="first",
-        custom_providers=() if kind == "anthropic" else (custom,),
+    settings = settings_from_env(
+        {
+            "ANTHROPIC_API_KEY": "first",
+            "FCC_CUSTOM_PROVIDERS": () if kind == "anthropic" else (custom,),
+        }
     )
     provider_id = "anthropic" if kind == "anthropic" else custom.provider_id
     manager = ProviderRuntimeManager(settings)
@@ -363,16 +374,16 @@ async def test_exceptional_factories_retain_history_cache_across_replacement(
     try:
         old = await manager._current.runtime.resolve_provider(provider_id)
         assert old._history_cache is cache
-        replacement = settings.model_copy(
-            update={
-                "anthropic_api_keys": Settings(
-                    anthropic_api_keys="second"
-                ).anthropic_api_keys,
-                "custom_providers": ()
+        replacement = settings_from_env(
+            {
+                "ANTHROPIC_API_KEY": "second",
+                "FCC_CUSTOM_PROVIDERS": ()
                 if kind == "anthropic"
-                else (custom.model_copy(update={"api_key": "second"}),),
+                else (definition(api_format=kind, api_key="second"),),
             }
         )
+        if kind != "anthropic":
+            assert replacement.custom_providers[0].api_keys != custom.api_keys
         with patch.object(
             type(old), "list_model_infos", AsyncMock(return_value=frozenset())
         ):

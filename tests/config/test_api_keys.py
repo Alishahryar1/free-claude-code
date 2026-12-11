@@ -9,8 +9,10 @@ from free_claude_code.config.env_files import dotenv_values_from_file
 from free_claude_code.config.env_migrations import quote_env_value
 from free_claude_code.config.loader import (
     ConfigSource,
+    InvalidConfigurationError,
     ManagedConfigStore,
     compose_settings_snapshot,
+    settings_from_env,
 )
 from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
@@ -22,7 +24,6 @@ from free_claude_code.providers.runtime.config import (
     build_custom_provider_config,
     build_provider_config,
 )
-from tests.assertions import require_present
 from tests.wire_payload import array_payload
 
 
@@ -33,10 +34,9 @@ from tests.wire_payload import array_payload
 def test_every_catalog_owner_loads_an_ordered_secret_collection(
     descriptor: ProviderDescriptor,
 ) -> None:
-    settings = Settings.model_validate(
-        {descriptor.credential_env: '["primary", "extra"]'}
-    )
-    assert getattr(settings, require_present(descriptor.credential_attr)) == (
+    assert descriptor.credential_env is not None
+    settings = settings_from_env({descriptor.credential_env: '["primary", "extra"]'})
+    assert settings.providers[descriptor.provider_id].api_keys == (
         SecretStr("primary"),
         SecretStr("extra"),
     )
@@ -44,14 +44,14 @@ def test_every_catalog_owner_loads_an_ordered_secret_collection(
 
 @pytest.mark.parametrize("value", [" first ", '[" first "]'])
 def test_single_key_input_normalizes_to_one_secret(value: str) -> None:
-    settings = Settings(OPENAI_API_KEY=value)
-    assert settings.openai_api_keys == (SecretStr("first"),)
+    settings = settings_from_env({"OPENAI_API_KEY": value})
+    assert settings.providers["openai_api"].api_keys == (SecretStr("first"),)
     assert "first" not in repr(settings)
 
 
 def test_array_keeps_order_and_selects_only_first_at_provider_boundary() -> None:
-    settings = Settings(OPENAI_API_KEY='["first", "second", "third"]')
-    assert settings.openai_api_keys == tuple(
+    settings = settings_from_env({"OPENAI_API_KEY": '["first", "second", "third"]'})
+    assert settings.providers["openai_api"].api_keys == tuple(
         map(SecretStr, ("first", "second", "third"))
     )
     assert (
@@ -65,7 +65,7 @@ def test_array_keeps_order_and_selects_only_first_at_provider_boundary() -> None
 )
 def test_invalid_array_is_rejected_without_disclosing_inputs(value: str) -> None:
     with pytest.raises(ValidationError) as error:
-        Settings(OPENAI_API_KEY=value)
+        settings_from_env({"OPENAI_API_KEY": value})
     assert "first" not in str(error.value)
 
 
@@ -74,8 +74,8 @@ def test_empty_process_collection_overrides_managed_keys(value: str) -> None:
     snapshot = compose_settings_snapshot(
         {"OPENAI_API_KEY": '["managed"]'}, {"OPENAI_API_KEY": value}
     )
-    assert snapshot.settings.openai_api_keys == ()
-    assert snapshot.sources["openai_api_keys"] is ConfigSource.PROCESS
+    assert snapshot.settings.providers["openai_api"].api_keys == ()
+    assert snapshot.sources["OPENAI_API_KEY"] is ConfigSource.PROCESS
 
 
 @pytest.mark.parametrize(
@@ -83,10 +83,16 @@ def test_empty_process_collection_overrides_managed_keys(value: str) -> None:
 )
 def test_shared_providers_use_one_ordered_owner(providers: tuple[str, ...]) -> None:
     first, second = (PROVIDER_CATALOG[provider] for provider in providers)
+    assert first.credential_env is not None
     assert first.credential_env == second.credential_env
-    settings = Settings.model_validate({first.credential_env: '["primary", "extra"]'})
+    settings = settings_from_env({first.credential_env: '["primary", "extra"]'})
     assert build_provider_config(first, settings).api_key == "primary"
     assert build_provider_config(second, settings).api_key == "primary"
+
+    data = settings.model_dump()
+    data["providers"][second.provider_id]["api_keys"] = ["extra", "primary"]
+    with pytest.raises(ValidationError, match=first.credential_env):
+        Settings.model_validate(data)
 
 
 @pytest.mark.parametrize(
@@ -179,8 +185,8 @@ def test_upgrade_preserves_shadowed_invalid_credential_list(
     process = {"OPENAI_API_KEY": override}
     store.initialize(process)
     snapshot = store.read(process)
-    assert snapshot.sources["openai_api_keys"] is ConfigSource.PROCESS
-    assert snapshot.settings.openai_api_keys == expected
+    assert snapshot.sources["OPENAI_API_KEY"] is ConfigSource.PROCESS
+    assert snapshot.settings.providers["openai_api"].api_keys == expected
     assert snapshot.managed["OPENAI_API_KEY"] == stored
     assert json.loads(snapshot.managed["GROQ_API_KEY"]) == ["managed-good"]
     assert snapshot.managed["UNKNOWN_PRIVATE"] == "preserved"
@@ -188,7 +194,7 @@ def test_upgrade_preserves_shadowed_invalid_credential_list(
     before = store.path.read_bytes(), store.path.stat().st_mtime_ns
     store.initialize(process)
     assert (store.path.read_bytes(), store.path.stat().st_mtime_ns) == before
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvalidConfigurationError):
         store.read({})
 
 
@@ -210,10 +216,10 @@ def test_upgrade_converts_custom_credentials_before_effective_definition_validat
     store.initialize(process)
     snapshot = store.read(process)
     assert snapshot.settings.custom_providers == ()
-    assert snapshot.sources["custom_providers"] is ConfigSource.PROCESS
+    assert snapshot.sources["FCC_CUSTOM_PROVIDERS"] is ConfigSource.PROCESS
     assert json.loads(snapshot.managed["FCC_CUSTOM_PROVIDERS"]) == converted
     assert snapshot.managed["FCC_CONFIG_SCHEMA"] == "2"
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvalidConfigurationError):
         store.read({})
 
 
@@ -256,7 +262,7 @@ def test_upgrade_preserves_conflicting_custom_credential_forms_for_validation() 
     snapshot = store.read(process)
     assert json.loads(snapshot.managed["FCC_CUSTOM_PROVIDERS"]) == saved
     assert snapshot.settings.custom_providers == ()
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvalidConfigurationError):
         store.read({})
 
 
@@ -278,7 +284,7 @@ def test_upgrade_preserves_unconvertible_custom_owner_when_shadowed(
     snapshot = store.read(process)
     assert snapshot.managed["FCC_CUSTOM_PROVIDERS"] == stored
     assert snapshot.settings.custom_providers == ()
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvalidConfigurationError):
         store.read({})
 
 
@@ -307,4 +313,4 @@ def test_upgrade_converts_valid_stored_credential_even_when_shadowed() -> None:
     store.initialize(process)
     snapshot = store.read(process)
     assert json.loads(snapshot.managed["OPENAI_API_KEY"]) == ["managed-first"]
-    assert snapshot.settings.openai_api_keys == ()
+    assert snapshot.settings.providers["openai_api"].api_keys == ()

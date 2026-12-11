@@ -39,17 +39,12 @@ class _Implementation:
     kwargs: Callable[[Settings], Mapping[str, object]] | None = None
 
 
-def _required_setting(settings: Settings, attr_name: str) -> str:
-    value = getattr(settings, attr_name, None)
-    if not isinstance(value, str) or not value:
-        raise AssertionError(f"Provider config did not validate {attr_name!r}")
-    return value
-
-
 _IMPLEMENTATIONS: dict[str, _Implementation] = {
     "anthropic": _Implementation(
         "free_claude_code.providers.anthropic:AnthropicProvider",
-        lambda settings: {"workspace_id": settings.anthropic_workspace_id},
+        lambda settings: {
+            "workspace_id": settings.providers["anthropic"].options.get("workspace_id")
+        },
     ),
     "alibaba_cloud": _Implementation(
         "free_claude_code.providers.alibaba_cloud:AlibabaCloudProvider"
@@ -69,16 +64,17 @@ _IMPLEMENTATIONS: dict[str, _Implementation] = {
     "lmstudio": _Implementation("free_claude_code.providers.lmstudio:LMStudioProvider"),
     "cloudflare": _Implementation(
         "free_claude_code.providers.cloudflare:CloudflareProvider",
+        # build_provider_config already rejected missing required options.
         lambda settings: {
-            "account_id": _required_setting(settings, "cloudflare_account_id")
+            "account_id": settings.providers["cloudflare"].options["account_id"]
         },
     ),
     "gemini": _Implementation("free_claude_code.providers.gemini:GeminiProvider"),
     "vertex": _Implementation(
         "free_claude_code.providers.vertex:VertexProvider",
         lambda settings: {
-            "project_id": _required_setting(settings, "vertex_project_id"),
-            "location": settings.vertex_location,
+            "project_id": settings.providers["vertex"].options["project_id"],
+            "location": settings.providers["vertex"].options["location"],
         },
     ),
     "groq": _Implementation("free_claude_code.providers.groq:GroqProvider"),

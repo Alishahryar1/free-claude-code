@@ -10,8 +10,7 @@ import pytest_asyncio
 
 from free_claude_code.application.model_catalog import CatalogModel
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.config.loader import ManagedConfigStore
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.core.json_types import load_json_value
 from free_claude_code.harnesses import vscode_chat_integration as vscode
 from free_claude_code.providers.base import BaseProvider
@@ -29,11 +28,13 @@ from tests.wire_payload import array_payload, object_array, object_payload
 
 @pytest_asyncio.fixture
 async def runtime(request: pytest.FixtureRequest):
-    settings = Settings(
-        model="nvidia_nim/one",
-        nvidia_nim_api_keys="test",
-        proxy_auth_token="managed",
-        messaging_platform="none",
+    settings = settings_from_env(
+        {
+            "MODEL": "nvidia_nim/one",
+            "NVIDIA_NIM_API_KEY": "test",
+            "ANTHROPIC_AUTH_TOKEN": "managed",
+            "MESSAGING_PLATFORM": "none",
+        }
     )
     provider = MagicMock(spec=BaseProvider)
     provider.list_model_infos = AsyncMock(

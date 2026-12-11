@@ -29,7 +29,6 @@ from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
     ProviderAuthKind,
 )
-from free_claude_code.config.settings import ENV_KEY_BY_SETTING
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.version import package_version
 
@@ -169,10 +168,10 @@ async def local_provider_status(
     descriptor = PROVIDER_CATALOG.get(provider_id)
     if descriptor is None or descriptor.local_probe_path is None:
         raise HTTPException(status_code=404, detail="Local provider not found")
-    if descriptor.base_url_attr is None:
+    if descriptor.base_url_env is None:
         raise AssertionError(f"Local provider {provider_id!r} has no base URL setting.")
     values = await services.admin.admin_values()
-    base_url = values[ENV_KEY_BY_SETTING[descriptor.base_url_attr]].value
+    base_url = values[descriptor.base_url_env].value
     return await _check_local_provider(
         provider_id, base_url or "", descriptor.local_probe_path
     )

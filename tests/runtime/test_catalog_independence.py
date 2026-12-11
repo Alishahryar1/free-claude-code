@@ -16,8 +16,7 @@ from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ModelCatalogPort
 from free_claude_code.application.readiness import InitializationWait
-from free_claude_code.config.loader import ManagedConfigStore
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.core.gateway_model_ids import no_thinking_gateway_model_id
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
@@ -34,7 +33,7 @@ from tests.wire_payload import array_payload, object_payload, response_object
 @pytest_asyncio.fixture
 async def catalog_runtime():
     entered, release = asyncio.Event(), asyncio.Event()
-    settings = Settings.model_validate(
+    settings = settings_from_env(
         {
             "MODEL": "nvidia_nim/configured",
             "MODEL_SONNET": "groq/configured",
@@ -201,8 +200,13 @@ async def test_code_rejects_selection_when_its_provider_is_removed(
     waiting = asyncio.create_task(factory.prepare("groq/configured", None, "config"))
     try:
         await asyncio.sleep(0)
-        settings = manager.current_settings().model_copy(
-            update={"model_sonnet": None, "groq_api_keys": ()}
+        settings = settings_from_env(
+            {
+                "MODEL": "nvidia_nim/configured",
+                "NVIDIA_NIM_API_KEY": "test",
+                "MESSAGING_PLATFORM": "none",
+                "PROXY_AUTH_ENABLED": False,
+            }
         )
         await manager.replace(settings, commit=AsyncMock())
         with pytest.raises(CodeValidationError, match="model is unavailable"):

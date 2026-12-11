@@ -7,7 +7,7 @@ import pytest
 from openai import AsyncOpenAI
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -294,11 +294,13 @@ async def test_provider_discovery_call_and_result_round_trip(
                 (
                     await create_provider(
                         provider_id,
-                        Settings(
-                            open_router_api_keys="test",
-                            nvidia_nim_api_keys="test",
-                            groq_api_keys="test",
-                            mistral_api_keys="test",
+                        settings_from_env(
+                            {
+                                "OPENROUTER_API_KEY": "test",
+                                "NVIDIA_NIM_API_KEY": "test",
+                                "GROQ_API_KEY": "test",
+                                "MISTRAL_API_KEY": "test",
+                            }
                         ),
                         ProviderAdmissionRegistry(
                             ProviderAdmissionLimits(

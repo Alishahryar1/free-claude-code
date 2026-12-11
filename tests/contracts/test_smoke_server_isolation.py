@@ -75,10 +75,10 @@ def probe_command():
                 'auth_lock': str(paths.openai_auth_lock_path()),
                 'copilot': str(paths.github_copilot_auth_path()),
                 'model': settings.model,
-                'keys': api_key_values(settings.nvidia_nim_api_keys),
+                'keys': api_key_values(settings.providers["nvidia_nim"].api_keys),
                 'token': settings.proxy_auth_token,
                 'removed': os.environ.get('GROQ_API_KEY'),
-                'groq': api_key_values(settings.groq_api_keys),
+                'groq': api_key_values(settings.providers["groq"].api_keys),
                 'home': os.environ.get('USERPROFILE'),
             }), flush=True)
             class Health(BaseHTTPRequestHandler):

@@ -4,7 +4,6 @@ from dataclasses import replace
 from typing import TypedDict
 
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.settings import ENV_KEY_BY_SETTING
 
 from .specs import ConfigFieldSpec
 
@@ -359,16 +358,17 @@ def provider_field_specs() -> tuple[ConfigFieldSpec, ...]:
 
     return (
         *_credential_field_specs(),
-        ConfigFieldSpec(
-            key="ANTHROPIC_WORKSPACE_ID",
-            label="Anthropic Workspace ID",
-            section_id="providers",
-            settings_attr="anthropic_workspace_id",
-            provider_ids=("anthropic",),
-            description="Optional for workspace-scoped keys. Required for multi-workspace API keys.",
+        *(
+            ConfigFieldSpec(
+                key=option.env,
+                label=option.label,
+                section_id="providers",
+                provider_ids=(descriptor.provider_id,),
+                description=option.description,
+            )
+            for descriptor in PROVIDER_CATALOG.values()
+            for option in descriptor.options
         ),
-        *_cloudflare_account_field_specs(),
-        *_vertex_field_specs(),
         *_base_url_field_specs(),
         *_proxy_field_specs(),
     )
@@ -390,7 +390,6 @@ def _credential_field_specs() -> tuple[ConfigFieldSpec, ...]:
                     label=f"{descriptor.display_name} API Keys",
                     section_id="providers",
                     field_type="api_key_list",
-                    settings_attr=descriptor.credential_attr,
                     provider_ids=tuple(
                         provider.provider_id
                         for provider in PROVIDER_CATALOG.values()
@@ -406,16 +405,14 @@ def _credential_field_specs() -> tuple[ConfigFieldSpec, ...]:
 def _base_url_field_specs() -> tuple[ConfigFieldSpec, ...]:
     specs: list[ConfigFieldSpec] = []
     for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.base_url_attr is None:
+        if descriptor.base_url_env is None:
             continue
-        key = ENV_KEY_BY_SETTING[descriptor.base_url_attr]
         specs.append(
             _with_override(
                 ConfigFieldSpec(
-                    key=key,
+                    key=descriptor.base_url_env,
                     label=f"{descriptor.display_name} Base URL",
                     section_id="providers",
-                    settings_attr=descriptor.base_url_attr,
                     provider_ids=(descriptor.provider_id,),
                 )
             )
@@ -423,62 +420,19 @@ def _base_url_field_specs() -> tuple[ConfigFieldSpec, ...]:
     return tuple(specs)
 
 
-def _cloudflare_account_field_specs() -> tuple[ConfigFieldSpec, ...]:
-    return (
-        ConfigFieldSpec(
-            key="CLOUDFLARE_ACCOUNT_ID",
-            label="Cloudflare Account ID",
-            section_id="providers",
-            settings_attr="cloudflare_account_id",
-            provider_ids=("cloudflare",),
-            description=(
-                "Cloudflare account ID used to build the /accounts/{id}/ai/v1 endpoint."
-            ),
-        ),
-    )
-
-
-def _vertex_field_specs() -> tuple[ConfigFieldSpec, ...]:
-    return (
-        ConfigFieldSpec(
-            key="VERTEX_PROJECT_ID",
-            label="Google Cloud Project ID",
-            section_id="providers",
-            settings_attr="vertex_project_id",
-            provider_ids=("vertex",),
-            description=(
-                "Google Cloud project used for Vertex AI. Authentication uses "
-                "Application Default Credentials (ADC)."
-            ),
-        ),
-        ConfigFieldSpec(
-            key="VERTEX_LOCATION",
-            label="Vertex AI Location",
-            section_id="providers",
-            settings_attr="vertex_location",
-            provider_ids=("vertex",),
-            description=(
-                "Use global for the global Vertex AI endpoint or a region such as "
-                "us-central1."
-            ),
-        ),
-    )
-
-
 def _proxy_field_specs() -> tuple[ConfigFieldSpec, ...]:
     specs: list[ConfigFieldSpec] = []
     for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.proxy_attr is None:
+        if descriptor.proxy_env is None:
             continue
         specs.append(
             _with_override(
                 ConfigFieldSpec(
-                    key=ENV_KEY_BY_SETTING[descriptor.proxy_attr],
+                    key=descriptor.proxy_env,
                     label=f"{descriptor.display_name} Proxy",
                     description="Optional network proxy. Leave blank unless you use one",
                     section_id="providers",
                     field_type="secret",
-                    settings_attr=descriptor.proxy_attr,
                     provider_ids=(descriptor.provider_id,),
                     secret=True,
                     advanced=True,

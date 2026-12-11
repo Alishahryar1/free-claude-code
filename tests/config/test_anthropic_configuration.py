@@ -1,7 +1,7 @@
 """Anthropic settings share the standard masked configuration boundary."""
 
 from free_claude_code.config.admin.manifest import FIELD_BY_KEY
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.harnesses.claude import build_claude_proxy_env
 from free_claude_code.providers.runtime.config import (
@@ -27,7 +27,7 @@ def test_save_remove_workspace_optional_and_local_token_independent() -> None:
     assert config.proxy == "http://localhost:8888"
     assert settings.proxy_auth_token == "proxy-token"
     assert has_provider_configuration(
-        descriptor, settings.model_copy(update={"anthropic_workspace_id": None})
+        descriptor, settings_from_env({"ANTHROPIC_API_KEY": "upstream-key"})
     )
     assert FIELD_BY_KEY["ANTHROPIC_API_KEY"].secret
     assert FIELD_BY_KEY["ANTHROPIC_WORKSPACE_ID"].provider_ids == ("anthropic",)

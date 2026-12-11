@@ -6,7 +6,6 @@ from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
     ProviderAuthKind,
 )
-from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject
 
 
@@ -14,100 +13,28 @@ def _test_value(value: str) -> ConfigValueState:
     return ConfigValueState(value=value, source="test")
 
 
-def test_provider_catalog_remote_credentials_in_admin_manifest() -> None:
+def test_every_catalog_env_key_has_an_admin_field_for_its_provider() -> None:
     missing: list[str] = []
-    wrong_attr: list[str] = []
 
     for provider_id, desc in PROVIDER_CATALOG.items():
-        if desc.credential_env is None:
-            continue
-        if desc.credential_attr is None:
-            missing.append(
-                f"{provider_id}: credential_env set but credential_attr missing"
-            )
-            continue
-        entry = FIELD_BY_KEY.get(desc.credential_env)
-        if entry is None:
-            missing.append(
-                f"{provider_id}: {desc.credential_env} not in admin FIELD_BY_KEY"
-            )
-            continue
-        if entry.settings_attr != desc.credential_attr:
-            wrong_attr.append(
-                f"{provider_id}: {desc.credential_env} maps settings_attr="
-                f"{entry.settings_attr!r}, catalog expects "
-                f"{desc.credential_attr!r}"
-            )
+        for key in (
+            desc.credential_env,
+            desc.base_url_env,
+            desc.proxy_env,
+            *(option.env for option in desc.options),
+        ):
+            if key is None:
+                continue
+            entry = FIELD_BY_KEY.get(key)
+            if entry is None or provider_id not in entry.provider_ids:
+                missing.append(f"{provider_id}: {key}")
 
-    assert not missing and not wrong_attr, "\n".join(missing + wrong_attr)
-
-
-def test_provider_catalog_base_urls_in_admin_manifest() -> None:
-    missing_key: list[str] = []
-    wrong_attr: list[str] = []
-
-    for provider_id, desc in PROVIDER_CATALOG.items():
-        if desc.base_url_attr is None:
-            continue
-        mf = Settings.model_fields[desc.base_url_attr]
-        alias = mf.validation_alias
-        if alias is None:
-            missing_key.append(
-                f"{provider_id}: {desc.base_url_attr} has no validation_alias "
-                "(admin manifest expects env-backed base URL)"
-            )
-            continue
-        env_key = str(alias)
-        entry = FIELD_BY_KEY.get(env_key)
-        if entry is None:
-            missing_key.append(
-                f"{provider_id}: base URL env {env_key} not in FIELD_BY_KEY"
-            )
-            continue
-        if entry.settings_attr != desc.base_url_attr:
-            wrong_attr.append(
-                f"{provider_id}: {env_key} maps settings_attr="
-                f"{entry.settings_attr!r}, catalog expects {desc.base_url_attr!r}"
-            )
-
-    assert not missing_key and not wrong_attr, "\n".join(missing_key + wrong_attr)
-
-
-def test_provider_catalog_proxy_attrs_in_admin_manifest() -> None:
-    missing_key: list[str] = []
-    wrong_attr: list[str] = []
-
-    for provider_id, desc in PROVIDER_CATALOG.items():
-        if desc.proxy_attr is None:
-            continue
-        mf = Settings.model_fields[desc.proxy_attr]
-        alias = mf.validation_alias
-        if alias is None:
-            missing_key.append(
-                f"{provider_id}: {desc.proxy_attr} has no validation_alias "
-                "(admin manifest expects env-backed proxy)"
-            )
-            continue
-        env_key = str(alias)
-        entry = FIELD_BY_KEY.get(env_key)
-        if entry is None:
-            missing_key.append(
-                f"{provider_id}: proxy env {env_key} not in FIELD_BY_KEY"
-            )
-            continue
-        if entry.settings_attr != desc.proxy_attr:
-            wrong_attr.append(
-                f"{provider_id}: {env_key} maps settings_attr="
-                f"{entry.settings_attr!r}, catalog expects {desc.proxy_attr!r}"
-            )
-
-    assert not missing_key and not wrong_attr, "\n".join(missing_key + wrong_attr)
+    assert not missing, "\n".join(missing)
 
 
 def test_openai_proxy_override_applies_to_catalog_proxy_field() -> None:
     entry = FIELD_BY_KEY["OPENAI_PROXY"]
 
-    assert entry.settings_attr == "openai_proxy"
     assert entry.restart_required is True
     assert "restarts FCC" in entry.description
 
@@ -140,7 +67,6 @@ def test_provider_catalog_display_names_are_admin_status_source() -> None:
 def test_cloudflare_account_id_is_admin_provider_field() -> None:
     entry = FIELD_BY_KEY["CLOUDFLARE_ACCOUNT_ID"]
 
-    assert entry.settings_attr == "cloudflare_account_id"
     assert entry.section_id == "providers"
     assert entry.secret is False
 
@@ -149,10 +75,8 @@ def test_vertex_project_and_location_are_admin_provider_fields() -> None:
     project = FIELD_BY_KEY["VERTEX_PROJECT_ID"]
     location = FIELD_BY_KEY["VERTEX_LOCATION"]
 
-    assert project.settings_attr == "vertex_project_id"
     assert project.section_id == "providers"
     assert project.secret is False
-    assert location.settings_attr == "vertex_location"
     assert location.resolved_default() == "global"
 
 
@@ -160,7 +84,6 @@ def test_qwencloud_coding_key_is_a_distinct_admin_provider_field() -> None:
     entry = FIELD_BY_KEY["QWENCLOUD_CODING_API_KEY"]
 
     assert entry.label == "QwenCloud Coding Plan API Keys"
-    assert entry.settings_attr == "qwencloud_coding_api_keys"
     assert entry.section_id == "providers"
     assert entry.secret is True
     assert "separate endpoints" in entry.description
@@ -180,13 +103,11 @@ def test_cline_pass_admin_fields_use_programmatic_key_and_fixed_endpoint() -> No
     )
 
     assert key.label == "Cline API Keys"
-    assert key.settings_attr == "cline_api_keys"
     assert key.section_id == "providers"
     assert key.secret is True
     assert "Subscribe to ClinePass" in key.description
     assert "Settings > API Keys" in key.description
     assert "not the Cline CLI's managed account token" in key.description
-    assert proxy.settings_attr == "cline_pass_proxy"
     assert proxy.secret is True
     assert "CLINE_BASE_URL" not in FIELD_BY_KEY
     assert status["display_name"] == "ClinePass"
@@ -205,14 +126,12 @@ def test_zai_shared_key_configures_both_distinct_provider_surfaces() -> None:
     }
 
     assert sum(field.key == "ZAI_API_KEY" for field in FIELDS) == 1
-    assert entry.settings_attr == "zai_api_keys"
     assert "Coding Plan" in entry.description
     assert "pay-as-you-go" in entry.description
     assert statuses["zai"]["display_name"] == "Z.ai Coding Plan"
     assert statuses["zai"]["status"] == "configured"
     assert statuses["zai_api"]["display_name"] == "Z.ai API"
     assert statuses["zai_api"]["status"] == "configured"
-    assert FIELD_BY_KEY["ZAI_API_PROXY"].settings_attr == "zai_api_proxy"
 
 
 def test_vertex_admin_status_uses_project_configuration_not_an_api_key() -> None:

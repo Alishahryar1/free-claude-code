@@ -46,7 +46,7 @@ def test_super_migration_persists_once_preserving_other_settings(
         ModelFallback(model="groq/backup"),
     )
     assert (
-        store.read({}).settings.nvidia_nim_api_keys[0].get_secret_value()
+        store.read({}).settings.providers["nvidia_nim"].api_keys[0].get_secret_value()
         == "keep-secret"
     )
     assert values["UNKNOWN_PRIVATE"] == "keep-unknown"
