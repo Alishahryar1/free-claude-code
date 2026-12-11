@@ -8,6 +8,7 @@ from telegram.ext import ContextTypes
 
 from ..models import IncomingMessage
 from ..rendering.markdown import TELEGRAM_MARKDOWN_V2
+from .image_flow import ImageRequest, image_suffix_from_metadata
 from .voice_flow import VoiceNoteRequest, audio_suffix_from_metadata
 
 
@@ -128,6 +129,69 @@ def telegram_voice_request_from_update(
         status_text=TELEGRAM_MARKDOWN_V2.format_status(
             "⏳", "Transcribing voice note..."
         ),
+        status_parse_mode="MarkdownV2",
+        message_thread_id=thread_id,
+        reply_to_message_id=reply_to,
+        username=None,
+        download_to=_download_to,
+        reply_text=_reply_text,
+    )
+
+
+def telegram_photo_request_from_update(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    allowed_user_id: str | None,
+) -> ImageRequest | None:
+    """Normalize a Telegram photo update into an image request."""
+    message = update.message
+    effective_user = update.effective_user
+    effective_chat = update.effective_chat
+    if (
+        message is None
+        or message.photo is None
+        or effective_user is None
+        or effective_chat is None
+    ):
+        return None
+
+    user_id = str(effective_user.id)
+    if allowed_user_id and user_id != allowed_user_id.strip():
+        logger.warning("Unauthorized photo access attempt from {}", user_id)
+        return None
+
+    # Telegram sends multiple photo sizes; use the largest available.
+    photo = message.photo[-1]
+    chat_id = str(effective_chat.id)
+    message_id = str(message.message_id)
+    thread_id = (
+        str(message.message_thread_id)
+        if getattr(message, "message_thread_id", None) is not None
+        else None
+    )
+    reply_to = (
+        str(message.reply_to_message.message_id) if message.reply_to_message else None
+    )
+
+    async def _download_to(tmp_path: Path) -> None:
+        tg_file = await context.bot.get_file(photo.file_id)
+        await tg_file.download_to_drive(custom_path=str(tmp_path))
+
+    async def _reply_text(text: str) -> None:
+        await message.reply_text(text)
+
+    return ImageRequest(
+        platform="telegram",
+        chat_id=chat_id,
+        user_id=user_id,
+        message_id=message_id,
+        raw_event=update,
+        file_id=photo.file_id,
+        mime_type=None,
+        temp_suffix=image_suffix_from_metadata(),
+        caption=message.caption,
+        status_text=TELEGRAM_MARKDOWN_V2.format_status("⏳", "Processing image..."),
         status_parse_mode="MarkdownV2",
         message_thread_id=thread_id,
         reply_to_message_id=reply_to,

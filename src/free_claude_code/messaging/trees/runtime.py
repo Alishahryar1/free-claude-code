@@ -3,6 +3,7 @@
 import asyncio
 from copy import deepcopy
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import uuid4
 
 from loguru import logger
@@ -135,6 +136,7 @@ class MessageTree:
             claim_id=uuid4().hex,
             node=self._ui_target(node),
             prompt=node.prompt,
+            image_path=node.image_path,
             parent_session_id=self._graph.get_parent_session_id(node.node_id),
         )
         self._active = _ActiveClaim(claim=claim)
@@ -187,6 +189,7 @@ class MessageTree:
         status_message_id: str,
         parent_id: str,
         parent_reference_id: str,
+        image_path: Path | None = None,
     ) -> QueueDecision:
         """Atomically add a reply and admit it to this tree."""
         async with self._lock:
@@ -197,6 +200,7 @@ class MessageTree:
                 status_message_id=status_message_id,
                 parent_id=parent_id,
                 parent_reference_id=parent_reference_id,
+                image_path=image_path,
             )
             return self._enqueue_or_claim(node_id)
 
@@ -285,6 +289,7 @@ class MessageTree:
                         cancelled_nodes.append(self._ui_target(active_node))
 
             queued_ids = self._queue.drain()
+            files_to_delete: list[Path] = []
             for node_id in queued_ids:
                 node = self._graph.get_node(node_id)
                 if node is None or node.state not in (
@@ -292,6 +297,11 @@ class MessageTree:
                     MessageState.IN_PROGRESS,
                 ):
                     continue
+                # A queued node never reaches start_task, so its downloaded
+                # image has no other owner: collect it for deletion after
+                # the transaction commits.
+                if node.image_path is not None:
+                    files_to_delete.append(node.image_path)
                 node.mark_error()
                 seen.add(node_id)
                 cancelled_nodes.append(self._ui_target(node))
@@ -302,6 +312,8 @@ class MessageTree:
                     MessageState.IN_PROGRESS,
                 ):
                     continue
+                if node.image_path is not None:
+                    files_to_delete.append(node.image_path)
                 node.mark_error()
                 cancelled_nodes.append(self._ui_target(node))
 
@@ -309,6 +321,7 @@ class MessageTree:
                 nodes=tuple(cancelled_nodes),
                 active_claim=active_claim,
                 queue_update=() if queued_ids else None,
+                files_to_delete=tuple(files_to_delete),
             )
 
     async def remove_message_subtree(
@@ -352,6 +365,7 @@ class MessageTree:
                     active.cancellation_requested = True
             cancelled_nodes: list[NodeUiTarget] = []
             queue_changed = False
+            files_to_delete: list[Path] = []
 
             for node_id in affected_node_ids:
                 node = self._graph.get_node(node_id)
@@ -359,6 +373,16 @@ class MessageTree:
                     continue
                 queue_changed = self._queue.remove(node_id) or queue_changed
                 if node.state in (MessageState.PENDING, MessageState.IN_PROGRESS):
+                    # A removed node never reaches start_task unless it is the
+                    # active claim (owned by the node runner); its downloaded
+                    # image has no other owner: collect it for deletion after
+                    # the transaction commits.
+                    if not (
+                        active_claim is not None
+                        and active_claim.node.node_id == node_id
+                    ):
+                        if node.image_path is not None:
+                            files_to_delete.append(node.image_path)
                     target = self._ui_target(node)
                     node.mark_error()
                     cancelled_nodes.append(target)
@@ -377,6 +401,7 @@ class MessageTree:
                 nodes=tuple(cancelled_nodes),
                 active_claim=active_claim,
                 queue_update=self._queue_entries() if queue_changed else None,
+                files_to_delete=tuple(files_to_delete),
             )
             return MessageSubtreeRemoval(
                 cancellation=cancellation,

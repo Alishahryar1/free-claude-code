@@ -211,6 +211,53 @@ async def test_status_subtree_preserves_prompt_siblings_and_invalidates_resume()
 
 
 @pytest.mark.asyncio
+async def test_cancel_all_deletes_queued_node_image(tmp_path) -> None:
+    tree = _tree()
+    root = await tree.enqueue_or_claim("root")
+    assert root.claim is not None
+
+    image_file = tmp_path / "queued.png"
+    image_file.write_bytes(b"image data")
+    queued = await tree.add_and_enqueue(
+        "queued", _SCOPE, "prompt queued", "status-queued", "root", "root",
+        image_path=image_file,
+    )
+    assert queued.claim is None
+    assert queued.position == 1
+
+    cancelled = await tree.cancel_all()
+
+    assert "queued" in [node.node_id for node in cancelled.nodes]
+    assert cancelled.files_to_delete == (image_file,)
+    assert image_file.exists()
+
+    queued_view = await tree.node_view("queued")
+    assert queued_view is not None
+    assert queued_view.state is MessageState.ERROR
+
+
+@pytest.mark.asyncio
+async def test_remove_message_subtree_deletes_removed_node_image(tmp_path) -> None:
+    tree = _tree()
+    await tree.enqueue_or_claim("root")
+
+    image_file = tmp_path / "child.png"
+    image_file.write_bytes(b"image data")
+    await tree.add_and_enqueue(
+        "child", _SCOPE, "prompt child", "status-child", "root", "root",
+        image_path=image_file,
+    )
+
+    removed = await tree.remove_message_subtree("root")
+
+    assert removed.cancellation.files_to_delete == (image_file,)
+    assert image_file.exists()
+    assert removed.removed_message_ids == frozenset(
+        {"root", "status-root", "child", "status-child"}
+    )
+
+
+@pytest.mark.asyncio
 async def test_concurrent_duplicate_enqueue_produces_one_claim_only() -> None:
     tree = _tree()
     gate = asyncio.Event()

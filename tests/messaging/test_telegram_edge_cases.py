@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -606,3 +607,317 @@ async def test_with_retry_message_not_found_returns_none() -> None:
 
         result = await platform.outbound._with_retry(_f)
         assert result is None
+
+
+@pytest.mark.asyncio
+async def test_telegram_photo_request_from_update_authorized() -> None:
+    with patch(
+        "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
+    ):
+        from free_claude_code.messaging.platforms.telegram_inbound import (
+            telegram_photo_request_from_update,
+        )
+
+        context = MagicMock()
+
+        update = MagicMock()
+        update.message.photo = [MagicMock(file_id="small"), MagicMock(file_id="large")]
+        update.message.caption = "Describe this"
+        update.message.message_id = 3
+        update.effective_user.id = 123
+        update.effective_chat.id = 456
+        update.message.reply_to_message = None
+
+        request = telegram_photo_request_from_update(
+            update, context, allowed_user_id="123"
+        )
+
+        assert request is not None
+        assert request.file_id == "large"
+        assert request.chat_id == "456"
+        assert request.user_id == "123"
+        assert request.message_id == "3"
+        assert request.caption == "Describe this"
+        assert request.status_text is not None
+        assert request.status_parse_mode == "MarkdownV2"
+
+
+@pytest.mark.asyncio
+async def test_telegram_photo_request_from_update_unauthorized() -> None:
+    with patch(
+        "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
+    ):
+        from free_claude_code.messaging.platforms.telegram_inbound import (
+            telegram_photo_request_from_update,
+        )
+
+        context = MagicMock()
+        update = MagicMock()
+        update.message.photo = [MagicMock(file_id="file_1")]
+        update.effective_user.id = 999  # Unauthorized
+
+        request = telegram_photo_request_from_update(
+            update, context, allowed_user_id="123"
+        )
+
+        assert request is None
+
+
+@pytest.mark.asyncio
+async def test_telegram_photo_request_from_update_no_message() -> None:
+    with patch(
+        "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
+    ):
+        from free_claude_code.messaging.platforms.telegram_inbound import (
+            telegram_photo_request_from_update,
+        )
+
+        context = MagicMock()
+        update = MagicMock()
+        update.message = None
+
+        request = telegram_photo_request_from_update(
+            update, context, allowed_user_id="123"
+        )
+
+        assert request is None
+
+
+def test_image_suffix_from_metadata() -> None:
+    from free_claude_code.messaging.platforms.image_flow import (
+        image_suffix_from_metadata,
+    )
+
+    assert image_suffix_from_metadata(content_type="image/jpeg") == ".jpg"
+    assert image_suffix_from_metadata(content_type="image/png") == ".png"
+    assert image_suffix_from_metadata(content_type="image/webp") == ".webp"
+    assert image_suffix_from_metadata(content_type="image/gif") == ".gif"
+    assert image_suffix_from_metadata(content_type="image/bmp") == ".bmp"
+    assert image_suffix_from_metadata(filename="photo.png") == ".png"
+    assert image_suffix_from_metadata(filename="photo.jpg") == ".jpg"
+    assert image_suffix_from_metadata() == ".jpg"
+
+
+@pytest.mark.asyncio
+async def test_image_flow_downloads_and_passes_to_handler() -> None:
+    from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+
+    flow = ImageFlow(
+        log_raw_messaging_content=False,
+        log_api_error_tracebacks=False,
+    )
+
+    handler_called = False
+    received_image = None
+
+    async def message_handler(incoming):
+        nonlocal handler_called, received_image
+        handler_called = True
+        received_image = incoming
+
+    async def download_to(tmp_path):
+        tmp_path.write_bytes(b"fake-image-data")
+
+    async def send_message(*args, **kwargs):
+        return "status_1"
+
+    async def delete_messages(*args, **kwargs):
+        return None
+
+    request = ImageRequest(
+        platform="telegram",
+        chat_id="chat_1",
+        user_id="user_1",
+        message_id="msg_1",
+        raw_event=None,
+        file_id="file_123",
+        mime_type=None,
+        temp_suffix=".jpg",
+        status_text="Processing image...",
+        download_to=download_to,
+        reply_text=AsyncMock(),
+    )
+
+    result = await flow.handle(
+        request,
+        message_handler=message_handler,
+        queue_send_message=send_message,
+        queue_delete_messages=delete_messages,
+    )
+
+    assert result is True
+    assert handler_called is True
+    assert received_image is not None
+    assert received_image.image_path is not None
+    assert received_image.image_file_id == "file_123"
+    assert received_image.image_path.read_bytes() == b"fake-image-data"
+    assert received_image.text == "[image]"
+    assert received_image.status_message_id == "status_1"
+
+    # Cleanup temp file
+    if received_image.image_path and received_image.image_path.exists():
+        received_image.image_path.unlink(missing_ok=True)
+
+
+@pytest.mark.asyncio
+async def test_image_flow_uses_caption_as_text() -> None:
+    from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+
+    flow = ImageFlow(
+        log_raw_messaging_content=False,
+        log_api_error_tracebacks=False,
+    )
+
+    received_image = None
+
+    async def message_handler(incoming):
+        nonlocal received_image
+        received_image = incoming
+
+    async def download_to(tmp_path):
+        tmp_path.write_bytes(b"fake-image-data")
+
+    async def send_message(*args, **kwargs):
+        return "status_1"
+
+    async def delete_messages(*args, **kwargs):
+        return None
+
+    request = ImageRequest(
+        platform="telegram",
+        chat_id="chat_1",
+        user_id="user_1",
+        message_id="msg_1",
+        raw_event=None,
+        file_id="file_123",
+        mime_type=None,
+        temp_suffix=".jpg",
+        status_text="Processing image...",
+        caption="Describe this image",
+        download_to=download_to,
+        reply_text=AsyncMock(),
+    )
+
+    result = await flow.handle(
+        request,
+        message_handler=message_handler,
+        queue_send_message=send_message,
+        queue_delete_messages=delete_messages,
+    )
+
+    assert result is True
+    assert received_image is not None
+    assert received_image.text == "Describe this image"
+
+    # Cleanup temp file
+    if received_image.image_path and received_image.image_path.exists():
+        received_image.image_path.unlink(missing_ok=True)
+
+
+@pytest.mark.asyncio
+async def test_image_flow_rejects_oversized_file() -> None:
+    from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+
+    flow = ImageFlow(
+        log_raw_messaging_content=False,
+        log_api_error_tracebacks=False,
+    )
+
+    handler_called = False
+
+    async def message_handler(incoming):
+        nonlocal handler_called
+        handler_called = True
+
+    async def download_to(tmp_path):
+        tmp_path.write_bytes(b"x" * (30 * 1024 * 1024))  # 30MB > 25MB limit
+
+    async def send_message(*args, **kwargs):
+        return "status_1"
+
+    async def delete_messages(*args, **kwargs):
+        return None
+
+    request = ImageRequest(
+        platform="telegram",
+        chat_id="chat_1",
+        user_id="user_1",
+        message_id="msg_1",
+        raw_event=None,
+        file_id="file_123",
+        mime_type=None,
+        temp_suffix=".jpg",
+        status_text="Processing image...",
+        download_to=download_to,
+        reply_text=AsyncMock(),
+    )
+
+    result = await flow.handle(
+        request,
+        message_handler=message_handler,
+        queue_send_message=send_message,
+        queue_delete_messages=delete_messages,
+    )
+
+    assert result is True
+    assert handler_called is False
+
+
+@pytest.mark.asyncio
+async def test_image_flow_deletes_temp_file_when_handoff_fails() -> None:
+    from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+
+    flow = ImageFlow(
+        log_raw_messaging_content=False,
+        log_api_error_tracebacks=False,
+    )
+
+    handler_called = False
+    temp_path: Path | None = None
+
+    async def message_handler(incoming):
+        nonlocal handler_called
+        handler_called = True
+        raise RuntimeError("session-pool error: no Claude slots available")
+
+    async def download_to(tmp_path):
+        nonlocal temp_path
+        temp_path = tmp_path
+        tmp_path.write_bytes(b"fake-image-data")
+
+    async def send_message(*args, **kwargs):
+        return "status_1"
+
+    async def delete_messages(*args, **kwargs):
+        return None
+
+    reply_text = AsyncMock()
+
+    request = ImageRequest(
+        platform="telegram",
+        chat_id="chat_1",
+        user_id="user_1",
+        message_id="msg_1",
+        raw_event=None,
+        file_id="file_123",
+        mime_type=None,
+        temp_suffix=".jpg",
+        status_text="Processing image...",
+        download_to=download_to,
+        reply_text=reply_text,
+    )
+
+    result = await flow.handle(
+        request,
+        message_handler=message_handler,
+        queue_send_message=send_message,
+        queue_delete_messages=delete_messages,
+    )
+
+    assert result is True
+    assert handler_called is True
+    # The handoff failed, so ImageFlow still owns the file and deletes it.
+    assert temp_path is not None
+    assert not temp_path.exists()
+    # The user still gets an error reply from ImageFlow itself.
+    reply_text.assert_awaited_once()

@@ -1,6 +1,7 @@
 """In-memory graph for one messaging conversation tree."""
 
 from loguru import logger
+from pathlib import Path
 
 from ..models import MessageScope
 from .identity import TreeIdentity
@@ -38,6 +39,7 @@ class MessageTreeGraph:
         status_message_id: str,
         parent_id: str,
         parent_reference_id: str,
+        image_path: Path | None = None,
     ) -> MessageNode:
         if scope != self.identity.scope:
             raise ValueError("A reply cannot cross platform chat boundaries")
@@ -66,6 +68,7 @@ class MessageTreeGraph:
             scope=scope,
             prompt=prompt,
             status_message_id=status_message_id,
+            image_path=image_path,
             parent_id=parent_id,
             parent_reference_id=parent_reference_id,
             state=MessageState.PENDING,

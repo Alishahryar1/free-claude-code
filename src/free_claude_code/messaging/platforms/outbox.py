@@ -13,6 +13,10 @@ SendOperation = Callable[
     [str, str, str | None, str | None, str | None],
     Awaitable[str | None],
 ]
+SendPhotoOperation = Callable[
+    [str, str, str | None, str | None, str | None],
+    Awaitable[str | None],
+]
 EditOperation = Callable[[str, str, str, str | None], Awaitable[None]]
 DeleteManyOperation = Callable[[str, list[str]], Awaitable[None]]
 
@@ -27,9 +31,11 @@ class PlatformOutbox:
         send: SendOperation,
         edit: EditOperation,
         delete_many: DeleteManyOperation,
+        send_photo: SendPhotoOperation | None = None,
     ) -> None:
         self._limiter = limiter
         self._send = send
+        self._send_photo = send_photo
         self._edit = edit
         self._delete_many = delete_many
         self._background_tasks: set[asyncio.Future[Any]] = set()
@@ -62,6 +68,37 @@ class PlatformOutbox:
         message_id = await self._limiter.enqueue(_send)
         if message_id is not None and not isinstance(message_id, str):
             raise TypeError("Message delivery returned an invalid ID.")
+        return message_id
+
+    async def queue_send_photo(
+        self,
+        chat_id: str,
+        photo: str,
+        reply_to: str | None = None,
+        fire_and_forget: bool = True,
+        message_thread_id: str | None = None,
+        caption: str | None = None,
+    ) -> str | None:
+        """Queue or immediately send a platform photo."""
+        self._require_open()
+        if self._send_photo is None:
+            raise RuntimeError("Photo sending is not configured for this platform.")
+
+        async def _send() -> str | None:
+            return await self._send_photo(
+                chat_id,
+                photo,
+                reply_to,
+                message_thread_id,
+                caption,
+            )
+
+        if fire_and_forget:
+            self._limiter.fire_and_forget(_send)
+            return None
+        message_id = await self._limiter.enqueue(_send)
+        if message_id is not None and not isinstance(message_id, str):
+            raise TypeError("Photo delivery returned an invalid ID.")
         return message_id
 
     async def queue_edit_message(
