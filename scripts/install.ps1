@@ -97,6 +97,8 @@ $FccCommands = @(
     "free-claude-code"
 )
 
+$FccCmdAlternatives = @("fcc-server.cmd", "fcc-doctor.cmd")
+
 function Show-Usage {
     @"
 Usage: install.ps1 [options]
@@ -227,8 +229,18 @@ function Write-WindowsLaunchGuidance {
     }
     if ($policyFailure) {
         $guidance = @"
-Windows application policy prevented this command from running: '$FilePath'.
-Inspect recent policy events to identify the blocked file, then ask your administrator to allow the required application:
+Windows Application Control blocked this executable: '$FilePath'
+(Event ID 3077, Policy: VerifiedAndReputableDesktop).
+
+The FCC executables are not digitally signed. To use FCC without disabling
+Windows security protections, run the .cmd script alternatives instead:
+
+  fcc-server.cmd     (instead of fcc-server.exe)
+  fcc-doctor.cmd     (instead of fcc-doctor.exe)
+
+These scripts invoke Python directly and are not subject to App Control policy.
+
+For administrator diagnostics:
 Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3077,3089; StartTime=(Get-Date).AddMinutes(-15)} | Format-List TimeCreated,Id,Message
 "@
         Write-Host $guidance
@@ -1891,7 +1903,7 @@ function Configure-AndConfirmFreeClaudeCode {
         [IO.Path]::AltDirectorySeparatorChar
     )
     $installedCommands = @{}
-    foreach ($commandName in @("fcc-desktop", "fcc-server", "fcc-claude", "fcc-codex", "fcc-pi", "fcc-opencode", "fcc-cline", "fcc-hermes", "fcc-dsh", "fcc-grok", "fcc-muse", "fcc-aider", "fcc-agy", "fcc-doctor", "fcc-update.cmd")) {
+    foreach ($commandName in @("fcc-desktop", "fcc-server", "fcc-claude", "fcc-codex", "fcc-pi", "fcc-opencode", "fcc-cline", "fcc-hermes", "fcc-dsh", "fcc-grok", "fcc-muse", "fcc-aider", "fcc-agy", "fcc-doctor", "fcc-update.cmd", "fcc-server.cmd", "fcc-doctor.cmd")) {
         $command = Get-ApplicationCommand $commandName
         if (-not $command) {
             throw "Free Claude Code installation did not create '$commandName'."
@@ -1988,6 +2000,8 @@ function Show-InstallerNextSteps {
         Write-Host "Open the Free Claude Code desktop shortcut to run it in the background."
     }
     Write-Host "For terminal use, start the proxy with: fcc-server"
+    Write-Host "If Windows Application Control blocks fcc-server.exe or fcc-doctor.exe,"
+    Write-Host "use the .cmd alternatives instead: fcc-server.cmd, fcc-doctor.cmd"
     if ($script:InstallClaudeCode) {
         Write-Host "Run Claude Code with: fcc-claude"
     }

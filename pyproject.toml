@@ -83,6 +83,8 @@ packages = ["src/free_claude_code"]
 [tool.hatch.build.targets.wheel.shared-scripts]
 "scripts/update/fcc-update" = "fcc-update"
 "scripts/update/fcc-update.cmd" = "fcc-update.cmd"
+"scripts/windows/fcc-server.cmd" = "fcc-server.cmd"
+"scripts/windows/fcc-doctor.cmd" = "fcc-doctor.cmd"
 
 [tool.uv]
 required-version = ">=0.13.7"
