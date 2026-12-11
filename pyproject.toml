@@ -31,7 +31,7 @@ dependencies = [
     "tomlkit>=0.15.2",
     "google-auth[requests]>=2.56.3",
     # cryptography 49+ ships no Intel macOS wheels, so uv would build it from source.
-    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "cryptography<52; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "requests[socks]>=2.34.2",
     "pystray>=0.19.5; sys_platform == 'win32' or sys_platform == 'darwin'",
     "Pillow>=13.0.0; sys_platform == 'win32' or sys_platform == 'darwin'",
@@ -99,10 +99,10 @@ explicit = true
 [dependency-groups]
 dev = [
     # pytest 9.2 breaks xdist provider grouping: pytest-dev/pytest#15303.
-    "pytest>=9.1.1,<9.2",
+    "pytest>=9.1.1,<9.3",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
-    "pyrefly==1.5.0",
+    "pyrefly==1.5.2",
     "ruff>=0.17.5",
     "pytest-xdist>=3.8.0",
     "pytest-playwright>=0.10.0",
