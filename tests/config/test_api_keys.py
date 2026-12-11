@@ -89,6 +89,11 @@ def test_shared_providers_use_one_ordered_owner(providers: tuple[str, ...]) -> N
     assert build_provider_config(first, settings).api_key == "primary"
     assert build_provider_config(second, settings).api_key == "primary"
 
+    data = settings.model_dump()
+    data["providers"][second.provider_id]["api_keys"] = ["extra", "primary"]
+    with pytest.raises(ValidationError, match=first.credential_env):
+        Settings.model_validate(data)
+
 
 @pytest.mark.parametrize(
     "credential", [{"api_key": " first "}, {"api_keys": [" first ", "second"]}]

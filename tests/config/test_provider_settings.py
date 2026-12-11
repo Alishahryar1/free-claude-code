@@ -55,6 +55,20 @@ def test_provider_snapshots_own_their_data_and_serialize_as_mappings() -> None:
         assert _keys(settings, "groq") == ["key-canary"]
 
 
+def test_settings_revalidate_existing_provider_instances() -> None:
+    original = Settings().providers
+    options = {"location": "us-central1"}
+    providers = {
+        **original,
+        "vertex": original["vertex"].model_copy(update={"options": options}),
+        "groq": original["groq"].model_copy(update={"api_keys": ["key"]}),
+    }
+    settings = Settings(providers=providers)
+    options.clear()
+    assert settings.providers["vertex"].options == {"location": "us-central1"}
+    assert settings.providers["groq"].api_keys == (SecretStr("key"),)
+
+
 def test_structured_settings_reject_incomplete_or_mixed_provider_data() -> None:
     data = Settings().model_dump()
     with pytest.raises(ValidationError, match="GROQ_API_KEY"):

@@ -100,7 +100,12 @@ type _FrozenMapping[T] = Annotated[
 class ProviderSettings(BaseModel):
     """One built-in provider's configured values."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        hide_input_in_errors=True,
+        revalidate_instances="always",
+    )
 
     api_keys: ApiKeyList = ()
     base_url: OptionalNonEmptyString = None
@@ -155,11 +160,17 @@ class Settings(BaseModel):
     ) -> Mapping[str, ProviderSettings]:
         if providers.keys() != PROVIDER_CATALOG.keys():
             raise ValueError("Expected settings for exactly the built-in providers")
+        keys_by_env: dict[str, ApiKeyList] = {}
         for provider_id, descriptor in PROVIDER_CATALOG.items():
             provider = providers[provider_id]
             if provider.base_url and not descriptor.base_url_env:
                 raise ValueError(f"{provider_id} has a fixed base URL")
-            if provider.api_keys and not descriptor.credential_env:
+            if key := descriptor.credential_env:
+                if keys_by_env.setdefault(key, provider.api_keys) != provider.api_keys:
+                    raise ValueError(
+                        f"Providers sharing {key} must use the same ordered keys"
+                    )
+            elif provider.api_keys:
                 raise ValueError(f"{provider_id} has no API key list")
             if provider.proxy and not descriptor.proxy_env:
                 raise ValueError(f"{provider_id} has no configurable proxy")
