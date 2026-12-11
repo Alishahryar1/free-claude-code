@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from typing_extensions import TypedDict
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.admission_capacity import ProviderCapacityLimiter
@@ -183,18 +183,20 @@ def test_fallback_sequence_uses_each_rows_selected_key(
         if provider == CUSTOM_ID
         else []
     )
-    settings = Settings(
-        MODEL=model,
-        GROQ_API_KEY=KEYS,
-        OPENAI_API_KEY=KEYS,
-        ANTHROPIC_API_KEY=KEYS,
-        PROVIDER_RATE_LIMIT=1000,
-        PROVIDER_RATE_WINDOW=1,
-        FCC_CUSTOM_PROVIDERS=custom,
-        MODEL_FALLBACKS=[
-            {"model": model, "reasoning": "off", "api_key_number": 2},
-            {"model": model, "reasoning": "off", "api_key_number": 3},
-        ],
+    settings = settings_from_env(
+        {
+            "MODEL": model,
+            "GROQ_API_KEY": KEYS,
+            "OPENAI_API_KEY": KEYS,
+            "ANTHROPIC_API_KEY": KEYS,
+            "PROVIDER_RATE_LIMIT": 1000,
+            "PROVIDER_RATE_WINDOW": 1,
+            "FCC_CUSTOM_PROVIDERS": custom,
+            "MODEL_FALLBACKS": [
+                {"model": model, "reasoning": "off", "api_key_number": 2},
+                {"model": model, "reasoning": "off", "api_key_number": 3},
+            ],
+        }
     )
     body = (
         {"messages": [{"role": "user", "content": "hello"}], "max_tokens": 64}

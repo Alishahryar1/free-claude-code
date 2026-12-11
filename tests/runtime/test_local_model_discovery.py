@@ -10,7 +10,7 @@ import pytest
 
 from free_claude_code.application.model_catalog import read_model_catalog
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.config.loader import compose_settings_snapshot
+from free_claude_code.config.loader import compose_settings_snapshot, settings_from_env
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
@@ -189,9 +189,7 @@ async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_read
         return list_models
 
     providers = {name: provider(error=held(name)) for name in LOCAL_IDS}
-    manager = manager_for(
-        Settings.model_validate({"NVIDIA_NIM_API_KEY": "test"}), providers
-    )
+    manager = manager_for(settings_from_env({"NVIDIA_NIM_API_KEY": "test"}), providers)
     try:
         manager.start_model_list_refresh()
         await asyncio.wait_for(all_started.wait(), 1)
@@ -272,12 +270,12 @@ async def test_explicit_local_configuration_reports_failure(intent: str) -> None
         changes = {
             "url": {"OLLAMA_BASE_URL": "http://localhost:11435"},
             "proxy": {"LMSTUDIO_PROXY": "http://localhost:8000"},
-            "model": {"model": "ollama/test-model"},
+            "model": {"MODEL": "ollama/test-model"},
             "fallback": {
-                "model_fallbacks": (ModelFallback(model="ollama/test-model"),)
+                "MODEL_FALLBACKS": (ModelFallback(model="ollama/test-model"),)
             },
         }
-        settings = Settings.model_validate(changes[intent])
+        settings = settings_from_env(changes[intent])
     providers = {name: provider(error=ConnectionError()) for name in LOCAL_IDS}
     manager = manager_for(settings, providers)
     try:
@@ -344,7 +342,7 @@ async def test_local_endpoint_change_discards_old_inventory_on_failed_rediscover
     manager = manager_for(providers=providers)
     try:
         manager.cache_model_infos(local_id, {ProviderModelInfo("old-server-model")})
-        settings = Settings.model_validate({key: "http://localhost:9999"})
+        settings = settings_from_env({key: "http://localhost:9999"})
         await manager.replace(settings, commit=AsyncMock())
         await finish_discovery(manager)
         assert local_id not in manager.cached_model_ids()

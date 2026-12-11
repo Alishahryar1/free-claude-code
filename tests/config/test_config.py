@@ -21,6 +21,7 @@ from free_claude_code.config.loader import (
     clear_settings_cache,
     compose_settings_snapshot,
     get_settings,
+    settings_from_env,
 )
 from free_claude_code.config.model_refs import (
     ModelFallback,
@@ -606,7 +607,7 @@ def test_repair_propagates_config_lock_timeout(
 
 
 def test_optional_strings_share_one_normalization_rule() -> None:
-    settings = Settings.model_validate(
+    settings = settings_from_env(
         {
             "GROQ_API_KEY": "  key  ",
             "OPENROUTER_PROXY": " ",
@@ -750,14 +751,33 @@ def test_settings_reject_normal_mutation(operation: str) -> None:
     assert settings.model == original
 
 
-def test_settings_validated_replacement_preserves_original() -> None:
-    original = Settings()
-    replacement = Settings.model_validate(
-        original.model_dump() | {"model": "nvidia_nim/changed"}
-    )
+@pytest.mark.parametrize(
+    "dependent_settings",
+    [
+        {},
+        {"MODEL_FALLBACKS": '[{"model":"groq/backup","api_key_number":2}]'},
+        {"WHISPER_DEVICE": "nvidia_nim"},
+    ],
+)
+def test_settings_validated_replacement_preserves_original(
+    dependent_settings: dict[str, str],
+) -> None:
+    original = compose_settings_snapshot(
+        {
+            "GROQ_API_KEY": '["first","second"]',
+            "NVIDIA_NIM_API_KEY": "voice-key",
+            "LM_STUDIO_BASE_URL": "http://studio.test/v1",
+            "VERTEX_LOCATION": "us-central1",
+            **dependent_settings,
+        },
+        {"GROQ_PROXY": "http://proxy.test:8080"},
+    ).settings
+    replacement = Settings.model_validate(original.model_dump() | {"port": 8281})
 
-    assert replacement.model == "nvidia_nim/changed"
-    assert original.model == DEFAULT_MODEL
+    assert original.port == 8082
+    assert replacement.port == 8281
+    assert replacement.providers == original.providers
+    assert replacement.model_fallbacks == original.model_fallbacks
     with pytest.raises(ValidationError):
         Settings.model_validate(original.model_dump() | {"model": "unknown/model"})
 

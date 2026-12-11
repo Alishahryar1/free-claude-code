@@ -8,8 +8,8 @@ import httpx2
 import pytest
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
@@ -103,7 +103,9 @@ async def test_key_one_authenticates_discovery_and_failure_never_tries_later_key
             },
         )
 
-    settings = Settings(OPENAI_API_KEY=["runtime-first", "runtime-inactive"])
+    settings = settings_from_env(
+        {"OPENAI_API_KEY": ["runtime-first", "runtime-inactive"]}
+    )
     provider = OpenAIAPIProvider(
         build_provider_config(PROVIDER_CATALOG["openai_api"], settings),
         admission=immediate_admission(provider_name="openai_api", max_attempts=1),

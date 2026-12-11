@@ -27,9 +27,14 @@ from .env_migrations import (
 from .errors import ConfigConflictError
 from .model_refs import normalize_retired_model_settings
 from .paths import config_lock_path, managed_env_path
-from .provider_catalog import PROVIDER_CATALOG
+from .provider_catalog import PROVIDER_CATALOG, ProviderDescriptor
 from .provider_proxies import invalid_provider_proxy_keys
-from .settings import Settings, settings_env_keys
+from .settings import (
+    ENV_KEY_BY_SETTING,
+    Settings,
+    provider_option_defaults,
+    settings_env_keys,
+)
 
 
 class InvalidConfigurationError(ValueError):
@@ -196,6 +201,36 @@ class ManagedConfigStore:
             return removed
 
 
+def _provider_values(
+    descriptor: ProviderDescriptor, env: Mapping[str, object]
+) -> dict[str, object]:
+    options = provider_option_defaults(descriptor)
+    for option in descriptor.options:
+        value = env.get(option.env)
+        if isinstance(value, str) and value.strip():
+            options[option.name] = value.strip()
+    return {
+        "api_keys": env.get(descriptor.credential_env, ())
+        if descriptor.credential_env
+        else (),
+        "base_url": env.get(descriptor.base_url_env)
+        if descriptor.base_url_env
+        else None,
+        "proxy": env.get(descriptor.proxy_env) if descriptor.proxy_env else None,
+        "options": options,
+    }
+
+
+def settings_from_env(values: Mapping[str, object]) -> Settings:
+    """Group one set of effective environment values before validation."""
+    fields = {key: values[key] for key in ENV_KEY_BY_SETTING.values() if key in values}
+    fields["providers"] = {
+        provider_id: _provider_values(descriptor, values)
+        for provider_id, descriptor in PROVIDER_CATALOG.items()
+    }
+    return Settings.model_validate(fields)
+
+
 def compose_settings_snapshot(
     managed: Mapping[str, str],
     env: Mapping[str, str],
@@ -220,7 +255,7 @@ def compose_settings_snapshot(
         values[key] = process[key]
         sources[key] = ConfigSource.PROCESS
 
-    settings = Settings.model_validate(values)
+    settings = settings_from_env(values)
     return SettingsSnapshot(
         settings=settings,
         sources=MappingProxyType(sources),

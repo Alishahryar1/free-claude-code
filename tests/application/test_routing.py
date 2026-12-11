@@ -4,6 +4,7 @@ import pytest
 
 from free_claude_code.application.errors import UnknownProviderError
 from free_claude_code.application.routing import ModelRouter
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.reasoning import ReasoningPreference
@@ -502,15 +503,17 @@ def test_fallback_effort_does_not_change_primary_identity(requested: str) -> Non
 def test_same_model_fallbacks_keep_alternate_keys_and_their_efforts(
     requested: str,
 ) -> None:
-    settings = Settings(
-        MODEL="groq/primary",
-        MODEL_OPUS="groq/primary",
-        GROQ_API_KEY=["synthetic-first", "synthetic-second", "synthetic-third"],
-        MODEL_FALLBACKS=[
-            {"model": "groq/primary", "reasoning": "off", "api_key_number": 1},
-            {"model": "groq/primary", "reasoning": "low", "api_key_number": 2},
-            {"model": "groq/primary", "reasoning": "high", "api_key_number": 3},
-        ],
+    settings = settings_from_env(
+        {
+            "MODEL": "groq/primary",
+            "MODEL_OPUS": "groq/primary",
+            "GROQ_API_KEY": ["synthetic-first", "synthetic-second", "synthetic-third"],
+            "MODEL_FALLBACKS": [
+                {"model": "groq/primary", "reasoning": "off", "api_key_number": 1},
+                {"model": "groq/primary", "reasoning": "low", "api_key_number": 2},
+                {"model": "groq/primary", "reasoning": "high", "api_key_number": 3},
+            ],
+        }
     )
     route = ModelRouter(settings).resolve(requested)
     assert route.primary.api_key_number == 1

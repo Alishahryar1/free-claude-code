@@ -7,8 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.settings import Settings
 from smoke.lib.config import SmokeConfig, redacted
 from smoke.product import test_codex_modes_product_live as codex_smoke
 
@@ -127,7 +127,7 @@ def test_live_codex_smoke_exports_first_key_as_subprocess_text(
         prompt="unused",
         claude_bin="unused",
         worker_id="test",
-        settings=Settings(OPENROUTER_API_KEY=credential),
+        settings=settings_from_env({"OPENROUTER_API_KEY": credential}),
     )
     with pytest.raises(CapturedLaunch):
         codex_smoke.test_codex_modes_free_provider_e2e(config, tmp_path)

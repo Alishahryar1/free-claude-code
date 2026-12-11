@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import MutableMapping
 from typing import cast, override
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -9,6 +10,7 @@ from pydantic import ValidationError
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ModelCatalogPort
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers.base import BaseProvider
@@ -89,9 +91,7 @@ class RecordingModelCatalogPublisher:
 
 
 def _settings(model: str, **env: str) -> Settings:
-    return Settings.model_validate(
-        {"model": model, "NVIDIA_NIM_API_KEY": "test-key", **env}
-    )
+    return settings_from_env({"MODEL": model, "NVIDIA_NIM_API_KEY": "test-key", **env})
 
 
 @pytest.mark.asyncio
@@ -409,6 +409,8 @@ async def test_replacement_keeps_leased_generation_open_until_final_release() ->
     ):
         with pytest.raises(ValidationError, match="frozen_instance"):
             settings.__setattr__("model", "nvidia_nim/mutated")
+        assert not isinstance(settings.providers, MutableMapping)
+        assert not isinstance(settings.providers["vertex"].options, MutableMapping)
     committed: list[str] = []
 
     generation_id = await manager.replace(
