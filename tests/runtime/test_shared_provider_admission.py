@@ -379,9 +379,11 @@ async def test_exceptional_factories_retain_history_cache_across_replacement(
                 "ANTHROPIC_API_KEY": "second",
                 "FCC_CUSTOM_PROVIDERS": ()
                 if kind == "anthropic"
-                else (custom.model_copy(update={"api_key": "second"}),),
+                else (definition(api_format=kind, api_key="second"),),
             }
         )
+        if kind != "anthropic":
+            assert replacement.custom_providers[0].api_keys != custom.api_keys
         with patch.object(
             type(old), "list_model_infos", AsyncMock(return_value=frozenset())
         ):
