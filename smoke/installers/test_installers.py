@@ -2938,6 +2938,9 @@ elseif ($env:XDG_DATA_HOME) {
 else {
     Join-Path $env:USERPROFILE ".local\bin"
 }
+if ($env:FCC_FAKE_LOG_LAUNCH) {
+    Add-Content -LiteralPath $env:CALL_LOG -Value "launched:$([Environment]::CommandLine)"
+}
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 Copy-Item (Join-Path $env:FAKE_FIXTURES "uv-command.cmd") (Join-Path $bin "uv.cmd") -Force
 Add-Content -LiteralPath $env:CALL_LOG -Value "uv-install"
@@ -4526,6 +4529,23 @@ def test_install_ps1_replaces_obsolete_uv(
         "uv:--version",
     ]
     assert f"uv {uv_version} does not satisfy stable >={UV_MINIMUM}" in result.stdout
+
+
+def test_install_ps1_runs_uv_installer_with_policy_bypass(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    # Astral's installer refuses to run under a Restricted execution policy; only
+    # this vendor gets a Bypass so a default Windows client can still upgrade uv.
+    powershell_harness.env["FCC_FAKE_LOG_LAUNCH"] = "1"
+    powershell_harness.add_uv("0.12.12")
+
+    result = powershell_harness.run_functions("Add-KnownBinDirectories\nEnsure-Uv")
+
+    assert result.returncode == 0, result.stderr
+    launched = next(
+        call for call in powershell_harness.calls() if call.startswith("launched:")
+    )
+    assert "-ExecutionPolicy Bypass" in launched
 
 
 def test_install_ps1_prioritizes_replacement_uv_from_custom_install_directory(
