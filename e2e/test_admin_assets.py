@@ -133,6 +133,57 @@ def test_selected_admin_tab_survives_refresh_and_browser_navigation(
     expect(page.locator("#pageTitle")).to_have_text("Providers")
 
 
+def test_logs_view_filters_entries_and_toggles_refresh(page: Page, admin_base_url: str):
+    page.route(
+        "**/admin/api/logs*",
+        lambda route: route.fulfill(
+            status=200,
+            json={
+                "entries": [
+                    {
+                        "timestamp": "2026-12-11 20:00:00",
+                        "level": "INFO",
+                        "source": "fcc.startup",
+                        "message": "server ready",
+                    },
+                    {
+                        "timestamp": "2026-12-11 20:01:00",
+                        "level": "ERROR",
+                        "source": "fcc.provider",
+                        "message": "upstream returned 429",
+                        "error_type": "RateLimitError",
+                        "error": "quota exhausted",
+                    },
+                ]
+            },
+        ),
+    )
+    page.goto(f"{admin_base_url}/admin/logs")
+
+    expect(page.locator("#pageTitle")).to_have_text("Logs")
+    expect(page.locator("#logsEntries .log-entry")).to_have_count(2)
+    page.locator("#logsLevel").select_option("ERROR")
+    expect(page.locator("#logsEntries .log-entry")).to_have_count(1)
+    expect(page.locator("#logCount429")).to_have_text("1")
+    page.locator("#logsSearch").fill("quota")
+    expect(page.locator("#logsEntries .log-entry")).to_have_count(1)
+    page.locator("#logsSearch").fill("not present")
+    expect(page.locator("#logsEntries .log-entry")).to_have_count(0)
+    expect(page.locator(".logs-empty")).to_have_text("No entries match these filters.")
+    page.locator("#autoRefreshLogs").click()
+    expect(page.locator("#autoRefreshLogs")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#autoRefreshLogs")).to_have_text("Auto refresh: on")
+
+
+def test_provider_search_reduces_the_visible_list(page: Page, admin_base_url: str):
+    page.goto(f"{admin_base_url}/admin")
+    expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
+    page.locator("#providerSearch").fill("nvidia_nim")
+    expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
+    expect(page.locator('[data-provider="groq"]')).to_be_hidden()
+    expect(page.locator("#providerSearchCount")).to_have_text("1 match")
+
+
 def test_admin_removes_chat_drafts_and_preserves_other_storage(
     page: Page, admin_base_url: str
 ):

@@ -44,8 +44,8 @@ from .reasoning import (
 _ROUTE_SETTINGS = (
     ("fable", "model_fable", "reasoning_fable"),
     ("opus", "model_opus", "reasoning_opus"),
-    ("haiku", "model_haiku", "reasoning_haiku"),
     ("sonnet", "model_sonnet", "reasoning_sonnet"),
+    ("haiku", "model_haiku", "reasoning_haiku"),
 )
 
 
@@ -65,6 +65,7 @@ class ProviderModelCandidate:
 
     target: ProviderModelTarget
     reasoning_preference: ReasoningPreference = ReasoningPreference.INHERIT
+    tier: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +157,7 @@ class ModelRouter:
             )
 
         provider_model_ref = self._resolve_model_ref(claude_model_name)
+        route = self._matched_route(claude_model_name)
         reasoning_preference = self._resolve_reasoning_preference(claude_model_name)
         primary = self._target_from_ref(provider_model_ref)
         if primary.provider_model != claude_model_name:
@@ -167,8 +169,59 @@ class ModelRouter:
         return ResolvedModelRoute(
             original_model=claude_model_name,
             primary=primary,
-            fallbacks=self._fallback_targets(primary),
+            fallbacks=self._fallback_targets(
+                primary,
+                route=route,
+                primary_reasoning=reasoning_preference,
+            ),
             reasoning_preference=reasoning_preference,
+        )
+
+    def tier_for_model(self, model_name: str) -> str | None:
+        direct_provider_id, _, _ = self._direct_provider_model(model_name)
+        if direct_provider_id is not None:
+            return None
+        route = self._matched_route(model_name)
+        return route[0] if route is not None else None
+
+    def resolve_assigned_messages_request(
+        self,
+        request: MessagesRequest,
+        *,
+        tier: str,
+        effort: ReasoningPreference,
+    ) -> RoutedMessagesRequest:
+        """Resolve a prompt-classified tier while retaining the public model name."""
+        if tier not in {"fable", "opus", "sonnet", "haiku"}:
+            raise ValueError(f"Unknown prompt-routing tier: {tier}")
+        routed = self.resolve_messages_request(
+            request.model_copy(update={"model": f"claude-{tier}-4"})
+        )
+        tier_efforts = {
+            "fable": ReasoningPreference.XHIGH,
+            "opus": ReasoningPreference.HIGH,
+            "sonnet": ReasoningPreference.MEDIUM,
+            "haiku": ReasoningPreference.LOW,
+        }
+        resolved = replace(
+            routed.resolved,
+            original_model=request.model,
+            reasoning_preference=effort,
+            fallbacks=tuple(
+                replace(
+                    candidate,
+                    reasoning_preference=tier_efforts[candidate.tier],
+                )
+                if effort is not ReasoningPreference.CLIENT
+                and candidate.tier in tier_efforts
+                else candidate
+                for candidate in routed.resolved.fallbacks
+            ),
+        )
+        return replace(
+            routed,
+            resolved=resolved,
+            reasoning=resolve_reasoning_policy(request, effort),
         )
 
     def _target_from_ref(
@@ -192,18 +245,92 @@ class ModelRouter:
         )
 
     def _fallback_targets(
-        self, primary: ProviderModelTarget
+        self,
+        primary: ProviderModelTarget,
+        *,
+        route: tuple[str, str, str] | None = None,
+        primary_reasoning: ReasoningPreference = ReasoningPreference.INHERIT,
     ) -> tuple[ProviderModelCandidate, ...]:
-        configured = tuple(
-            ProviderModelCandidate(
+        candidates: list[ProviderModelCandidate] = []
+        primary_candidate = ProviderModelCandidate(primary, primary_reasoning)
+
+        def append_candidate(candidate: ProviderModelCandidate) -> None:
+            if (
+                candidate.target == primary_candidate.target
+                and candidate.reasoning_preference
+                == primary_candidate.reasoning_preference
+            ):
+                return
+            if any(
+                existing.target == candidate.target
+                and existing.reasoning_preference == candidate.reasoning_preference
+                for existing in candidates
+            ):
+                return
+            candidates.append(candidate)
+
+        if route is not None:
+            fallbacks_by_tier = {
+                "fable": (
+                    ("opus", self._settings.model_opus, self._settings.reasoning_opus),
+                    (
+                        "sonnet",
+                        self._settings.model_sonnet,
+                        self._settings.reasoning_sonnet,
+                    ),
+                    (
+                        "haiku",
+                        self._settings.model_haiku,
+                        self._settings.reasoning_haiku,
+                    ),
+                ),
+                "opus": (
+                    (
+                        "sonnet",
+                        self._settings.model_sonnet,
+                        self._settings.reasoning_sonnet,
+                    ),
+                    (
+                        "haiku",
+                        self._settings.model_haiku,
+                        self._settings.reasoning_haiku,
+                    ),
+                ),
+                "sonnet": (
+                    (
+                        "haiku",
+                        self._settings.model_haiku,
+                        self._settings.reasoning_haiku,
+                    ),
+                ),
+                "haiku": (),
+            }
+            for tier, model_ref, preference in fallbacks_by_tier[route[0]]:
+                if model_ref is None:
+                    continue
+                candidate = ProviderModelCandidate(
+                    self._target_from_ref(model_ref),
+                    preference,
+                    tier=tier,
+                )
+                append_candidate(candidate)
+
+            default = ProviderModelCandidate(
+                self._target_from_ref(self._settings.model),
+                self._settings.reasoning_policy,
+                tier="default",
+            )
+            append_candidate(default)
+
+        for entry in self._settings.model_fallbacks or ():
+            candidate = ProviderModelCandidate(
                 self._target_from_ref(entry.model, entry.api_key_number),
                 entry.reasoning,
             )
-            for entry in self._settings.model_fallbacks or ()
-        )
-        return tuple(
-            candidate for candidate in configured if candidate.target != primary
-        )
+            if candidate.target != primary:
+                append_candidate(candidate)
+
+        return tuple(candidates)
 
     def _validate_provider_id(self, provider_id: str) -> None:
         if provider_id not in self._settings.provider_ids:

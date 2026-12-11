@@ -16,6 +16,7 @@ from free_claude_code.providers.admission import (
 )
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
+from free_claude_code.providers.recovery_policy import RecoveryTiming
 
 
 async def admit(controller: ProviderAdmissionController):
@@ -178,6 +179,32 @@ def test_settings_reject_invalid_admission_limits(field: str, value: int) -> Non
 def test_internal_policy_rejects_invalid_window(window: float | int) -> None:
     with pytest.raises(ValueError, match="rate_window"):
         ProviderAdmissionLimits(1, window, 1, PROVIDER_MAX_ATTEMPTS_DEFAULT)
+
+
+def test_auto_recovery_settings_opt_into_three_slow_retries() -> None:
+    limits = ProviderAdmissionLimits.from_settings(
+        Settings(provider_auto_recovery=True)
+    )
+
+    assert limits.max_attempts == 4
+    assert RecoveryTiming(limits.base_delay, limits.max_delay, limits.jitter) == (
+        RecoveryTiming(150, 180, 0)
+    )
+
+
+@pytest.mark.asyncio
+async def test_auto_recovery_timing_is_applied_and_can_be_turned_off() -> None:
+    registry = ProviderAdmissionRegistry(
+        ProviderAdmissionLimits.from_settings(Settings(provider_auto_recovery=True))
+    )
+    controller = registry.get("test")
+    assert controller._timing == RecoveryTiming(150, 180, 0)
+
+    registry.reconfigure(ProviderAdmissionLimits.from_settings(Settings()))
+
+    assert controller._timing == RecoveryTiming(2, 60, 1)
+    assert controller.start_execution().max_attempts == PROVIDER_MAX_ATTEMPTS_DEFAULT
+    registry.close()
 
 
 @pytest.mark.asyncio

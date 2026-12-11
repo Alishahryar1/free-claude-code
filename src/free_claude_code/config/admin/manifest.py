@@ -114,6 +114,27 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         description="Select None to use the Default Model for Haiku requests.",
     ),
     ConfigFieldSpec(
+        "PROMPT_WEIGHTED_ROUTING",
+        "Prompt-Weighted Model Routing",
+        "models",
+        "boolean",
+        description=(
+            "Ask the configured Prompt Router Model to classify each new task, "
+            "then select a tier and effort. Provider failures continue through "
+            "the configured lower-tier waterfall."
+        ),
+    ),
+    ConfigFieldSpec(
+        "PROMPT_ROUTER_MODEL",
+        "Prompt Router Model",
+        "models",
+        "model",
+        description=(
+            "Classifier model used for task complexity only. The prompt text is "
+            "sent to this provider before the selected model handles the request."
+        ),
+    ),
+    ConfigFieldSpec(
         "MODEL_FALLBACKS",
         "Fallback Models",
         "models",
@@ -121,9 +142,12 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         options=_reasoning_options(FALLBACK_REASONING_PREFERENCES),
         description=(
             "Tried in order when the selected provider/model fails before output "
-            "starts. Applies to every client. One request may reach multiple "
-            "providers and consume usage at each. Native Anthropic Messages requests "
-            "use only other Anthropic models as fallbacks."
+            "starts. For Claude tier aliases, FCC also tries later configured tier "
+            "overrides in Fable → Opus → Sonnet → Haiku order, then the Default "
+            "Model, using each tier's reasoning preference. Applies to every client. "
+            "One request may reach multiple providers and consume usage at each. "
+            "Native Anthropic Messages requests use only other Anthropic models as "
+            "fallbacks."
         ),
     ),
     ConfigFieldSpec(
@@ -205,13 +229,26 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         "number",
     ),
     ConfigFieldSpec(
+        "PROVIDER_AUTO_RECOVERY",
+        "Automatic Provider Recovery",
+        "runtime",
+        "boolean",
+        description=(
+            "Retry transient upstream errors up to three times, waiting about 2.5 "
+            "minutes between attempts. Retries the failed request before reporting "
+            "an error; it does not inject a continuation prompt. Longer upstream "
+            "Retry-After instructions are respected."
+        ),
+    ),
+    ConfigFieldSpec(
         "PROVIDER_MAX_ATTEMPTS",
         "Provider Max Attempts",
         "runtime",
         "number",
         description=(
             "Total tries per model for one request, including the first. Retries, "
-            "mid-stream continuations, and model discovery all count against it."
+            "mid-stream continuations, and model discovery all count against it. "
+            "Automatic Provider Recovery caps this at four total tries."
         ),
     ),
     ConfigFieldSpec(

@@ -18,6 +18,7 @@ from pydantic import (
 from .api_keys import ApiKeyList
 from .constants import (
     DEFAULT_MODEL,
+    DEFAULT_PROMPT_ROUTER_MODEL,
     HTTP_CONNECT_TIMEOUT_DEFAULT,
     PROVIDER_MAX_ATTEMPTS_DEFAULT,
 )
@@ -155,6 +156,7 @@ class Settings(BaseModel):
             "model_sonnet",
             "model_haiku",
             "model_fallbacks",
+            "prompt_router_model",
         ):
             value: str | tuple[ModelFallback, ...] | None = getattr(self, field)
             refs = value if isinstance(value, tuple) else (value,) if value else ()
@@ -222,6 +224,14 @@ class Settings(BaseModel):
         default=None,
         validation_alias="MODEL_FALLBACKS",
     )
+    prompt_weighted_routing: bool = Field(
+        default=False,
+        validation_alias="PROMPT_WEIGHTED_ROUTING",
+    )
+    prompt_router_model: NonEmptyString = Field(
+        default=DEFAULT_PROMPT_ROUTER_MODEL,
+        validation_alias="PROMPT_ROUTER_MODEL",
+    )
 
     # ==================== Provider Rate Limiting ====================
     provider_rate_limit: int = Field(
@@ -232,6 +242,9 @@ class Settings(BaseModel):
     )
     provider_max_concurrency: int = Field(
         default=2, gt=0, validation_alias="PROVIDER_MAX_CONCURRENCY"
+    )
+    provider_auto_recovery: bool = Field(
+        default=False, validation_alias="PROVIDER_AUTO_RECOVERY"
     )
     provider_max_attempts: int = Field(
         default=PROVIDER_MAX_ATTEMPTS_DEFAULT,

@@ -1,10 +1,12 @@
 """Claude Messages API product flow."""
 
+import asyncio
 import sys
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 
 from fastapi.responses import JSONResponse, Response
+from loguru import logger
 
 from free_claude_code.api.detection import detect_safety_classifier_stop_sequence
 from free_claude_code.api.request_errors import (
@@ -24,6 +26,11 @@ from free_claude_code.api.response_streams import (
 from free_claude_code.application.errors import ApplicationError, InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor, TokenCounter
 from free_claude_code.application.ports import ModelInfoLookup, ProviderResolver
+from free_claude_code.application.prompt_routing import (
+    CLASSIFICATION_TIMEOUT_SECONDS,
+    PromptWeightedModelAssigner,
+)
+from free_claude_code.application.reasoning import client_reasoning_policy
 from free_claude_code.application.response_collection import (
     collect_response,
     collected_frames,
@@ -35,6 +42,7 @@ from free_claude_code.application.routing import (
 )
 from free_claude_code.application.web_tools.ports import WebToolsPort
 from free_claude_code.application.web_tools.service import WebToolService
+from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
     MessagesRequest,
@@ -73,6 +81,11 @@ class MessagesHandler:
     ) -> None:
         self._settings = settings
         self._model_router = model_router or ModelRouter(settings)
+        self._prompt_model_assigner = PromptWeightedModelAssigner(
+            settings,
+            provider_resolver,
+            model_info_lookup or (lambda _provider, _model: None),
+        )
         self._provider_executor = provider_executor or ProviderExecutor(
             provider_resolver,
             token_counter=token_counter,
@@ -125,6 +138,39 @@ class MessagesHandler:
             if not request_data.model.strip():
                 raise InvalidRequestError("Messages model must not be empty.")
             routed = self._model_router.resolve_messages_request(request_data)
+            if (
+                self._settings.prompt_weighted_routing
+                and self._model_router.tier_for_model(request_data.model) is not None
+            ):
+                try:
+                    async with asyncio.timeout(CLASSIFICATION_TIMEOUT_SECONDS):
+                        assignment = await self._prompt_model_assigner.assign(
+                            request_data, request_id=request_id
+                        )
+                except TimeoutError:
+                    logger.warning(
+                        "Prompt-weighted routing timed out; using the client-selected tier"
+                    )
+                except Exception as error:
+                    logger.warning(
+                        "Prompt-weighted routing failed ({}); using the client-selected tier",
+                        type(error).__name__,
+                    )
+                else:
+                    if assignment is not None:
+                        client_policy = client_reasoning_policy(request_data)
+                        effort = (
+                            ReasoningPreference.CLIENT
+                            if client_policy.control is ReasoningControl.OFF
+                            or client_policy.effort is not None
+                            or client_policy.budget_tokens is not None
+                            else ReasoningPreference(assignment.effort)
+                        )
+                        routed = self._model_router.resolve_assigned_messages_request(
+                            request_data,
+                            tier=assignment.tier,
+                            effort=effort,
+                        )
             routed = self._apply_message_routing_policies(routed)
             record_request_route(
                 routed.resolved.primary.provider_id,

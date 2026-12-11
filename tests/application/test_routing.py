@@ -479,6 +479,117 @@ def test_model_router_appends_global_fallbacks_and_skips_only_primary(
     ]
 
 
+def test_tier_aliases_waterfall_through_overrides_and_their_efforts() -> None:
+    settings = Settings(
+        MODEL="nvidia_nim/default",
+        MODEL_FABLE="nvidia_nim/kimi",
+        MODEL_OPUS="nvidia_nim/kimi",
+        MODEL_SONNET="nvidia_nim/minimax",
+        MODEL_HAIKU="nvidia_nim/minimax",
+        REASONING_POLICY="low",
+        REASONING_FABLE="xhigh",
+        REASONING_OPUS="high",
+        REASONING_SONNET="medium",
+        REASONING_HAIKU="low",
+    )
+
+    route = ModelRouter(settings).resolve("claude-fable-5")
+
+    assert route.primary.provider_model_ref == "nvidia_nim/kimi"
+    assert [
+        (candidate.target.provider_model_ref, candidate.reasoning_preference)
+        for candidate in route.fallbacks
+    ] == [
+        ("nvidia_nim/kimi", ReasoningPreference.HIGH),
+        ("nvidia_nim/minimax", ReasoningPreference.MEDIUM),
+        ("nvidia_nim/minimax", ReasoningPreference.LOW),
+        ("nvidia_nim/default", ReasoningPreference.LOW),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("claude-opus-4", ["sonnet", "haiku", "default"]),
+        ("claude-sonnet-4", ["haiku", "default"]),
+        ("claude-3-haiku", ["default"]),
+    ],
+)
+def test_tier_fallbacks_only_move_down_the_waterfall(
+    model: str, expected: list[str]
+) -> None:
+    settings = Settings(
+        MODEL="groq/default",
+        MODEL_FABLE="nvidia_nim/fable",
+        MODEL_OPUS="nvidia_nim/opus",
+        MODEL_SONNET="open_router/sonnet",
+        MODEL_HAIKU="deepseek/haiku",
+    )
+
+    route = ModelRouter(settings).resolve(model)
+
+    assert [candidate.target.provider_model for candidate in route.fallbacks] == [
+        *expected[:-1],
+        "default",
+    ]
+
+
+def test_prompt_assignment_changes_tier_and_effort_but_preserves_client_model() -> None:
+    settings = Settings(
+        MODEL="groq/default",
+        MODEL_FABLE="nvidia_nim/fable",
+        MODEL_OPUS="nvidia_nim/opus",
+        MODEL_SONNET="open_router/sonnet",
+        MODEL_HAIKU="deepseek/haiku",
+        REASONING_POLICY="client",
+        REASONING_FABLE="client",
+        REASONING_OPUS="client",
+        REASONING_SONNET="client",
+        REASONING_HAIKU="client",
+    )
+    request = MessagesRequest(
+        model="claude-fable-5",
+        messages=[Message(role="user", content="Please fix the test.")],
+        output_config={"effort": "low"},
+    )
+
+    routed = ModelRouter(settings).resolve_assigned_messages_request(
+        request, tier="sonnet", effort=ReasoningPreference.MEDIUM
+    )
+
+    assert routed.request.model == "sonnet"
+    assert routed.resolved.original_model == "claude-fable-5"
+    assert routed.resolved.reasoning_preference is ReasoningPreference.MEDIUM
+    assert routed.reasoning.effort is ReasoningEffort.MEDIUM
+    assert [
+        (candidate.target.provider_model, candidate.reasoning_preference)
+        for candidate in routed.resolved.fallbacks
+    ] == [
+        ("haiku", ReasoningPreference.LOW),
+        ("default", ReasoningPreference.CLIENT),
+    ]
+
+    complex_route = ModelRouter(settings).resolve_assigned_messages_request(
+        request, tier="fable", effort=ReasoningPreference.XHIGH
+    )
+    assert [
+        (candidate.tier, candidate.reasoning_preference)
+        for candidate in complex_route.resolved.fallbacks
+    ] == [
+        ("opus", ReasoningPreference.HIGH),
+        ("sonnet", ReasoningPreference.MEDIUM),
+        ("haiku", ReasoningPreference.LOW),
+        ("default", ReasoningPreference.CLIENT),
+    ]
+
+
+def test_tier_detection_does_not_classify_direct_provider_models() -> None:
+    router = ModelRouter(Settings())
+
+    assert router.tier_for_model("claude-opus-4") == "opus"
+    assert router.tier_for_model("nvidia_nim/vendor/opus-model") is None
+
+
 @pytest.mark.parametrize(
     "requested", ["claude-2.1", "nvidia_nim/primary", "claude-opus-4"]
 )

@@ -199,6 +199,9 @@ def _clear_process_config(monkeypatch: pytest.MonkeyPatch) -> None:
         "BEDROCK_PROXY",
         "ANTHROPIC_AUTH_TOKEN",
         "PROXY_AUTH_ENABLED",
+        "PROVIDER_AUTO_RECOVERY",
+        "PROMPT_WEIGHTED_ROUTING",
+        "PROMPT_ROUTER_MODEL",
         "TELEGRAM_PROXY_URL",
         "FCC_ENV_FILE",
         "CLOUDFLARE_ACCOUNT_ID",
@@ -230,7 +233,14 @@ def _catalog_proxy_env_keys() -> tuple[str, ...]:
 
 
 @pytest.mark.parametrize(
-    "path", ["/admin", "/admin/model_config", "/admin/messaging", "/admin/integrations"]
+    "path",
+    [
+        "/admin",
+        "/admin/model_config",
+        "/admin/messaging",
+        "/admin/integrations",
+        "/admin/logs",
+    ],
 )
 def test_admin_page_is_loopback_only(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
@@ -241,6 +251,63 @@ def test_admin_page_is_loopback_only(
     assert _local_client(app).get(path).status_code == 200
     remote_client = TestClient(app, client=("203.0.113.10", 50000))
     assert remote_client.get(path).status_code == 403
+
+
+def test_admin_logs_reads_a_bounded_redacted_tail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    log_path = tmp_path / "server.log"
+    records: list[JsonObject] = [
+        {
+            "text": f"entry {index}",
+            "record": {
+                "time": {"repr": f"2026-12-11 20:00:{index:02d}"},
+                "level": {"name": "INFO"},
+                "name": "fcc",
+                "function": "startup",
+                "message": f"started {index}",
+                "exception": None,
+            },
+        }
+        for index in range(30)
+    ]
+    records[-1] = {
+        "text": "failure\nTraceback line\nAuthorization: Bearer private-token",
+        "record": {
+            "time": {"repr": "2026-12-11 20:01:00"},
+            "level": {"name": "ERROR"},
+            "name": "fcc",
+            "function": "call_provider",
+            "message": "Provider error api_key=private-key",
+            "exception": {
+                "type": "RuntimeError",
+                "value": "failed token=private-token",
+                "traceback": True,
+            },
+        },
+    }
+    log_path.write_text(
+        "\n".join(json.dumps(record) for record in records) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LOG_FILE", str(log_path))
+
+    response = _local_client(create_test_app()).get("/admin/api/logs?limit=25")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    entries = response_object(response)["entries"]
+    assert isinstance(entries, list)
+    assert len(entries) == 25
+    first_entry = object_payload(entries[0])
+    assert first_entry["timestamp"] == "2026-12-11 20:00:05"
+    assert "private-key" not in response.text
+    assert "private-token" not in response.text
+    error = object_payload(entries[-1])
+    assert error["level"] == "ERROR"
+    assert error["error_type"] == "RuntimeError"
+    assert "[REDACTED]" in string_payload(error["message"])
 
 
 def test_admin_page_uses_installed_version(
@@ -796,6 +863,9 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
     assert "REASONING_FABLE" in keys
     assert "ANTHROPIC_AUTH_TOKEN" in keys
     assert "PROXY_AUTH_ENABLED" in keys
+    assert "PROVIDER_AUTO_RECOVERY" in keys
+    assert "PROMPT_WEIGHTED_ROUTING" in keys
+    assert "PROMPT_ROUTER_MODEL" in keys
     assert "LOG_LEVEL" in keys
     assert "OPENROUTER_API_KEY" in keys
     assert "AWS_BEARER_TOKEN_BEDROCK" in keys
@@ -853,6 +923,29 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
     assert object_payload(open_browser_field)["type"] == "boolean"
     assert object_payload(open_browser_field)["value"] == "true"
     assert object_payload(open_browser_field)["restart_required"] is False
+    auto_recovery_field = next(
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "PROVIDER_AUTO_RECOVERY"
+    )
+    assert object_payload(auto_recovery_field)["type"] == "boolean"
+    assert object_payload(auto_recovery_field)["value"] == "false"
+    assert object_payload(auto_recovery_field)["restart_required"] is False
+    prompt_routing_field = next(
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "PROMPT_WEIGHTED_ROUTING"
+    )
+    assert object_payload(prompt_routing_field)["type"] == "boolean"
+    assert object_payload(prompt_routing_field)["value"] == "false"
+    prompt_model_field = next(
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "PROMPT_ROUTER_MODEL"
+    )
+    assert object_payload(prompt_model_field)["value"] == (
+        "nvidia_nim/perplexity-ai/pplx-decider-v1.3"
+    )
     assert "PROVIDER_PROGRESS_TIMEOUT" not in {
         object_payload(field)["key"] for field in array_payload(body["fields"])
     }

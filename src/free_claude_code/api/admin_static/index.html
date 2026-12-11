@@ -28,6 +28,10 @@
           </div>
         </div>
         <nav id="sectionNav" class="section-nav" aria-label="Admin views"></nav>
+        <div class="sidebar-footer">
+          <span class="sidebar-status"><span aria-hidden="true"></span> Local admin</span>
+          <span>Private server controls</span>
+        </div>
       </aside>
 
       <main class="main">
@@ -36,10 +40,24 @@
             <h2 id="pageTitle">Providers</h2>
             <span id="startupMessage" class="startup-message" role="status" hidden></span>
           </div>
+          <span class="topbar-local"><span aria-hidden="true"></span> Loopback only</span>
         </header>
 
         <div id="adminViews" class="admin-views">
           <section id="view-providers" class="admin-view active" data-view="providers">
+            <div class="provider-browser-toolbar">
+              <label class="sr-only" for="providerSearch">Search providers</label>
+              <input
+                id="providerSearch"
+                type="search"
+                placeholder="Find a provider…"
+                autocomplete="off"
+                data-1p-ignore
+                data-bwignore
+                data-form-type="other"
+              />
+              <span id="providerSearchCount" class="muted" role="status"></span>
+            </div>
             <div id="providerGroups"></div>
             <div
               id="providersSections"
@@ -232,6 +250,64 @@
               <button id="confirmDshDesktopIntegration" class="primary-button" type="button">Connect</button>
               <p id="dshDesktopIntegrationDialogMessage" class="message-area error" role="alert" hidden></p>
             </dialog>
+          </section>
+
+          <section id="view-logs" class="admin-view" data-view="logs" hidden>
+            <article class="logs-panel">
+              <div class="logs-heading">
+                <div>
+                  <h3>Server logs</h3>
+                  <p>Recent FCC activity, provider failures, retries, and model fallbacks.</p>
+                </div>
+                <span class="logs-local-note">Local only · may include request content</span>
+              </div>
+              <div class="logs-toolbar">
+                <label>
+                  <span>Level</span>
+                  <select id="logsLevel">
+                    <option value="all">All levels</option>
+                    <option value="ERROR">Errors</option>
+                    <option value="WARNING">Warnings</option>
+                    <option value="INFO">Info</option>
+                    <option value="DEBUG">Debug</option>
+                    <option value="TRACE">Trace</option>
+                  </select>
+                </label>
+                <label class="logs-search">
+                  <span>Search logs</span>
+                  <input
+                    id="logsSearch"
+                    type="search"
+                    placeholder="Provider, model, status…"
+                    autocomplete="off"
+                    data-1p-ignore
+                    data-bwignore
+                    data-form-type="other"
+                  />
+                </label>
+                <label>
+                  <span>Recent entries</span>
+                  <select id="logsLimit">
+                    <option value="100">100</option>
+                    <option value="250" selected>250</option>
+                    <option value="500">500</option>
+                    <option value="1000">1000</option>
+                  </select>
+                </label>
+                <button id="refreshLogs" class="secondary-button" type="button">Refresh</button>
+                <button id="autoRefreshLogs" class="secondary-button" type="button" aria-pressed="false">Auto refresh: off</button>
+                <button id="copyLogs" class="secondary-button" type="button">Copy visible</button>
+                <button id="downloadLogs" class="secondary-button" type="button">Download visible</button>
+              </div>
+              <div class="logs-summary" aria-label="Log summary">
+                <div><strong id="logCountTotal">0</strong><span>loaded</span></div>
+                <div><strong id="logCountErrors">0</strong><span>errors</span></div>
+                <div><strong id="logCount429">0</strong><span>429s</span></div>
+                <div><strong id="logCount5xx">0</strong><span>5xxs</span></div>
+              </div>
+              <p id="logsStatus" class="logs-status" role="status">Open this view to load the latest server logs.</p>
+              <div id="logsEntries" class="logs-entries" aria-live="polite"></div>
+            </article>
           </section>
 
           <section id="view-code" class="admin-view" data-view="code" hidden>

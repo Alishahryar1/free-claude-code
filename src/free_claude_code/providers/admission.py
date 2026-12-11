@@ -15,7 +15,12 @@ from typing import TypeVar
 
 from loguru import logger
 
-from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
+from free_claude_code.config.constants import (
+    PROVIDER_MAX_ATTEMPTS_DEFAULT,
+    PROVIDER_RECOVERY_BASE_DELAY_DEFAULT,
+    PROVIDER_RECOVERY_JITTER_DEFAULT,
+    PROVIDER_RECOVERY_MAX_DELAY_DEFAULT,
+)
 from free_claude_code.core.diagnostics import reported_http_status
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
@@ -43,10 +48,6 @@ from free_claude_code.providers.recovery_policy import (
 )
 
 T = TypeVar("T")
-
-DEFAULT_UPSTREAM_BASE_DELAY = 2.0
-DEFAULT_UPSTREAM_MAX_DELAY = 60.0
-DEFAULT_UPSTREAM_JITTER = 1.0
 
 _quiet_discovery = ContextVar("quiet_discovery_recovery_logs", default=False)
 
@@ -508,9 +509,9 @@ class ProviderAdmissionController:
         rate_window: float = 60.0,
         max_concurrency: int = 5,
         max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT,
-        base_delay: float = DEFAULT_UPSTREAM_BASE_DELAY,
-        max_delay: float = DEFAULT_UPSTREAM_MAX_DELAY,
-        jitter: float = DEFAULT_UPSTREAM_JITTER,
+        base_delay: float = PROVIDER_RECOVERY_BASE_DELAY_DEFAULT,
+        max_delay: float = PROVIDER_RECOVERY_MAX_DELAY_DEFAULT,
+        jitter: float = PROVIDER_RECOVERY_JITTER_DEFAULT,
         capacity: ProviderCapacityLimiter | None = None,
     ) -> None:
         limits = ProviderAdmissionLimits(
@@ -1125,6 +1126,9 @@ class ProviderAdmissionController:
         Executions already started keep the attempt budget they began with.
         """
         self._max_attempts = limits.max_attempts
+        self._timing = RecoveryTiming(
+            limits.base_delay, limits.max_delay, limits.jitter
+        )
         self._capacity.reconfigure(limits)
 
     def _notify_recovery_waiters(self) -> None:

@@ -90,6 +90,42 @@ async def test_stream_failure_default_logs_cause_types_only(
 
 
 @pytest.mark.asyncio
+async def test_http_failure_logs_redacted_upstream_response_body(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider = _provider()
+    request = httpx2.Request("POST", "http://localhost:1/v1/chat/completions")
+    error = openai.APIStatusError(
+        "503 upstream unavailable",
+        response=httpx2.Response(503, request=request),
+        body={"error": {"message": "inference queue unavailable", "token": "SECRET"}},
+    )
+    with (
+        patch.object(
+            provider._chat,
+            "_open_stream",
+            new_callable=AsyncMock,
+            side_effect=error,
+        ),
+        caplog.at_level(logging.ERROR),
+        pytest.raises(ExecutionFailure),
+    ):
+        [
+            frame
+            async for event in provider.stream_messages(
+                make_messages_request(), provider_call("test-model")
+            )
+            for frame in event.frames
+        ]
+
+    messages = " | ".join(record.getMessage() for record in caplog.records)
+    assert "http_status=503" in messages
+    assert "inference queue unavailable" in messages
+    assert "<redacted>" in messages
+    assert "SECRET" not in messages
+
+
+@pytest.mark.asyncio
 async def test_stream_failure_verbose_traceback_redacts_credentials(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

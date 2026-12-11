@@ -28,6 +28,7 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.diagnostics import (
     exception_cause_types,
+    extract_upstream_error_detail,
     redacted_exception_traceback,
 )
 from free_claude_code.core.failures import ExecutionFailure
@@ -250,6 +251,7 @@ class OpenAIChatTransport:
             getattr(response, "status_code", None) if response is not None else None
         )
         cause_types = exception_cause_types(error)
+        upstream_detail = extract_upstream_error_detail(error)
         trace_event(
             stage="provider",
             event="provider.response.transport_error",
@@ -271,12 +273,15 @@ class OpenAIChatTransport:
             )
             return
         logger.error(
-            "{}_ERROR:{} exc_type={} http_status={} cause_types={}",
+            "{}_ERROR:{} exc_type={} http_status={} cause_types={} "
+            "upstream_body={} upstream_body_truncated={}",
             tag,
             req_tag,
             type(error).__name__,
             http_status,
             ",".join(cause_types) if cause_types else None,
+            upstream_detail.body_text,
+            upstream_detail.body_truncated,
         )
 
     def _build_request_body(
