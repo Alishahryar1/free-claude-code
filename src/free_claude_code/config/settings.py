@@ -1,16 +1,19 @@
 """Pure, validated application settings schema."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from functools import cache
 from types import MappingProxyType
-from typing import Annotated
+from typing import Annotated, override
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StringConstraints,
+    WrapSerializer,
     field_validator,
     model_validator,
 )
@@ -60,6 +63,40 @@ def _validate_model_ref(value: str) -> str:
     return value
 
 
+class _ReadOnlyMapping[T](Mapping[str, T]):
+    """Own a copy of validated entries and expose only the mapping interface."""
+
+    __slots__ = ("_values",)
+
+    def __init__(self, values: Mapping[str, T]) -> None:
+        self._values = dict(values)
+
+    @override
+    def __getitem__(self, key: str) -> T:
+        return self._values[key]
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    @override
+    def __len__(self) -> int:
+        return len(self._values)
+
+
+def _serialize_mapping(
+    values: Mapping[str, object], handler: SerializerFunctionWrapHandler
+) -> object:
+    return handler(dict(values))
+
+
+type _FrozenMapping[T] = Annotated[
+    Mapping[str, T],
+    AfterValidator(_ReadOnlyMapping),
+    WrapSerializer(_serialize_mapping),
+]
+
+
 class ProviderSettings(BaseModel):
     """One built-in provider's configured values."""
 
@@ -69,31 +106,26 @@ class ProviderSettings(BaseModel):
     base_url: OptionalNonEmptyString = None
     proxy: OptionalNonEmptyString = None
     # Declared ProviderOption values by name: set values, else defaults.
-    options: Mapping[str, str] = Field(default_factory=dict)
+    options: _FrozenMapping[NonEmptyString] = Field(
+        default_factory=lambda: _ReadOnlyMapping[str]({})
+    )
 
 
-def _provider_values(
-    descriptor: ProviderDescriptor, env: Mapping[str, object]
-) -> dict[str, object]:
-    options: dict[str, str] = {}
-    for option in descriptor.options:
-        value = env.get(option.env)
-        text = value.strip() if isinstance(value, str) else ""
-        if text or option.default is not None:
-            options[option.name] = text or option.default or ""
+def provider_option_defaults(descriptor: ProviderDescriptor) -> dict[str, str]:
     return {
-        "api_keys": env.get(descriptor.credential_env or "", ()),
-        "base_url": env.get(descriptor.base_url_env or ""),
-        "proxy": env.get(descriptor.proxy_env or ""),
-        "options": options,
+        option.name: option.default
+        for option in descriptor.options
+        if option.default is not None
     }
 
 
-def _unset_providers() -> dict[str, ProviderSettings]:
-    return {
-        provider_id: ProviderSettings.model_validate(_provider_values(descriptor, {}))
-        for provider_id, descriptor in PROVIDER_CATALOG.items()
-    }
+def _unset_providers() -> Mapping[str, ProviderSettings]:
+    return _ReadOnlyMapping(
+        {
+            provider_id: ProviderSettings(options=provider_option_defaults(descriptor))
+            for provider_id, descriptor in PROVIDER_CATALOG.items()
+        }
+    )
 
 
 class Settings(BaseModel):
@@ -103,7 +135,7 @@ class Settings(BaseModel):
         frozen=True,
         validate_default=True,
         populate_by_name=True,
-        extra="ignore",
+        extra="forbid",
         hide_input_in_errors=True,
     )
 
@@ -112,22 +144,31 @@ class Settings(BaseModel):
     ] = Field(default=(), validation_alias="FCC_CUSTOM_PROVIDERS")
 
     # Every catalog provider, keyed by provider ID.
-    providers: Mapping[str, ProviderSettings] = Field(default_factory=_unset_providers)
+    providers: _FrozenMapping[ProviderSettings] = Field(
+        default_factory=_unset_providers
+    )
 
-    @model_validator(mode="before")
+    @field_validator("providers")
     @classmethod
-    def collect_provider_settings(cls, value: object) -> object:
-        """Gather each catalog provider's env keys into its own settings."""
-        if not isinstance(value, Mapping):
-            return value
-        env: Mapping[str, object] = value
-        return {
-            **env,
-            "providers": {
-                provider_id: _provider_values(descriptor, env)
-                for provider_id, descriptor in PROVIDER_CATALOG.items()
-            },
-        }
+    def validate_providers(
+        cls, providers: Mapping[str, ProviderSettings]
+    ) -> Mapping[str, ProviderSettings]:
+        if providers.keys() != PROVIDER_CATALOG.keys():
+            raise ValueError("Expected settings for exactly the built-in providers")
+        for provider_id, descriptor in PROVIDER_CATALOG.items():
+            provider = providers[provider_id]
+            if provider.base_url and not descriptor.base_url_env:
+                raise ValueError(f"{provider_id} has a fixed base URL")
+            if provider.api_keys and not descriptor.credential_env:
+                raise ValueError(f"{provider_id} has no API key list")
+            if provider.proxy and not descriptor.proxy_env:
+                raise ValueError(f"{provider_id} has no configurable proxy")
+            if provider.options.keys() - {option.name for option in descriptor.options}:
+                raise ValueError(f"Unknown option for {provider_id}")
+            for option in descriptor.options:
+                if option.default is not None and option.name not in provider.options:
+                    raise ValueError(f"Missing {provider_id} option {option.name}")
+        return providers
 
     @property
     def provider_ids(self) -> tuple[str, ...]:

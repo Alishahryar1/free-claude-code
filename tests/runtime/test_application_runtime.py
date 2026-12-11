@@ -18,7 +18,7 @@ from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.admin.credentials import CredentialSubmission
 from free_claude_code.config.admin.persistence import PreparedAdminUpdate
 from free_claude_code.config.api_keys import normalize_api_keys
-from free_claude_code.config.loader import ManagedConfigSnapshot
+from free_claude_code.config.loader import ManagedConfigSnapshot, settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -201,7 +201,7 @@ class PersistentlyFailingMessagingRuntime(TrackingMessagingRuntime):
 
 
 def _settings(model: str, *, port: int = 8082, **env: str) -> Settings:
-    return Settings.model_validate({"model": model, "port": port, **env})
+    return settings_from_env({"MODEL": model, "PORT": port, **env})
 
 
 def _prepared(

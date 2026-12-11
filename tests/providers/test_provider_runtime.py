@@ -10,6 +10,7 @@ from free_claude_code.application.errors import (
     ApplicationUnavailableError,
     UnknownProviderError,
 )
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import (
     AGNES_DEFAULT_BASE,
     ATLASCLOUD_DEFAULT_BASE,
@@ -148,7 +149,7 @@ _BASE_ENV: dict[str, object] = {
 
 
 def _make_settings(**overrides: object) -> Settings:
-    return Settings.model_validate(_BASE_ENV | overrides)
+    return settings_from_env(_BASE_ENV | overrides)
 
 
 def test_importing_runtime_does_not_eager_load_other_adapters() -> None:

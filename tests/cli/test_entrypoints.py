@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
 
 
@@ -229,7 +230,7 @@ def test_load_server_settings_reloads_once_and_warns_after_repair(
     from free_claude_code.config.paths import managed_env_path
 
     invalid_proxy = "invalid://user:leaked-secret@proxy.example:8080"
-    stale = Settings(OPENAI_PROXY=invalid_proxy)
+    stale = settings_from_env({"OPENAI_PROXY": invalid_proxy})
     repaired = Settings()
     get_settings = MagicMock(side_effect=(stale, repaired))
 

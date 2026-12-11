@@ -13,7 +13,7 @@ from free_claude_code.api.ports import ApiServices
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.readiness import InitializationWait
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
@@ -28,12 +28,12 @@ from tests.web_tools_support import StubWebToolsClient
 
 
 def _settings():
-    return Settings.model_validate(
+    return settings_from_env(
         {
-            "model": "nvidia_nim/one",
+            "MODEL": "nvidia_nim/one",
             "NVIDIA_NIM_API_KEY": "test",
             "GROQ_API_KEY": "test",
-            "messaging_platform": "none",
+            "MESSAGING_PLATFORM": "none",
         }
     )
 

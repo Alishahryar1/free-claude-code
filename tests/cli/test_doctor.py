@@ -10,10 +10,10 @@ import pytest
 
 from free_claude_code.cli import doctor
 from free_claude_code.config import paths
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.server_urls import local_proxy_root_url
-from free_claude_code.config.settings import Settings, env_setting
+from free_claude_code.config.settings import ENV_KEY_BY_SETTING, Settings, env_setting
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.openai_codex import auth as openai_auth
 from free_claude_code.runtime import diagnostics
@@ -223,15 +223,17 @@ def test_missing_configuration_still_produces_report(
 
 
 def test_settings_projection_excludes_secrets_and_url_credentials() -> None:
-    settings = Settings(
-        OPENAI_API_KEY="secret-api-key",
-        ANTHROPIC_API_KEY="secret-anthropic-key",
-        ANTHROPIC_WORKSPACE_ID="secret-workspace",
-        ANTHROPIC_AUTH_TOKEN="secret-proxy-token",
-        TELEGRAM_BOT_TOKEN="secret-bot-token",
-        ALLOWED_TELEGRAM_USER_ID="secret-user-id",
-        LM_STUDIO_BASE_URL="http://user:secret-password@localhost:1234/private?key=secret-query",
-        MODEL="openai_api/gpt-example",
+    settings = settings_from_env(
+        {
+            "OPENAI_API_KEY": "secret-api-key",
+            "ANTHROPIC_API_KEY": "secret-anthropic-key",
+            "ANTHROPIC_WORKSPACE_ID": "secret-workspace",
+            "ANTHROPIC_AUTH_TOKEN": "secret-proxy-token",
+            "TELEGRAM_BOT_TOKEN": "secret-bot-token",
+            "ALLOWED_TELEGRAM_USER_ID": "secret-user-id",
+            "LM_STUDIO_BASE_URL": "http://user:secret-password@localhost:1234/private?key=secret-query",
+            "MODEL": "openai_api/gpt-example",
+        }
     )
     result = diagnostics.settings_report(settings, {})
     encoded = json.dumps(result)
@@ -356,13 +358,12 @@ def test_every_credential_and_private_identifier_is_excluded() -> None:
         )
         if key
     ]
-    values = dict.fromkeys(
-        [*diagnostics.EXCLUDED_FIELDS, *private_provider_keys], "private-canary"
-    )
-    settings = Settings.model_validate(values)
+    private_keys = [ENV_KEY_BY_SETTING[name] for name in diagnostics.EXCLUDED_FIELDS]
+    values = dict.fromkeys([*private_keys, *private_provider_keys], "private-canary")
+    settings = settings_from_env(values)
     encoded = json.dumps(diagnostics.settings_report(settings, {}))
-    # Every provider canary must reach settings, or the check below is vacuous.
-    assert all(env_setting(settings, key) for key in private_provider_keys)
+    # Every canary must reach settings, or the check below is vacuous.
+    assert all(env_setting(settings, key) for key in values)
     assert "private-canary" not in encoded
 
 

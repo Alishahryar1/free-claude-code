@@ -26,6 +26,7 @@ from free_claude_code.config.env_files import (
     dotenv_values_from_file,
     dotenv_values_from_text,
 )
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.model_refs import ModelFallback, decode_model_fallbacks
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.server_urls import local_admin_url
@@ -947,10 +948,12 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
 
 
 def test_admin_models_include_configured_and_cached_canonical_slugs() -> None:
-    settings = Settings(
-        model="nvidia_nim/configured-model",
-        model_opus="open_router/anthropic/configured-opus",
-        OPENROUTER_API_KEY=normalize_api_keys("open-router-key"),
+    settings = settings_from_env(
+        {
+            "MODEL": "nvidia_nim/configured-model",
+            "MODEL_OPUS": "open_router/anthropic/configured-opus",
+            "OPENROUTER_API_KEY": normalize_api_keys("open-router-key"),
+        }
     )
     app = create_test_app(settings)
     provider_manager_for_app(app).cache_model_infos(
@@ -981,9 +984,11 @@ def test_admin_models_include_configured_and_cached_canonical_slugs() -> None:
 def test_admin_model_refresh_returns_the_updated_canonical_catalog(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = Settings(
-        model="deepseek/deepseek-chat",
-        DEEPSEEK_API_KEY=normalize_api_keys("deepseek-key"),
+    settings = settings_from_env(
+        {
+            "MODEL": "deepseek/deepseek-chat",
+            "DEEPSEEK_API_KEY": normalize_api_keys("deepseek-key"),
+        }
     )
     app = create_test_app(settings)
     runtime = app_services(app).admin
