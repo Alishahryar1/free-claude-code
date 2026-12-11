@@ -9,7 +9,7 @@ description = "Local proxy connecting coding agents to OpenAI-compatible AI prov
 readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
-requires-python = "==3.14.10"
+requires-python = ">=3.13,<3.15"
 dependencies = [
     "packaging>=26.3",
     "anyio>=4.16.0",
@@ -63,13 +63,7 @@ fcc-aider = "free_claude_code.cli.launchers.aider:launch"
 [project.gui-scripts]
 fcc-desktop = "free_claude_code.cli.desktop_entrypoint:launch"
 
-[project.optional-dependencies]
-voice_local = [
-    "torch>=2.14.1",
-    "transformers>=5.23.0",
-    "accelerate>=1.15.0",
-    "librosa>=1.0.1",
-]
+
 
 [tool.hatch.version]
 source = "vcs"
@@ -88,13 +82,7 @@ packages = ["src/free_claude_code"]
 required-version = ">=0.13.7"
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
-[tool.uv.sources]
-torch = { index = "pytorch-cu130" }
 
-[[tool.uv.index]]
-name = "pytorch-cu130"
-url = "https://download.pytorch.org/whl/cu130"
-explicit = true
 
 [dependency-groups]
 dev = [
@@ -116,7 +104,7 @@ dev = [
 ]
 
 [tool.ruff]
-target-version = "py314"
+target-version = "py313"
 line-length = 88
 
 [tool.ruff.lint]
@@ -175,7 +163,7 @@ markers = [
 preset = "strict"
 min-severity = "warn"
 enabled-ignores = []
-python-version = "3.14"
+python-version = "3.13"
 search-path = ["src", "."]
 # Optional voice_local extra: torch, transformers, librosa for local whisper transcription
 ignore-missing-imports = [
@@ -196,3 +184,7 @@ explicit-any-use = "error"
 no-any-return = "error"
 unknown-return-type = "error"
 unknown-attribute-type = "error"
+
+
+
+

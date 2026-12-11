@@ -74,6 +74,7 @@ def serve(*, console_logging: bool = True) -> None:
         ServerSupervisor(console_logging=console_logging).run()
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE:
+            clear_settings_cache()
             _log_port_in_use(get_settings())
         else:
             logger.error("Could not start FCC: {}", exc)
@@ -328,6 +329,7 @@ class ServerSupervisor:
         asgi_app = build_asgi_app(
             settings,
             restart_callback=self._request_runtime_restart,
+            console_logging=self._console_logging,
         )
         config = uvicorn.Config(
             asgi_app,
@@ -393,6 +395,7 @@ class ServerSupervisor:
 def load_server_settings() -> Settings:
     """Return canonical settings after repairing invalid managed proxies."""
 
+    clear_settings_cache()
     settings = get_settings()
     removed = ManagedConfigStore().repair_invalid_provider_proxies()
     if not removed:
