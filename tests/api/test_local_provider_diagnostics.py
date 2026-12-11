@@ -1,14 +1,13 @@
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from free_claude_code.api import admin_routes
-from free_claude_code.config.admin.state import ConfigValueState
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from tests.api.support import create_test_app, runtime_for_app
 from tests.wire_payload import response_object
@@ -53,20 +52,41 @@ def local_probe(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize(
-    ("provider_id", "env_key", "provider_url", "probe_path"),
+    ("provider_id", "env_key", "provider_url", "api_base"),
     (
-        ("lmstudio", "LM_STUDIO_BASE_URL", "http://127.0.0.1:1234/v1", "/models"),
-        ("llamacpp", "LLAMACPP_BASE_URL", "http://127.0.0.1:8080/v1", "/models"),
-        ("ollama", "OLLAMA_BASE_URL", "http://127.0.0.1:11434", "/api/tags"),
+        (
+            "lmstudio",
+            "LM_STUDIO_BASE_URL",
+            "http://127.0.0.1:1234/v1/",
+            "http://127.0.0.1:1234/v1",
+        ),
+        (
+            "llamacpp",
+            "LLAMACPP_BASE_URL",
+            "http://127.0.0.1:8080",
+            "http://127.0.0.1:8080/v1",
+        ),
+        (
+            "ollama",
+            "OLLAMA_BASE_URL",
+            "http://127.0.0.1:11434",
+            "http://127.0.0.1:11434/v1",
+        ),
+        (
+            "ollama",
+            "OLLAMA_BASE_URL",
+            "http://127.0.0.1:11434/v1",
+            "http://127.0.0.1:11434/v1",
+        ),
     ),
 )
-def test_local_probe_reports_the_requested_endpoint_and_elapsed_time(
+def test_local_probe_requests_the_endpoint_model_discovery_uses(
     monkeypatch: pytest.MonkeyPatch,
     local_probe: LocalProbe,
     provider_id: str,
     env_key: str,
     provider_url: str,
-    probe_path: str,
+    api_base: str,
 ) -> None:
     monkeypatch.setenv(env_key, provider_url)
 
@@ -76,15 +96,15 @@ def test_local_probe_reports_the_requested_endpoint_and_elapsed_time(
     response, requests = local_probe(callback, provider_id)
 
     assert [(request.method, str(request.url)) for request in requests] == [
-        ("GET", f"{provider_url}{probe_path}")
+        ("GET", f"{api_base}/models")
     ]
     assert response.json() == {
         "provider_id": provider_id,
         "status": "reachable",
         "label": "Reachable",
-        "base_url": provider_url,
+        "base_url": api_base,
         "status_code": 200,
-        "probe_path": probe_path,
+        "probe_path": "/models",
         "latency_ms": pytest.approx(12.5),
         "error_type": None,
     }
@@ -104,7 +124,7 @@ def test_catalog_local_provider_uses_its_configured_base_url(
     _, requests = local_probe(lambda _: httpx.Response(200), provider.provider_id)
 
     assert [str(request.url) for request in requests] == [
-        "http://127.0.0.1:9123/custom/api/tags"
+        "http://127.0.0.1:9123/custom/models"
     ]
 
 
@@ -167,17 +187,14 @@ def test_local_probe_returns_safe_failure_categories(
     assert failure.__name__ not in response.text
 
 
-@pytest.mark.parametrize("provider_url", ("", " \t "))
+@pytest.mark.parametrize("provider_url", (None, "", " \t "))
 def test_missing_local_url_has_no_network_probe_or_elapsed_time(
-    provider_url: str,
+    provider_url: str | None,
 ) -> None:
     app = create_test_app()
     runtime = runtime_for_app(app)
-    values = {
-        "LM_STUDIO_BASE_URL": ConfigValueState(value=provider_url, source="default")
-    }
     with (
-        patch.object(runtime, "admin_values", AsyncMock(return_value=values)),
+        patch.object(runtime, "local_api_base", return_value=provider_url),
         patch.object(admin_routes.httpx, "AsyncClient") as client,
         patch.object(admin_routes, "perf_counter") as clock,
     ):
@@ -190,7 +207,7 @@ def test_missing_local_url_has_no_network_probe_or_elapsed_time(
         "provider_id": "lmstudio",
         "status": "missing_url",
         "label": "Missing URL",
-        "base_url": provider_url,
+        "base_url": provider_url or "",
         "probe_path": "/models",
         "latency_ms": None,
         "error_type": None,
