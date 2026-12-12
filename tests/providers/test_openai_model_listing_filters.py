@@ -301,7 +301,28 @@ def test_tool_capable_parser_reads_input_price() -> None:
     )
     by_id = {info.model_id: info for info in infos}
     assert by_id["priced"].input_price_per_token == 0.0000025
+    assert by_id["priced"].variable_pricing is False
     assert by_id["unpriced"].input_price_per_token is None
+    assert by_id["unpriced"].variable_pricing is False
+
+
+def test_openrouter_router_alias_is_flagged_variable_pricing() -> None:
+    infos = extract_tool_capable_model_infos(
+        {
+            "data": [
+                {
+                    "id": "openrouter/auto",
+                    "supported_parameters": ["tools"],
+                    "pricing": {"prompt": "-1"},
+                    "context_length": 2000000,
+                }
+            ]
+        },
+        provider_name="OPENROUTER",
+    )
+    (only,) = infos
+    assert only.variable_pricing is True
+    assert only.input_price_per_token is None
 
 
 def test_optional_sequence_items_exclude_only_confident_mismatches() -> None:

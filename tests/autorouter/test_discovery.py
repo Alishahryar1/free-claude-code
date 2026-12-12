@@ -115,3 +115,26 @@ def test_parse_model_scores_rejects_non_object() -> None:
 
 def test_parse_model_scores_reads_numbers() -> None:
     assert parse_model_scores('{"a/b": 8}') == {"a/b": 8.0}
+
+
+def test_variable_pricing_aliases_are_dropped() -> None:
+    """OpenRouter router aliases (price -1) must never be picked for a tier."""
+    aliases = [
+        ProviderModelInfo("openrouter/auto", variable_pricing=True),
+        ProviderModelInfo("openrouter/auto-beta", variable_pricing=True),
+    ]
+    concrete = [
+        _info("open_router/cheap", price=0.0000001),
+        _info("open_router/dear", price=0.00003),
+    ]
+    models = tier_models_from_infos([*aliases, *concrete])
+    picked = {*models.light, *models.standard, *models.heavy}
+    assert picked == {"open_router/cheap", "open_router/dear"}
+    assert "openrouter/auto" not in picked
+
+
+def test_only_aliases_yields_empty_tiers() -> None:
+    models = tier_models_from_infos(
+        [ProviderModelInfo("openrouter/auto", variable_pricing=True)]
+    )
+    assert models.light == models.standard == models.heavy == ()

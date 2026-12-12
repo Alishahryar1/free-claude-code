@@ -18,6 +18,9 @@ class ProviderModelInfo:
     reasoning_capability: ReasoningCapability = ReasoningCapability.UNKNOWN
     # Provider-reported input price in USD per token, when the provider lists it.
     input_price_per_token: float | None = None
+    # A router alias (price depends on the route) rather than a concrete model.
+    # Auto routing must not pick one for a tier.
+    variable_pricing: bool = False
 
 
 @dataclass(frozen=True, slots=True)

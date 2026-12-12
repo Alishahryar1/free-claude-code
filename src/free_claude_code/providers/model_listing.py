@@ -239,6 +239,7 @@ def extract_tool_capable_model_infos(
         if supported_parameter_names.isdisjoint({"tools", "tool_choice"}):
             continue
         capability_parameters = _optional_string_sequence(supported_parameters)
+        raw_price = _path(item, ("pricing", "prompt"))
         model_infos.add(
             _ProviderModelInfo(
                 model_id=model_id,
@@ -259,9 +260,8 @@ def extract_tool_capable_model_infos(
                 max_output_tokens=optional_positive_int(
                     _path(item, ("top_provider", "max_completion_tokens"))
                 ),
-                input_price_per_token=optional_price_per_token(
-                    _path(item, ("pricing", "prompt"))
-                ),
+                input_price_per_token=optional_price_per_token(raw_price),
+                variable_pricing=is_variable_price(raw_price),
             )
         )
 
@@ -450,6 +450,23 @@ def optional_price_per_token(value: object) -> float | None:
     if isinstance(value, int | float) and value >= 0:
         return float(value)
     return None
+
+
+def is_variable_price(value: object) -> bool:
+    """Whether a price is a negative sentinel, as OpenRouter sends for routers.
+
+    OpenRouter marks router aliases (``openrouter/auto``) with ``pricing.prompt``
+    of ``-1``: the real price depends on the route it picks. Such an entry is not
+    a concrete model, so auto routing must not rank or select it.
+    """
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return False
+    return isinstance(value, int | float) and value < 0
 
 
 def live_provider_context_window_consensus(item: object) -> int | None:

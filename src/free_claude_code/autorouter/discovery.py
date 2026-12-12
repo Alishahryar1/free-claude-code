@@ -45,9 +45,15 @@ def tier_models_from_infos(
     *,
     by_price: bool = True,
 ) -> TierModels:
-    """Split discovered models into thirds, cheapest first."""
+    """Split discovered models into thirds, cheapest first.
+
+    Router aliases (``variable_pricing``) are dropped: their price depends on
+    the route they pick, so they cannot be ranked or served as a tier model.
+    """
     scores = scores or {}
-    models = [info for info in infos if info.model_id.strip()]
+    models = [
+        info for info in infos if info.model_id.strip() and not info.variable_pricing
+    ]
 
     def key(info: ProviderModelInfo) -> tuple[float, float, str]:
         price = model_rank(info, scores) if by_price else float("-inf")
