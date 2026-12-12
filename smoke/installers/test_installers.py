@@ -936,6 +936,8 @@ cp "$source" "$output"
         fixtures / "claude-installer.sh",
         """#!/bin/sh
 echo "claude-install" >> "$CALL_LOG"
+[ -n "${FAKE_CLAUDE_INSTALLER_STDOUT:-}" ] && printf '%s\\n' "$FAKE_CLAUDE_INSTALLER_STDOUT"
+[ -n "${FAKE_CLAUDE_INSTALLER_STDERR:-}" ] && printf '%s\\n' "$FAKE_CLAUDE_INSTALLER_STDERR" >&2
 [ "$FAIL_STEP" = "claude-install" ] && exit 21
 mkdir -p "$HOME/.local/bin"
 cp "$FAKE_FIXTURES/claude-command.sh" "$HOME/.local/bin/claude"
@@ -6428,6 +6430,80 @@ def test_install_sh_piped_failure_retries_downloaded_installer(
         in retry
     )
     assert f"| FCC_INSTALL_VERSION='{RELEASE_VERSION}' sh -s --" in retry
+
+
+def test_install_sh_records_failing_installer_output_in_the_log(
+    posix_harness: PosixHarness,
+) -> None:
+    # Issue #2577: the log recorded only FCC's own steps, so an attached log
+    # showed nothing about why an upstream installer (e.g. 'claude install')
+    # failed, leaving bug reports undiagnosable.
+    posix_harness.env["FAKE_CLAUDE_INSTALLER_STDOUT"] = (
+        "claude-installer: simulated stdout detail"
+    )
+    posix_harness.env["FAKE_CLAUDE_INSTALLER_STDERR"] = (
+        "claude-installer: simulated stderr detail"
+    )
+    result = posix_harness.run(fail_step="claude-install")
+
+    assert result.returncode != 0
+    log_files = list(
+        (Path(posix_harness.env["HOME"]) / ".fcc" / "logs").glob("install-*.log")
+    )
+    assert len(log_files) == 1
+    log_text = log_files[0].read_text(encoding="utf-8")
+    assert "claude-installer: simulated stdout detail" in log_text
+    assert "claude-installer: simulated stderr detail" in log_text
+    # Both streams still reach the terminal (the capture merges them into
+    # stdout), and stderr carries the failure message with the log path.
+    assert "claude-installer: simulated stdout detail" in result.stdout
+    assert "claude-installer: simulated stderr detail" in result.stdout
+    assert "exit code 21" in result.stderr
+    assert str(log_files[0]) in result.stderr
+
+
+def test_install_sh_records_successful_installer_output_in_the_log(
+    posix_harness: PosixHarness,
+) -> None:
+    posix_harness.env["FAKE_CLAUDE_INSTALLER_STDOUT"] = (
+        "claude-installer: launcher ready"
+    )
+    posix_harness.env["FAKE_CLAUDE_INSTALLER_STDERR"] = "claude-installer: notice"
+    result = posix_harness.run()
+
+    assert result.returncode == 0, result.stderr
+    log_files = list(
+        (Path(posix_harness.env["HOME"]) / ".fcc" / "logs").glob("install-*.log")
+    )
+    assert len(log_files) == 1
+    log_text = log_files[0].read_text(encoding="utf-8")
+    assert "claude-installer: launcher ready" in log_text
+    assert "claude-installer: notice" in log_text
+    assert "claude-installer: launcher ready" in result.stdout
+    assert "claude-installer: notice" in result.stdout
+
+
+def test_install_sh_stops_when_a_function_interpreter_fails_early(
+    posix_harness: PosixHarness,
+) -> None:
+    # OpenCode runs its downloaded script through a same-shell function whose
+    # fail() exits the capture subshell before the status file is written. An
+    # empty status must abort the install, not pass as success.
+    body = """
+initialize_install_log
+failing_interpreter() {
+    printf 'interpreter: dying\\n'
+    fail "interpreter exploded before reporting status"
+}
+download_and_run "https://claude.ai/install.sh" failing_interpreter "Test Agent"
+printf 'UNREACHABLE\\n'
+"""
+    result = posix_harness.run_functions(body)
+
+    assert result.returncode != 0
+    assert "UNREACHABLE" not in result.stdout
+    assert "interpreter exploded before reporting status" in result.stdout
+    assert "failed before its status was recorded" in result.stderr
 
 
 def _assert_installer_shows_selected_plan_and_next_steps(

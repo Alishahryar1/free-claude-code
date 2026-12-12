@@ -41,6 +41,7 @@ enable_rtk_headroom=0
 torch_backend=""
 temporary_file=""
 temporary_binary=""
+temporary_status=""
 tool_bin=""
 pi_available=0
 rtk_path=""
@@ -414,6 +415,9 @@ cleanup() {
     if [ -n "$temporary_binary" ] && [ -e "$temporary_binary" ]; then
         rm -f "$temporary_binary"
     fi
+    if [ -n "$temporary_status" ] && [ -e "$temporary_status" ]; then
+        rm -f "$temporary_status"
+    fi
 }
 
 trap 'finish_install "$?"' EXIT
@@ -538,6 +542,14 @@ require_command() {
     fi
 }
 
+run_downloaded_installer() {
+    if [ "$non_interactive" -eq 1 ]; then
+        CODEX_NON_INTERACTIVE=1 "$interpreter" "$temporary_file" "$@"
+    else
+        "$interpreter" "$temporary_file" "$@"
+    fi
+}
+
 download_and_run() {
     url=$1
     interpreter=$2
@@ -591,20 +603,40 @@ download_and_run() {
             quote_arg "$arg"
         done
         printf '\n'
-        if CODEX_NON_INTERACTIVE=1 "$interpreter" "$temporary_file" "$@"; then
-            :
-        else
-            status=$?
-            fail "$label installation failed with exit code $status."
-        fi
     else
         print_command "$interpreter" "$temporary_file" "$@"
-        if "$interpreter" "$temporary_file" "$@"; then
-            :
-        else
-            status=$?
-            fail "$label installation failed with exit code $status."
+    fi
+
+    installer_status=0
+    if [ -n "$install_log" ]; then
+        # Record the upstream installer's output in the log while still
+        # streaming it to the terminal, so an attached log shows why e.g.
+        # 'claude install' failed (#2577). A pipeline subshell cannot assign
+        # the exit status to this shell, so it lands in a temporary file.
+        temporary_status=$(mktemp "${TMPDIR:-/tmp}/fcc-status.XXXXXX") ||
+            fail "Unable to create a temporary status file for $label."
+        {
+            # An interpreter that is a shell function (OpenCode) may call fail
+            # and exit this subshell before the status file is written; the
+            # empty-status guard below still stops the install.
+            run_downloaded_installer "$@" || installer_status=$?
+            printf '%s\n' "$installer_status" > "$temporary_status"
+        } 2>&1 | tee -a "$install_log" ||
+            printf 'warning: Could not record installer output in the log.\n' >&2
+        installer_status=$(cat "$temporary_status" 2>/dev/null || true)
+        rm -f "$temporary_status"
+        temporary_status=""
+        if [ -z "$installer_status" ]; then
+            fail "$label installation failed before its status was recorded; see the installer error above."
         fi
+    else
+        run_downloaded_installer "$@" || installer_status=$?
+    fi
+    if [ "$installer_status" -ne 0 ]; then
+        if [ -n "$install_log" ]; then
+            fail "$label installation failed with exit code $installer_status. The installer's own output above is recorded in $install_log; attach that file when reporting this issue."
+        fi
+        fail "$label installation failed with exit code $installer_status."
     fi
 
     write_install_log "$label installer completed after $(($(date +%s) - installer_started))s"
