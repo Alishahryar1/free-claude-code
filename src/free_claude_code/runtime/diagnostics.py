@@ -77,6 +77,8 @@ ROUTING_FIELDS = (
     "auto_heavy_models",
     "auto_escalate_error_streak",
     "auto_routing_prices",
+    "auto_model_scores",
+    "auto_routing_by_price",
     "auto_no_train_models",
     "auto_sensitive_mode",
     "auto_secret_action",

@@ -180,7 +180,6 @@ def extract_openai_model_infos(
             else _optional_positive_int_at_path(item, context_window_tokens_path)
         )
         max_output_tokens = _optional_positive_int_at_path(item, max_output_tokens_path)
-
         if not included:
             continue
 
@@ -259,6 +258,9 @@ def extract_tool_capable_model_infos(
                 ),
                 max_output_tokens=optional_positive_int(
                     _path(item, ("top_provider", "max_completion_tokens"))
+                ),
+                input_price_per_token=optional_price_per_token(
+                    _path(item, ("pricing", "prompt"))
                 ),
             )
         )
@@ -434,6 +436,20 @@ def optional_input_modalities(
 def optional_positive_int(value: object) -> int | None:
     """Return an exact positive integer, otherwise unknown."""
     return value if type(value) is int and value > 0 else None
+
+
+def optional_price_per_token(value: object) -> float | None:
+    """Parse a USD-per-token price, which providers send as a numeric string."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    if isinstance(value, int | float) and value >= 0:
+        return float(value)
+    return None
 
 
 def live_provider_context_window_consensus(item: object) -> int | None:

@@ -243,7 +243,8 @@ def _choose(
     """First candidate the request fits. If none fit, send the first and let the provider fail."""
     if not candidates:
         raise InvalidRequestError(
-            "model 'auto' is selected but no AUTO_*_MODELS are configured."
+            "model 'auto' has no candidates: no AUTO_*_MODELS are configured and no "
+            "provider models were discovered yet."
         )
     if accepts is None:
         return candidates[0]

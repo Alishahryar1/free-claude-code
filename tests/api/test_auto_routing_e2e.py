@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
+from free_claude_code.config.api_keys import normalize_api_keys
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import MessagesRequest
 from free_claude_code.core.anthropic.models import ContentBlockToolUse
@@ -27,6 +28,7 @@ from tests.api.model_fallback_support import (
     fallback_client,
     text_stream,
 )
+from tests.api.support import provider_manager_for_app
 
 LIGHT_REF = "nvidia_nim/light-model"
 HEAVY_REF = "groq/heavy-model"
@@ -148,6 +150,38 @@ def test_auto_model_is_listed_only_when_routing_enabled() -> None:
 
     assert "auto" in enabled_ids
     assert "auto" not in disabled_ids
+
+
+def test_empty_tier_settings_pick_discovered_models_by_context_window() -> None:
+    """No AUTO_*_MODELS: tiers come from discovered models, smallest first."""
+    small = ControlledFallbackProvider(text="ok")
+    large = ControlledFallbackProvider(text="ok")
+    settings = Settings(
+        model="nvidia_nim/primary-model",
+        auto_routing_enabled=True,
+        nvidia_nim_api_keys=normalize_api_keys("test-key"),
+    )
+    with fallback_client(
+        small,
+        large,
+        settings=settings,
+        extra_providers={"open_router": ControlledFallbackProvider(text="ok")},
+    ) as client:
+        manager = provider_manager_for_app(client.app)
+        manager.cache_model_infos(
+            "nvidia_nim",
+            {
+                ProviderModelInfo("small-model", context_window_tokens=8_000),
+                ProviderModelInfo("large-model", context_window_tokens=400_000),
+            },
+        )
+        payload = _payload("e2e-discovered", [_user("tolong perbaiki typo di README")])
+        payload.pop("tools")
+        response = client.post("/v1/messages", json=payload)
+
+    assert response.status_code == 200, response.text
+    assert small.stream_models == ["small-model"]
+    assert large.stream_models == []
 
 
 def test_context_overflow_escalates_next_request_in_same_turn() -> None:

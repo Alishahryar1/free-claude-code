@@ -457,6 +457,16 @@ class Settings(BaseModel):
     auto_routing_prices: OptionalNonEmptyString = Field(
         default=None, validation_alias="AUTO_ROUTING_PRICES"
     )
+    # JSON object mapping provider/model to a manual 1-10 quality score. Used to
+    # rank discovered models, ahead of price and context window.
+    auto_model_scores: OptionalNonEmptyString = Field(
+        default=None, validation_alias="AUTO_MODEL_SCORES"
+    )
+    # Rank discovered models by provider-reported input price, ahead of context
+    # window. Set false to ignore price when the provider lists it.
+    auto_routing_by_price: bool = Field(
+        default=True, validation_alias="AUTO_ROUTING_BY_PRICE"
+    )
     # Model refs whose provider does not train on prompts. Anything else is "unknown".
     auto_no_train_models: OptionalNonEmptyString = Field(
         default=None, validation_alias="AUTO_NO_TRAIN_MODELS"

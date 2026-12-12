@@ -392,6 +392,19 @@ AUTO_HEAVY_MODELS=openrouter/<strong-model>
 
 Each variable is a comma-separated, ordered list of `provider/model` refs (first is primary, rest are fallbacks). Empty tiers fall back to the nearest configured tier. Prompt text is never logged.
 
+Leave all three empty to have FCC derive the tiers from the models it discovers from your connected providers. Ranking is layered, strongest signal first:
+
+1. `AUTO_MODEL_SCORES` — a JSON object of manual `provider/model` → `1-10` scores, on the same scale as dollars per 1M input tokens (`10` ranks like an expensive model).
+2. Provider-reported input price, when the provider lists one (OpenRouter does). Cheapest models go to `LIGHT`.
+3. Context window size, smallest first, as the last resort.
+
+```dotenv
+AUTO_MODEL_SCORES='{"openrouter/anthropic/claude-opus":"12","openrouter/meta/llama-3-8b":"1"}'
+AUTO_ROUTING_BY_PRICE=true   # false: ignore price and rank by context window only
+```
+
+No ranking is a real capability score. Set `AUTO_*_MODELS` when you care which exact model serves each tier.
+
 If a turn's latest tool results fail `AUTO_ESCALATE_ERROR_STREAK` times in a row (default `3`), the turn moves up one tier (capped at `STANDARD`). Each escalation is logged with its reason.
 
 A provider failure (429 or 5xx) or a context-overflow error (400 "prompt is too long") escalates the next request in the same turn. Malformed tool JSON, empty responses, and mid-stream errors do not escalate yet.

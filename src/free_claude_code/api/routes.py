@@ -11,7 +11,11 @@ from loguru import logger
 from pydantic import ValidationError
 
 from free_claude_code.application.errors import ApplicationError, InvalidRequestError
-from free_claude_code.application.ports import ProviderResolver, RequestRuntimeLease
+from free_claude_code.application.ports import (
+    ModelCatalogSnapshot,
+    ProviderResolver,
+    RequestRuntimeLease,
+)
 from free_claude_code.application.routing import ModelRouter, supports_native_messages
 from free_claude_code.autorouter.auto import (
     TIER_LOCK,
@@ -22,6 +26,10 @@ from free_claude_code.autorouter.auto import (
 )
 from free_claude_code.autorouter.capability import make_accepts, request_needs
 from free_claude_code.autorouter.decision_log import record_auto_decision
+from free_claude_code.autorouter.discovery import (
+    parse_model_scores,
+    tier_models_from_infos,
+)
 from free_claude_code.autorouter.llm import LlmClassifier, chat_completion_text
 from free_claude_code.autorouter.privacy import PrivacyPolicy
 from free_claude_code.autorouter.tiers import TierModels, parse_tier_models
@@ -180,11 +188,25 @@ async def probe_chat(_auth=Depends(require_proxy_auth)):
     return _probe_response("POST, HEAD, OPTIONS")
 
 
-def _auto_tier_models(settings: Settings) -> TierModels:
-    return TierModels(
-        light=parse_tier_models(settings.auto_light_models),
-        standard=parse_tier_models(settings.auto_standard_models),
-        heavy=parse_tier_models(settings.auto_heavy_models),
+def _auto_tier_models(settings: Settings, snapshot: ModelCatalogSnapshot) -> TierModels:
+    if (
+        settings.auto_light_models
+        or settings.auto_standard_models
+        or settings.auto_heavy_models
+    ):
+        return TierModels(
+            light=parse_tier_models(settings.auto_light_models),
+            standard=parse_tier_models(settings.auto_standard_models),
+            heavy=parse_tier_models(settings.auto_heavy_models),
+        )
+    # ponytail: no explicit pools means rank the discovered models. Scores win
+    # over price, price over context window. Skipped: a real capability score;
+    # no provider reports one. Add a benchmark table when quality matters more
+    # than cost, and let it feed AUTO_MODEL_SCORES.
+    return tier_models_from_infos(
+        snapshot.cached_prefixed_model_infos(),
+        parse_model_scores(settings.auto_model_scores),
+        by_price=settings.auto_routing_by_price,
     )
 
 
@@ -279,7 +301,7 @@ async def _create_messages_response(
             auto_session, auto_turn = auto_keys(raw)
             auto_decision = await route_auto_async(
                 raw,
-                _auto_tier_models(lease.settings),
+                _auto_tier_models(lease.settings, services.requests.catalog_snapshot()),
                 error_streak_limit=lease.settings.auto_escalate_error_streak,
                 accepts=make_accepts(request_needs(raw), lease.model_info),
                 privacy=_auto_privacy(lease.settings),

@@ -282,6 +282,28 @@ def test_tool_capable_parser_retains_exact_input_modalities() -> None:
     )
 
 
+def test_tool_capable_parser_reads_input_price() -> None:
+    infos = extract_tool_capable_model_infos(
+        {
+            "data": [
+                {
+                    "id": "priced",
+                    "supported_parameters": ["tools"],
+                    "pricing": {"prompt": "0.0000025", "completion": "0.00001"},
+                },
+                {
+                    "id": "unpriced",
+                    "supported_parameters": ["tools"],
+                },
+            ]
+        },
+        provider_name="TEST",
+    )
+    by_id = {info.model_id: info for info in infos}
+    assert by_id["priced"].input_price_per_token == 0.0000025
+    assert by_id["unpriced"].input_price_per_token is None
+
+
 def test_optional_sequence_items_exclude_only_confident_mismatches() -> None:
     model_infos = extract_openai_model_infos(
         {

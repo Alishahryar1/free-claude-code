@@ -16,6 +16,8 @@ class ProviderModelInfo:
     context_window_tokens: int | None = None
     max_output_tokens: int | None = None
     reasoning_capability: ReasoningCapability = ReasoningCapability.UNKNOWN
+    # Provider-reported input price in USD per token, when the provider lists it.
+    input_price_per_token: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

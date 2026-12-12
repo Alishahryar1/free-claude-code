@@ -35,6 +35,8 @@ Companion docs: [design/auto-routing-spike.md](./design/auto-routing-spike.md) h
 
 - Settings live in [settings.py](../src/free_claude_code/config/settings.py). Auto routing adds `AUTO_LIGHT_MODELS`, `AUTO_STANDARD_MODELS`, and `AUTO_HEAVY_MODELS` (lines ~442–448). Each is an ordered, comma-separated list of `provider/model` refs.
 - Values are parsed and validated by `parse_tier_models` in [tiers.py](../src/free_claude_code/autorouter/tiers.py).
+- When all three are unset, tiers are derived from discovered provider models in [discovery.py](../src/free_claude_code/autorouter/discovery.py). Ranking is layered: `AUTO_MODEL_SCORES` (manual `provider/model` → 1-10, same scale as $/1M tokens) wins over a provider-reported input price (cheapest → LIGHT), which wins over context window (smallest first). `AUTO_ROUTING_BY_PRICE=false` drops the price layer. None of these is a true capability score; setting any `AUTO_*_MODELS` variable disables derivation. `AUTO_ROUTING_ENABLED` starts discovery at server startup, so the first `auto` request may arrive before any models are cached.
+- `AUTO_ROUTING_PRICES` remains separate: it feeds `fcc-routing stats` cost estimates, not tier selection.
 - Env vars are the MVP. The Admin UI can read the same fields later. No model names are hardcoded.
 
 ## 5a. Privacy guard
