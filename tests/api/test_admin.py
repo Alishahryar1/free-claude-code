@@ -2720,3 +2720,29 @@ def test_admin_launch_url_uses_loopback_for_wildcard_host() -> None:
     settings = Settings.model_construct(host="0.0.0.0", port=8082)
 
     assert local_admin_url(settings) == "http://127.0.0.1:8082/admin"
+
+
+def test_admin_minimax_endpoint_is_visible_and_persisted(monkeypatch, tmp_path):
+    _set_home(monkeypatch, tmp_path)
+    _clear_process_config(monkeypatch)
+    app = create_test_app()
+    client = _local_client(app)
+    fields = {
+        field["key"]: field
+        for field in client.get("/admin/api/config").json()["fields"]
+    }
+    assert "MINIMAX_BASE_URL" in fields
+    endpoint = "https://api.minimaxi.com/v1"
+    response = post_config(
+        client,
+        "/admin/api/config/apply",
+        json={"values": {"MINIMAX_BASE_URL": endpoint}},
+    )
+    assert response.status_code == 200
+    assert response.json()["applied"] is True
+    assert f"MINIMAX_BASE_URL={endpoint}" in (tmp_path / ".fcc" / ".env").read_text()
+    fields = {
+        field["key"]: field
+        for field in client.get("/admin/api/config").json()["fields"]
+    }
+    assert fields["MINIMAX_BASE_URL"]["value"] == endpoint

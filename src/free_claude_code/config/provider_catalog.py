@@ -578,6 +578,7 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_env="MINIMAX_API_KEY",
         credential_url="https://platform.minimax.io/user-center/basic-information/interface-key",
         default_base_url=MINIMAX_DEFAULT_BASE,
+        base_url_env="MINIMAX_BASE_URL",
         proxy_env="MINIMAX_PROXY",
     ),
     "cerebras": ProviderDescriptor(
