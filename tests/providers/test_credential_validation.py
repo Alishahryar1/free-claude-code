@@ -70,6 +70,15 @@ CASES: list[tuple[str, str, JsonValue, int | None]] = [
     ("experiential", "https://api.experientiallabs.ai/v1/models", {"data": []}, 401),
     ("orcarouter", "https://api.orcarouter.ai/v1/models", {"data": []}, 401),
     (
+        "bf16",
+        "https://api.bf16.ai/v1/me",
+        {
+            "object": "account",
+            "balance": {"available_usd": 12.5, "reserved_usd": 0.0},
+        },
+        401,
+    ),
+    (
         "xkiro",
         "https://api.xkiro.com/v1/usage",
         {
