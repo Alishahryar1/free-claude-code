@@ -145,6 +145,107 @@ def provider_load_guard(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     assert attempted == [], f"Browser fixture loaded real providers: {attempted}"
 
 
+# Ports Chromium refuses with net::ERR_UNSAFE_PORT; an OS-assigned port that
+# lands here would make every page.goto fail. Mirrors net/base/port_util.cc.
+_CHROMIUM_RESTRICTED_PORTS = frozenset(
+    {
+        7,
+        9,
+        11,
+        13,
+        15,
+        17,
+        19,
+        20,
+        21,
+        22,
+        23,
+        25,
+        37,
+        42,
+        43,
+        53,
+        69,
+        77,
+        79,
+        87,
+        95,
+        101,
+        102,
+        103,
+        104,
+        109,
+        110,
+        111,
+        113,
+        115,
+        117,
+        119,
+        123,
+        135,
+        137,
+        139,
+        143,
+        161,
+        179,
+        389,
+        427,
+        465,
+        512,
+        513,
+        514,
+        515,
+        526,
+        530,
+        531,
+        532,
+        540,
+        548,
+        554,
+        556,
+        563,
+        587,
+        601,
+        636,
+        989,
+        990,
+        993,
+        995,
+        1719,
+        1720,
+        1723,
+        2049,
+        3659,
+        4045,
+        4190,
+        5060,
+        5061,
+        6000,
+        6566,
+        6665,
+        6666,
+        6667,
+        6668,
+        6669,
+        6697,
+        10080,
+    }
+)
+
+
+def _bind_browser_loadable_listener() -> socket.socket:
+    """Bind an OS-assigned loopback port that Chromium will actually load."""
+    for _ in range(64):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        address: tuple[str, int] = listener.getsockname()
+        if address[1] not in _CHROMIUM_RESTRICTED_PORTS:
+            return listener
+        listener.close()
+    raise RuntimeError("could not bind a port Chromium allows")
+
+
 @pytest.fixture
 def admin_base_url(
     request: pytest.FixtureRequest,
@@ -351,9 +452,7 @@ def admin_base_url(
         local_provider_result,
     )
 
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("127.0.0.1", 0))
+    listener = _bind_browser_loadable_listener()
     listener.listen(128)
     address: tuple[str, int] = listener.getsockname()
     port = address[1]
