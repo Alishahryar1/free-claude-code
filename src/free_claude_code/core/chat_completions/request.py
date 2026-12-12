@@ -292,17 +292,27 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
         if isinstance(text := message.get(key), str) and text
     ]
     carriers: list[JsonObject] = []
+    previous: tuple[str, int] | None = None
+    owner: JsonValue = None
     for detail in details:
         kind = detail.get("type")
         if kind == "reasoning.encrypted":
             carriers.append(detail)
+            previous = None
         elif kind in ("reasoning.text", "reasoning.summary"):
             if detail.get("signature"):
                 raise ChatConversionError(
                     "Signed reasoning details require native Chat egress"
                 )
+            # Raw stream consumers may return fragments separately. Only the
+            # first fragment of an indexed record carries its source ID.
+            index = detail.get("index")
+            position = (kind, index) if type(index) is int and index >= 0 else None
+            if "id" in detail or position is None or position != previous:
+                owner = detail.get("id")
+            previous = position
             readable.extend(
-                (detail.get("id"), text, summary)
+                (owner, text, summary)
                 for text, summary in readable_reasoning({"reasoning_details": [detail]})
             )
         else:

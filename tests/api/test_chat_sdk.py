@@ -9,7 +9,7 @@ import httpx
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 from openai.types.chat import (
     ChatCompletionAssistantMessageParam,
     ChatCompletionMessageParam,
@@ -31,7 +31,7 @@ from tests.api.test_four_protocol_matrix import (
 )
 from tests.api.test_native_tool_wire_contract import parallel_responses, public_frames
 from tests.api.test_new_protocol_recovery import native_text
-from tests.providers.test_history_transports import _native
+from tests.providers.test_history_transports import _events_for, _native
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import decode_object, object_array, object_payload
 
@@ -114,6 +114,12 @@ def tool_turn(protocol: str, protected: bool) -> list[JsonObject]:
             parts.pop(0)
             parts[0].pop("thoughtSignature")
     elif protocol == "messages":
+        split_thinking(events)
+    return events
+
+
+def split_thinking(events: list[JsonObject]) -> None:
+    if events[1]["type"] == "content_block_start":
         block = object_payload(events[1]["content_block"])
         block["thinking"] = ""
         signature = block.pop("signature")
@@ -126,7 +132,49 @@ def tool_turn(protocol: str, protected: bool) -> list[JsonObject]:
             )
         ]
         events[2:2] = deltas
-    return events
+    else:
+        delta = events[2]
+        events[2:3] = [{**delta, "delta": "Find "}, {**delta, "delta": "17."}]
+        for index, event in enumerate(events):
+            event["sequence_number"] = index
+
+
+class AssistantWithDetails(ChatCompletionAssistantMessageParam):
+    reasoning_details: list[JsonObject]
+
+
+@pytest.mark.parametrize("protocol", ["messages", "responses"])
+def test_raw_reasoning_fragments_replay_only_if_unchanged(protocol: str) -> None:
+    events = _events_for(protocol)
+    split_thinking(events)
+    with chat_client(protocol, events, text_turn(protocol, "ok")) as (client, sent):
+        details: list[JsonObject] = []
+        with client.chat.completions.create(
+            model="public", messages=[PROMPT], stream=True
+        ) as chunks:
+            for chunk in chunks:
+                for choice in chunk.choices:
+                    delta: JsonObject = choice.delta.model_dump(
+                        mode="json", exclude_none=True
+                    )
+                    details.extend(object_array(delta.get("reasoning_details", [])))
+        assert [part["index"] for part in details] == [0, 0, 1]
+        assistant: AssistantWithDetails = {
+            "role": "assistant",
+            "reasoning_details": details,
+        }
+        followup: ChatCompletionUserMessageParam = {"role": "user", "content": "next"}
+        assert answer(client, assistant, followup)["content"] == "ok"
+        history = (
+            object_array(sent[-1]["messages"])[1]["content"]
+            if protocol == "messages"
+            else sent[-1]["input"]
+        )
+        assert object_array(history).count(_native(protocol)) == 1
+        details[1]["text" if protocol == "messages" else "summary"] = "edited"
+        with pytest.raises(BadRequestError, match="Readable reasoning changed"):
+            answer(client, assistant, followup)
+        assert len(sent) == 2
 
 
 @pytest.mark.parametrize(
