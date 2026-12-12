@@ -42,6 +42,17 @@ def test_ollama_openai_chat_e2e(smoke_config: SmokeConfig) -> None:
     )
 
 
+@pytest.mark.smoke_target("rapid_mlx")
+def test_rapid_mlx_openai_chat_e2e(smoke_config: SmokeConfig) -> None:
+    _local_provider_messages_e2e(
+        smoke_config,
+        provider="rapid_mlx",
+        base_url=build_provider_config(
+            PROVIDER_CATALOG["rapid_mlx"], smoke_config.settings
+        ).base_url,
+    )
+
+
 def _local_provider_messages_e2e(
     smoke_config: SmokeConfig,
     *,

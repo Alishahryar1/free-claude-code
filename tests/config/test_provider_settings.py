@@ -141,6 +141,7 @@ def test_blank_values_are_unset_and_options_take_their_defaults() -> None:
         ("vertex", ("VERTEX_PROJECT_ID",)),
         ("lmstudio", ("LM_STUDIO_BASE_URL",)),
         ("llamacpp", ("LLAMACPP_BASE_URL",)),
+        ("rapid_mlx", ("RAPID_MLX_BASE_URL",)),
         ("ollama", ("OLLAMA_BASE_URL",)),
         ("alibaba_cloud", ("ALIBABA_CLOUD_API_KEY",)),
         ("bedrock", ("AWS_BEARER_TOKEN_BEDROCK",)),

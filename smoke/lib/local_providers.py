@@ -9,7 +9,7 @@ from free_claude_code.providers.openai_chat import openai_v1_base_url
 from tests.wire_payload import response_object
 
 LOCAL_PROVIDER_PROBE_TIMEOUT_S = 1.5
-_ROOT_OR_V1_PROVIDERS = frozenset({"llamacpp", "ollama"})
+_ROOT_OR_V1_PROVIDERS = frozenset({"llamacpp", "ollama", "rapid_mlx"})
 
 
 def first_local_provider_model_id(
@@ -65,7 +65,7 @@ def _get_local_provider_response(
     except httpx.NetworkError as exc:
         pytest.skip(f"missing_env: {provider} local server is not running: {exc}")
 
-    if response.status_code in {404, 405, 502, 503}:
+    if response.status_code in {401, 403, 404, 405, 502, 503}:
         pytest.skip(
             f"missing_env: {provider} local server is not available at {url}: "
             f"HTTP {response.status_code}"

@@ -40,3 +40,15 @@ def test_ollama_models_endpoint_when_available(smoke_config: SmokeConfig) -> Non
         ).base_url,
         timeout_s=smoke_config.timeout_s,
     )
+
+
+@pytest.mark.live
+@pytest.mark.smoke_target("rapid_mlx")
+def test_rapid_mlx_models_endpoint_when_available(smoke_config: SmokeConfig) -> None:
+    first_local_provider_model_id(
+        "rapid_mlx",
+        build_provider_config(
+            PROVIDER_CATALOG["rapid_mlx"], smoke_config.settings
+        ).base_url,
+        timeout_s=smoke_config.timeout_s,
+    )

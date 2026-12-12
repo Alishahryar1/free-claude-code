@@ -30,6 +30,7 @@ from free_claude_code.config.provider_catalog import (
     ProviderAuthKind,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.urls import openai_v1_base_url
 from free_claude_code.core.version import package_version
 
 from .admin_security import require_loopback_admin
@@ -173,7 +174,9 @@ async def local_provider_status(
     values = await services.admin.admin_values()
     base_url = values[descriptor.base_url_env].value
     return await _check_local_provider(
-        provider_id, base_url or "", descriptor.local_probe_path
+        provider_id,
+        base_url or "",
+        descriptor.local_probe_path,
     )
 
 
@@ -540,6 +543,8 @@ async def _check_local_provider(
             "error_type": None,
         }
 
+    if provider_id == "rapid_mlx":
+        clean_url = openai_v1_base_url(clean_url)
     url = f"{clean_url}{path}"
     started = perf_counter()
     try:

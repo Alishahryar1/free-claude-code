@@ -117,6 +117,7 @@ _BASE_ENV: dict[str, object] = {
     "WANDB_API_KEY": "test_wandb_key",
     "LM_STUDIO_BASE_URL": "http://localhost:1234/v1",
     "LLAMACPP_BASE_URL": "http://localhost:8080/v1",
+    "RAPID_MLX_BASE_URL": "http://localhost:8000/v1",
     "OLLAMA_BASE_URL": "http://localhost:11434",
     "OLLAMA_API_KEY": "test_ollama_cloud_key",
     "POOLSIDE_API_KEY": "test_poolside_key",
@@ -818,6 +819,7 @@ def test_azure_openai_provider_config_reports_missing_resource_url() -> None:
     [
         ("lmstudio", "lm-studio"),
         ("llamacpp", "llamacpp"),
+        ("rapid_mlx", "rapid-mlx"),
         ("ollama", "ollama"),
     ],
 )
@@ -1124,6 +1126,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "cloudflare": CloudflareProvider,
         "lmstudio": LMStudioProvider,
         "llamacpp": OpenAIChatProvider,
+        "rapid_mlx": OpenAIChatProvider,
         "ollama": OpenAIChatProvider,
         "ollama_cloud": OpenAIChatProvider,
         "wafer": OpenAIChatProvider,
@@ -1691,3 +1694,29 @@ def test_xkiro_requires_key_despite_public_catalog() -> None:
         build_provider_config(
             PROVIDER_CATALOG["xkiro"], _make_settings(XKIRO_API_KEY=None)
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "base_url", ["http://localhost:8000", "http://localhost:8000/v1/"]
+)
+async def test_rapid_mlx_factory_resolves_settings(base_url: str) -> None:
+    settings = _make_settings(
+        RAPID_MLX_BASE_URL=base_url, RAPID_MLX_PROXY="http://proxy.test:8080"
+    )
+    config = build_provider_config(PROVIDER_CATALOG["rapid_mlx"], settings)
+    with patch(
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+    ) as openai_client:
+        provider = await create_provider(
+            "rapid_mlx",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+    assert config.api_key == "rapid-mlx"
+    assert config.base_url == base_url
+    assert config.proxy == "http://proxy.test:8080"
+    assert isinstance(provider, OpenAIChatProvider)
+    assert provider._api_key == "rapid-mlx"
+    assert provider._base_url == "http://localhost:8000/v1"
+    assert openai_client.call_args.kwargs["base_url"] == "http://localhost:8000/v1"
