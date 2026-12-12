@@ -16,8 +16,10 @@ from free_claude_code.core.gemini.response import gemini_finished, gemini_parts
 from free_claude_code.core.json_types import (
     DecimalJsonObject,
     DecimalJsonValue,
+    json_array,
     json_object,
     json_objects,
+    json_text,
     optional_string,
 )
 from free_claude_code.core.replay_finalization import finalize_replay
@@ -27,6 +29,25 @@ from free_claude_code.core.stream_recovery import DeliveredPrefix
 from .classifier_projection import ClassifierProjection
 from .generation_paths import WireApi
 from .stream_frames import frame_data, replace_frame_data
+
+
+class _ChatDetails:
+    """Assign SDK list positions only to translated details that survive overlap."""
+
+    def __init__(self, start: int = 0) -> None:
+        self._next = start
+        self._readable: tuple[str, str | None] | None = None
+
+    def assign(self, detail: DecimalJsonObject) -> None:
+        kind = json_text(detail["type"])
+        run = (kind, optional_string(detail.get("id")))
+        if run == self._readable:
+            # The SDK concatenates string fields, including a repeated ID.
+            detail.pop("id", None)
+        else:
+            self._next += 1
+            self._readable = None if kind == "reasoning.encrypted" else run
+        detail["index"] = self._next - 1
 
 
 class PacketPublication:
@@ -44,6 +65,8 @@ class PacketPublication:
         self._replacement = False
         self._public_id: str | None = None
         self._created_at: DecimalJsonValue = None
+        self._chat_role_published = False
+        self._chat_details = _ChatDetails()
         self._sequence = -1
         self._pending_starts: list[str] = []
         self._replay_carriers: dict[str, str] = {}
@@ -81,6 +104,7 @@ class PacketPublication:
                     )
                     value, frame_released = self._publish(
                         frame,
+                        translated_chat=packet.translated_chat,
                         synthetic=synthetic,
                         content_released=content_released or released,
                     )
@@ -160,6 +184,11 @@ class PacketPublication:
             self._created_at = None
         if transition is not None:
             self._continuation.begin(handoff=transition == "handoff")
+            if self._wire_api == "chat":
+                message = self._delivered.items.get(0, {})
+                self._chat_details = _ChatDetails(
+                    len(json_array(message.get("reasoning_details") or []))
+                )
         elif self._continuation.active:
             self._continuation.restart_attempt()
         self._replacement = (
@@ -221,12 +250,24 @@ class PacketPublication:
             return
         payload = frame_data(frame)
         if payload is not None:
+            if self._wire_api == "chat" and not self._chat_role_published:
+                self._chat_role_published = any(
+                    choice.get("index") == 0
+                    and json_object(choice.get("delta") or {}).get("role")
+                    == "assistant"
+                    for choice in json_objects(payload.get("choices", []))
+                )
             self._delivered.observe(payload, count_progress=not synthetic)
         elif any(line.startswith("data:") for line in frame.splitlines()):
             self._delivered.unsafe_reason = "unknown_event"
 
     def _publish(
-        self, frame: str, *, synthetic: bool, content_released: bool
+        self,
+        frame: str,
+        *,
+        translated_chat: bool,
+        synthetic: bool,
+        content_released: bool,
     ) -> tuple[str | None, bool]:
         """Keep replacement and failure envelopes in the public response lifecycle."""
         payload = frame_data(frame)
@@ -242,6 +283,20 @@ class PacketPublication:
 
         raw_kind = payload.get("type")
         if self._wire_api == "chat":
+            changed = False
+            for choice in json_objects(payload.get("choices", [])):
+                delta = json_object(choice.get("delta") or {})
+                if (
+                    self._continuation.active
+                    and self._chat_role_published
+                    and delta.get("role") == "assistant"
+                ):
+                    del delta["role"]
+                    changed = True
+                if translated_chat:
+                    for detail in json_objects(delta.get("reasoning_details", [])):
+                        self._chat_details.assign(detail)
+                        changed = True
             if self._public_id is None and isinstance(payload.get("id"), str):
                 self._public_id = payload["id"]
                 self._created_at = payload.get("created")
@@ -249,6 +304,8 @@ class PacketPublication:
                 payload["id"] = self._public_id
                 if self._created_at is not None:
                     payload["created"] = self._created_at
+                changed = True
+            if changed:
                 frame = replace_frame_data(frame, payload)
             if "error" in payload:
                 self._pending_starts.clear()

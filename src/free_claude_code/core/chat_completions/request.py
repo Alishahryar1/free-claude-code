@@ -221,7 +221,11 @@ def function_calls(message: JsonObject) -> list[JsonObject]:
             or not isinstance(call.get("id"), str)
         ):
             raise ChatConversionError("Only named function tool calls are supported")
-        if set(call) - {"id", "type", "function"}:
+        # The Chat SDK retains the stream position on completed calls. Only
+        # the call ID links a result to its request.
+        if set(call) - {"id", "type", "function", "index"}:
+            raise ChatConversionError("Unsupported tool call metadata")
+        if "index" in call and (type(call["index"]) is not int or call["index"] < 0):
             raise ChatConversionError("Unsupported tool call metadata")
         result.append(call)
     return result
@@ -288,17 +292,27 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
         if isinstance(text := message.get(key), str) and text
     ]
     carriers: list[JsonObject] = []
+    previous: tuple[str, int] | None = None
+    owner: JsonValue = None
     for detail in details:
         kind = detail.get("type")
         if kind == "reasoning.encrypted":
             carriers.append(detail)
+            previous = None
         elif kind in ("reasoning.text", "reasoning.summary"):
             if detail.get("signature"):
                 raise ChatConversionError(
                     "Signed reasoning details require native Chat egress"
                 )
+            # Raw stream consumers may return fragments separately. Only the
+            # first fragment of an indexed record carries its source ID.
+            index = detail.get("index")
+            position = (kind, index) if type(index) is int and index >= 0 else None
+            if "id" in detail or position is None or position != previous:
+                owner = detail.get("id")
+            previous = position
             readable.extend(
-                (detail.get("id"), text, summary)
+                (owner, text, summary)
                 for text, summary in readable_reasoning({"reasoning_details": [detail]})
             )
         else:

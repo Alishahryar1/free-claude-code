@@ -22,7 +22,7 @@ PAIRS = [(source, "chat") for source in ("chat", "messages", "responses", "gemin
 ]
 
 
-def native_text(text: str, complete: bool):
+def native_text(text: str, complete: bool) -> list[JsonObject]:
     candidate: JsonObject = {
         "index": 0,
         "content": {"role": "model", "parts": [{"text": text}]},
