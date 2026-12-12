@@ -56,11 +56,14 @@ class HTMLTextParser(HTMLParser):
         self.text_parts: list[str] = []
         self._in_title = False
         self._skip_depth = 0
+        self._svg_depth = 0
 
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in {"script", "style", "noscript"}:
             self._skip_depth += 1
+        elif tag == "svg":
+            self._svg_depth += 1
         elif tag == "title":
             self._in_title = True
 
@@ -68,6 +71,8 @@ class HTMLTextParser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag in {"script", "style", "noscript"} and self._skip_depth:
             self._skip_depth -= 1
+        elif tag == "svg" and self._svg_depth:
+            self._svg_depth -= 1
         elif tag == "title":
             self._in_title = False
 
@@ -77,6 +82,8 @@ class HTMLTextParser(HTMLParser):
         if not text:
             return
         if self._in_title:
-            self.title = f"{self.title} {text}".strip()
+            # An SVG <title> is an icon tooltip, not the document title.
+            if not self._svg_depth:
+                self.title = f"{self.title} {text}".strip()
         elif not self._skip_depth:
             self.text_parts.append(text)
