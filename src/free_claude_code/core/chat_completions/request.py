@@ -221,7 +221,11 @@ def function_calls(message: JsonObject) -> list[JsonObject]:
             or not isinstance(call.get("id"), str)
         ):
             raise ChatConversionError("Only named function tool calls are supported")
-        if set(call) - {"id", "type", "function"}:
+        # The Chat SDK retains the stream position on completed calls. Only
+        # the call ID links a result to its request.
+        if set(call) - {"id", "type", "function", "index"}:
+            raise ChatConversionError("Unsupported tool call metadata")
+        if "index" in call and (type(call["index"]) is not int or call["index"] < 0):
             raise ChatConversionError("Unsupported tool call metadata")
         result.append(call)
     return result

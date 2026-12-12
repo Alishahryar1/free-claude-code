@@ -13,16 +13,21 @@ from .stream_recovery import CompletedCall as CompletedCall
 class StreamOutput:
     frames: tuple[str, ...]
     completed_calls: tuple[CompletedCall, ...] = ()
+    translated_chat: bool = False
 
 
-def completed_output(frames: Iterable[str]) -> StreamOutput:
+def completed_output(
+    frames: Iterable[str], *, translated_chat: bool = False
+) -> StreamOutput:
     """Address calls in an already source-complete presentation, without retaining bodies.
 
     Only source owners may use this constructor. Serialization events are used to
     address the destination call, never to decide whether the source finished it.
     """
     packet = tuple(frame for frame in frames if frame)
-    return StreamOutput(packet, call_references(packet))
+    return StreamOutput(
+        packet, call_references(packet), translated_chat=translated_chat
+    )
 
 
 def call_references(frames: Iterable[str]) -> tuple[CompletedCall, ...]:
