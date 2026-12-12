@@ -239,6 +239,11 @@ def history_retry_body(
                 if isinstance(carrier, str) and is_replay(carrier):
                     candidate = decode_replay(carrier)
                     native = deepcopy(candidate.native)
+                    # Compare the wire shape without dropping saved reasoning text.
+                    wire_native = native
+                    if protocol == "responses" and "content" not in original:
+                        wire_native = native.copy()
+                        wire_native.pop("content", None)
                     details = native.get("reasoning_details")
                     if (
                         protocol == "chat"
@@ -247,7 +252,7 @@ def history_retry_body(
                     ):
                         replay, carrier_key, holder = candidate, field, native
                         parent, target_key = details, details.index(original)
-                    elif native == original:
+                    elif wire_native == original:
                         replay, carrier_key = candidate, field
                         holder = {"item": native}
                         parent, target_key = holder, "item"
