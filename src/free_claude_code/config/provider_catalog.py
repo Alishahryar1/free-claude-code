@@ -97,6 +97,8 @@ ATLASCLOUD_DEFAULT_BASE = "https://api.atlascloud.ai/v1"
 XKIRO_DEFAULT_BASE = "https://api.xkiro.com/v1"
 # Opper OpenAI-compatible Chat Completions gateway.
 OPPER_DEFAULT_BASE = "https://api.opper.ai/v3/compat"
+# Nodecode OpenAI-compatible Chat Completions API.
+NODECODE_DEFAULT_BASE = "https://api.nodecode.ai/v1"
 # Agnes AI OpenAI-compatible Chat Completions API.
 AGNES_DEFAULT_BASE = "https://apihub.agnes-ai.com/v1"
 # ZenMux OpenAI-compatible Chat Completions gateway.
@@ -781,6 +783,16 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         credential_url="https://platform.opper.ai/",
         default_base_url=OPPER_DEFAULT_BASE,
         proxy_env="OPPER_PROXY",
+    ),
+    "nodecode": ProviderDescriptor(
+        provider_id="nodecode",
+        display_name="Nodecode",
+        website_url="https://nodecode.ai/abliterated",
+        logo_filename="nodecode.svg",
+        credential_env="NODECODE_API_KEY",
+        credential_url="https://nodecode.ai/account/keys",
+        default_base_url=NODECODE_DEFAULT_BASE,
+        proxy_env="NODECODE_PROXY",
     ),
     "ollama_cloud": ProviderDescriptor(
         provider_id="ollama_cloud",
