@@ -23,6 +23,7 @@ from .constants import (
     PROVIDER_MAX_ATTEMPTS_DEFAULT,
 )
 from .custom_providers import CustomProviderDefinition, decode_custom_providers
+from .editor_profiles import encode_editor_model_profiles
 from .model_refs import ModelFallback, ModelFallbacks
 from .provider_catalog import (
     PROVIDER_CATALOG,
@@ -204,6 +205,10 @@ class Settings(BaseModel):
     model: NonEmptyString = Field(
         default=DEFAULT_MODEL,
         validation_alias="MODEL",
+    )
+    editor_model_profiles: str = Field(
+        default="{}",
+        validation_alias="EDITOR_MODEL_PROFILES",
     )
 
     # Per-model overrides (optional, use MODEL when unset)
@@ -478,6 +483,11 @@ class Settings(BaseModel):
                 "MODEL_FALLBACKS must not contain duplicate model/key pairs."
             )
         return value
+
+    @field_validator("editor_model_profiles")
+    @classmethod
+    def validate_editor_model_profiles(cls, value: str) -> str:
+        return encode_editor_model_profiles(value)
 
     @model_validator(mode="after")
     def check_nvidia_nim_api_key(self) -> Settings:

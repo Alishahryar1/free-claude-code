@@ -75,6 +75,13 @@ const VIEW_GROUPS = [
     sections: [],
     containerId: "codeRoot",
   },
+  {
+    id: "environment",
+    label: "Environment",
+    title: "Editor environment",
+    sections: [],
+    containerId: "view-environment",
+  },
 ];
 
 function viewFromLocation() {
@@ -190,7 +197,6 @@ async function refreshStartup() {
     const changed = !previous || previous.instance_id !== result.instance_id ||
       JSON.stringify(previous.startup) !== JSON.stringify(current);
     if (changed) void hydrateModelOptions();
-    if (changed) void window.CodeSessions?.refresh(result);
     pending = current.catalog === "starting" || current.catalog_file === "starting" ||
       current.code?.state === "starting" || current.messaging?.state === "starting" ||
       Object.values(current.integrations || {}).some((update) => update.state === "starting") ||
@@ -238,7 +244,6 @@ async function load({ providersOnly = false } = {}) {
   config.provider_status.push(...config.custom_providers.map((provider) => ({ ...provider, kind: "custom", status: "configured", settings_keys: [], missing_configuration_keys: [] })));
   state.config = config;
   state.configRefreshRequired = false;
-  window.CodeSessions.setProviderNames(config.custom_providers);
   state.startup = null;
   state.fields = new Map(config.fields.map((field) => [field.key, field]));
   if (!providersOnly) renderNav();
@@ -251,8 +256,8 @@ async function load({ providersOnly = false } = {}) {
   void refreshStartup();
   void refreshConnectedAccounts();
   void hydrateModelOptions();
-  if (providersOnly) void window.CodeSessions.refresh();
-  else window.CodeSessions.initialize(api);
+  window.EditorEnvironment?.initialize(api);
+  window.CodeSessions.initialize(api);
   if (state.config !== config) return;
   updateDirtyState();
   showMessage("");
@@ -291,7 +296,8 @@ function setActiveView(viewId, { scroll = false } = {}) {
   state.activeView = activeView.id;
   byId("pageTitle").textContent = activeView.title;
   renderStartup();
-  if (activeView.id === "code") void window.CodeSessions.refresh();
+  if (activeView.id === "environment")
+    void window.EditorEnvironment?.activate();
   if (activeView.id === "logs") void refreshLogs();
   else clearTimeout(state.logsTimer);
   void refreshStartup();
@@ -300,7 +306,10 @@ function setActiveView(viewId, { scroll = false } = {}) {
   document.querySelector(".main").classList.toggle("session-main", sessionActive);
   document.querySelector(".topbar").hidden = sessionActive;
   document.querySelector(".action-bar").hidden =
-    sessionActive || activeView.id === "integrations" || activeView.id === "logs";
+    sessionActive ||
+    activeView.id === "integrations" ||
+    activeView.id === "logs" ||
+    activeView.id === "environment";
 
   document.querySelectorAll(".nav-link").forEach((link) => {
     const selected = link.dataset.view === activeView.id;
@@ -1195,7 +1204,7 @@ function renderField(field) {
 }
 
 function inputForField(field) {
-  if (field.type === "textarea") { const input = document.createElement("textarea"); input.rows = 3; input.value = field.value || ""; return input; }
+  if (field.type === "textarea") { const input = document.createElement("textarea"); input.rows = field.key === "EDITOR_MODEL_PROFILES" ? 7 : 3; input.value = field.value || ""; return input; }
   if (field.type === "boolean") {
     const input = document.createElement("input");
     input.type = "checkbox";
@@ -1935,7 +1944,6 @@ async function loadModelOptions(refresh = false) {
     method: refresh ? "POST" : "GET",
   });
   if (request === state.modelOptionsRequest && config === state.config) { state.modelLabels = new Map(Object.entries(result.model_labels || {})); setModelOptions(result.models); }
-  if (refresh && window.CodeSessions) void window.CodeSessions.refresh();
   return result;
 }
 

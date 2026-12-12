@@ -35,6 +35,13 @@ from free_claude_code.config.provider_catalog import (
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.version import package_version
+from free_claude_code.runtime.editor_environment import (
+    discover_editor_sessions,
+    editor_session_by_id,
+    environment_snapshot,
+    read_project_artifact,
+    resolve_project_path,
+)
 
 from .admin_security import require_loopback_admin
 from .dependencies import get_services
@@ -55,12 +62,14 @@ _ADMIN_ASSET_FILENAMES = frozenset(
     {
         "admin.css",
         "admin.js",
+        "appearance.css",
+        "appearance.js",
         "form_controls.js",
         "app-icon.svg",
         "code_sessions.css",
         "code_sessions.js",
-        "session_layout.css",
-        "session_ui.js",
+        "environment.js",
+        "environment.css",
         "model_combobox.js",
         "api_key_editor.js",
         *(
@@ -120,9 +129,73 @@ def admin_page_response() -> HTMLResponse:
 @router.get("/admin/messaging", include_in_schema=False)
 @router.get("/admin/integrations", include_in_schema=False)
 @router.get("/admin/logs", include_in_schema=False)
+@router.get("/admin/environment", include_in_schema=False)
 def admin_page(request: Request):
     require_loopback_admin(request)
     return admin_page_response()
+
+
+@router.get("/admin/api/environment")
+def get_editor_environment(
+    request: Request,
+    project_path: str | None = Query(default=None, max_length=4096),
+) -> JsonObject:
+    require_loopback_admin(request)
+    try:
+        normalized = resolve_project_path(project_path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return environment_snapshot(normalized)
+
+
+@router.get("/admin/api/environment/sessions")
+def get_editor_sessions(
+    request: Request,
+    project_path: str | None = Query(default=None, max_length=4096),
+) -> JsonObject:
+    require_loopback_admin(request)
+    try:
+        project_path = resolve_project_path(project_path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return {
+        "sessions": discover_editor_sessions(project_path),
+        "project_path": project_path,
+    }
+
+
+@router.get("/admin/api/environment/sessions/{session_id}")
+def get_editor_session(
+    session_id: str,
+    request: Request,
+    project_path: str | None = Query(default=None, max_length=4096),
+) -> JsonObject:
+    require_loopback_admin(request)
+    try:
+        project_path = resolve_project_path(project_path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    session = editor_session_by_id(session_id, project_path)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Editor session not found.")
+    return session
+
+
+@router.get("/admin/api/environment/plans/{artifact_id}")
+def get_project_plan(
+    artifact_id: str,
+    request: Request,
+    project_path: str | None = Query(default=None, max_length=4096),
+) -> JsonObject:
+    require_loopback_admin(request)
+    try:
+        project_path = resolve_project_path(project_path)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    artifact = read_project_artifact(project_path, artifact_id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Project plan not found.")
+    return artifact
 
 
 @router.get("/admin/assets/{version}/{filename:path}", include_in_schema=False)

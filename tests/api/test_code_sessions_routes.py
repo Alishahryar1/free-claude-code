@@ -148,7 +148,12 @@ async def test_code_library_has_one_harness_and_no_native_work_on_open(
 ) -> None:
     client, _, harness, _, _ = code_api
     bootstrap = await client.get("/admin/api/code/bootstrap")
-    assert response_object(bootstrap)["harnesses"] == [{"id": "codex", "name": "Codex"}]
+    harnesses = array_payload(response_object(bootstrap)["harnesses"])
+    assert len(harnesses) == 1
+    assert object_payload(harnesses[0])["id"] == "codex"
+    assert object_payload(harnesses[0])["name"] == "Codex"
+    assert object_payload(harnesses[0])["available"] is True
+    assert object_payload(harnesses[0])["models"]
     session = await create_session(code_api)
     detail = await client.get(f"/admin/api/code/sessions/{session['id']}")
     assert detail.status_code == 200
@@ -157,6 +162,45 @@ async def test_code_library_has_one_harness_and_no_native_work_on_open(
     assert harness.connections == []
     page = await client.get(f"/admin/code/{session['id']}")
     assert page.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_claude_code_harness_can_create_and_run_a_session(
+    code_api: tuple[httpx.AsyncClient, CodeService, FakeHarness, Path, FastAPI],
+) -> None:
+    client, code, _, folder, _ = code_api
+    claude_harness = FakeHarness()
+    code._harnesses["claude_code"] = claude_harness
+    bootstrap = response_object(await client.get("/admin/api/code/bootstrap"))
+    harnesses = {
+        object_payload(value)["id"]: object_payload(value)
+        for value in array_payload(bootstrap["harnesses"])
+    }
+    assert harnesses["claude_code"]["name"] == "Claude Code"
+    assert harnesses["claude_code"]["available"] is True
+    response = await client.post(
+        "/admin/api/code/sessions",
+        json={
+            "session_id": str(uuid.uuid4()),
+            "cwd": str(folder),
+            "harness": "claude_code",
+        },
+    )
+    assert response.status_code == 201
+    session = response_payload(response)
+    assert session["harness"] == "claude_code"
+    assert session["model"] == claude_harness.model
+    await code.send(
+        session["id"],
+        str(uuid.uuid4()),
+        session["revision"],
+        "Continue with Claude Code",
+        expected_epoch=code.epoch,
+    )
+    await asyncio.wait_for(claude_harness.started.wait(), 3)
+    assert len(claude_harness.connections) == 1
+    await claude_harness.connections[0].finish("turn-1")
+    await code.wait_idle(session["id"])
 
 
 @pytest.mark.asyncio

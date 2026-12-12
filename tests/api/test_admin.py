@@ -77,9 +77,25 @@ def test_admin_retains_code_without_chat_markup() -> None:
     response = client.get("/admin")
     assert response.status_code == 200
     assert 'id="view-code"' in response.text
+    assert 'id="view-environment"' in response.text
     assert 'id="view-chat"' not in response.text
     assert "chat_sessions" not in response.text
     assert client.get("/admin/code").status_code == 200
+    assert client.get("/admin/environment").status_code == 200
+    assert (
+        client.get(f"/admin/assets/{package_version()}/environment.js").status_code
+        == 200
+    )
+    assert (
+        client.get(f"/admin/assets/{package_version()}/environment.css").status_code
+        == 200
+    )
+    fields = client.get("/admin/api/config").json()["fields"]
+    profile_field = next(
+        field for field in fields if field["key"] == "EDITOR_MODEL_PROFILES"
+    )
+    assert profile_field["type"] == "textarea"
+    assert profile_field["value"] == "{}"
 
 
 def test_admin_retirement_preview_apply_and_runtime_agree(
@@ -329,6 +345,8 @@ def test_admin_page_uses_installed_version(
     assert 'aria-label="Open Free Claude Code on GitHub"' in response.text
     assert 'src="/admin/assets/9.8.7/app-icon.svg"' in response.text
     assert 'href="/admin/assets/9.8.7/admin.css"' in response.text
+    assert 'src="/admin/assets/9.8.7/appearance.js"' in response.text
+    assert 'href="/admin/assets/9.8.7/appearance.css"' in response.text
     assert 'href="/admin/assets/9.8.7/code_sessions.css"' in response.text
     assert 'src="/admin/assets/9.8.7/model_combobox.js"' in response.text
     assert 'src="/admin/assets/9.8.7/form_controls.js"' in response.text
@@ -345,6 +363,8 @@ def test_admin_page_uses_installed_version(
     (
         ("admin.css", "text/css"),
         ("admin.js", "text/javascript"),
+        ("appearance.css", "text/css"),
+        ("appearance.js", "text/javascript"),
         ("form_controls.js", "text/javascript"),
         ("code_sessions.css", "text/css"),
         ("code_sessions.js", "text/javascript"),
@@ -407,6 +427,8 @@ def test_admin_versioned_logo_reuses_packaged_app_icon(
         f"/admin/assets/{package_version()}/app-icon.svg",
         f"/admin/assets/{package_version()}/admin.css",
         f"/admin/assets/{package_version()}/admin.js",
+        f"/admin/assets/{package_version()}/appearance.css",
+        f"/admin/assets/{package_version()}/appearance.js",
         f"/admin/assets/{package_version()}/code_sessions.css",
         f"/admin/assets/{package_version()}/code_sessions.js",
         f"/admin/assets/{package_version()}/model_combobox.js",

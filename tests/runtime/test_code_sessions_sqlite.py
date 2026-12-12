@@ -142,6 +142,21 @@ async def test_store_has_one_process_owner_and_can_reopen_after_close(
 
 
 @pytest.mark.asyncio
+async def test_claude_code_harness_is_persisted_by_current_schema(
+    store: SQLiteCodeStore, tmp_path: Path
+) -> None:
+    session = await store.create(
+        CodeSession(
+            id=str(uuid.uuid4()),
+            cwd=str(tmp_path),
+            model="provider/model",
+            harness="claude_code",
+        )
+    )
+    assert (await store.get_session(session.id)).harness == "claude_code"
+
+
+@pytest.mark.asyncio
 async def test_reused_item_id_cannot_overwrite_another_session(
     database_factory: DatabaseFactory, tmp_path: Path
 ) -> None:
@@ -607,7 +622,7 @@ async def test_version_one_database_gains_mode_without_losing_history(
         assert saved_run is not None and saved_run.mode == "config"
         assert await store.items(session.id, None, None) == items
         with closing(sqlite3.connect(tmp_path / "code.db")) as connection:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute("UPDATE code_sessions SET mode = 'unknown'")
             with pytest.raises(sqlite3.IntegrityError):
@@ -637,7 +652,7 @@ async def test_version_two_database_gains_nullable_context_usage(
         await store.start()
         assert (await store.get_session(session.id)).context_used_tokens is None
         with closing(sqlite3.connect(tmp_path / "code.db")) as connection:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
             table_info: list[tuple[int, str, str, int, str | None, int]] = (
                 connection.execute("PRAGMA table_info(code_sessions)").fetchall()
             )
@@ -1017,7 +1032,7 @@ async def test_legacy_prompts_migrate_once_to_run_ends_without_resequencing(
             )
             assert saved[prompt.id] == expected
         with closing(sqlite3.connect(path)) as connection:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
             assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
             foreign_keys: list[tuple[int, int, str, str, str, str, str, str]] = (
                 connection.execute("PRAGMA foreign_key_list(code_prompts)").fetchall()

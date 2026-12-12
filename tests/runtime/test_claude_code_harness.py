@@ -1,0 +1,122 @@
+import asyncio
+import json
+import os
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from free_claude_code.application.code_sessions.models import CodeMode, HarnessEvent
+from free_claude_code.runtime.claude_code_harness import ClaudeCodeConnection
+
+
+@dataclass(frozen=True)
+class Selection:
+    model: str = "provider/model"
+    mode: CodeMode = "full_access"
+    reasoning_effort: str | None = "high"
+    configuration_key: str = "config"
+
+
+@pytest.mark.asyncio
+async def test_cli_streams_prompt_on_stdin_and_resumes_native_session(
+    tmp_path: Path,
+) -> None:
+    arguments = tmp_path / "arguments.jsonl"
+    inputs = tmp_path / "inputs.jsonl"
+    executable = tmp_path / "fake-claude"
+    executable.write_text(
+        """#!/usr/bin/env python3
+import json
+import os
+import sys
+
+with open(os.environ["FCC_TEST_ARGUMENTS"], "a") as output:
+    output.write(json.dumps(sys.argv[1:]) + chr(10))
+with open(os.environ["FCC_TEST_INPUTS"], "a") as output:
+    output.write(sys.stdin.readline())
+print(json.dumps({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}}), flush=True)
+print(json.dumps({"type":"stream_event","event":{"type":"content_block_stop","index":0}}), flush=True)
+print(json.dumps({"type":"result","is_error":False,"result":"Hello"}), flush=True)
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    env = {
+        **os.environ,
+        "FCC_TEST_ARGUMENTS": str(arguments),
+        "FCC_TEST_INPUTS": str(inputs),
+    }
+    events: list[HarnessEvent] = []
+    completed = asyncio.Event()
+
+    async def sink(event: HarnessEvent) -> None:
+        events.append(event)
+        if event.kind == "turn_completed":
+            completed.set()
+
+    connection = ClaudeCodeConnection(
+        str(executable), str(tmp_path), env, sink, "config"
+    )
+    native = await connection.create_thread()
+    try:
+        turn_id = await connection.start_turn(
+            "secret prompt text", Selection(), "client", {}
+        )
+        await asyncio.wait_for(completed.wait(), 3)
+        completed.clear()
+        second_turn_id = await connection.start_turn(
+            "continue", Selection(), "client-2", {}
+        )
+        await asyncio.wait_for(completed.wait(), 3)
+
+        calls = [json.loads(line) for line in arguments.read_text().splitlines()]
+        messages = [json.loads(line) for line in inputs.read_text().splitlines()]
+        assert "--session-id" in calls[0]
+        assert native.id in calls[0]
+        assert "--resume" in calls[1]
+        assert native.id in calls[1]
+        assert "--model" in calls[0] and "provider/model" in calls[0]
+        assert "--dangerously-skip-permissions" in calls[0]
+        assert "secret prompt text" not in calls[0]
+        assert messages[0]["message"]["content"] == "secret prompt text"
+        assert messages[1]["message"]["content"] == "continue"
+        assert [event.kind for event in events].count("turn_completed") == 2
+        text_items = [
+            event.item
+            for event in events
+            if event.kind == "item" and event.item is not None
+        ]
+        turn_ids = {event.turn_id for event in events if event.kind == "turn_started"}
+        assert turn_ids == {turn_id, second_turn_id}
+        assert all(item.turn_id in turn_ids for item in text_items)
+        assert text_items[0].text == "Hello"
+        assert text_items[-1].complete is True
+    finally:
+        await connection.close()
+
+
+@pytest.mark.asyncio
+async def test_native_delete_removes_only_the_conversation_transcript(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "claude-config"
+    project = config / "projects" / "work"
+    project.mkdir(parents=True)
+    thread_id = str(uuid.uuid4())
+    transcript = project / f"{thread_id}.jsonl"
+    transcript.write_text("conversation", encoding="utf-8")
+    other = project / "other.jsonl"
+    other.write_text("keep", encoding="utf-8")
+
+    async def sink(event: HarnessEvent) -> None:
+        del event
+
+    connection = ClaudeCodeConnection(
+        "claude", str(tmp_path), {"CLAUDE_CONFIG_DIR": str(config)}, sink, "config"
+    )
+    assert (await connection.read_thread(thread_id)).id == thread_id
+    await connection.delete_thread(thread_id)
+    assert not transcript.exists()
+    assert other.read_text(encoding="utf-8") == "keep"

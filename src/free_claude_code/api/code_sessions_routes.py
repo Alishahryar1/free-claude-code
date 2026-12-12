@@ -3,7 +3,6 @@
 import base64
 import json
 from collections.abc import AsyncIterator, Mapping
-from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -19,7 +18,7 @@ from free_claude_code.application.code_sessions import (
     CodeUnavailableError,
     CodeValidationError,
 )
-from free_claude_code.application.code_sessions.models import CodeMode
+from free_claude_code.application.code_sessions.models import CodeMode, HarnessId
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.session_events import EventOverflowError
 from free_claude_code.config.model_refs import split_provider_model_ref
@@ -41,7 +40,7 @@ class CommandPayload(BaseModel):
 class CreatePayload(CommandPayload):
     session_id: str
     cwd: str = Field(min_length=1, max_length=4096)
-    harness: Literal["codex"] = "codex"
+    harness: HarnessId = "codex"
 
 
 class FolderPickerPayload(CommandPayload):
@@ -89,12 +88,25 @@ async def bootstrap(services: ApiServices = Depends(get_services)) -> JsonObject
     code = _code(services)
     available, message = code.availability()
     catalog = code.catalog()
+    harnesses = code.harnesses()
     return {
         "available": available,
         "message": message,
         "storage": code.storage_status(),
         "startup": services.requests.catalog_status(),
-        "harnesses": [{"id": "codex", "name": "Codex"}],
+        "harnesses": [
+            {
+                "id": harness.id,
+                "name": harness.name,
+                "available": harness.available,
+                "message": harness.message,
+                "default_model": harness.catalog.default_model,
+                "models": [
+                    model.model_dump(mode="json") for model in harness.catalog.models
+                ],
+            }
+            for harness in harnesses
+        ],
         "epoch": code.epoch,
         "models": [model.model_dump(mode="json") for model in catalog.models],
         "default_model": catalog.default_model,
@@ -170,7 +182,9 @@ async def create(
     payload: CreatePayload, services: ApiServices = Depends(get_services)
 ) -> JsonObject:
     return _session_payload(
-        await _code(services).create_session(payload.session_id, payload.cwd)
+        await _code(services).create_session(
+            payload.session_id, payload.cwd, payload.harness
+        )
     )
 
 

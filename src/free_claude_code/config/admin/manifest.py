@@ -86,6 +86,19 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         description="Provider/model used when no tier-specific override applies.",
     ),
     ConfigFieldSpec(
+        "EDITOR_MODEL_PROFILES",
+        "Editor Model Profiles",
+        "models",
+        "textarea",
+        description=(
+            "Optional JSON object keyed by a lowercase editor profile ID. Each "
+            "profile selects a provider/model and reasoning_effort for requests "
+            "that send X-FCC-Editor-Profile. Example: "
+            '{"opencode":{"model":"nvidia_nim/model-id","reasoning_effort":"high"}}. '
+            "This changes FCC proxy routing only; it does not edit editor config."
+        ),
+    ),
+    ConfigFieldSpec(
         "MODEL_FABLE",
         "Fable Override",
         "models",

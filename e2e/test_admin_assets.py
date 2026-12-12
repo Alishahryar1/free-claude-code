@@ -40,6 +40,11 @@ def test_admin_page_spacing_matches_visible_action_bar(
           const style = getComputedStyle(main);
           const bar = document.querySelector('.action-bar');
           const last = document.querySelector('.admin-view:not([hidden]) .form-sections > :last-child');
+          const view = last?.closest('.admin-views');
+          const viewStyle = view ? getComputedStyle(view) : null;
+          const viewBottomInset = viewStyle
+            ? parseFloat(viewStyle.paddingBottom) + parseFloat(viewStyle.borderBottomWidth)
+            : 0;
           const heading = document.querySelector('#pageTitle');
           const range = document.createRange();
           range.selectNodeContents(heading);
@@ -53,7 +58,9 @@ def test_admin_page_spacing_matches_visible_action_bar(
             top: parseFloat(style.paddingTop),
             bottom: parseFloat(style.paddingBottom),
             bar: bar.getBoundingClientRect().height,
-            endGap: last ? main.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom : null,
+            endGap: last
+              ? main.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom - viewBottomInset
+              : null,
             headingGap: inkTop - main.getBoundingClientRect().top,
           };
         }""")
@@ -108,6 +115,57 @@ def test_settings_text_fields_opt_out_of_autofill(page: Page, admin_base_url: st
     key.fill("manually-entered-api-key")
     expect(key).to_have_value("manually-entered-api-key")
     expect(page.locator("#saveProvider")).to_be_enabled()
+
+
+def test_appearance_preferences_persist_and_remain_usable_on_mobile(
+    page: Page, admin_base_url: str
+):
+    page.goto(f"{admin_base_url}/admin")
+    root = page.locator("html")
+    expect(root).to_have_attribute("data-theme", "bluebird")
+    expect(root).to_have_attribute("data-density", "comfortable")
+    bluebird_background = root.evaluate(
+        "node => getComputedStyle(node).getPropertyValue('--bg').trim()"
+    )
+    assert "ui-monospace" in page.locator("body").evaluate(
+        "node => getComputedStyle(node).fontFamily"
+    )
+
+    page.locator("#appearancePanel > summary").click()
+    page.get_by_label("Theme").select_option("terminal")
+    accent = page.get_by_label("Accent color")
+    accent.evaluate("""input => {
+      input.value = "#ff38a8";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }""")
+    page.get_by_label("Layout density").select_option("compact")
+
+    expect(root).to_have_attribute("data-theme", "terminal")
+    expect(root).to_have_attribute("data-density", "compact")
+    assert root.evaluate(
+        "node => getComputedStyle(node).getPropertyValue('--bg').trim()"
+    ) != bluebird_background
+    assert root.evaluate(
+        "node => node.style.getPropertyValue('--user-accent').trim()"
+    ) == "#ff38a8"
+
+    page.reload()
+    expect(root).to_have_attribute("data-theme", "terminal")
+    expect(root).to_have_attribute("data-density", "compact")
+    assert root.evaluate(
+        "node => node.style.getPropertyValue('--user-accent').trim()"
+    ) == "#ff38a8"
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#appearancePanel > summary").click()
+    expect(page.get_by_label("Theme")).to_be_visible()
+    expect(page.get_by_label("Accent color")).to_be_visible()
+    page.get_by_role("button", name="Reset appearance").click()
+    expect(root).to_have_attribute("data-theme", "bluebird")
+    expect(root).to_have_attribute("data-density", "comfortable")
+    assert root.evaluate(
+        "node => node.style.getPropertyValue('--user-accent').trim()"
+    ) == ""
 
 
 def test_selected_admin_tab_survives_refresh_and_browser_navigation(
@@ -212,9 +270,8 @@ def test_admin_removes_chat_drafts_and_preserves_other_storage(
     )
     page.get_by_role("button", name="Code sessions", exact=True).click()
     expect(page).to_have_url(f"{admin_base_url}/admin/code")
-    expect(
-        page.get_by_role("button", name="New code session", exact=True)
-    ).to_be_enabled()
+    expect(page.get_by_role("button", name="Refresh histories")).to_be_enabled()
+    expect(page.get_by_role("button", name="New code session")).to_have_count(0)
 
 
 def test_admin_storage_denial_keeps_admin_usable(page: Page, admin_base_url: str):
@@ -233,9 +290,8 @@ def test_admin_storage_denial_keeps_admin_usable(page: Page, admin_base_url: str
     page.goto(f"{admin_base_url}/admin")
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
     page.get_by_role("button", name="Code sessions", exact=True).click()
-    expect(
-        page.get_by_role("button", name="New code session", exact=True)
-    ).to_be_enabled()
+    expect(page.get_by_role("button", name="Refresh histories")).to_be_enabled()
+    expect(page.get_by_role("button", name="New code session")).to_have_count(0)
     assert errors == []
     assert any("Chat draft cleanup deferred" in message for message in warnings)
 
@@ -271,6 +327,8 @@ def test_admin_loads_current_release_assets_before_rendering_dynamic_content(
     versioned_root = f"/admin/assets/{package_version()}"
     assert f"{versioned_root}/app-icon.svg" in requested_paths
     assert f"{versioned_root}/admin.css" in requested_paths
+    assert f"{versioned_root}/appearance.css" in requested_paths
+    assert f"{versioned_root}/appearance.js" in requested_paths
     assert f"{versioned_root}/code_sessions.css" in requested_paths
     assert f"{versioned_root}/model_combobox.js" in requested_paths
     assert f"{versioned_root}/form_controls.js" in requested_paths
