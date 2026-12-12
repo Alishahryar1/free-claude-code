@@ -58,6 +58,7 @@ from free_claude_code.providers.deepseek import DeepSeekProvider
 from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.github_copilot.provider import GitHubCopilotProvider
 from free_claude_code.providers.groq import GroqProvider
+from free_claude_code.providers.iflytek_token_plan import IFlytekTokenPlanProvider
 from free_claude_code.providers.kilo import KiloProvider
 from free_claude_code.providers.lmstudio import LMStudioProvider
 from free_claude_code.providers.mistral import MistralProvider
@@ -1086,6 +1087,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         COHERE_API_KEY="test_cohere_key",
         KIMI_API_KEY="test_kimi_key",
         KIMI_CODE_API_KEY="test_kimi_code_key",
+        IFLYTEK_TOKEN_PLAN_API_KEY="test_token_plan_key",
         PROVIDER_RATE_LIMIT=7,
         PROVIDER_RATE_WINDOW=11,
         PROVIDER_MAX_CONCURRENCY=3,
@@ -1109,6 +1111,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "nebius": OpenAIChatProvider,
         "scaleway": OpenAIChatProvider,
         "opper": OpenAIChatProvider,
+        "iflytek_token_plan": IFlytekTokenPlanProvider,
         "chutes": OpenAIChatProvider,
         "featherless": OpenAIChatProvider,
         "azure_openai": OpenAIChatProvider,
