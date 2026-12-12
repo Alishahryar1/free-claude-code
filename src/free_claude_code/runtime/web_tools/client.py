@@ -30,7 +30,7 @@ from .egress import (
     StreamAddress,
     get_validated_stream_addrinfos_for_egress,
 )
-from .parsers import HTMLTextParser, SearchResultParser
+from .parsers import HTMLTextParser, MetaCharsetParser, SearchResultParser
 
 
 async def _iter_response_body_under_cap(
@@ -140,13 +140,56 @@ async def _drain_aiohttp_body_capped(
 
 
 def _text_encoding(charset: str | None) -> str:
-    """Return a usable codec name from a Content-Type charset, defaulting to utf-8."""
+    """Return a usable text codec name from a charset label, defaulting to utf-8."""
     if isinstance(charset, str) and charset:
         try:
-            return codecs.lookup(charset).name
+            name = codecs.lookup(charset).name
+            b"a".decode(name, "replace")  # rejects non-text codecs such as base64
+            return name
         except LookupError, ValueError:
             pass
     return "utf-8"
+
+
+# HTML decodes these labels with a wider codec than Python's codec of the same
+# name (WHATWG Encoding Standard), e.g. iso-8859-1 as windows-1252.
+_HTML_DECODERS = {
+    "ascii": "cp1252",
+    "iso8859-1": "cp1252",
+    "iso8859-9": "cp1254",
+    "iso8859-11": "cp874",
+    "tis-620": "cp874",
+    "shift_jis": "cp932",
+    "gb2312": "gb18030",
+    "gbk": "gb18030",
+    "euc_kr": "cp949",
+    "big5": "big5hkscs",
+}
+_BOM_CODECS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
+def _declared_html_charset(body: bytes) -> str | None:
+    """Return the charset a <meta> tag declares in the first 1024 bytes, as browsers prescan.
+
+    A byte order mark wins over the tag, as in browsers. A page that can
+    declare UTF-16 in ASCII bytes is not UTF-16, so that maps to utf-8.
+    """
+    for bom, codec in _BOM_CODECS:
+        if body.startswith(bom):
+            return codec
+    parser = MetaCharsetParser()
+    # latin-1 maps each byte to one character, so ASCII markup reads unchanged.
+    parser.feed(body[:1024].decode("latin-1"))
+    if parser.charset is None:
+        return None
+    charset = _text_encoding(parser.charset)
+    if charset.startswith("utf-16"):
+        return "utf-8"
+    return _HTML_DECODERS.get(charset, charset)
 
 
 class HTTPWebToolsClient:
@@ -220,10 +263,13 @@ class HTTPWebToolsClient:
                     response.raise_for_status()
                     content_type = response.headers.get("content-type", "text/plain")
                     final_url = str(response.url)
-                    encoding = _text_encoding(response.charset)
                     body_bytes = await _read_aiohttp_body_capped(
                         response, constants.MAX_WEB_FETCH_RESPONSE_BYTES
                     )
+                    charset = response.charset
+                    if not charset and "html" in content_type.lower():
+                        charset = _declared_html_charset(body_bytes)
+                    encoding = _text_encoding(charset)
             finally:
                 await connector.close()
 

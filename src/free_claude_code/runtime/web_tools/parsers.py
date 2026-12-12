@@ -1,5 +1,6 @@
 """HTML parsing for web_search / web_fetch."""
 
+import re
 from html.parser import HTMLParser
 from typing import override
 from urllib.parse import parse_qs, urlparse
@@ -80,3 +81,26 @@ class HTMLTextParser(HTMLParser):
             self.title = f"{self.title} {text}".strip()
         elif not self._skip_depth:
             self.text_parts.append(text)
+
+
+_CONTENT_CHARSET = re.compile(r"charset\s*=\s*[\"']?\s*([\w.:-]+)", re.IGNORECASE)
+
+
+class MetaCharsetParser(HTMLParser):
+    """Find the charset the first <meta> declaration names, outside comments and scripts."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.charset: str | None = None
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "meta" or self.charset is not None:
+            return
+        values = {name: value or "" for name, value in attrs}
+        if values.get("charset", "").strip():
+            self.charset = values["charset"].strip()
+        elif values.get("http-equiv", "").strip().lower() == "content-type":
+            match = _CONTENT_CHARSET.search(values.get("content", ""))
+            if match:
+                self.charset = match.group(1)
