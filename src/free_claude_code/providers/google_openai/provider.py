@@ -4,8 +4,12 @@ from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from typing import Any, override
 
-from free_claude_code.core.history_replay import ReplayOrigin
-from free_claude_code.core.json_types import wire_field
+from free_claude_code.core.history_replay import (
+    ReplayOrigin,
+    ReplayRecord,
+    encode_replay,
+)
+from free_claude_code.core.json_types import JsonObject, wire_field
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.base import ProviderConfig
@@ -90,15 +94,17 @@ class GoogleChatBehavior(OpenAIChatBehavior):
         signature = (
             google.get("thought_signature") if isinstance(google, Mapping) else None
         )
-        if (
-            isinstance(signature, str)
-            and signature
-            and isinstance(extra, Mapping)
-            and not output.capture_reasoning_record(
-                {"reasoning_details": [], "extra_content": deepcopy(dict(extra))}
-            )
-        ):
-            output.defer_opaque_reasoning(signature)
+        if isinstance(signature, str) and signature and isinstance(extra, Mapping):
+            native: JsonObject = {
+                "reasoning_details": [],
+                "extra_content": deepcopy(dict(extra)),
+            }
+            if not output.capture_reasoning_record(native):
+                if output.replay_origin:
+                    signature = encode_replay(
+                        ReplayRecord(output.replay_origin, native)
+                    )
+                output.defer_opaque_reasoning(signature)
         return iter(())
 
 

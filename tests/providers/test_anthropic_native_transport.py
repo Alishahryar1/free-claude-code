@@ -451,9 +451,7 @@ async def test_cancelled_read_closes_response_without_retry(streaming: bool) -> 
 
 
 @pytest.mark.asyncio
-async def test_native_history_restores_matching_fcc_carriers_and_rejects_foreign() -> (
-    None
-):
+async def test_native_history_restores_only_matching_fcc_carriers() -> None:
     received = []
 
     def handle(request: httpx.Request):
@@ -488,8 +486,9 @@ async def test_native_history_restores_matching_fcc_carriers_and_rejects_foreign
         body["messages"][0]["content"][0]["signature"] = encode_replay(
             ReplayRecord(replace(origin, provider="foreign"), native)
         )
-        with pytest.raises(InvalidRequestError, match="different provider"):
-            await collect(p, body)
-        assert len(received) == 1
+        await collect(p, body)
+        assert object_array(received[1]["messages"])[0]["content"] == [
+            {"type": "thinking", "thinking": "client"}
+        ]
     finally:
         await p.cleanup()

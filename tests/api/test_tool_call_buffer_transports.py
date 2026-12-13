@@ -3,6 +3,7 @@
 import pytest
 
 from free_claude_code.core.anthropic.sse import parse_sse_text
+from free_claude_code.core.history_replay import decode_replay
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.test_tool_call_buffer import _response
@@ -257,4 +258,10 @@ async def test_native_signed_thinking_interleaves_with_parallel_tool_calls(
         ]
         signature = object_array(output)[0]["encrypted_content"]
     assert calls == ["call_1", "call_2"]
-    assert signature == "signed-native"
+    if wire == "messages":
+        assert signature == "signed-native"
+    else:
+        assert (
+            decode_replay(string_payload(signature)).native["signature"]
+            == "signed-native"
+        )

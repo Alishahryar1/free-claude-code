@@ -242,7 +242,7 @@ def test_build_request_body_rejects_caller_canonical_override(
         )
 
 
-def test_build_request_body_replays_reasoning_and_signed_details_unchanged(
+def test_build_request_body_keeps_readable_reasoning_without_raw_signature(
     zenmux_provider: OpenAIChatProvider,
 ) -> None:
     detail = {
@@ -292,7 +292,7 @@ def test_build_request_body_replays_reasoning_and_signed_details_unchanged(
         if object_payload(message)["role"] == "assistant"
     )
     assert object_payload(assistant)["reasoning"] == "Need a tool."
-    assert object_payload(assistant)["reasoning_details"] == [detail]
+    assert "reasoning_details" not in object_payload(assistant)
 
 
 def test_reasoning_delta_prefers_reasoning_and_falls_back_to_reasoning_content(

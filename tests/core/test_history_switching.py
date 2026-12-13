@@ -74,8 +74,8 @@ def test_grouped_tool_calls_keep_both_reasoning_records() -> None:
     )
     assistant = messages[1]
     assert assistant["reasoning_details"] == [
-        {"type": "reasoning.text", "text": "first", "signature": "opaque1"},
-        {"type": "reasoning.text", "text": "second", "signature": "opaque2"},
+        {"type": "reasoning.text", "text": "first"},
+        {"type": "reasoning.text", "text": "second"},
     ]
 
 
@@ -99,7 +99,6 @@ def test_malformed_tool_call_keeps_its_reasoning_and_error_result() -> None:
         {
             "type": "reasoning.text",
             "text": "broken call only",
-            "signature": "opaque-broken",
         }
     ]
     assert [
@@ -141,7 +140,7 @@ def test_completed_hosted_tool_history_remains_readable() -> None:
     )
 
 
-def test_opaque_details_stay_with_the_assistant_that_produced_them() -> None:
+def test_unlabeled_opaque_details_are_never_forwarded_to_chat() -> None:
     provider = OpenRouterProvider(
         make_provider_config(api_key="synthetic", base_url="https://example.org/v1"),
         admission=immediate_admission(),
@@ -174,7 +173,8 @@ def test_opaque_details_stay_with_the_assistant_that_produced_them() -> None:
         if object_payload(message)["role"] == "assistant"
     ]
     assert "reasoning_details" not in object_payload(assistants[0])
-    assert object_payload(assistants[1])["reasoning_details"] == [detail]
+    assert "reasoning_details" not in object_payload(assistants[1])
+    assert object_payload(assistants[1])["content"] == "second reply"
     assert request.model_dump() == original
 
 
@@ -373,9 +373,7 @@ def test_messages_interleaved_reasoning_belongs_to_the_tool_group() -> None:
         if object_payload(message).get("tool_calls")
     )
     assert object_payload(assistant)["reasoning_content"] == "first\nsecond"
-    assert object_payload(assistant)["reasoning_details"] == [
-        {"type": "reasoning.encrypted", "data": "second-opaque"}
-    ]
+    assert "reasoning_details" not in object_payload(assistant)
     assert (
         len(
             [

@@ -191,7 +191,7 @@ async def test_gemini_endpoint_failure_opens_no_attempt(
                 {"model": "gemini-test", "contents": [{"parts": [{"text": "hi"}]}]},
                 provider_call("public", request_id="endpoint"),
                 endpoint_context=context,
-                output_factory=lambda: None,
+                output_factory=None,
             )
         )
 

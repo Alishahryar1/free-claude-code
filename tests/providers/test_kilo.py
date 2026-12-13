@@ -29,8 +29,9 @@ from tests.providers.support import (
     reasoning_for,
     sdk_chat_chunk,
 )
+from tests.providers.test_history_transports import chat_details
 from tests.stream_contracts import text_content, thinking_content
-from tests.wire_payload import array_payload, object_payload
+from tests.wire_payload import array_payload, object_array, object_payload
 
 
 @pytest.fixture
@@ -193,7 +194,7 @@ def test_build_request_body_sends_reasoning_disabled(
     assert object_payload(body["extra_body"])["reasoning"] == {"enabled": False}
 
 
-def test_build_request_body_replays_opaque_reasoning_details_on_tool_turn(
+def test_build_request_body_omits_raw_opaque_reasoning_on_tool_turn(
     kilo_provider: KiloProvider,
 ) -> None:
     detail = {
@@ -243,7 +244,8 @@ def test_build_request_body_replays_opaque_reasoning_details_on_tool_turn(
         for msg in array_payload(body["messages"])
         if object_payload(msg)["role"] == "assistant"
     )
-    assert object_payload(assistant)["reasoning_details"] == [detail]
+    assert "reasoning_details" not in object_payload(assistant)
+    assert object_array(object_payload(assistant)["tool_calls"])[0]["id"] == "call_read"
 
 
 @pytest.mark.asyncio
@@ -409,12 +411,16 @@ async def test_stream_hides_readable_reasoning_and_preserves_opaque_when_disable
     events = parse_sse_text(event_text)
     assert thinking_content(events) == ""
     assert text_content(events) == "done"
-    assert [
+    carriers = [
         object_payload(event.data["content_block"])["data"]
         for event in events
         if event.event == "content_block_start"
         and object_payload(event.data["content_block"])["type"] == "redacted_thinking"
-    ] == ["opaque"]
+    ]
+    assert len(carriers) == 1
+    assert chat_details(carriers[0]) == [
+        {"type": "reasoning.encrypted", "data": "opaque"}
+    ]
     assert stream.closed
 
 

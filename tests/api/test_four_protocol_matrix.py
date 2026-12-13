@@ -1,6 +1,7 @@
 """Every ingress/egress pair survives a tool turn with protected reasoning."""
 
 import asyncio
+import base64
 import json
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
@@ -689,7 +690,60 @@ def reply_history(value: JsonObject, wire: str):
     ]
 
 
-@pytest.mark.parametrize("protocol", ["chat", "messages", "responses", "gemini"])
+PROTOCOLS = ("chat", "messages", "responses", "gemini")
+
+
+def tool_reply(protocol: str) -> httpx.Response | httpx2.Response:
+    raw = "".join(
+        (f"event: {event['type']}\n" if protocol == "messages" else "")
+        + f"data: {json.dumps(event)}\n\n"
+        for event in source_events(protocol)
+    )
+    response = httpx.Response if protocol in {"messages", "gemini"} else httpx2.Response
+    return response(200, headers={"content-type": "text/event-stream"}, text=raw)
+
+
+@pytest.mark.parametrize("wire", PROTOCOLS)
+@pytest.mark.parametrize(
+    ("source", "target"), [(s, t) for s in PROTOCOLS for t in PROTOCOLS if s != t]
+)
+def test_switch_provider_after_tool_call(wire: str, source: str, target: str) -> None:
+    sent: list[JsonObject] = []
+
+    def first_reply(request: httpx.Request | httpx2.Request):
+        return tool_reply(source)
+
+    def next_reply(request: httpx.Request | httpx2.Request):
+        sent.append(decode_object(request.content))
+        return tool_reply(target)
+
+    path, body = ingress_request(wire, True)
+    with TestClient(
+        matrix_app(source, native_reply=first_reply, sdk_reply=first_reply)
+    ) as client:
+        first = response_value(client.post(path, json=body), wire, True)
+    path, body = ingress_request(wire, True, reply_history(first, wire))
+    with TestClient(
+        matrix_app(target, native_reply=next_reply, sdk_reply=next_reply)
+    ) as client:
+        response_value(client.post(path, json=body), wire, True)
+    assert len(sent) == 1
+    payload = json.dumps(sent[0])
+    assert "opaque-original" not in payload
+    assert "native-google-signature" not in payload
+    assert "fcc:history:" not in payload
+    assert payload.count("kept") == payload.count("tool-value") == 1
+    assert payload.count("Find 17.") == 1
+    if target == "gemini":
+        parts = object_array(object_array(sent[0]["contents"])[1]["parts"])
+        call = next(part for part in parts if "functionCall" in part)
+        assert (
+            base64.b64decode(string_payload(call["thoughtSignature"]))
+            == b"skip_thought_signature_validator"
+        )
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
 @pytest.mark.parametrize(
     ("wire", "streaming"),
     [
@@ -706,16 +760,7 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
 
     def reply(request: httpx.Request | httpx2.Request):
         bodies.append(decode_object(request.content))
-        events = source_events(protocol)
-        raw = "".join(
-            (f"event: {event['type']}\n" if protocol == "messages" else "")
-            + f"data: {json.dumps(event)}\n\n"
-            for event in events
-        )
-        response = (
-            httpx.Response if protocol in {"messages", "gemini"} else httpx2.Response
-        )
-        return response(200, headers={"content-type": "text/event-stream"}, text=raw)
+        return tool_reply(protocol)
 
     app = matrix_app(protocol, native_reply=reply, sdk_reply=reply)
     with TestClient(app) as client:
@@ -744,12 +789,7 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
             )
             if object_payload(block).get("type") == "thinking"
         )
-        expected = _native(protocol)
-        # The existing Messages -> Responses codec retains signed fields, but
-        # has never retained arbitrary block extensions. New paths retain both.
-        if wire == "responses":
-            expected.pop("extension")
-        assert replayed == expected
+        assert replayed == _native(protocol)
     elif protocol == "responses":
         assert _native(protocol) in array_payload(bodies[1]["input"])
     else:

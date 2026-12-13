@@ -83,24 +83,43 @@ def _thought(items: list[JsonObject], text: str, destination: Destination) -> No
 
 
 def _reasoning(
-    items: list[JsonObject], records: list[ReplayRecord], destination: Destination
+    items: list[JsonObject],
+    records: list[ReplayRecord],
+    destination: Destination,
+    echoes: dict[int, str],
 ) -> None:
-    for record in records:
+    for index, record in enumerate(records):
         if not protected_reasoning(record.native):
             for text, _ in readable_reasoning(record.native):
                 _thought(items, text, destination)
             continue
+        if record.origin.protocol != destination:
+            continue
         carrier = encode_replay(record)
+        text = echoes.get(index)
         if destination == "messages":
-            _append(items, "assistant", {"type": "redacted_thinking", "data": carrier})
+            _append(
+                items,
+                "assistant",
+                {"type": "thinking", "thinking": text, "signature": carrier}
+                if text
+                else {"type": "redacted_thinking", "data": carrier},
+            )
         elif destination == "responses":
-            items.append({"type": "reasoning", "encrypted_content": carrier})
+            item: JsonObject = {"type": "reasoning", "encrypted_content": carrier}
+            if text:
+                item["content"] = [{"type": "reasoning_text", "text": text}]
+            items.append(item)
         else:
             if not items or items[-1].get("role") != "assistant":
                 items.append({"role": "assistant", "content": []})
             details = items[-1].setdefault("reasoning_details", [])
             assert isinstance(details, list)
-            details.append({"type": "reasoning.encrypted", "data": carrier})
+            details.append(
+                {"type": "reasoning.text", "text": text, "signature": carrier}
+                if text
+                else {"type": "reasoning.encrypted", "data": carrier}
+            )
 
 
 def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRequest:
@@ -147,6 +166,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
         records = [record for bundle in turn.replay for record in bundle.records]
         echoed = "".join(part.text or "" for part in content.parts if part.thought)
         spans: list[tuple[int, int]] = []
+        echoes: dict[int, str] = {}
         if len(turn.replay) == 1:
             bundle = turn.replay[0]
             if (
@@ -154,21 +174,28 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
                 and sha256(echoed.encode("utf-8")).hexdigest()
                 == bundle.thought_echo_sha256.lower()
             ):
-                if bundle.protected_echo is None:
-                    spans = [(0, len(echoed))]
-                else:
-                    spans = [(start, end) for _, start, end in bundle.protected_echo]
-                    if any(end > len(echoed) for _, end in spans):
+                ranges = bundle.protected_echo
+                if ranges is None and records:
+                    ranges = ((0, 0, len(echoed)),)
+                for owner, start, end in ranges or ():
+                    if end > len(echoed):
                         raise GeminiConversionError(
                             "Protected echo exceeds thought text"
                         )
+                    if records[
+                        owner
+                    ].origin.protocol == destination or not protected_reasoning(
+                        records[owner].native
+                    ):
+                        spans.append((start, end))
+                        echoes[owner] = echoes.get(owner, "") + echoed[start:end]
         thought_offset = 0
         call_replay.extend(record for bundle in turn.replay for record in bundle.calls)
         if records:
             if role != "assistant":
                 raise GeminiConversionError("Reasoning replay requires model content")
             flush_images()
-            _reasoning(items, records, destination)
+            _reasoning(items, records, destination, echoes)
         for part in content.parts:
             call, result = part.function_call, part.function_response
             if result is None and any(

@@ -206,7 +206,10 @@ async def test_lmstudio_counts_projected_replay_and_images(kind: str) -> None:
         },
     )
     parts = (
-        [{"thoughtSignature": encode_bundle(ReplayBundle("response", (record,)))}]
+        [
+            {"thought": True, "text": record.native["thinking"]},
+            {"thoughtSignature": encode_bundle(ReplayBundle("response", (record,)))},
+        ]
         if kind == "replay"
         else [{"inlineData": {"mimeType": "image/png", "data": "AAAA" * 90000}}]
     )

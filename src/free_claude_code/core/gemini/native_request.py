@@ -18,11 +18,13 @@ from ..chat_completions.request import (
     validate_message_fields,
 )
 from ..history_replay import (
-    decode_replay,
-    is_replay,
-    protected_reasoning,
+    ReplayOrigin,
+    has_unsupported_metadata,
+    is_gemini_bundle,
     readable_reasoning,
+    replay_for,
     resolve_messages_replay,
+    unprotected_replay,
 )
 from ..json_types import (
     JsonObject,
@@ -36,6 +38,7 @@ from ..openai_request_hints import OPENAI_REQUEST_HINTS
 from ..openai_responses import OpenAIResponsesRequest
 from ..reasoning import ReasoningControl, ReasoningPolicy
 from .errors import GeminiConversionError
+from .history import normalized_history
 from .models import GeminiRequest, InlineData, ThinkingConfig
 from .web_search_replay import restore_web_search_history
 
@@ -89,26 +92,36 @@ def _text_parts(value: JsonValue, *, responses: bool = False) -> list[JsonObject
 def _append(contents: list[JsonObject], role: str, parts: list[JsonObject]) -> None:
     if not parts:
         return
-    if contents and contents[-1]["role"] == role:
+    if (
+        contents
+        and contents[-1]["role"] == role
+        and not any(
+            "functionResponse" in part for part in json_objects(contents[-1]["parts"])
+        )
+    ):
         json_array(contents[-1]["parts"]).extend(parts)
     else:
         contents.append({"role": role, "parts": parts})
 
 
+def _flush_results(
+    contents: list[JsonObject], calls: dict[str, str], results: dict[str, JsonObject]
+) -> None:
+    # Restore call order before replay removes temporary IDs from signed calls.
+    if results:
+        contents.append(
+            {"role": "user", "parts": [results[key] for key in calls if key in results]}
+        )
+        for key in results:
+            del calls[key]
+        results.clear()
+
+
 def _reasoning(item: Mapping[str, JsonValue]) -> list[JsonObject]:
     carrier = item.get("encrypted_content") or item.get("signature") or item.get("data")
-    if carrier:
-        if not is_replay(carrier):
-            # Foreign provider native state is never a Google thought signature.
-            raise GeminiConversionError(
-                "Native Gemini cannot replay another provider's protected reasoning"
-            )
-        record = decode_replay(carrier)
-        if not protected_reasoning(record.native):
-            return [
-                {"text": text, "thought": True}
-                for text, _ in readable_reasoning(record.native)
-            ]
+    if legacy := unprotected_replay(carrier):
+        item = legacy.native
+    elif replay_for(carrier, "gemini"):
         return [{"thoughtSignature": carrier}]
     return [{"text": text, "thought": True} for text, _ in readable_reasoning(item)]
 
@@ -221,16 +234,6 @@ def chat_to_gemini(
     calls: dict[str, str] = {}
     results: dict[str, JsonObject] = {}
 
-    def flush_results() -> None:
-        if not results:
-            return
-        # Signed Gemini calls can lack IDs. Restore call order before replay
-        # removes the temporary Chat IDs that pair each result with its call.
-        _append(contents, "user", [results[key] for key in calls if key in results])
-        for key in results:
-            del calls[key]
-        results.clear()
-
     for message in json_objects(body["messages"]):
         validate_message_fields(message)
         role = json_text(message["role"])
@@ -252,7 +255,7 @@ def chat_to_gemini(
                 call_id, calls[call_id], message.get("content")
             )
             continue
-        flush_results()
+        _flush_results(contents, calls, results)
         parts = []
         if role == "assistant":
             reasoning = {
@@ -265,7 +268,7 @@ def chat_to_gemini(
                 elif detail.get("type") not in (
                     "reasoning.text",
                     "reasoning.summary",
-                ) or detail.get("signature"):
+                ):
                     raise GeminiConversionError(
                         "Unsupported protected reasoning detail"
                     )
@@ -288,7 +291,7 @@ def chat_to_gemini(
                 }
             )
         _append(contents, "model" if role == "assistant" else "user", parts)
-    flush_results()
+    _flush_results(contents, calls, results)
     if calls and not allow_pending_calls:
         raise GeminiConversionError("Unresolved tool calls in history")
     config: JsonObject = {}
@@ -350,7 +353,10 @@ def chat_to_gemini(
 
 
 def messages_to_gemini(
-    request: MessagesRequest, *, allow_pending_calls: bool = False
+    request: MessagesRequest,
+    *,
+    allow_pending_calls: bool = False,
+    origin: ReplayOrigin | None = None,
 ) -> JsonObject:
     body = dump_messages_request(request)
     unsupported = set(request.model_extra or {})
@@ -368,7 +374,7 @@ def messages_to_gemini(
     calls: dict[str, str] = {}
     result_parts: list[JsonObject] | None = None
     result_order: dict[str, int] = {}
-    for message in restore_web_search_history(json_objects(body["messages"])):
+    for message in restore_web_search_history(json_objects(body["messages"]), origin):
         role = json_text(message["role"])
         parts: list[JsonObject] = []
         if message.get("reasoning_content"):
@@ -384,11 +390,13 @@ def messages_to_gemini(
             elif kind in ("thinking", "redacted_thinking"):
                 parts.extend(_reasoning(block))
             elif kind == "tool_use":
-                if block.get("extra_content"):
+                if has_unsupported_metadata(block):
                     raise GeminiConversionError(
                         "Saved compatibility tool metadata cannot be replayed on native Gemini; start a fresh conversation"
                     )
                 call_id, name = str(block["id"]), str(block["name"])
+                if call_id in calls:
+                    raise GeminiConversionError("Duplicate tool call ID")
                 calls[call_id] = name
                 parts.append(
                     {
@@ -569,10 +577,13 @@ def responses_to_gemini(
         [{"text": body["instructions"]}] if body.get("instructions") else []
     )
     calls: dict[str, str] = {}
+    results: dict[str, JsonObject] = {}
     for item in items:
         if not isinstance(item, dict):
             raise GeminiConversionError("Responses input requires messages or items")
         kind = item.get("type", "message")
+        if kind != "function_call_output":
+            _flush_results(contents, calls, results)
         if kind == "message":
             role = item.get("role", "user")
             parts = _text_parts(item.get("content"), responses=True)
@@ -587,7 +598,7 @@ def responses_to_gemini(
         elif kind == "reasoning":
             _append(contents, "model", _reasoning(item))
         elif kind == "function_call":
-            if item.get("extra_content"):
+            if has_unsupported_metadata(item):
                 raise GeminiConversionError(
                     "Saved compatibility tool metadata cannot be replayed on native Gemini; start a fresh conversation"
                 )
@@ -599,6 +610,8 @@ def responses_to_gemini(
                     "Function calls require an ID, name, and arguments"
                 )
             call_id, name = json_text(item["call_id"]), json_text(item["name"])
+            if call_id in calls:
+                raise GeminiConversionError("Duplicate function call ID")
             calls[call_id] = name
             args = tool_arguments({"function": {"arguments": item["arguments"]}})
             _append(
@@ -610,19 +623,14 @@ def responses_to_gemini(
             if not isinstance(item.get("call_id"), str) or not item["call_id"]:
                 raise GeminiConversionError("Function output requires a call ID")
             call_id = item["call_id"]
-            if call_id not in calls:
+            if call_id not in calls or call_id in results:
                 raise GeminiConversionError("Orphaned function_call_output")
-            _append(
-                contents,
-                "user",
-                [
-                    _function_result(
-                        call_id, calls.pop(call_id), item.get("output"), responses=True
-                    )
-                ],
+            results[call_id] = _function_result(
+                call_id, calls[call_id], item.get("output"), responses=True
             )
         else:
             raise GeminiConversionError(f"Unsupported Responses input item {kind!r}")
+    _flush_results(contents, calls, results)
     if calls and not allow_pending_calls:
         raise GeminiConversionError("Unresolved function calls in history")
     config: JsonObject = {}
@@ -678,4 +686,11 @@ def responses_to_gemini(
 
 
 def native_gemini_body(request: GeminiRequest) -> JsonObject:
+    if any(
+        is_gemini_bundle(part.thought_signature)
+        for row in request.contents
+        for part in row.parts
+    ):
+        # Validate FCC bundle associations without rewriting native call IDs.
+        normalized_history(request)
     return request.model_dump(mode="json", by_alias=True, exclude_unset=True)

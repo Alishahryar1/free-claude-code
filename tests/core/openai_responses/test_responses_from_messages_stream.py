@@ -11,13 +11,19 @@ from free_claude_code.core.anthropic.native import (
 )
 from free_claude_code.core.anthropic.sse import parse_sse_lines
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.history_replay import ReplayOrigin, decode_replay
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
     AnthropicToResponsesStream,
     OpenAIResponsesRequest,
     build_responses_messages_request,
 )
-from tests.wire_payload import array_payload, object_array, object_payload
+from tests.wire_payload import (
+    array_payload,
+    object_array,
+    object_payload,
+    string_payload,
+)
 
 
 def _stream(*, tools: list[JsonObject] | None = None) -> AnthropicToResponsesStream:
@@ -28,6 +34,7 @@ def _stream(*, tools: list[JsonObject] | None = None) -> AnthropicToResponsesStr
     return AnthropicToResponsesStream(
         request,
         public_model="public",
+        origin=ReplayOrigin("test", "messages", "", "", "upstream"),
         tool_identities=prepared.tool_identities,
     )
 
@@ -146,8 +153,15 @@ def test_text_thinking_and_redacted_blocks_keep_order_replay_and_exact_usage() -
     first = output[0]
     assert isinstance(first, Mapping)
     assert first["content"] == [{"type": "reasoning_text", "text": "think"}]
-    assert first["encrypted_content"] == "sig-end"
-    assert cast(Mapping[str, JsonValue], output[1])["encrypted_content"] == "opaque"
+    assert (
+        decode_replay(string_payload(first["encrypted_content"])).native["signature"]
+        == "sig-end"
+    )
+    second = object_payload(output[1])
+    assert (
+        decode_replay(string_payload(second["encrypted_content"])).native["data"]
+        == "opaque"
+    )
     assert cast(Mapping[str, JsonValue], output[2])["content"] == [
         {"type": "output_text", "text": "Hello world", "annotations": []}
     ]
@@ -278,7 +292,10 @@ def test_signature_only_thinking_has_replay_without_invented_visible_text() -> N
     response = cast(Mapping[str, JsonValue], events[-1]["response"])
     item = cast(list[JsonObject], response["output"])[0]
     assert item["content"] == [{"type": "reasoning_text", "text": ""}]
-    assert item["encrypted_content"] == "opaque"
+    assert (
+        decode_replay(string_payload(item["encrypted_content"])).native["signature"]
+        == "opaque"
+    )
     assert "output_tokens_details" not in cast(
         Mapping[str, JsonValue], response["usage"]
     )

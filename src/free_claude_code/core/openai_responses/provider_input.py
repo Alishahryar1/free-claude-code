@@ -24,9 +24,8 @@ from free_claude_code.core.anthropic.tool_results import (
 )
 from free_claude_code.core.history_replay import (
     HistoryReplayError,
-    has_readable_replay,
-    is_replay,
     readable_reasoning,
+    replay_for,
     tool_history_context,
     unprotected_replay,
     validate_hosted_tool_history,
@@ -248,37 +247,26 @@ def _assistant_items(
                 "type": "reasoning",
                 "summary": [],
             }
-            if isinstance(signature, str) and signature:
+            if replay_for(signature, "responses"):
                 item["encrypted_content"] = signature
-                if not is_replay(signature):
-                    items.append(item)
-                    thinking = str(get_block_attr(block, "thinking", ""))
-                    if thinking:
-                        items.append(
-                            _assistant_message(
-                                [{"type": "output_text", "text": thinking}]
-                            )
-                        )
-                    continue
-            if not signature or (
-                not is_replay(signature) or not has_readable_replay(signature)
-            ):
-                item["content"] = [
-                    {
-                        "type": "reasoning_text",
-                        "text": str(get_block_attr(block, "thinking", "")),
-                    }
-                ]
+            item["content"] = [
+                {
+                    "type": "reasoning_text",
+                    "text": str(get_block_attr(block, "thinking", "")),
+                }
+            ]
             items.append(item)
         elif kind == "redacted_thinking":
-            items.append(
-                {
-                    "id": new_reasoning_item_id(),
-                    "type": "reasoning",
-                    "summary": [],
-                    "encrypted_content": str(get_block_attr(block, "data", "")),
-                }
-            )
+            data = get_block_attr(block, "data", None)
+            if replay_for(data, "responses"):
+                items.append(
+                    {
+                        "id": new_reasoning_item_id(),
+                        "type": "reasoning",
+                        "summary": [],
+                        "encrypted_content": data,
+                    }
+                )
         elif kind == "tool_use":
             items.append(
                 {

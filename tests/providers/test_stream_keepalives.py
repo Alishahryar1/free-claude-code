@@ -177,7 +177,7 @@ async def upstream(
                 {"model": "model", "contents": [{"parts": [{"text": "hello"}]}]},
                 provider_call("public", request_id="keepalive"),
                 endpoint_context=Endpoint(),
-                output_factory=lambda: None,
+                output_factory=None,
             )
         if isinstance(transport, AnthropicMessagesTransport):
             return transport.stream_messages(

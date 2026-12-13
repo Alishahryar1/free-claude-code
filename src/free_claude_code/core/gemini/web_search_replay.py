@@ -12,6 +12,7 @@ from free_claude_code.core.json_types import (
 from ..anthropic.content import get_block_attr, get_block_type
 from ..anthropic.server_tool_types import HIDDEN_WEB_SEARCH_NAME
 from ..history_replay import (
+    ReplayOrigin,
     ReplayRecord,
     decode_replay,
     is_replay,
@@ -33,6 +34,7 @@ def signed_gemini_turn(blocks: Iterable[object]) -> ReplayRecord | None:
 
 def restore_web_search_history(
     messages: Iterable[JsonObject],
+    origin: ReplayOrigin | None,
 ) -> Iterator[JsonObject]:
     for message in messages:
         blocks = message.get("content")
@@ -53,7 +55,7 @@ def restore_web_search_history(
         ):
             raise GeminiConversionError("Incomplete WebSearch history.")
         record = signed_gemini_turn(blocks)
-        if record is None:
+        if record is None or (origin is not None and not origin.accepts(record.origin)):
             yield {
                 **message,
                 "content": [

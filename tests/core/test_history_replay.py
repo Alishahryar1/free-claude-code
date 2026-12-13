@@ -114,7 +114,7 @@ def test_foreign_readable_reasoning_keeps_context_without_ciphertext(
         }
     result = prepare_history(saved, _origin("b", protocol))
     rendered = json.dumps(result)
-    assert "Search for the value." in rendered
+    assert ("Search for the value." in rendered) == (protocol == "responses")
     assert "[Earlier reasoning summary]" not in rendered
     assert "opaque-native" not in rendered
     assert "fcc:" not in rendered

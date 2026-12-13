@@ -250,7 +250,7 @@ def test_build_request_body_adds_no_undocumented_reasoning_control_or_default_ca
         assert field not in body
 
 
-def test_build_request_body_preserves_readable_and_native_reasoning(
+def test_build_request_body_keeps_readable_reasoning_without_raw_signature(
     cline_pass_provider: OpenAIChatProvider,
 ) -> None:
     detail: JsonObject = {
@@ -286,7 +286,7 @@ def test_build_request_body_preserves_readable_and_native_reasoning(
     )
 
     assert object_payload(assistant)["content"] == "I will inspect it."
-    assert object_payload(assistant)["reasoning_details"] == [detail]
+    assert "reasoning_details" not in object_payload(assistant)
     assert object_payload(assistant)["reasoning"] == "Need a tool."
     assert "reasoning_content" not in object_payload(assistant)
     assert (

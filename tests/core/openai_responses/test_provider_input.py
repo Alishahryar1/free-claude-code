@@ -17,7 +17,7 @@ _KEEP_ALL_THINKING_EDIT = {
 }
 
 
-def test_raw_signed_thinking_keeps_readable_context_outside_opaque_item() -> None:
+def test_raw_signed_thinking_sends_only_the_readable_reasoning() -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -40,12 +40,12 @@ def test_raw_signed_thinking_keeps_readable_context_outside_opaque_item() -> Non
     body: JsonObject = build_responses_provider_request(
         request, reasoning=ReasoningPolicy.on()
     )
-    opaque, context = object_array(body["input"])[:2]
-    assert opaque["encrypted_content"] == "old-cipher"
-    assert opaque["summary"] == []
-    assert "content" not in opaque
-    assert context["role"] == "assistant"
-    assert "Earlier summary" in json.dumps(context)
+    reasoning, answer = object_array(body["input"])
+    assert "encrypted_content" not in reasoning and "old-cipher" not in json.dumps(body)
+    assert reasoning["content"] == [
+        {"type": "reasoning_text", "text": "Earlier summary"}
+    ]
+    assert answer["role"] == "assistant" and "Answer" in json.dumps(answer)
     assert json.dumps(body).count("Earlier summary") == 1
     assert request.model_dump() == original
 
@@ -119,22 +119,15 @@ def test_build_responses_provider_request_preserves_multiturn_protocol() -> None
     assert body["reasoning"] == {"effort": "xhigh", "summary": "auto"}
     assert body["tool_choice"] == {"type": "function", "name": "lookup"}
     assert string_payload(object_array(body["input"])[0]["id"]).startswith("rs_")
-    assert string_payload(object_array(body["input"])[1]["id"]).startswith("rs_")
-    assert object_array(body["input"])[0]["id"] != object_array(body["input"])[1]["id"]
     assert object_array(body["input"])[0] == {
         "id": object_array(body["input"])[0]["id"],
         "type": "reasoning",
         "summary": [],
         "content": [{"type": "reasoning_text", "text": "summary"}],
     }
-    assert object_array(body["input"])[1] == {
-        "id": object_array(body["input"])[1]["id"],
-        "type": "reasoning",
-        "summary": [],
-        "encrypted_content": "opaque",
-    }
-    assert object_array(body["input"])[2]["role"] == "assistant"
-    assert object_array(body["input"])[3] == {
+    assert "opaque" not in json.dumps(body)
+    assert object_array(body["input"])[1]["role"] == "assistant"
+    assert object_array(body["input"])[2] == {
         "type": "function_call",
         "call_id": "call_1",
         "name": "lookup",
@@ -142,12 +135,12 @@ def test_build_responses_provider_request_preserves_multiturn_protocol() -> None
             {"q": "value"}, ensure_ascii=False, separators=(",", ":")
         ),
     }
-    assert object_array(body["input"])[4] == {
+    assert object_array(body["input"])[3] == {
         "type": "function_call_output",
         "call_id": "call_1",
         "output": '{"answer": 42}',
     }
-    assert object_array(object_array(body["input"])[5]["content"])[1] == {
+    assert object_array(object_array(body["input"])[4]["content"])[1] == {
         "type": "input_image",
         "image_url": "data:image/png;base64,aGVsbG8=",
     }

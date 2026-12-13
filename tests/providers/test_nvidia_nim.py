@@ -44,7 +44,12 @@ from tests.providers.support import (
     reasoning_for,
     sdk_chat_chunk,
 )
-from tests.providers.test_history_transports import _events_for, _harness, _saved_reply
+from tests.providers.test_history_transports import (
+    _events_for,
+    _harness,
+    _saved_reply,
+    protected_block,
+)
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -273,7 +278,7 @@ async def test_argument_aliases_survive_shared_history_correction(
             {
                 "role": "assistant",
                 "content": [
-                    {"type": "redacted_thinking", "data": "opaque-original"},
+                    protected_block("chat", "NIM"),
                 ],
             }
         ),

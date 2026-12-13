@@ -5,13 +5,6 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 
-from free_claude_code.core.history_replay import (
-    ReplayOrigin,
-    decode_replay,
-    is_replay,
-    protected_reasoning,
-    resolve_messages_replay,
-)
 from free_claude_code.core.json_types import JsonObject, JsonValue
 
 from .native import NativeMessagesError, validate_messages_json
@@ -45,41 +38,6 @@ class NativeMessagesRequest:
 
     def with_model(self, model: str) -> NativeMessagesRequest:
         return NativeMessagesRequest({**self.body, "model": model})
-
-
-def restore_native_history(body: JsonObject, origin: ReplayOrigin) -> JsonObject:
-    """Unwrap only FCC-owned state, without changing native history."""
-    result = deepcopy(body)
-    messages = result.get("messages")
-    if not isinstance(messages, list):
-        return result
-    for message in messages:
-        if not isinstance(message, dict):
-            continue
-        content = message.get("content")
-        if not isinstance(content, list):
-            continue
-        content = resolve_messages_replay(content)
-        message["content"] = content
-        for index, block in enumerate(content):
-            if not isinstance(block, dict):
-                continue
-            field = {"thinking": "signature", "redacted_thinking": "data"}.get(
-                str(block.get("type"))
-            )
-            value = block.get(field) if field else None
-            if not isinstance(value, str) or not is_replay(value):
-                continue
-            record = decode_replay(value)
-            if not protected_reasoning(record.native):
-                # Keep readable identity until the shared destination projection.
-                continue
-            if not origin.accepts(record.origin):
-                raise NativeMessagesError(
-                    "Native Messages cannot replay history from a different provider or model."
-                )
-            content[index] = deepcopy(record.native)
-    return result
 
 
 class NativeMessagesPassthrough:

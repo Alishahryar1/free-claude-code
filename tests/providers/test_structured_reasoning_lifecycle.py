@@ -30,6 +30,7 @@ from tests.providers.test_history_transports import (
     _chat_reasoning_events,
     _harness,
     _saved_reply,
+    chat_details,
 )
 from tests.wire_payload import (
     array_payload,
@@ -80,7 +81,7 @@ async def test_encrypted_only_reasoning_stays_with_its_answer() -> None:
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
         assert [item["type"] for item in saved] == ["message", "reasoning"]
-        assert saved[1]["encrypted_content"] == "opaque"
+        assert chat_details(saved[1]["encrypted_content"]) == details
         await _saved_reply(
             send("responses", [*saved, {"role": "user", "content": "next"}]),
             "responses",
@@ -92,9 +93,7 @@ async def test_encrypted_only_reasoning_stays_with_its_answer() -> None:
     ]
     assert len(assistants) == 1
     assert object_payload(assistants[0])["content"] == "17"
-    assert object_payload(assistants[0])["reasoning_details"] == [
-        {"type": "reasoning.encrypted", "data": "opaque"}
-    ]
+    assert object_payload(assistants[0])["reasoning_details"] == details
 
 
 @pytest.mark.asyncio
@@ -141,8 +140,9 @@ async def test_late_metadata_uses_open_indices_and_closes_final_text_last() -> N
             send("messages", [*saved, {"role": "user", "content": "next"}]), "messages"
         )
     assert object_array(bodies[-1]["messages"])[0]["reasoning_details"] == [
-        {"type": "reasoning.text", "text": "Plan.", "signature": "firstsecond"}
+        {"type": "reasoning.encrypted", "data": "firstsecond", "index": 0}
     ]
+    assert object_array(bodies[-1]["messages"])[0]["reasoning_content"] == "Plan."
 
 
 @pytest.mark.asyncio
@@ -406,7 +406,7 @@ async def test_private_replacement_discards_prior_reasoning_for_any_draft_size(
         )
     assert len(bodies) == 2
     assert "Recovery thought." in json.dumps(saved)
-    assert _carrier(saved, wire) == "replacement"
+    assert chat_details(_carrier(saved, wire))[0]["data"] == "replacement"
     assert "continued" in json.dumps(saved)
     assert "Original thought." not in json.dumps(saved)
 

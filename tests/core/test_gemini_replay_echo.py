@@ -242,10 +242,9 @@ def test_echo_digest_requires_replay_coverage_of_all_thought_text(native: bool) 
 
 @pytest.mark.parametrize("protocol", ["chat", "messages", "responses"])
 @pytest.mark.parametrize("placement", ["text", "standalone", "call"])
-def test_foreign_native_gemini_signature_fails_explicitly(
+def test_foreign_native_gemini_signature_preserves_public_siblings(
     protocol: str, placement: str
 ) -> None:
-    from free_claude_code.core.gemini import GeminiConversionError
 
     part: JsonObject = {"thoughtSignature": "AP8="}
     if placement == "text":
@@ -269,7 +268,10 @@ def test_foreign_native_gemini_signature_fails_explicitly(
                 ],
             }
         )
-    with pytest.raises(
-        GeminiConversionError, match=r"native.*signature|signature.*native"
-    ):
-        build(request(contents=contents), protocol)
+    contents.append({"role": "user", "parts": [{"text": "continue"}]})
+    sent = json.dumps(build(request(contents=contents), protocol).body)
+    assert "continue" in sent and "AP8=" not in sent
+    if placement == "text":
+        assert sent.count("signed text") == 1
+    elif placement == "call":
+        assert "read" in sent and "ok" in sent

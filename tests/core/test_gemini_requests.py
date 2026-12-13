@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from free_claude_code.core.anthropic.native import NativeMessagesOptions
 from free_claude_code.core.gemini import GeminiConversionError, GeminiRequest
+from free_claude_code.core.gemini.native_request import native_gemini_body
 from free_claude_code.core.gemini.replay import (
     CallReplay,
     ReplayBundle,
@@ -321,3 +322,5 @@ def test_conflicting_echoed_replay_bundles_are_not_silently_deduplicated() -> No
     )
     with pytest.raises(GeminiConversionError, match="Conflicting"):
         build_gemini_chat_request(value)
+    with pytest.raises(GeminiConversionError, match="Conflicting"):
+        native_gemini_body(value)

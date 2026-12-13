@@ -42,6 +42,7 @@ from free_claude_code.providers.admission import (
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.history_negotiation import HistoryModeCache
+from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.openai_chat import (
     AnthropicChatStreamOutput,
     NativeChatStreamOutput,
@@ -178,7 +179,12 @@ class GeminiProvider(BaseProvider):
             normal_max_tokens=None,
         )
         try:
-            body = messages_to_gemini(prepared)
+            body = messages_to_gemini(
+                prepared,
+                origin=replay_origin(
+                    "GEMINI", "gemini", prepared.model, endpoint=self._snapshot
+                ),
+            )
             apply_reasoning(body, wire_reasoning, native=False)
         except ValueError as error:
             raise InvalidRequestError(str(error)) from error
@@ -266,5 +272,5 @@ class GeminiProvider(BaseProvider):
             body,
             call,
             endpoint_context=self._snapshot,
-            output_factory=lambda: None,
+            output_factory=None,
         )

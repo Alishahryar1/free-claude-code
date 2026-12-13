@@ -7,7 +7,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from free_claude_code.core.json_types import load_json_value
 
-from ..history_replay import decode_replay, is_replay, readable_reasoning
+from ..history_replay import (
+    HistoryProtocol,
+    decode_replay,
+    has_unsupported_metadata,
+    readable_reasoning,
+    replay_for,
+)
 from ..json_types import (
     JsonObject,
     JsonValue,
@@ -223,7 +229,13 @@ def function_calls(message: JsonObject) -> list[JsonObject]:
             raise ChatConversionError("Only named function tool calls are supported")
         # The Chat SDK retains the stream position on completed calls. Only
         # the call ID links a result to its request.
-        if set(call) - {"id", "type", "function", "index"}:
+        if set(call) - {
+            "id",
+            "type",
+            "function",
+            "index",
+            "extra_content",
+        } or has_unsupported_metadata(call):
             raise ChatConversionError("Unsupported tool call metadata")
         if "index" in call and (type(call["index"]) is not int or call["index"] < 0):
             raise ChatConversionError("Unsupported tool call metadata")
@@ -251,7 +263,10 @@ def validate_message_fields(message: JsonObject) -> None:
         "reasoning",
         "reasoning_details",
         "refusal",
+        "extra_content",
     }
+    if has_unsupported_metadata(message):
+        unsupported.add("extra_content")
     if unsupported:
         raise ChatConversionError(
             f"Unsupported Chat message fields: {sorted(unsupported)}"
@@ -284,7 +299,9 @@ def _messages_content(value: JsonValue) -> list[JsonValue]:
     return result
 
 
-def _reasoning_items(message: JsonObject) -> list[JsonObject]:
+def _reasoning_items(
+    message: JsonObject, destination: HistoryProtocol
+) -> list[JsonObject]:
     details = json_objects(message.get("reasoning_details") or [])
     readable: list[tuple[JsonValue, str, bool]] = [
         (None, text, False)
@@ -297,13 +314,12 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
     for detail in details:
         kind = detail.get("type")
         if kind == "reasoning.encrypted":
-            carriers.append(detail)
+            if replay_for(detail.get("data"), destination):
+                carriers.append(detail)
             previous = None
         elif kind in ("reasoning.text", "reasoning.summary"):
-            if detail.get("signature"):
-                raise ChatConversionError(
-                    "Signed reasoning details require native Chat egress"
-                )
+            if replay_for(detail.get("signature"), destination):
+                carriers.append({"data": detail["signature"], "id": detail.get("id")})
             # Raw stream consumers may return fragments separately. Only the
             # first fragment of an indexed record carries its source ID.
             index = detail.get("index")
@@ -317,10 +333,9 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
             )
         else:
             raise ChatConversionError("Unsupported reasoning detail")
+    protected: list[JsonObject] = []
     for detail in carriers:
-        data = detail.get("data")
-        if not is_replay(data):
-            continue
+        data = json_text(detail["data"])
         native = readable_reasoning(decode_replay(data).native)
         source = detail.get("id")
         if source is not None:
@@ -337,6 +352,7 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
                     raise ChatConversionError(
                         "Readable reasoning changed its protected replay record"
                     )
+            associated = [part for part in readable if part[0] == source]
             readable = [part for part in readable if part[0] != source]
         else:
             # Older Chat writers emit one scalar echo with an unlabelled carrier.
@@ -344,11 +360,17 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
                 ("".join(text for text, kind in native if kind == summary), summary)
                 for summary in (False, True)
             }
-            readable = [
-                (owner, text, summary)
-                for owner, text, summary in readable
-                if owner is not None or (text, summary) not in represented
+            associated = [
+                part for part in readable if part[0] is None and part[1:] in represented
             ]
+            readable = [part for part in readable if part not in associated]
+        item: JsonObject = {"type": "reasoning", "encrypted_content": data}
+        for _, text, summary in associated:
+            key = "summary" if summary else "content"
+            json_array(item.setdefault(key, [])).append(
+                {"type": "summary_text" if summary else "reasoning_text", "text": text}
+            )
+        protected.append(item)
     items: list[JsonObject] = []
     for _, text, summary in readable:
         items.append(
@@ -362,10 +384,7 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
                 ),
             }
         )
-    items.extend(
-        {"type": "reasoning", "encrypted_content": detail["data"]}
-        for detail in carriers
-    )
+    items.extend(protected)
     return items
 
 
@@ -425,7 +444,7 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
 
             parts = [
                 block
-                for item in _reasoning_items(message)
+                for item in _reasoning_items(message, "messages")
                 for block in responses_reasoning_blocks(item)
             ] + parts
             parts.extend(
@@ -559,7 +578,7 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
             )
             continue
         if role == "assistant":
-            items.extend(_reasoning_items(message))
+            items.extend(_reasoning_items(message, "responses"))
         parts = _responses_content(message.get("content"), role=role)
         if message.get("refusal"):
             parts.append({"type": "refusal", "refusal": message["refusal"]})

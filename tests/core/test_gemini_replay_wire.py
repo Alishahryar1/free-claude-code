@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from free_claude_code.core.continuation_request import ContinuationRequest
 from free_claude_code.core.history_replay import (
+    HistoryMode,
     HistoryReplayError,
     decode_gemini_replay,
     encode_gemini_replay,
@@ -112,5 +113,12 @@ def test_native_wrapper_preserves_provenance_and_echo_checks(edit: str) -> None:
         object_array(object_array(body["contents"])[1]["parts"])[0]["text"] = "edited"
     elif edit == "origin":
         origin = replace(origin, connection="other")
+        projected = prepare_history(body, origin, scope=HistoryMode.NONE)
+        assert projected["contents"] == [
+            body["contents"][0],
+            {"role": "model", "parts": [{"text": "prefix suffix"}]},
+            body["contents"][-1],
+        ]
+        return
     with pytest.raises(HistoryReplayError):
         prepare_history(body, origin)

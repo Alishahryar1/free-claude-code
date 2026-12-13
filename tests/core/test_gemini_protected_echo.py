@@ -86,7 +86,6 @@ def test_mixed_equal_thoughts_keep_only_protected_echo_exemption(
             if visible
             else not assistant.get("reasoning_content")
         )
-    # Foreign protected state keeps its existing fallback; ordinary thinking is separate.
     ordinary: list[str] = []
     if protocol == "responses":
         ordinary = [
@@ -103,8 +102,10 @@ def test_mixed_equal_thoughts_keep_only_protected_echo_exemption(
             if isinstance(block, dict) and block.get("type") == "thinking"
         ]
     if protocol != "chat":
-        assert "".join(ordinary) == (
-            ("Edited" if edited else thought) if visible else ""
+        assert "".join(ordinary) == "".join(
+            string_payload(part["text"])
+            for part in object_array(parts)
+            if part.get("thought") and "text" in part
         )
 
 

@@ -7,6 +7,7 @@ import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.history_replay import (
+    GEMINI_SKIP_VALIDATOR,
     HistoryMode,
     HistoryReplayError,
     ReplayOrigin,
@@ -16,6 +17,7 @@ from free_claude_code.core.history_replay import (
     prepare_history,
 )
 from free_claude_code.core.json_types import JsonObject
+from tests.wire_payload import object_array
 
 ORIGIN = ReplayOrigin(
     "gemini",
@@ -128,22 +130,22 @@ def test_native_record_does_not_cross_credentials() -> None:
     other = ReplayOrigin(
         "gemini", "gemini", ORIGIN.endpoint, "different-key", ORIGIN.model
     )
-    with pytest.raises(HistoryReplayError, match="connection"):
-        prepare_history(
+    body = {
+        "contents": [
             {
-                "contents": [
-                    {
-                        "role": "model",
-                        "parts": [{"text": "answer"}, {"thoughtSignature": carrier}],
-                    }
-                ]
-            },
-            other,
-        )
+                "role": "model",
+                "parts": [{"text": "answer"}, {"thoughtSignature": carrier}],
+            }
+        ]
+    }
+    assert prepare_history(body, other, scope=HistoryMode.NONE)["contents"] == [
+        {"role": "model", "parts": [{"text": "answer"}]}
+    ]
+    assert prepare_history(body, ORIGIN)["contents"] == [decode_replay(carrier).native]
 
 
 @pytest.mark.parametrize("protocol", ["messages", "responses", "chat"])
-def test_native_gemini_protected_state_is_not_degraded_on_foreign_egress(
+def test_foreign_gemini_record_never_reconstructs_hidden_content(
     protocol: WireProtocol,
 ) -> None:
     carrier = encode_replay(
@@ -171,7 +173,7 @@ def test_native_gemini_protected_state_is_not_degraded_on_foreign_egress(
             "messages": [
                 {
                     "role": "assistant",
-                    "content": "protected answer",
+                    "content": "public answer",
                     "reasoning_details": [
                         {"type": "reasoning.encrypted", "data": carrier}
                     ],
@@ -179,8 +181,13 @@ def test_native_gemini_protected_state_is_not_degraded_on_foreign_egress(
             ]
         }
     destination = ReplayOrigin("different", protocol, "different", "different", "model")
-    with pytest.raises(HistoryReplayError, match="native Gemini"):
-        prepare_history(body, destination)
+    projected = prepare_history(body, destination, scope=HistoryMode.NONE)
+    if protocol == "chat":
+        assert projected == {
+            "messages": [{"role": "assistant", "content": "public answer"}]
+        }
+    else:
+        assert projected == {"input" if protocol == "responses" else "messages": []}
 
 
 @pytest.mark.parametrize("added", [False, True])
@@ -250,3 +257,52 @@ def test_native_signed_call_accepts_only_declared_default_additions(
         assert (
             cast(dict[str, Any], prepare_history(body, ORIGIN))["contents"][0] == native
         )
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_only_missing_active_imported_calls_get_migration_marker(native: bool) -> None:
+    rows: list[JsonObject] = []
+    for call_id, signature in [
+        ("old", None),
+        ("one", None),
+        ("two", "real"),
+        ("three", None),
+    ]:
+        if call_id in {"old", "one"}:
+            rows.append({"role": "user", "parts": [{"text": "question"}]})
+        call: JsonObject = {"functionCall": {"id": call_id, "name": "echo", "args": {}}}
+        if signature:
+            call["thoughtSignature"] = signature
+        rows.extend(
+            [
+                {"role": "model", "parts": [call]},
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "functionResponse": {
+                                "id": call_id,
+                                "name": "echo",
+                                "response": {"ok": True},
+                            }
+                        }
+                    ],
+                },
+            ]
+        )
+    rows.append({"role": "user", "parts": [{"text": "Continue without repeating."}]})
+    original = deepcopy(rows)
+    wire = prepare_history(
+        {"contents": rows},
+        ORIGIN,
+        native_wire=native,
+        continuation=True,
+        scope=HistoryMode.NONE,
+    )
+    marker = None if native else GEMINI_SKIP_VALIDATOR
+    assert [
+        object_array(row["parts"])[0].get("thoughtSignature")
+        for row in object_array(wire["contents"])
+        if row["role"] == "model"
+    ] == [None, marker, "real", marker]
+    assert rows == original

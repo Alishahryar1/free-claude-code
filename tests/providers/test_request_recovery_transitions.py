@@ -53,7 +53,7 @@ from tests.providers.test_anthropic_messages_transport import _events
 from tests.providers.test_anthropic_messages_transport import (
     _transport as messages_transport,
 )
-from tests.providers.test_history_transports import _events_for
+from tests.providers.test_history_transports import _events_for, protected_block
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -188,7 +188,7 @@ def _request(protocol: str):
     block = (
         {"type": "thinking", "thinking": "previous", "signature": "opaque-original"}
         if protocol == "messages"
-        else {"type": "redacted_thinking", "data": "opaque-original"}
+        else protected_block(protocol, "TEST")
     )
     return MessagesRequest.model_validate(
         {

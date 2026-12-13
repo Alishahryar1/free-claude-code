@@ -1090,7 +1090,21 @@ async def test_automatic_web_search_restores_signed_gemini_turn(
     )
     plan = plan_automatic_web_search(request, web_tools_enabled=True)
     assert plan is not None
-    wire = prepare_history(messages_to_gemini(plan.request), origin)
+    foreign = ReplayOrigin(
+        "gemini", "gemini", "fixture-endpoint", "another-key", "fixture"
+    )
+    public = prepare_history(messages_to_gemini(plan.request, origin=foreign), foreign)
+    public_model, public_results = object_array(public["contents"])[-2:]
+    assert "https://example.com/found" in json.dumps(public_model)
+    assert "native-thought-signature" not in json.dumps(public)
+    assert [
+        object_payload(part["functionCall"])["name"]
+        for part in object_array(public_model["parts"])
+        if "functionCall" in part
+    ] == ["retrieve"]
+    assert len(object_array(public_results["parts"])) == 1
+    assert "retrieved body" in json.dumps(public_results)
+    wire = prepare_history(messages_to_gemini(plan.request, origin=origin), origin)
     model_turn, result_turn = array_payload(wire["contents"])[-2:]
     assert object_payload(model_turn)["parts"] == native_parts
     responses = [

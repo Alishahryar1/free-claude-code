@@ -9,10 +9,8 @@ from typing import Any, Protocol
 
 from free_claude_code.core.history_replay import (
     HistoryReplayError,
-    has_readable_replay,
-    is_replay,
     readable_reasoning,
-    reasoning_detail,
+    replay_for,
     tool_history_context,
     unprotected_replay,
     validate_hosted_tool_history,
@@ -563,6 +561,17 @@ class AnthropicToOpenAIConverter:
                 ]
             for block in content:
                 _assert_no_forbidden_assistant_block(block)
+            if (
+                content
+                and reasoning_content is None
+                and all(
+                    get_block_type(block) == "redacted_thinking"
+                    and not replay_for(get_block_attr(block, "data", None), "chat")
+                    and not unprotected_replay(get_block_attr(block, "data", None))
+                    for block in content
+                )
+            ):
+                return []
             return [
                 _PlainSegment(
                     AnthropicToOpenAIConverter._convert_assistant_message(
@@ -688,28 +697,24 @@ class AnthropicToOpenAIConverter:
                     raise OpenAIConversionError(
                         "Anthropic thinking blocks must contain text."
                     )
-                if is_replay(signature):
-                    details.extend(reasoning_detail(signature))
-                    if has_readable_replay(signature):
-                        continue
-                elif isinstance(signature, str) and signature:
-                    if structured_reasoning_details:
-                        details.append(
-                            {
-                                "type": "reasoning.text",
-                                "text": thinking,
-                                "signature": signature,
-                            }
-                        )
-                        continue
-                    details.append({"type": "reasoning.encrypted", "data": signature})
-                if reasoning_content is None:
+                if replay_for(signature, "chat"):
+                    details.append(
+                        {
+                            "type": "reasoning.text",
+                            "text": thinking,
+                            "signature": signature,
+                        }
+                    )
+                    continue
+                if signature and structured_reasoning_details:
+                    details.append({"type": "reasoning.text", "text": thinking})
+                elif reasoning_content is None:
                     thinking_seen = True
                     thinking_parts.append(thinking)
             elif block_type == "redacted_thinking":
                 data = get_block_attr(block, "data", None)
-                if isinstance(data, str) and data:
-                    details.extend(reasoning_detail(data))
+                if replay_for(data, "chat"):
+                    details.append({"type": "reasoning.encrypted", "data": data})
             elif block_type in {
                 "server_tool_use",
                 "web_search_tool_result",

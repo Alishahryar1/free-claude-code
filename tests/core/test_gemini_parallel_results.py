@@ -7,8 +7,12 @@ import pytest
 
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.gemini.errors import GeminiConversionError
-from free_claude_code.core.gemini.native_request import messages_to_gemini
+from free_claude_code.core.gemini.native_request import (
+    messages_to_gemini,
+    responses_to_gemini,
+)
 from free_claude_code.core.history_replay import (
+    GEMINI_SKIP_VALIDATOR,
     HistoryMode,
     ReplayOrigin,
     ReplayRecord,
@@ -16,6 +20,7 @@ from free_claude_code.core.history_replay import (
     prepare_history,
 )
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
 from tests.wire_payload import object_array, object_payload
 
 ORIGIN = ReplayOrigin(
@@ -233,3 +238,53 @@ def test_pending_call_projection_retains_partial_results() -> None:
         ),
     )
     assert body["contents"][1]["parts"][0]["functionResponse"]["id"] == "b"
+
+
+@pytest.mark.parametrize("signed", [False, True])
+def test_responses_results_follow_signed_call_order_before_removing_temporary_ids(
+    signed: bool,
+) -> None:
+    native, _, _ = parallel_turn(shared_name=True)
+    del native["parts"][0]["functionCall"]["id"]
+    items: list[JsonObject] = []
+    if signed:
+        items.append(
+            {
+                "type": "reasoning",
+                "encrypted_content": encode_replay(ReplayRecord(ORIGIN, native)),
+            }
+        )
+    items.extend(
+        {
+            "type": "function_call",
+            "call_id": call_id,
+            "name": "echo",
+            "arguments": '{"value":"' + call_id.upper() + '"}',
+        }
+        for call_id in ("a", "b")
+    )
+    items.extend(
+        {"type": "function_call_output", "call_id": call_id, "output": call_id}
+        for call_id in ("b", "a")
+    )
+    request = OpenAIResponsesRequest(model="models/test", input=items)
+    before = request.model_dump()
+    wire = prepare_history(responses_to_gemini(request), ORIGIN, scope=HistoryMode.NONE)
+    model, results = object_array(wire["contents"])
+    if signed:
+        assert model == native
+    else:
+        first, second = object_array(model["parts"])
+        assert first["thoughtSignature"] == GEMINI_SKIP_VALIDATOR
+        assert "thoughtSignature" not in second
+    assert results["parts"] == [
+        {
+            "functionResponse": {
+                "name": "echo",
+                "response": {"output": "a"},
+                **({} if signed else {"id": "a"}),
+            }
+        },
+        {"functionResponse": {"id": "b", "name": "echo", "response": {"output": "b"}}},
+    ]
+    assert before == request.model_dump()

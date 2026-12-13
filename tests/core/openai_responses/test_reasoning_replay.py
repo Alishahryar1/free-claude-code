@@ -23,6 +23,7 @@ from free_claude_code.core.openai_responses import (
     build_responses_chat_request,
     reasoning_output_item,
 )
+from free_claude_code.core.openai_responses.errors import ResponsesConversionError
 from free_claude_code.core.reasoning import ReasoningPolicy
 
 _ORIGIN = ReplayOrigin(
@@ -125,14 +126,10 @@ def test_singleton_reasoning_item_cannot_bypass_egress_guard() -> None:
         prepare_history(body, ReplayOrigin("other", "responses", "", "", "m"))["input"]
         == []
     )
-    chat = build_responses_chat_request(
-        request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
-    )
-    assert carrier not in json.dumps(
-        prepare_history(
-            cast(JsonObject, chat.body), ReplayOrigin("other", "chat", "", "", "m")
+    with pytest.raises(ResponsesConversionError, match="usable input"):
+        build_responses_chat_request(
+            request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
         )
-    )
 
 
 @pytest.mark.parametrize("value", [True, False])

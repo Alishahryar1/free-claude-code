@@ -96,7 +96,7 @@ class GeminiTransport:
         call: ProviderCall,
         *,
         endpoint_context: EndpointContext,
-        output_factory: Callable[[], ChatStreamOutput | None],
+        output_factory: Callable[[], ChatStreamOutput] | None,
         reasoning_correction: ReasoningCorrection | None = None,
     ) -> AsyncIterator[StreamOutput]:
         endpoint = RequestEndpoint(endpoint_context)
@@ -140,7 +140,7 @@ class _GeminiAttempt(TransportAttempt):
         transport: GeminiTransport,
         endpoint: RequestEndpoint,
         response_model: str,
-        output_factory: Callable[[], ChatStreamOutput | None],
+        output_factory: Callable[[], ChatStreamOutput] | None,
         include_thoughts: bool,
     ) -> None:
         super().__init__(context)
@@ -171,6 +171,7 @@ class _GeminiAttempt(TransportAttempt):
                 self._origin,
                 self._transport._history_cache,
                 continuation=context.continuing,
+                native_wire=self._output_factory is None,
             )
         except HistoryReplayError as error:
             raise InvalidRequestError(str(error)) from error
@@ -229,7 +230,7 @@ class _GeminiAttempt(TransportAttempt):
                     )
                     if isinstance(schema, dict) and "default" in schema
                 }
-        writer = self._output_factory()
+        writer = self._output_factory() if self._output_factory else None
         translated_chat = isinstance(writer, NativeChatStreamOutput)
         presenter = self._presenter = GeminiStream(
             model=self._response_model,

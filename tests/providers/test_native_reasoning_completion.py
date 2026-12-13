@@ -38,6 +38,7 @@ from tests.providers.test_history_transports import (
     _harness,
     _native,
     _saved_reply,
+    chat_details,
 )
 from tests.wire_payload import (
     array_payload,
@@ -143,7 +144,6 @@ async def test_late_opaque_metadata_finishes_before_answer(wire: str) -> None:
                 for frame in chunk.frames
             ]
         )
-    assert "fcc:history:" not in stream
     events = parse_sse_text(stream)
     if wire == "messages":
         starts = [
@@ -160,7 +160,7 @@ async def test_late_opaque_metadata_finishes_before_answer(wire: str) -> None:
             if event.event == "content_block_stop"
         ][-1] == text_index
         assert [
-            object_payload(event.data["delta"])["signature"]
+            chat_details(object_payload(event.data["delta"])["signature"])[0]["data"]
             for event in events
             if object_payload(event.data.get("delta", {})).get("type")
             == "signature_delta"
@@ -172,7 +172,7 @@ async def test_late_opaque_metadata_finishes_before_answer(wire: str) -> None:
             if event.event == "response.output_item.done"
         ]
         assert [
-            object_payload(item).get("encrypted_content")
+            chat_details(object_payload(item).get("encrypted_content"))[0]["data"]
             for item in done
             if object_payload(item)["type"] == "reasoning"
         ] == ["firstsecond"]
@@ -516,7 +516,25 @@ async def test_hiding_readable_thinking_preserves_opaque_replay_state(
             )
         output = "".join([frame async for chunk in stream for frame in chunk.frames])
     assert "Hidden thought." not in output
-    assert "opaque-kept" in output
+    events = parse_sse_text(output)
+    carriers = (
+        [
+            object_payload(event.data["content_block"])["data"]
+            for event in events
+            if event.event == "content_block_start"
+            and object_payload(event.data["content_block"])["type"]
+            == "redacted_thinking"
+        ]
+        if wire == "messages"
+        else [
+            object_payload(event.data["item"])["encrypted_content"]
+            for event in events
+            if event.event == "response.output_item.done"
+            and object_payload(event.data["item"])["type"] == "reasoning"
+        ]
+    )
+    assert len(carriers) == 1
+    assert chat_details(carriers[0])[0]["data"] == "opaque-kept"
 
 
 def test_converted_top_level_thought_has_valid_responses_identity() -> None:
@@ -560,7 +578,7 @@ def test_responses_summary_maps_to_structured_chat_summary() -> None:
     assistant = messages[0]
     assert assistant["content"] == "Answer."
     assert assistant["reasoning_details"] == [
-        {"type": "reasoning.text", "text": "Full thought.", "signature": "cipher"},
+        {"type": "reasoning.text", "text": "Full thought."},
         {"type": "reasoning.summary", "summary": "Short summary."},
     ]
     assert json.dumps(body).count("Full thought.") == 1

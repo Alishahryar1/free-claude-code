@@ -14,13 +14,9 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest, ThinkingConfig
 from free_claude_code.core.anthropic.native import NativeMessagesError
-from free_claude_code.core.anthropic.passthrough import (
-    NativeMessagesRequest,
-    restore_native_history,
-)
+from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
-from free_claude_code.core.history_replay import HistoryReplayError
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
@@ -40,7 +36,7 @@ from free_claude_code.providers.anthropic_messages.transport import (
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.history_negotiation import HistoryModeCache
-from free_claude_code.providers.history_replay import replay_origin
+from free_claude_code.providers.history_replay import validate_history
 from free_claude_code.providers.http import maybe_await_aclose
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
@@ -210,15 +206,7 @@ class AnthropicProvider(BaseProvider):
         reasoning_override: ReasoningPolicy | None,
     ) -> AsyncIterator[StreamOutput]:
         body, headers = native_request(request.body, call.request_headers)
-        try:
-            body = restore_native_history(
-                body,
-                replay_origin(
-                    "anthropic", "messages", request.model, endpoint=self._snapshot
-                ),
-            )
-        except (NativeMessagesError, HistoryReplayError) as error:
-            raise InvalidRequestError(str(error)) from error
+        validate_history(body)
 
         def open_stream() -> AsyncIterator[StreamOutput]:
             return self._transport().forward_messages(

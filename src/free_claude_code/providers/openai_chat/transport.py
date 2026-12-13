@@ -397,7 +397,7 @@ class OpenAIChatTransport:
             self._history_cache,
             reasoning_field=self._profile.request_policy.reasoning_replay.value,
             structured_details=self._profile.structured_reasoning_details,
-            native_chat=native_chat,
+            native_wire=native_chat,
             continuation=operation_kind is ProviderOperationKind.CONTINUATION,
             finalize=lambda projected, origin=origin: (
                 self._behavior.prepare_history_body(

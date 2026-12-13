@@ -32,14 +32,17 @@ from tests.wire_payload import (
 @pytest.mark.parametrize(
     "wire", ["openai_chat", "openai_responses", "anthropic_messages"]
 )
-def test_caller_native_signature_is_rejected_before_inference(
+def test_caller_native_signature_stays_off_foreign_wire(
     wire: str, streaming: bool
 ) -> None:
     sent = []
 
     def reply(request: httpx.Request | httpx2.Request):
-        sent.append(request)
-        raise AssertionError("Unsupported history must be rejected before inference")
+        sent.append(request.content.decode())
+        response = httpx.Response if wire == "anthropic_messages" else httpx2.Response
+        return response(
+            200, text=completion(wire), headers={"content-type": "text/event-stream"}
+        )
 
     configured = definition(api_format=wire)
     instance = provider(configured, openai_handler=reply, messages_handler=reply)
@@ -72,9 +75,10 @@ def test_caller_native_signature_is_rejected_before_inference(
             },
         )
         assert provider_manager_for_app(app)._current.active_leases == 0
-    assert response.status_code == 400, response.text
-    assert "Caller-native Gemini signatures" in response.json()["error"]["message"]
-    assert not sent
+    assert response.status_code == 200, response.text
+    assert len(sent) == 1
+    assert sent[0].count("previous answer") == 1 and "continue" in sent[0]
+    assert base64.b64encode(b"native-google-state").decode() not in sent[0]
 
 
 @pytest.mark.parametrize(

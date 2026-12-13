@@ -380,6 +380,7 @@ class AnthropicMessagesTransport:
             endpoint_context=endpoint_context,
             presenter_factory=lambda origin: AnthropicToResponsesStream(
                 request,
+                origin=origin,
                 public_model=call.response_model,
                 tool_identities=prepared.tool_identities,
             ),

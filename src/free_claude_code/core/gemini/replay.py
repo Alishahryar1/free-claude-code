@@ -11,18 +11,20 @@ from typing import cast
 from free_claude_code.core.json_types import load_json_value
 
 from ..history_replay import (
+    GEMINI_BUNDLE_PREFIX,
     HistoryProtocol,
     ReplayOrigin,
     ReplayRecord,
     decode_replay,
     encode_replay,
+    is_gemini_bundle,
     protected_reasoning,
 )
 from ..json_types import JsonObject
 from .errors import GeminiConversionError
 
-_PREFIX = b"fcc:gemini-replay:v1:"
-_PROTECTED_PREFIX = b"fcc:gemini-replay:v2:"
+_PREFIX = GEMINI_BUNDLE_PREFIX + b"v1:"
+_PROTECTED_PREFIX = GEMINI_BUNDLE_PREFIX + b"v2:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,13 +61,15 @@ def encode_bundle(bundle: ReplayBundle) -> str:
 
 
 def decode_bundle(signature: str) -> ReplayBundle | None:
+    if not is_gemini_bundle(signature):
+        return None
     try:
         raw = base64.b64decode(
             signature + "=" * (-len(signature) % 4), altchars=b"-_", validate=True
         )
         protected = raw.startswith(_PROTECTED_PREFIX)
         if not protected and not raw.startswith(_PREFIX):
-            return None
+            raise ValueError("Unsupported Gemini replay version")
         value = load_json_value(raw[len(_PROTECTED_PREFIX if protected else _PREFIX) :])
         allowed = (
             {"thought_echo_sha256", "protected_echo"}

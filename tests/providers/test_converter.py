@@ -516,9 +516,7 @@ def test_convert_parallel_tool_use_without_thinking_defers_placeholder() -> None
     ]
 
 
-def test_convert_redacted_thinking_tool_use_preserves_native_data_without_placeholder() -> (
-    None
-):
+def test_convert_redacted_thinking_drops_raw_data_and_keeps_tool_call() -> None:
     result = _convert_tool_turn(
         [
             MockBlock(type="redacted_thinking", data="opaque-secret"),
@@ -527,9 +525,11 @@ def test_convert_redacted_thinking_tool_use_preserves_native_data_without_placeh
     )
 
     assert "reasoning_content" not in result[0]
-    assert result[0]["reasoning_details"] == [
-        {"type": "reasoning.encrypted", "data": "opaque-secret"}
-    ]
+    assert "reasoning_details" not in result[0]
+    assert (
+        object_payload(array_payload(result[0]["tool_calls"])[0])["id"]
+        == "call_redacted"
+    )
 
 
 def test_convert_text_only_assistant_without_thinking_omits_reasoning_content() -> None:

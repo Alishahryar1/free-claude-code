@@ -112,12 +112,13 @@ async def test_budget_counts_readable_projection_but_not_opaque_carriers(
             )
         request = replay_request(wire, ReplayRecord(origin, native))
         original = request.model_dump(mode="json")
-        if source == "opaque":
+        if source in {"opaque", "foreign"}:
             assert [
                 event async for event in stream_request(provider, wire, request=request)
             ]
             assert len(sent) == 1
             assert "opaque" not in json.dumps(sent)
+            assert "replay reasoning" not in json.dumps(sent)
         else:
             with pytest.raises(ExecutionFailure) as caught:
                 _ = [

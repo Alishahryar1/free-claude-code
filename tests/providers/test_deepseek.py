@@ -443,7 +443,7 @@ def test_non_tool_thinking_survives_conversion(
     }
 
 
-def test_redacted_thinking_is_kept_until_destination_preparation(
+def test_raw_redacted_thinking_stays_out_of_chat(
     deepseek_provider: DeepSeekProvider,
 ) -> None:
     request = MessagesRequest.model_validate(
@@ -463,9 +463,8 @@ def test_redacted_thinking_is_kept_until_destination_preparation(
     body = deepseek_provider._chat._build_request_body(
         request, reasoning=reasoning_for(request)
     )
-    assert object_payload(array_payload(body["messages"])[0])["reasoning_details"] == [
-        {"type": "reasoning.encrypted", "data": "opaque"}
-    ]
+    assert "reasoning_details" not in object_payload(array_payload(body["messages"])[0])
+    assert object_payload(array_payload(body["messages"])[0])["content"] == "out"
     assert request.model_dump()["messages"][0]["content"][0]["data"] == "opaque"
 
 

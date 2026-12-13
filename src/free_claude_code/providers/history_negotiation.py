@@ -13,6 +13,7 @@ from free_claude_code.core.history_replay import (
     is_replay,
     normalize_history_source,
     prepare_history,
+    protected_reasoning,
     readable_reasoning,
     resolve_messages_replay,
 )
@@ -80,7 +81,9 @@ def _normalize_chat_override(messages: list[JsonValue]) -> None:
             for key in ("data", "signature"):
                 carrier = detail.get(key)
                 if isinstance(carrier, str) and is_replay(carrier):
-                    native = decode_replay(carrier).native
+                    record = decode_replay(carrier)
+                    if not protected_reasoning(record.native):
+                        native = record.native
                     break
             full.extend(
                 text for text, summary in readable_reasoning(native) if not summary
@@ -150,7 +153,7 @@ class HistoryNegotiation:
         structured_details: bool = True,
         finalize: Callable[[JsonObject], JsonObject] | None = None,
         continuation: bool = False,
-        native_chat: bool = False,
+        native_wire: bool = False,
     ) -> JsonObject:
         self._source = normalize_history_source(
             resolve_history_overrides(body), origin.protocol
@@ -183,7 +186,7 @@ class HistoryNegotiation:
                 structured_details=structured_details,
                 source_paths=paths,
                 continuation=continuation,
-                native_chat=native_chat,
+                native_wire=native_wire,
             )
             return finalize(projected) if finalize is not None else projected
 
@@ -245,7 +248,7 @@ class RequestHistory:
         structured_details: bool = True,
         finalize: Callable[[JsonObject], JsonObject] | None = None,
         continuation: bool = False,
-        native_chat: bool = False,
+        native_wire: bool = False,
     ) -> JsonObject:
         """Render history in this request's negotiated replay mode."""
         if self._negotiation is None:
@@ -257,7 +260,7 @@ class RequestHistory:
             structured_details=structured_details,
             finalize=finalize,
             continuation=continuation,
-            native_chat=native_chat,
+            native_wire=native_wire,
         )
 
     @property

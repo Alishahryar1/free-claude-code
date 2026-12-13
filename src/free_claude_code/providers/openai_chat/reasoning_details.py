@@ -276,16 +276,26 @@ class StructuredReasoningStream:
                         "", source=source, replay_owner=group.replay_owner
                     )
                 yield from output.complete_reasoning_record(opaque, source=source)
-            yield from output.complete_reasoning_record(
-                [
-                    value
+            if not captured and not captured_zero:
+                private = [
+                    detail
                     for detail in group.details
                     if detail.get("type") != "reasoning.text"
-                    for value in _reasoning_detail_opaque(detail)
+                    and _reasoning_detail_opaque(detail)
                 ]
-                if not captured and not captured_zero
-                else []
-            )
+                if private and output.replay_origin:
+                    record = ReplayRecord(
+                        output.replay_origin, {"reasoning_details": private}
+                    )
+                    yield from output.complete_reasoning_record([encode_replay(record)])
+                elif private:
+                    yield from output.complete_reasoning_record(
+                        [
+                            value
+                            for detail in private
+                            for value in _reasoning_detail_opaque(detail)
+                        ]
+                    )
 
 
 def _alias_carrier(

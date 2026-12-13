@@ -1,6 +1,5 @@
 """Tests for the OpenRouter OpenAI-chat provider."""
 
-import json
 from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -16,6 +15,13 @@ from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKEN
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import FailureKind
+from free_claude_code.core.history_replay import (
+    HistoryMode,
+    ReplayOrigin,
+    ReplayRecord,
+    encode_replay,
+    prepare_history,
+)
 from free_claude_code.core.json_types import JsonValue
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.failure_reporting import finalize_provider_failure
@@ -31,6 +37,7 @@ from tests.providers.support import (
     reasoning_for,
     sdk_chat_chunk,
 )
+from tests.providers.test_history_transports import chat_details
 from tests.stream_contracts import text_content, thinking_content
 from tests.wire_payload import array_payload, object_payload
 
@@ -262,6 +269,13 @@ def test_build_request_body_maps_thinking_budget_to_reasoning_max_tokens(
     assert object_payload(body["extra_body"])["reasoning"] == {"max_tokens": 4096}
 
 
+ORIGIN = ReplayOrigin("OPENROUTER", "chat", "", "", "m")
+
+
+def _encrypted(detail: dict[str, str]) -> str:
+    return encode_replay(ReplayRecord(ORIGIN, {"reasoning_details": [detail]}))
+
+
 def test_build_request_body_replays_openrouter_reasoning_details(
     open_router_provider: OpenRouterProvider,
 ) -> None:
@@ -275,7 +289,7 @@ def test_build_request_body_replays_openrouter_reasoning_details(
                     "content": [
                         {
                             "type": "redacted_thinking",
-                            "data": '{"type":"reasoning.encrypted","data":"opaque"}',
+                            "data": _encrypted(detail),
                         },
                         {"type": "text", "text": "Need a tool."},
                     ],
@@ -285,8 +299,12 @@ def test_build_request_body_replays_openrouter_reasoning_details(
         }
     )
 
-    body = open_router_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
+    body = prepare_history(
+        open_router_provider._chat._build_request_body(
+            request, reasoning=reasoning_for(request)
+        ),
+        ORIGIN,
+        scope=HistoryMode.NONE,
     )
 
     assistant = next(
@@ -311,7 +329,7 @@ def test_reasoning_details_skip_neutral_tool_turn_boundary(
                     "content": [
                         {
                             "type": "redacted_thinking",
-                            "data": json.dumps(first_detail),
+                            "data": _encrypted(first_detail),
                         },
                         {
                             "type": "tool_use",
@@ -337,7 +355,7 @@ def test_reasoning_details_skip_neutral_tool_turn_boundary(
                     "content": [
                         {
                             "type": "redacted_thinking",
-                            "data": json.dumps(second_detail),
+                            "data": _encrypted(second_detail),
                         },
                         {"type": "text", "text": "done"},
                     ],
@@ -346,8 +364,12 @@ def test_reasoning_details_skip_neutral_tool_turn_boundary(
         }
     )
 
-    body = open_router_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
+    body = prepare_history(
+        open_router_provider._chat._build_request_body(
+            request, reasoning=reasoning_for(request)
+        ),
+        ORIGIN,
+        scope=HistoryMode.NONE,
     )
 
     assistants = [
@@ -374,7 +396,7 @@ def test_reasoning_details_preserve_redacted_only_assistant_after_tool(
                     "content": [
                         {
                             "type": "redacted_thinking",
-                            "data": json.dumps(first_detail),
+                            "data": _encrypted(first_detail),
                         },
                         {
                             "type": "tool_use",
@@ -399,7 +421,7 @@ def test_reasoning_details_preserve_redacted_only_assistant_after_tool(
                     "content": [
                         {
                             "type": "redacted_thinking",
-                            "data": json.dumps(second_detail),
+                            "data": _encrypted(second_detail),
                         }
                     ],
                 },
@@ -409,8 +431,12 @@ def test_reasoning_details_preserve_redacted_only_assistant_after_tool(
         }
     )
 
-    body = open_router_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
+    body = prepare_history(
+        open_router_provider._chat._build_request_body(
+            request, reasoning=reasoning_for(request)
+        ),
+        ORIGIN,
+        scope=HistoryMode.NONE,
     )
 
     assistants = [
@@ -463,7 +489,8 @@ async def test_stream_maps_reasoning_content_and_details(
         if event.event == "content_block_start"
         and object_payload(event.data["content_block"])["type"] == "redacted_thinking"
     ]
-    assert carriers == [redacted["data"]]
+    assert len(carriers) == 1
+    assert chat_details(carriers[0]) == [redacted]
     assert text_content(parsed) == "done"
     assert stream.closed
 

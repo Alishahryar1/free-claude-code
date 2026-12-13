@@ -76,7 +76,9 @@ def normalize_messages_history(request: MessagesRequest) -> MessagesRequest:
                     native = block
                     carrier = block.get("signature", block.get("data"))
                     if isinstance(carrier, str) and is_replay(carrier):
-                        native = decode_replay(carrier).native
+                        record = decode_replay(carrier)
+                        if not protected_reasoning(record.native):
+                            native = record.native
                     full.extend(
                         text
                         for text, summary in readable_reasoning(native)

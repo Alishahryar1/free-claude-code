@@ -719,7 +719,8 @@ async def test_native_reasoning_carrier_replays_only_to_messages_egress(
             body = load_json_value(harness.seen[0].content)
             wire = json.dumps(body)
             assert "[Earlier reasoning]" not in wire
-            assert "private reasoning" in wire
+            assert "private reasoning" not in wire
+            assert "answer" in wire
             assert "exact-signature" not in wire
             assert carrier not in wire
     finally:

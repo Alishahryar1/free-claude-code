@@ -100,6 +100,13 @@ def test_invalid_echo_or_origin_never_replays(damage: str) -> None:
         object_array(object_array(body["contents"])[1]["parts"])[0]["text"] = "edited"
     if damage == "origin":
         origin = replace(ORIGIN, connection="other-account")
+        projected = prepare_history(body, origin, scope=HistoryMode.NONE)
+        assert projected["contents"] == [
+            body["contents"][0],
+            {"role": "model", "parts": [{"text": "prefix suffix"}]},
+            body["contents"][-1],
+        ]
+        return
     with pytest.raises(HistoryReplayError):
         prepare_history(body, origin)
 

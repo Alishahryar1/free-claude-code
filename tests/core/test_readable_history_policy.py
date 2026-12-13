@@ -261,7 +261,6 @@ def test_unsigned_response_summary_is_messages_thinking_without_prose() -> None:
 
 
 def test_native_messages_readable_foreign_carrier_reaches_shared_projection() -> None:
-    from free_claude_code.core.anthropic.passthrough import restore_native_history
     from free_claude_code.core.history_replay import (
         HistoryMode,
         ReplayRecord,
@@ -282,9 +281,8 @@ def test_native_messages_readable_foreign_carrier_reaches_shared_projection() ->
             }
         ]
     }
-    restored = restore_native_history(body, origin("messages"))
-    projected = prepare_history(restored, origin("messages"), scope=HistoryMode.ALL)
+    projected = prepare_history(body, origin("messages"), scope=HistoryMode.ALL)
     assert "Portable thought" in str(projected)
-    none = prepare_history(restored, origin("messages"), scope=HistoryMode.NONE)
+    none = prepare_history(body, origin("messages"), scope=HistoryMode.NONE)
     assert "Portable thought" not in str(none)
     assert "Answer" in str(none)

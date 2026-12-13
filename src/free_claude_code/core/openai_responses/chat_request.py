@@ -7,10 +7,8 @@ from typing import cast
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.history_replay import (
-    has_readable_replay,
-    is_replay,
     readable_reasoning,
-    reasoning_detail,
+    replay_for,
     tool_history_context,
     unprotected_replay,
 )
@@ -303,64 +301,32 @@ class _ResponsesChatInputBuilder:
         self._pending_rich_output_parts.clear()
 
     def _apply_pending_reasoning(self, message: dict[str, object]) -> None:
-        contexts: list[str] = []
         details: list[JsonValue] = []
         for item in self._pending_reasoning.take():
             encrypted = encrypted_reasoning_from_item(item)
-            unsigned = unprotected_replay(encrypted)
-            if unsigned is not None or not encrypted:
-                for text, _ in readable_reasoning(
-                    unsigned.native if unsigned else item
-                ):
-                    _apply_reasoning_text(message, text, self._reasoning_replay)
-                continue
-            if encrypted and has_readable_replay(encrypted):
-                details.extend(reasoning_detail(encrypted))
-                continue
-            readable = readable_reasoning(item)
-            full_text = [text for text, summary in readable if not summary]
-            content = item.get("content")
-            signed = (
-                self._structured_reasoning_details
-                and encrypted
-                and not is_replay(encrypted)
-                and (
-                    full_text
-                    or (
-                        isinstance(content, list)
-                        and any(
-                            isinstance(part, dict)
-                            and part.get("type") == "reasoning_text"
-                            and part.get("text") == ""
-                            for part in content
-                        )
+            legacy = unprotected_replay(encrypted)
+            readable = readable_reasoning(legacy.native if legacy else item)
+            if legacy is None and replay_for(encrypted, "chat"):
+                if readable:
+                    details.append(
+                        {
+                            "type": "reasoning.text",
+                            "text": "\n\n".join(text for text, _ in readable),
+                            "signature": encrypted,
+                        }
                     )
-                )
-            )
-            if signed:
-                details.append(
-                    {
-                        "type": "reasoning.text",
-                        "text": "".join(full_text),
-                        "signature": encrypted,
-                    }
-                )
-            else:
-                for text in full_text:
-                    _apply_reasoning_text(message, text, self._reasoning_replay)
+                else:
+                    details.append({"type": "reasoning.encrypted", "data": encrypted})
+                continue
             for text, summary in readable:
-                if not summary:
-                    continue
-                if self._structured_reasoning_details:
-                    details.append({"type": "reasoning.summary", "summary": text})
-                elif encrypted:
-                    contexts.append(text)
-            if encrypted and not signed:
-                details.extend(reasoning_detail(encrypted))
-        if contexts:
-            message["content"] = "\n\n".join(
-                [*contexts, str(message.get("content") or "")]
-            ).rstrip()
+                if encrypted and self._structured_reasoning_details:
+                    details.append(
+                        {"type": "reasoning.summary", "summary": text}
+                        if summary
+                        else {"type": "reasoning.text", "text": text}
+                    )
+                else:
+                    _apply_reasoning_text(message, text, self._reasoning_replay)
         if details:
             existing = message.setdefault("reasoning_details", [])
             if isinstance(existing, list):
