@@ -337,9 +337,6 @@ def admin_base_url(
     async def local_provider_result(
         provider_id: str,
         base_url: str,
-        path: str,
-        *,
-        api_key: str | None = None,
     ) -> dict[str, object]:
         return {
             "provider_id": provider_id,

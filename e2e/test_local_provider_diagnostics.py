@@ -31,7 +31,7 @@ def timeout_probe(provider_id: str):
         "provider_id": provider_id,
         "status": "offline",
         "message": "The local provider availability check timed out. Check that its server is responsive and retry.",
-        "probe_path": "/api/tags" if provider_id == "ollama" else "/models",
+        "probe_path": "/models",
         "latency_ms": 1500,
         "error_type": "timeout",
     }
@@ -86,9 +86,7 @@ def test_selected_local_provider_keeps_endpoint_diagnostics_and_manual_ownership
     detail = page.locator(f'[data-provider-availability-result="{provider_id}"]')
     expect(primary).to_contain_text("timed out")
     expect(detail).to_contain_text("1500 ms")
-    expect(detail).to_contain_text(
-        "GET /api/tags" if provider_id == "ollama" else "GET /models"
-    )
+    expect(detail).to_contain_text("GET /models")
     dialog = open_provider(page, provider_id)
     expect(dialog.locator("#providerDialogAvailability")).to_have_text(
         detail.inner_text()

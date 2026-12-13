@@ -30,7 +30,6 @@ from free_claude_code.config.provider_catalog import (
     ProviderAuthKind,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
-from free_claude_code.core.urls import openai_v1_base_url
 from free_claude_code.core.version import package_version
 
 from .admin_security import require_loopback_admin
@@ -167,17 +166,11 @@ async def local_provider_status(
 ):
     require_loopback_admin(request)
     descriptor = PROVIDER_CATALOG.get(provider_id)
-    if descriptor is None or descriptor.local_probe_path is None:
+    if descriptor is None or not descriptor.local:
         raise HTTPException(status_code=404, detail="Local provider not found")
-    if descriptor.base_url_env is None:
-        raise AssertionError(f"Local provider {provider_id!r} has no base URL setting.")
-    values = await services.admin.admin_values()
-    base_url = values[descriptor.base_url_env].value
-    return await _check_local_provider(
-        provider_id,
-        base_url or "",
-        descriptor.local_probe_path,
-    )
+    # Probe the endpoint model discovery calls, not the URL as typed.
+    base_url = services.admin.local_api_base(provider_id)
+    return await _check_local_provider(provider_id, base_url or "")
 
 
 @router.post("/admin/api/providers/{provider_id}/test")
@@ -528,9 +521,8 @@ def _filtered_values(values: Mapping[str, JsonValue]) -> JsonObject:
     return {key: value for key, value in values.items() if key in FIELD_BY_KEY}
 
 
-async def _check_local_provider(
-    provider_id: str, base_url: str, path: str
-) -> JsonObject:
+async def _check_local_provider(provider_id: str, base_url: str) -> JsonObject:
+    path = "/models"
     clean_url = base_url.strip().rstrip("/")
     if not clean_url:
         return {
@@ -543,8 +535,6 @@ async def _check_local_provider(
             "error_type": None,
         }
 
-    if provider_id == "rapid_mlx":
-        clean_url = openai_v1_base_url(clean_url)
     url = f"{clean_url}{path}"
     started = perf_counter()
     try:

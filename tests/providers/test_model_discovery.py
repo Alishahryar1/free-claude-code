@@ -9,7 +9,7 @@ import pytest
 from free_claude_code.application.model_catalog import read_model_catalog
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
-from free_claude_code.config.loader import compose_settings_snapshot
+from free_claude_code.config.loader import compose_settings_snapshot, settings_from_env
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import (
     DEEPSEEK_DEFAULT_BASE,
@@ -53,7 +53,7 @@ def _settings(
         model_sonnet=model_sonnet,
         model_haiku=model_haiku,
         model_fallbacks=model_fallbacks,
-        providers=Settings.model_validate(provider_env).providers,
+        providers=settings_from_env(provider_env).providers,
         log_api_error_tracebacks=False,
     )
 

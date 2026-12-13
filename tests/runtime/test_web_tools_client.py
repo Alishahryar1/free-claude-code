@@ -249,6 +249,68 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             "https://8.8.8.8/",
             "%PDF-1.4\n%mangled\ufffd\ufffd",
         ),
+        (
+            {"content-type": "text/html"},
+            None,
+            '<meta charset="Shift_JIS"><title>\u65e5\u672c\u8a9e</title><p>\u3053\u3093\u306b\u3061\u306f</p>'.encode(
+                "shift_jis"
+            ),
+            "\u65e5\u672c\u8a9e",
+            "\u3053\u3093\u306b\u3061\u306f",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            '<meta charset="Shift_JIS"><title>\u2460 \u65e5\u672c</title>'.encode(
+                "cp932"
+            ),
+            "\u2460 \u65e5\u672c",
+            "",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            "<title>Caf\u00e9</title><p>cr\u00e8me</p>".encode("utf-16"),
+            "Caf\u00e9",
+            "cr\u00e8me",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            b'<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">'
+            b"<title>Caf\xe9</title><p>cr\xe8me \x80</p>",
+            "Caf\u00e9",
+            "cr\u00e8me \u20ac",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            '<!-- <meta charset="windows-1252"> --><meta charset="utf-8">'
+            "<title>Caf\u00e9</title>".encode(),
+            "Caf\u00e9",
+            "",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            b'<meta charset="base64_codec"><title>Plain</title>',
+            "Plain",
+            "",
+        ),
+        (
+            {"content-type": "text/html; charset=utf-8"},
+            "utf-8",
+            '<meta charset="iso-8859-1"><title>Caf\u00e9</title>'.encode(),
+            "Caf\u00e9",
+            "",
+        ),
+        (
+            {"content-type": "text/plain"},
+            None,
+            '<meta charset="iso-8859-1"> caf\u00e9'.encode(),
+            "https://8.8.8.8/",
+            '<meta charset="iso-8859-1"> caf\u00e9',
+        ),
     ],
 )
 async def test_fetch_charset_and_content_type_handling(
@@ -312,7 +374,49 @@ async def test_fetch_charset_and_content_type_handling(
         ("latin-1", "iso8859-1"),
         ("bogus", "utf-8"),
         ("invalid\x00null", "utf-8"),
+        ("base64", "utf-8"),
+        ("rot13", "utf-8"),
     ],
 )
 def test_text_encoding(charset: str | None, expected: str) -> None:
     assert web_client._text_encoding(charset) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b"<html><head><title>No declaration</title>", None),
+        (b'<meta charset="Shift_JIS">', "cp932"),
+        (b"<META CHARSET=gbk>", "gb18030"),
+        (b"<meta charset='euc-kr'/>", "cp949"),
+        (
+            b'<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">',
+            "cp1252",
+        ),
+        (b'<meta charset="iso-8859-1">', "cp1252"),
+        (b'<meta charset="us-ascii">', "cp1252"),
+        (b'<!-- <meta charset="windows-1252"> --><meta charset="utf-8">', "utf-8"),
+        (b'<!-- <meta charset="windows-1252">', None),
+        (b'<meta name="description" content="<!--"><meta charset="gbk">', "gb18030"),
+        (
+            b'<script>"<meta charset=windows-1252>"</script><meta charset="gbk">',
+            "gb18030",
+        ),
+        (b'<meta name="description" content="Set charset=latin1">', None),
+        (b'<meta charset="base64_codec">', "utf-8"),
+        (b'<meta charset="bogus">', "utf-8"),
+        (
+            b'<meta name="viewport" content="width=device-width"><meta charset="koi8-r">',
+            "koi8-r",
+        ),
+        (b'<meta charset="utf-16">', "utf-8"),
+        (b'<meta charset="UTF-16LE">', "utf-8"),
+        (b" " * 1024 + b'<meta charset="Shift_JIS">', None),
+        (b'\xef\xbb\xbf<meta charset="windows-1252">', "utf-8-sig"),
+        (b"\xff\xfe<\x00m\x00", "utf-16"),
+        (b"\xfe\xff\x00<\x00m", "utf-16"),
+        (b'<metadata charset="gbk">', None),
+    ],
+)
+def test_declared_html_charset(body: bytes, expected: str | None) -> None:
+    assert web_client._declared_html_charset(body) == expected
