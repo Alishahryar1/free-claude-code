@@ -454,7 +454,8 @@ def test_serve_handles_keyboard_interrupt_without_traceback() -> None:
     kill_all.assert_not_called()
 
 
-def test_claude_child_env_targets_current_proxy_config() -> None:
+@pytest.mark.parametrize("auto_mode_server", ["0", "1"])
+def test_claude_child_env_targets_current_proxy_config(auto_mode_server: str) -> None:
     from free_claude_code.harnesses.claude import build_claude_proxy_env
 
     env = build_claude_proxy_env(
@@ -467,7 +468,7 @@ def test_claude_child_env_targets_current_proxy_config() -> None:
             "ANTHROPIC_AUTH_TOKEN": "old-token",
             "ANTHROPIC_API_KEY": "official-key",
             "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "0",
-            "CLAUDE_CODE_AUTO_MODE_SERVER": "1",
+            "CLAUDE_CODE_AUTO_MODE_SERVER": auto_mode_server,
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_AUTOUPDATER": "0",
             "DISABLE_FEEDBACK_COMMAND": "0",
@@ -480,7 +481,7 @@ def test_claude_child_env_targets_current_proxy_config() -> None:
     assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:9090"
     assert env["ANTHROPIC_AUTH_TOKEN"] == "proxy-token"
     assert env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"
-    assert env["CLAUDE_CODE_AUTO_MODE_SERVER"] == "0"
+    assert env["CLAUDE_CODE_AUTO_MODE_SERVER"] == auto_mode_server
     assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "190000"
     assert env["DISABLE_AUTOUPDATER"] == "0"
     assert env["DISABLE_FEEDBACK_COMMAND"] == "1"

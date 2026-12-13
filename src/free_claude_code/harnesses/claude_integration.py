@@ -8,7 +8,7 @@ from typing import cast
 
 from free_claude_code.config.server_urls import same_proxy_url
 from free_claude_code.core.json_types import JsonObject
-from free_claude_code.harnesses.claude import HOST_MANAGED, claude_proxy_values
+from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
 from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
 
 _ENV = "claudeCode.environmentVariables"
@@ -99,7 +99,7 @@ def _connect(
 def refresh_connected(path: Path, proxy_root_url: str, auth_token: str) -> bool:
     """Apply current settings only to an existing connection, even from release one."""
     path = path.resolve()
-    values = claude_proxy_values(proxy_root_url, auth_token)
+    values = claude_ide_values(proxy_root_url, auth_token)
     document, entries = _read(path, set(values))
     if not _connected(document, entries, values):
         return False
@@ -130,7 +130,7 @@ def disconnect_existing(
 ) -> bool:
     """Remove a recognized connection; stop cleanup when ownership is uncertain."""
     path = path.resolve()
-    values = claude_proxy_values(proxy_root_url or "", auth_token or "")
+    values = claude_ide_values(proxy_root_url or "", auth_token or "")
     document, entries = _read(path, set(values))
     environment = {entry["name"]: entry["value"] for entry in entries}
     matching_url = proxy_root_url is not None and same_proxy_url(
@@ -163,7 +163,7 @@ def configure(
 ) -> JsonObject:
     """Inspect, connect, or disconnect; preserve unrelated values, not formatting."""
     path = path.resolve()
-    values = claude_proxy_values(proxy_root_url, auth_token)
+    values = claude_ide_values(proxy_root_url, auth_token)
     document, entries = _read(path, set(values))
     if connected is True:
         _connect(path, document, entries, values)

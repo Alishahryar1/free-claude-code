@@ -83,8 +83,11 @@ def test_native_fallback_applies_selected_effort_after_passthrough_primary(
 
 def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> None:
     sent = []
+    beta = "dangerous-tool-use-2026-09-03"
+    results = [{"type": "dangerous_tool_use", "tool_use_id": "tool_1"}]
 
     def handle(request: httpx.Request):
+        assert request.headers["anthropic-beta"] == beta
         sent.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -93,6 +96,7 @@ def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> 
                 "model": "claude-test",
                 "content": [{"type": "new_hosted_result", "value": 42}],
                 "stop_reason": "pause_turn",
+                "safeguard_results": results,
             },
         )
 
@@ -107,6 +111,7 @@ def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> 
     app = create_test_app(settings, providers={"anthropic": p})
     body = native_body()
     body["model"] = "claude-sonnet-client-alias"
+    body["safeguards"] = [{"type": "dangerous_tool_use"}]
     with (
         patch(
             "free_claude_code.runtime.provider_manager.ProviderGenerationLease.wait_for_token_estimation",
@@ -122,11 +127,69 @@ def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> 
         ),
         TestClient(app) as client,
     ):
-        response = client.post("/v1/messages", json=body)
+        response = client.post(
+            "/v1/messages", json=body, headers={"anthropic-beta": beta}
+        )
     assert response.status_code == 200, response.text
     assert response.json()["model"] == body["model"]
     assert response.json()["stop_reason"] == "pause_turn"
+    assert response.json()["safeguard_results"] == results
     assert without_empty_reasoning(sent) == [{**body, "model": "claude-test"}]
+
+
+@pytest.mark.parametrize(
+    "native, stream", [(True, True), (False, True), (False, False)]
+)
+def test_only_native_anthropic_relays_server_review_results(
+    native: bool, stream: bool
+) -> None:
+    from free_claude_code.core.anthropic.sse import parse_sse_text
+    from tests.api.test_four_protocol_matrix import matrix_app
+    from tests.providers.test_anthropic_messages_transport import _events, _sse
+
+    beta = "dangerous-tool-use-2026-09-03"
+    results = [{"type": "dangerous_tool_use", "tool_use_id": "tool_1"}]
+    events = _events()
+    object_payload(events[0]["message"])["safeguard_results"] = results
+    delta = next(event for event in events if event["type"] == "message_delta")
+    delta["safeguard_results"] = results
+    object_payload(delta["delta"])["safeguard_results"] = results
+
+    def handle(request: httpx.Request):
+        assert ("safeguards" in decode_object(request.content)) == native
+        assert (beta in request.headers.get("anthropic-beta", "")) == native
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=_sse(*events)
+        )
+
+    app = (
+        create_test_app(
+            Settings(MODEL="anthropic/native"),
+            providers={"anthropic": provider(handle)},
+        )
+        if native
+        else matrix_app("messages", native_reply=handle)
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/messages",
+            headers={"anthropic-beta": beta},
+            json={
+                "model": "public",
+                "messages": [{"role": "user", "content": "hello"}],
+                "safeguards": [{"type": "dangerous_tool_use"}],
+                "stream": stream,
+                "max_tokens": 64,
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert "hello" in response.text
+    if stream:
+        expected = events if native else _events()
+        object_payload(expected[0]["message"])["model"] = "public"
+        assert [event.data for event in parse_sse_text(response.text)] == expected
+    else:
+        assert "safeguard_results" not in response_object(response)
 
 
 def test_native_ingress_forwards_system_turns_for_upstream_to_judge() -> None:

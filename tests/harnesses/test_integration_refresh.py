@@ -17,6 +17,7 @@ OLD_CLAUDE = {
         {"name": "ANTHROPIC_BASE_URL", "value": "http://localhost:8000"},
         {"name": "ANTHROPIC_AUTH_TOKEN", "value": TOKEN},
         {"name": "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "value": "1"},
+        {"name": "CLAUDE_CODE_AUTO_MODE_SERVER", "value": "0"},
         {"name": "KEEP_ME", "value": "user-value"},
     ],
 }
@@ -59,7 +60,7 @@ def test_refresh_upgrades_original_claude_directly_and_only_once(
         for entry in array_payload(saved["claudeCode.environmentVariables"])
     }
     assert env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] == "1"
-    assert env["CLAUDE_CODE_AUTO_MODE_SERVER"] == "0"
+    assert env["CLAUDE_CODE_AUTO_MODE_SERVER"] == "1"
     assert env["KEEP_ME"] == "user-value"
     assert saved["editor.fontSize"] == 15
     assert state.read_text() == '{"theme":"dark"}'

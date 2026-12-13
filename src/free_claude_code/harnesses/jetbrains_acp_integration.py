@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import cast
 
 from free_claude_code.core.json_types import JsonObject
-from free_claude_code.harnesses.claude import HOST_MANAGED, claude_proxy_values
+from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
 from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
 
 _NAME = "Claude Code (FCC)"
@@ -207,7 +207,7 @@ def _connect(
     env = _object(previous.get("env", {}))
     entry["env"] = {
         **{name: value for name, value in env.items() if name != HOST_MANAGED},
-        **claude_proxy_values(url, token),
+        **claude_ide_values(url, token),
         _MARKER: "1",
     }
     agents[_NAME] = entry
