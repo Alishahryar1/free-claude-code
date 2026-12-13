@@ -538,8 +538,8 @@ class _MessagesAttempt(TransportAttempt):
                 if not attempt.accepted:
                     await attempt.accept()
                 for group in self._tool_buffer.feed(event_type, payload):
-                    if frames := _present(presenter, group):
-                        yield completed_output(frames)
+                    if packet := _present(presenter, group):
+                        yield packet
                 if presenter.completed:
                     break
         finally:
@@ -560,8 +560,8 @@ class _MessagesAttempt(TransportAttempt):
         if self._presenter is None:
             return
         for group in self._tool_buffer.abandon():
-            if frames := _present(self._presenter, group):
-                yield completed_output(frames)
+            if packet := _present(self._presenter, group):
+                yield packet
 
     @override
     def failure_payload(
@@ -580,9 +580,13 @@ class _MessagesAttempt(TransportAttempt):
 
 def _present(
     presenter: _Presenter, group: Iterable[tuple[str, Mapping[str, JsonValue]]]
-) -> list[str]:
+) -> StreamOutput | None:
     frames: list[str] = []
     for kind, value in group:
         output = presenter.feed(kind, value)
         frames.extend((output,) if isinstance(output, str) else output or ())
-    return frames
+    if not frames:
+        return None
+    return completed_output(
+        frames, translated_chat=isinstance(presenter, ChatMessagesStream)
+    )

@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.providers.admission import ProviderOperationKind
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
@@ -21,11 +21,13 @@ from free_claude_code.providers.runtime import ProviderRuntime
 async def test_models_and_credentials_share_capacity_and_limit_updates(
     protection: str, second_key: int
 ) -> None:
-    settings = Settings(
-        GROQ_API_KEY=["synthetic-first", "synthetic-second"],
-        PROVIDER_RATE_LIMIT=1 if protection == "rate" else 1000,
-        PROVIDER_RATE_WINDOW=60,
-        PROVIDER_MAX_CONCURRENCY=1,
+    settings = settings_from_env(
+        {
+            "GROQ_API_KEY": ["synthetic-first", "synthetic-second"],
+            "PROVIDER_RATE_LIMIT": 1 if protection == "rate" else 1000,
+            "PROVIDER_RATE_WINDOW": 60,
+            "PROVIDER_MAX_CONCURRENCY": 1,
+        }
     )
     registry = ProviderAdmissionRegistry(
         ProviderAdmissionLimits.from_settings(settings)
@@ -77,12 +79,14 @@ async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
     new_first: str,
     retry_after: str,
 ) -> None:
-    old_settings = Settings(
-        GROQ_API_KEY=["synthetic-first", "synthetic-second"],
-        PROVIDER_RATE_LIMIT=1000,
+    old_settings = settings_from_env(
+        {
+            "GROQ_API_KEY": ["synthetic-first", "synthetic-second"],
+            "PROVIDER_RATE_LIMIT": 1000,
+        }
     )
-    new_settings = Settings(
-        GROQ_API_KEY=[new_first, "synthetic-first"], PROVIDER_RATE_LIMIT=1000
+    new_settings = settings_from_env(
+        {"GROQ_API_KEY": [new_first, "synthetic-first"], "PROVIDER_RATE_LIMIT": 1000}
     )
     registry = ProviderAdmissionRegistry(
         ProviderAdmissionLimits.from_settings(old_settings)

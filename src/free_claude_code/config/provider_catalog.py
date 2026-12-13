@@ -141,13 +141,16 @@ class ProviderDescriptor:
     proxy_env: str | None = None
     options: tuple[ProviderOption, ...] = ()
     native_messages_passthrough: bool = False
-    # Local providers run on the user's machine and are probed at this path.
-    local_probe_path: str | None = None
+    # Local providers run on the user's machine.
+    local: bool = False
+    append_v1: bool = False
 
-    @property
-    def local(self) -> bool:
-        """Whether this provider runs on the user's machine."""
-        return self.local_probe_path is not None
+    def api_base(self, configured: str) -> str:
+        """Resolve the API base used by clients, discovery and status checks."""
+        base = configured.rstrip("/")
+        if self.append_v1 and not base.endswith("/v1"):
+            return f"{base}/v1"
+        return base
 
     def configuration_envs(self) -> tuple[str, ...]:
         """Return env keys whose values must resolve for this provider to run."""
@@ -509,6 +512,7 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         default_base_url=BEDROCK_DEFAULT_BASE,
         base_url_env="BEDROCK_BASE_URL",
         proxy_env="BEDROCK_PROXY",
+        append_v1=True,
     ),
     "huggingface": ProviderDescriptor(
         provider_id="huggingface",
@@ -801,7 +805,7 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         default_base_url=LMSTUDIO_DEFAULT_BASE,
         base_url_env="LM_STUDIO_BASE_URL",
         proxy_env="LMSTUDIO_PROXY",
-        local_probe_path="/models",
+        local=True,
     ),
     "llamacpp": ProviderDescriptor(
         provider_id="llamacpp",
@@ -812,7 +816,8 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         default_base_url=LLAMACPP_DEFAULT_BASE,
         base_url_env="LLAMACPP_BASE_URL",
         proxy_env="LLAMACPP_PROXY",
-        local_probe_path="/models",
+        local=True,
+        append_v1=True,
     ),
     "ollama": ProviderDescriptor(
         provider_id="ollama",
@@ -822,7 +827,8 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         static_credential="ollama",
         default_base_url=OLLAMA_DEFAULT_BASE,
         base_url_env="OLLAMA_BASE_URL",
-        local_probe_path="/api/tags",
+        local=True,
+        append_v1=True,
     ),
 }
 

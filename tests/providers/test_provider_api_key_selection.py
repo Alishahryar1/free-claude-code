@@ -6,6 +6,7 @@ import pytest
 
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.config.custom_providers import CustomProviderDefinition
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
@@ -23,11 +24,13 @@ KEYS = ["synthetic-first", "synthetic-second", "synthetic-third"]
 
 @pytest.mark.parametrize("provider", ["groq", "gemini", "anthropic", "openai_api"])
 def test_builtin_provider_configuration_selects_the_numbered_key(provider: str) -> None:
-    settings = Settings(
-        GROQ_API_KEY=KEYS,
-        GEMINI_API_KEY=KEYS,
-        ANTHROPIC_API_KEY=KEYS,
-        OPENAI_API_KEY=KEYS,
+    settings = settings_from_env(
+        {
+            "GROQ_API_KEY": KEYS,
+            "GEMINI_API_KEY": KEYS,
+            "ANTHROPIC_API_KEY": KEYS,
+            "OPENAI_API_KEY": KEYS,
+        }
     )
     config = build_provider_config(
         PROVIDER_CATALOG[provider], settings, api_key_number=3
@@ -47,14 +50,14 @@ def test_custom_provider_configuration_selects_the_numbered_key() -> None:
 
 
 def test_missing_selected_key_never_falls_back_to_first() -> None:
-    settings = Settings(GROQ_API_KEY=KEYS[:1])
+    settings = settings_from_env({"GROQ_API_KEY": KEYS[:1]})
     with pytest.raises(ApplicationUnavailableError, match="Key 2"):
         build_provider_config(PROVIDER_CATALOG["groq"], settings, api_key_number=2)
 
 
 @pytest.mark.asyncio
 async def test_concurrent_resolutions_coalesce_by_provider_and_key() -> None:
-    settings = Settings(GROQ_API_KEY=KEYS)
+    settings = settings_from_env({"GROQ_API_KEY": KEYS})
     runtime = ProviderRuntime(
         settings,
         ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
@@ -86,9 +89,9 @@ async def test_concurrent_resolutions_coalesce_by_provider_and_key() -> None:
 
 @pytest.mark.asyncio
 async def test_retained_generation_keeps_its_selected_key_after_a_key_edit() -> None:
-    old_settings = Settings(MODEL="groq/one", GROQ_API_KEY=KEYS)
-    new_settings = Settings(
-        MODEL="groq/one", GROQ_API_KEY=["synthetic-first", "replacement-second"]
+    old_settings = settings_from_env({"MODEL": "groq/one", "GROQ_API_KEY": KEYS})
+    new_settings = settings_from_env(
+        {"MODEL": "groq/one", "GROQ_API_KEY": ["synthetic-first", "replacement-second"]}
     )
     manager = ApiTestRuntime(old_settings)
     old_lease = await manager.acquire()
