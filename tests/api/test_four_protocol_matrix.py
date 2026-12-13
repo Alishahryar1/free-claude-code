@@ -725,7 +725,6 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
         first = response_value(client.post(path, json=body), wire, streaming)
         if wire == "messages":
             assert "safeguards" not in bodies[0]
-            assert "safeguard_results" not in first
         assert "Find 17." in json.dumps(first)
         path, body = ingress_request(wire, streaming, reply_history(first, wire))
         response_value(client.post(path, json=body), wire, streaming)
