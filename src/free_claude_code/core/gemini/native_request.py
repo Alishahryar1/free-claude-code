@@ -20,7 +20,6 @@ from ..chat_completions.request import (
 from ..history_replay import (
     ReplayOrigin,
     has_unsupported_metadata,
-    is_gemini_bundle,
     readable_reasoning,
     replay_for,
     resolve_messages_replay,
@@ -38,7 +37,7 @@ from ..openai_request_hints import OPENAI_REQUEST_HINTS
 from ..openai_responses import OpenAIResponsesRequest
 from ..reasoning import ReasoningControl, ReasoningPolicy
 from .errors import GeminiConversionError
-from .history import normalized_history
+from .history import replay_turns
 from .models import GeminiRequest, InlineData, ThinkingConfig
 from .web_search_replay import restore_web_search_history
 
@@ -686,11 +685,7 @@ def responses_to_gemini(
 
 
 def native_gemini_body(request: GeminiRequest) -> JsonObject:
-    if any(
-        is_gemini_bundle(part.thought_signature)
-        for row in request.contents
-        for part in row.parts
-    ):
-        # Validate FCC bundle associations without rewriting native call IDs.
-        normalized_history(request)
-    return request.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    contents = [turn.content for turn in replay_turns(request)]
+    return request.model_copy(update={"contents": contents}).model_dump(
+        mode="json", by_alias=True, exclude_unset=True
+    )

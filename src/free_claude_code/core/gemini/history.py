@@ -15,32 +15,73 @@ class GeminiTurn:
     replay: tuple[ReplayBundle, ...]
 
 
+def _bundle(signature: str) -> ReplayBundle | None:
+    record = decode_gemini_replay(signature)
+    if record is None:
+        return decode_bundle(signature)
+    return ReplayBundle(
+        sha256(signature.encode("utf-8")).hexdigest(), records=(record,)
+    )
+
+
+def replay_turns(request: GeminiRequest) -> list[GeminiTurn]:
+    """Join SDK chunks closed by an FCC bundle without rewriting unrelated native turns."""
+    bundles: dict[str, ReplayBundle] = {}
+    turns: list[GeminiTurn] = []
+    start = 0
+    for content in request.contents:
+        replay: list[ReplayBundle] = []
+        for part in content.parts:
+            if not part.thought_signature or not (
+                bundle := _bundle(part.thought_signature)
+            ):
+                continue
+            if content.role == "user":
+                raise GeminiConversionError("Reasoning replay requires model content")
+            previous = bundles.get(bundle.response_id)
+            if previous is not None and previous != bundle:
+                raise GeminiConversionError("Conflicting echoed replay bundles")
+            if content.role is None:
+                content = content.model_copy(update={"role": "model"})
+            if previous is None:
+                bundles[bundle.response_id] = bundle
+                replay.append(bundle)
+        if content.role is None and any(part.function_call for part in content.parts):
+            content = content.model_copy(update={"role": "model"})
+        if replay:
+            if start < len(turns):
+                parts = [part for row in turns[start:] for part in row.content.parts]
+                content = content.model_copy(update={"parts": [*parts, *content.parts]})
+                del turns[start:]
+            calls = {
+                part.function_call.id for part in content.parts if part.function_call
+            }
+            if any(
+                record.call_id not in calls
+                for bundle in replay
+                for record in bundle.calls
+            ):
+                raise GeminiConversionError(
+                    "Replay metadata does not match this generation's function calls"
+                )
+        turns.append(GeminiTurn(content, tuple(replay)))
+        if (
+            replay
+            or content.role != "model"
+            or any(part.function_response for part in content.parts)
+        ):
+            start = len(turns)
+    return turns
+
+
 def normalized_history(request: GeminiRequest) -> tuple[GeminiTurn, ...]:
+    """Assign portable IDs only on routes that translate Gemini calls."""
     pending: dict[str, str] = {}
     seen: set[str] = set()
-    bundles: dict[str, ReplayBundle] = {}
     turns = []
-    for index, original in enumerate(request.contents):
+    for index, turn in enumerate(replay_turns(request)):
         parts: list[Part] = []
-        replay = []
-        for part_index, part in enumerate(original.parts):
-            if part.thought_signature is not None:
-                record = decode_gemini_replay(part.thought_signature)
-                bundle = (
-                    ReplayBundle(
-                        sha256(part.thought_signature.encode("utf-8")).hexdigest(),
-                        records=(record,),
-                    )
-                    if record is not None
-                    else decode_bundle(part.thought_signature)
-                )
-                if bundle is not None:
-                    previous = bundles.get(bundle.response_id)
-                    if previous is not None and previous != bundle:
-                        raise GeminiConversionError("Conflicting echoed replay bundles")
-                    if previous is None:
-                        bundles[bundle.response_id] = bundle
-                        replay.append(bundle)
+        for part_index, part in enumerate(turn.content.parts):
             call, response = part.function_call, part.function_response
             if call is not None:
                 call_id = call.id or f"call_gemini_{index}_{part_index}"
@@ -69,18 +110,8 @@ def normalized_history(request: GeminiRequest) -> tuple[GeminiTurn, ...]:
                     }
                 )
             parts.append(part)
-        for bundle in replay:
-            current_calls = {
-                part.function_call.id
-                for part in parts
-                if part.function_call is not None
-            }
-            if any(record.call_id not in current_calls for record in bundle.calls):
-                raise GeminiConversionError(
-                    "Replay metadata does not match this generation's function calls"
-                )
         turns.append(
-            GeminiTurn(original.model_copy(update={"parts": parts}), tuple(replay))
+            GeminiTurn(turn.content.model_copy(update={"parts": parts}), turn.replay)
         )
     if pending:
         raise GeminiConversionError("Gemini history has unresolved function calls")

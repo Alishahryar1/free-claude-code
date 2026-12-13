@@ -693,11 +693,13 @@ def reply_history(value: JsonObject, wire: str):
 PROTOCOLS = ("chat", "messages", "responses", "gemini")
 
 
-def tool_reply(protocol: str) -> httpx.Response | httpx2.Response:
+def tool_reply(
+    protocol: str, events: list[JsonObject] | None = None
+) -> httpx.Response | httpx2.Response:
     raw = "".join(
         (f"event: {event['type']}\n" if protocol == "messages" else "")
         + f"data: {json.dumps(event)}\n\n"
-        for event in source_events(protocol)
+        for event in (events if events is not None else source_events(protocol))
     )
     response = httpx.Response if protocol in {"messages", "gemini"} else httpx2.Response
     return response(200, headers={"content-type": "text/event-stream"}, text=raw)
@@ -813,3 +815,52 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
                 )
             )
             assert json.dumps(assistant).count("Find 17.") == 1
+
+
+@pytest.mark.parametrize("source", ["chat", "messages", "responses"])
+@pytest.mark.parametrize("signed", [True, False])
+def test_gemini_sdk_replays_streamed_tool_turn(source: str, signed: bool) -> None:
+    events = source_events(source) if signed else tool_events(source, '{"path":"kept"}')
+
+    def reply(request: httpx.Request | httpx2.Request):
+        return tool_reply(source, events)
+
+    path, body = ingress_request("gemini", True)
+    with TestClient(matrix_app(source, native_reply=reply, sdk_reply=reply)) as client:
+        raw = client.post(path, json=body)
+        first = response_value(raw, "gemini", True)
+    initial, _, result = reply_history(first, "gemini")
+    # google-genai saves each streamed Content separately in chat history.
+    rows = [
+        object_payload(candidate["content"])
+        for event in parse_sse_text(raw.text)
+        for candidate in object_array(event.data.get("candidates", []))
+        if "content" in candidate
+    ]
+    path, body = ingress_request("gemini", True, [initial, *rows, result])
+
+    def check(target: str) -> None:
+        sent: list[JsonObject] = []
+
+        def next_reply(request: httpx.Request | httpx2.Request):
+            sent.append(decode_object(request.content))
+            return tool_reply(target)
+
+        with TestClient(
+            matrix_app(target, native_reply=next_reply, sdk_reply=next_reply)
+        ) as client:
+            response_value(client.post(path, json=body), "gemini", True)
+        assert len(sent) == 1
+        assert json.dumps(sent[0]).count("tool-value") == 1
+        if target == "gemini":
+            parts = object_array(object_array(sent[0]["contents"])[1]["parts"])
+            call = next(part for part in parts if "functionCall" in part)
+            assert (
+                base64.b64decode(string_payload(call["thoughtSignature"]))
+                == b"skip_thought_signature_validator"
+            )
+        else:
+            assert json.dumps(sent[0]).count("Find 17.") == int(signed)
+
+    check(source)
+    check("gemini")

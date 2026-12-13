@@ -1115,7 +1115,10 @@ def _restore_gemini_parts(
             echo_sources.append(part_sources[index])
             continue
         part = {key: value for key, value in part.items() if key != "thoughtSignature"}
-        if part:
+        if any(
+            part.get(key) is not None
+            for key in ("text", "functionCall", "functionResponse", "inlineData")
+        ):
             echo.append(part)
             echo_sources.append(part_sources[index])
     if len(records) > 1 or (records and imported):

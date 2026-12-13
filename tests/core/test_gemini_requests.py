@@ -23,8 +23,11 @@ from free_claude_code.core.gemini.request import (
 )
 from free_claude_code.core.gemini.schema import json_schema
 from free_claude_code.core.history_replay import (
+    GEMINI_SKIP_VALIDATOR,
+    HistoryMode,
     ReplayOrigin,
     ReplayRecord,
+    prepare_history,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
@@ -324,3 +327,79 @@ def test_conflicting_echoed_replay_bundles_are_not_silently_deduplicated() -> No
         build_gemini_chat_request(value)
     with pytest.raises(GeminiConversionError, match="Conflicting"):
         native_gemini_body(value)
+
+
+def test_native_gemini_checks_only_the_imported_tool_turn() -> None:
+    source = ReplayOrigin("chat", "chat", "endpoint", "account", "model")
+    target = ReplayOrigin("gemini", "gemini", "endpoint", "key", "model")
+    bundle = encode_bundle(
+        ReplayBundle(
+            "response",
+            calls=(
+                CallReplay(source, "a", {"google": {"thought_signature": "private"}}),
+            ),
+        )
+    )
+    call = {"functionCall": {"id": "a", "name": "read", "args": {"path": "one"}}}
+    result = {
+        "role": "user",
+        "parts": [
+            {
+                "functionResponse": {
+                    "id": "a",
+                    "name": "read",
+                    "response": {"output": "ok"},
+                }
+            }
+        ],
+    }
+    native = [
+        {
+            "role": "model",
+            "parts": [
+                {
+                    "functionCall": {"name": "read", "args": {"path": "two"}},
+                    "thoughtSignature": "bmF0aXZl",
+                },
+                {"functionCall": {"name": "read", "args": {"path": "three"}}},
+            ],
+        },
+        {
+            "role": "user",
+            "parts": [
+                {"functionResponse": {"name": "read", "response": {"output": value}}}
+                for value in ("A", "B")
+            ],
+        },
+    ]
+    for tail in (list[JsonObject](), native):
+        value = request(
+            contents=[
+                {"parts": [call]},
+                {
+                    "role": "model",
+                    "parts": [{"thought": False, "thoughtSignature": bundle}],
+                },
+                result,
+                *tail,
+            ]
+        )
+        before = value.model_dump()
+        prepared = prepare_history(
+            native_gemini_body(value), target, scope=HistoryMode.NONE, native_wire=True
+        )
+        assert prepared["contents"] == [
+            {
+                "role": "model",
+                "parts": [{**call, "thoughtSignature": GEMINI_SKIP_VALIDATOR}],
+            },
+            result,
+            *tail,
+        ]
+        assert before == value.model_dump()
+    with pytest.raises(GeminiConversionError, match="does not match"):
+        native_gemini_body(
+            request(
+                contents=[{"role": "model", "parts": [{"thoughtSignature": bundle}]}]
+            )
+        )

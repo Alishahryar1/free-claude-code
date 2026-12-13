@@ -75,6 +75,7 @@ class GeminiOutput:
         self.include_thoughts = include_thoughts
         self.records: list[ReplayRecord] = []
         self.calls: list[CallReplay] = []
+        self._has_call = False
         self.completed = False
         self._thought_digest = sha256()
         self._thought_length = 0
@@ -152,6 +153,9 @@ class GeminiOutput:
             part.get("thought") is True and not self.include_thoughts
         ):
             return []
+        # Unsigned calls still need to identify their turn as imported on replay.
+        if "functionCall" in part:
+            self._has_call = True
         if part.get("thought") is True and isinstance(text := part.get("text"), str):
             self._thought_digest.update(text.encode("utf-8"))
             start = self._thought_length
@@ -171,7 +175,7 @@ class GeminiOutput:
         if self.completed:
             return []
         candidate: JsonObject = {"finishReason": reason}
-        if self.records or self.calls:
+        if self.records or self._has_call:
             candidate["content"] = {
                 "role": "model",
                 "parts": [{"thoughtSignature": self._encoded_bundle()}],
@@ -184,7 +188,7 @@ class GeminiOutput:
 
     def handoff(self) -> list[str]:
         """Release completed source metadata before the public owner's tool handoff."""
-        if not (self.records or self.calls) or self.completed:
+        if not (self.records or self._has_call) or self.completed:
             return []
         return self.part({"thoughtSignature": self._encoded_bundle()})
 

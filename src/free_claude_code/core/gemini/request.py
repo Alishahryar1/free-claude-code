@@ -154,15 +154,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
 
     for turn in history:
         content = turn.content
-        role = (
-            "assistant"
-            if content.role == "model"
-            or (
-                content.role is None
-                and any(part.function_call is not None for part in content.parts)
-            )
-            else "user"
-        )
+        role = "assistant" if content.role == "model" else "user"
         records = [record for bundle in turn.replay for record in bundle.records]
         echoed = "".join(part.text or "" for part in content.parts if part.thought)
         spans: list[tuple[int, int]] = []
@@ -192,8 +184,6 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
         thought_offset = 0
         call_replay.extend(record for bundle in turn.replay for record in bundle.calls)
         if records:
-            if role != "assistant":
-                raise GeminiConversionError("Reasoning replay requires model content")
             flush_images()
             _reasoning(items, records, destination, echoes)
         for part in content.parts:
