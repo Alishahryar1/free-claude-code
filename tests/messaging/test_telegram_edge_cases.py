@@ -420,11 +420,12 @@ async def test_on_start_command_replies_and_forwards() -> None:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = _telegram_runtime(bot_token="t", allowed_user_id="12345")
         with patch.object(
             platform, "_on_telegram_message", new_callable=AsyncMock
         ) as mock_msg:
             update = MagicMock()
+            update.effective_user.id = 12345
             update.message.reply_text = AsyncMock()
 
             await platform._on_start_command(update, MagicMock())

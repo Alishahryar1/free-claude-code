@@ -495,6 +495,7 @@ in **Admin UI → Messaging**, then click **Apply**.
    In groups, grant the bot permission to delete messages.
 3. Set **Messaging Platform** to **telegram**.
 4. Enter **Telegram Bot Token**, **Allowed Telegram User ID**, and an absolute **Allowed Directory**.
+   The bot ignores everyone until the user ID is set.
 5. Apply the settings and restart the server if requested.
 
 </details>
