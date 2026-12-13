@@ -406,6 +406,33 @@ def test_native_chat_usage_trailer_completes_stream(choices: JsonValue) -> None:
     assert payload["usage"] == usage
 
 
+def test_non_streaming_chat_preserves_fractional_usage() -> None:
+    from tests.api.test_four_protocol_matrix import matrix_app
+    from tests.providers.test_openai_chat_transport import _success
+
+    usage = {
+        "prompt_tokens": 22,
+        "completion_tokens": 4,
+        "total_tokens": 26,
+        "prompt_time": 0.006,
+    }
+
+    def reply(_: httpx2.Request) -> httpx2.Response:
+        return _success(usage_trailer={"choices": [], "usage": usage})
+
+    with TestClient(matrix_app("chat", sdk_reply=reply)) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "public",
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/json"
+    assert response_object(response)["usage"] == usage
+
+
 @pytest.mark.filterwarnings(
     "ignore:Pydantic serializer warnings:UserWarning:pydantic.main"
 )
