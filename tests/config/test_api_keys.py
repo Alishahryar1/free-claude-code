@@ -12,6 +12,7 @@ from free_claude_code.config.loader import (
     InvalidConfigurationError,
     ManagedConfigStore,
     compose_settings_snapshot,
+    settings_from_env,
 )
 from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
@@ -33,9 +34,8 @@ from tests.wire_payload import array_payload
 def test_every_catalog_owner_loads_an_ordered_secret_collection(
     descriptor: ProviderDescriptor,
 ) -> None:
-    settings = Settings.model_validate(
-        {descriptor.credential_env: '["primary", "extra"]'}
-    )
+    assert descriptor.credential_env is not None
+    settings = settings_from_env({descriptor.credential_env: '["primary", "extra"]'})
     assert settings.providers[descriptor.provider_id].api_keys == (
         SecretStr("primary"),
         SecretStr("extra"),
@@ -44,13 +44,13 @@ def test_every_catalog_owner_loads_an_ordered_secret_collection(
 
 @pytest.mark.parametrize("value", [" first ", '[" first "]'])
 def test_single_key_input_normalizes_to_one_secret(value: str) -> None:
-    settings = Settings(OPENAI_API_KEY=value)
+    settings = settings_from_env({"OPENAI_API_KEY": value})
     assert settings.providers["openai_api"].api_keys == (SecretStr("first"),)
     assert "first" not in repr(settings)
 
 
 def test_array_keeps_order_and_selects_only_first_at_provider_boundary() -> None:
-    settings = Settings(OPENAI_API_KEY='["first", "second", "third"]')
+    settings = settings_from_env({"OPENAI_API_KEY": '["first", "second", "third"]'})
     assert settings.providers["openai_api"].api_keys == tuple(
         map(SecretStr, ("first", "second", "third"))
     )
@@ -65,7 +65,7 @@ def test_array_keeps_order_and_selects_only_first_at_provider_boundary() -> None
 )
 def test_invalid_array_is_rejected_without_disclosing_inputs(value: str) -> None:
     with pytest.raises(ValidationError) as error:
-        Settings(OPENAI_API_KEY=value)
+        settings_from_env({"OPENAI_API_KEY": value})
     assert "first" not in str(error.value)
 
 
@@ -83,10 +83,16 @@ def test_empty_process_collection_overrides_managed_keys(value: str) -> None:
 )
 def test_shared_providers_use_one_ordered_owner(providers: tuple[str, ...]) -> None:
     first, second = (PROVIDER_CATALOG[provider] for provider in providers)
+    assert first.credential_env is not None
     assert first.credential_env == second.credential_env
-    settings = Settings.model_validate({first.credential_env: '["primary", "extra"]'})
+    settings = settings_from_env({first.credential_env: '["primary", "extra"]'})
     assert build_provider_config(first, settings).api_key == "primary"
     assert build_provider_config(second, settings).api_key == "primary"
+
+    data = settings.model_dump()
+    data["providers"][second.provider_id]["api_keys"] = ["extra", "primary"]
+    with pytest.raises(ValidationError, match=first.credential_env):
+        Settings.model_validate(data)
 
 
 @pytest.mark.parametrize(

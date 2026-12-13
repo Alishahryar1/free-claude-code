@@ -8,6 +8,7 @@ from free_claude_code.api.dependencies import app_services
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.routing import ModelRouter
 from free_claude_code.config.custom_providers import CustomProviderDefinition
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.model_capabilities import ModelInputModality
@@ -32,19 +33,21 @@ def _settings(
     model_fallbacks: tuple[ModelFallback, ...] | None = None,
     custom_providers: tuple[CustomProviderDefinition, ...] = (),
 ) -> Settings:
-    return Settings(
-        model=model,
-        model_fable=model_fable,
-        model_opus=model_opus,
-        model_sonnet=None,
-        model_haiku=model_haiku,
-        model_fallbacks=model_fallbacks,
-        proxy_auth_enabled=False,
-        proxy_auth_token="freecc",
-        DEEPSEEK_API_KEY="deepseek-key",
-        OPENROUTER_API_KEY="open-router-key",
-        WAFER_API_KEY="wafer-key",
-        custom_providers=custom_providers,
+    return settings_from_env(
+        {
+            "MODEL": model,
+            "MODEL_FABLE": model_fable,
+            "MODEL_OPUS": model_opus,
+            "MODEL_SONNET": None,
+            "MODEL_HAIKU": model_haiku,
+            "MODEL_FALLBACKS": model_fallbacks,
+            "PROXY_AUTH_ENABLED": False,
+            "ANTHROPIC_AUTH_TOKEN": "freecc",
+            "DEEPSEEK_API_KEY": "deepseek-key",
+            "OPENROUTER_API_KEY": "open-router-key",
+            "WAFER_API_KEY": "wafer-key",
+            "FCC_CUSTOM_PROVIDERS": custom_providers,
+        }
     )
 
 

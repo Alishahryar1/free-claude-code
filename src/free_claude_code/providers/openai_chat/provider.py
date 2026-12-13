@@ -63,7 +63,7 @@ class OpenAIChatProvider(BaseProvider):
         self._profile = behavior.profile
         self._provider_name = self._profile.provider_name
         self._api_key = config.api_key
-        self._base_url = self._profile.base_url(config.base_url).rstrip("/")
+        self._base_url = config.base_url.rstrip("/")
         self._admission = admission
         self._owns_client = client is None
         self._client = client or create_chat_client(

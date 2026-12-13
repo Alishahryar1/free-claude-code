@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from free_claude_code.config.admin.credentials import CredentialSubmission
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings, env_api_keys
 from free_claude_code.core.json_types import JsonObject, JsonValue
@@ -116,9 +117,7 @@ CASES: list[tuple[str, str, JsonValue, int | None]] = [
 def _settings(provider_id: str):
     descriptor = PROVIDER_CATALOG[provider_id]
     assert descriptor.credential_env is not None
-    return Settings.model_validate(
-        {descriptor.credential_env: "secret-not-a-known-format"}
-    )
+    return settings_from_env({descriptor.credential_env: "secret-not-a-known-format"})
 
 
 async def _check_credentials(settings: Settings, keys: tuple[str, ...]):
@@ -309,7 +308,7 @@ async def test_unsupported_shared_credentials_never_send_http(
     keys = tuple(all_keys - supported)
     assert "OPENAI_API_KEY" in keys
     result = await _check_credentials(
-        Settings.model_validate(dict.fromkeys(keys, "unverified-key")), keys
+        settings_from_env(dict.fromkeys(keys, "unverified-key")), keys
     )
     assert len(result) == len(keys)
     assert all(
@@ -340,7 +339,7 @@ async def test_probe_timeout_preserves_finished_rejection_and_closes_clients(
     clients = _mock_http(monkeypatch, respond)
     monkeypatch.setattr(validation, "MAX_CONCURRENCY", 1)
     monkeypatch.setattr(validation, "REQUEST_TIMEOUT", 0.1)
-    settings = Settings(GROQ_API_KEY="key", OPENROUTER_API_KEY="key")
+    settings = settings_from_env({"GROQ_API_KEY": "key", "OPENROUTER_API_KEY": "key"})
     results = await _check_credentials(settings, ("GROQ_API_KEY", "OPENROUTER_API_KEY"))
     assert [r.status for r in results] == [
         validation.CredentialStatus.REJECTED,
@@ -438,8 +437,12 @@ async def test_checks_are_concurrent_but_bounded(
     monkeypatch.setattr(validation, "MAX_CONCURRENCY", 2)
     task = asyncio.create_task(
         _check_credentials(
-            Settings(
-                GROQ_API_KEY="one", MISTRAL_API_KEY="two", OPENROUTER_API_KEY="three"
+            settings_from_env(
+                {
+                    "GROQ_API_KEY": "one",
+                    "MISTRAL_API_KEY": "two",
+                    "OPENROUTER_API_KEY": "three",
+                }
             ),
             ("GROQ_API_KEY", "MISTRAL_API_KEY", "OPENROUTER_API_KEY"),
         )
@@ -497,10 +500,12 @@ async def test_anthropic_probe_uses_workspace_and_version_without_inference(
         return httpx.Response(200, json={"data": []})
 
     _mock_http(monkeypatch, respond)
-    settings = Settings(
-        ANTHROPIC_API_KEY="api-key",
-        ANTHROPIC_AUTH_TOKEN="local-token",
-        ANTHROPIC_WORKSPACE_ID="wrkspc_test",
+    settings = settings_from_env(
+        {
+            "ANTHROPIC_API_KEY": "api-key",
+            "ANTHROPIC_AUTH_TOKEN": "local-token",
+            "ANTHROPIC_WORKSPACE_ID": "wrkspc_test",
+        }
     )
     checks = await _check_credentials(settings, ("ANTHROPIC_API_KEY",))
     assert checks[0].status is validation.CredentialStatus.VERIFIED
