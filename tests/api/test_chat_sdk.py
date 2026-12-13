@@ -283,6 +283,43 @@ def test_sdk_parallel_calls_keep_identity_with_reversed_results() -> None:
     } == {"call_second": "second", "call_probe": "first"}
 
 
+@pytest.mark.parametrize("native_ids", [False, True])
+def test_gemini_replays_parallel_results_in_call_order(native_ids: bool) -> None:
+    events = tool_turn("gemini", protected=True)
+    calls: list[JsonObject] = [
+        {"name": "read", "args": {"path": path}} for path in ("a", "b")
+    ]
+    if native_ids:
+        calls[0]["id"], calls[1]["id"] = "call_z", "call_a"
+    parts = [
+        {"functionCall": calls[0], "thoughtSignature": "YWJj"},
+        {"functionCall": calls[1]},
+    ]
+    candidate = object_array(events[0]["candidates"])[0]
+    object_payload(candidate["content"])["parts"] = parts
+    with chat_client("gemini", events, text_turn("gemini", "ok")) as (client, sent):
+        assistant = answer(client)
+        a, b = assistant["tool_calls"]
+        assert a["id"] != b["id"]
+        result = answer(
+            client,
+            assistant,
+            {"role": "tool", "tool_call_id": b["id"], "content": "body-b"},
+            {"role": "tool", "tool_call_id": a["id"], "content": "body-a"},
+        )
+        assert result["content"] == "ok"
+    model, user = object_array(sent[-1]["contents"])[-2:]
+    assert model["parts"] == parts
+    replies = [
+        object_payload(part["functionResponse"]) for part in object_array(user["parts"])
+    ]
+    assert [reply["response"] for reply in replies] == [
+        {"output": "body-a"},
+        {"output": "body-b"},
+    ]
+    assert [reply.get("id") for reply in replies] == [call.get("id") for call in calls]
+
+
 @pytest.mark.asyncio
 async def test_chat_detail_positions_follow_visible_runs_after_overlap() -> None:
     async def source():
