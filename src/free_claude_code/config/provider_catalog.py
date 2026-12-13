@@ -143,6 +143,14 @@ class ProviderDescriptor:
     native_messages_passthrough: bool = False
     # Local providers run on the user's machine.
     local: bool = False
+    append_v1: bool = False
+
+    def api_base(self, configured: str) -> str:
+        """Resolve the API base used by clients, discovery and status checks."""
+        base = configured.rstrip("/")
+        if self.append_v1 and not base.endswith("/v1"):
+            return f"{base}/v1"
+        return base
 
     def configuration_envs(self) -> tuple[str, ...]:
         """Return env keys whose values must resolve for this provider to run."""
@@ -504,6 +512,7 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         default_base_url=BEDROCK_DEFAULT_BASE,
         base_url_env="BEDROCK_BASE_URL",
         proxy_env="BEDROCK_PROXY",
+        append_v1=True,
     ),
     "huggingface": ProviderDescriptor(
         provider_id="huggingface",
@@ -808,6 +817,7 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         base_url_env="LLAMACPP_BASE_URL",
         proxy_env="LLAMACPP_PROXY",
         local=True,
+        append_v1=True,
     ),
     "ollama": ProviderDescriptor(
         provider_id="ollama",
@@ -818,6 +828,7 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         default_base_url=OLLAMA_DEFAULT_BASE,
         base_url_env="OLLAMA_BASE_URL",
         local=True,
+        append_v1=True,
     ),
 }
 

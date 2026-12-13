@@ -52,16 +52,11 @@ LOCAL_DISCOVERY_TIMEOUT_SECONDS = 5.0
 
 def local_api_base(settings: Settings, descriptor: ProviderDescriptor) -> str | None:
     """Return the API base a local provider's adapter calls."""
-    url = settings.providers[descriptor.provider_id].base_url
-    url = url or descriptor.default_base_url
-    # Deferred so startup does not load the OpenAI SDK.
-    from free_claude_code.providers.openai_chat import OPENAI_CHAT_PROFILES
-
-    # llama.cpp and Ollama append /v1, all strip "/".
-    profile = OPENAI_CHAT_PROFILES.get(descriptor.provider_id)
-    if url is not None:
-        url = (profile.base_url(url) if profile else url).rstrip("/")
-    return url
+    url = (
+        settings.providers[descriptor.provider_id].base_url
+        or descriptor.default_base_url
+    )
+    return descriptor.api_base(url) if url is not None else None
 
 
 def _local_endpoint(

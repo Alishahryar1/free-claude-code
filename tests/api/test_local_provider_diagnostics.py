@@ -110,13 +110,16 @@ def test_local_probe_requests_the_endpoint_model_discovery_uses(
     }
 
 
-def test_catalog_local_provider_uses_its_configured_base_url(
-    monkeypatch: pytest.MonkeyPatch, local_probe: LocalProbe
+@pytest.mark.parametrize(
+    ("append_v1", "path"), [(False, "/custom/models"), (True, "/custom/v1/models")]
+)
+def test_local_probe_uses_the_catalog_url_rule(
+    monkeypatch: pytest.MonkeyPatch, local_probe: LocalProbe, append_v1: bool, path: str
 ) -> None:
     provider = replace(
-        PROVIDER_CATALOG["ollama"],
+        PROVIDER_CATALOG["lmstudio"],
         provider_id="another_local",
-        base_url_env="LM_STUDIO_BASE_URL",
+        append_v1=append_v1,
     )
     monkeypatch.setitem(PROVIDER_CATALOG, provider.provider_id, provider)
     monkeypatch.setenv("LM_STUDIO_BASE_URL", "http://127.0.0.1:9123/custom")
@@ -124,7 +127,7 @@ def test_catalog_local_provider_uses_its_configured_base_url(
     _, requests = local_probe(lambda _: httpx.Response(200), provider.provider_id)
 
     assert [str(request.url) for request in requests] == [
-        "http://127.0.0.1:9123/custom/models"
+        f"http://127.0.0.1:9123{path}"
     ]
 
 
