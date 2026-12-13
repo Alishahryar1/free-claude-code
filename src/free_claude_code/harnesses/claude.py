@@ -10,15 +10,8 @@ CLAUDE_BINARY_NAME = "claude"
 HOST_MANAGED = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 
 
-def is_legacy_claude_setting(name: object, value: object) -> bool:
-    """Match retired FCC settings in IDE connections, preserving explicit opt-ins."""
-    return name == HOST_MANAGED or (
-        name == "CLAUDE_CODE_AUTO_MODE_SERVER" and value == "0"
-    )
-
-
 def claude_proxy_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
-    """Settings shared by launched Claude sessions and the VS Code extension."""
+    """Settings shared by launched Claude sessions and IDE integrations."""
     return {
         "ANTHROPIC_BASE_URL": proxy_root_url,
         "ANTHROPIC_AUTH_TOKEN": auth_token,
@@ -33,6 +26,14 @@ def claude_proxy_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
         "API_TIMEOUT_MS": "2147483647",
         "DISABLE_FEEDBACK_COMMAND": "1",
         "DISABLE_ERROR_REPORTING": "1",
+    }
+
+
+def claude_ide_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
+    """Replace the server review opt-out older FCC versions saved in IDE settings."""
+    return {
+        **claude_proxy_values(proxy_root_url, auth_token),
+        "CLAUDE_CODE_AUTO_MODE_SERVER": "1",
     }
 
 

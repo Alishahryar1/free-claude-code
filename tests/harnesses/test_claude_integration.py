@@ -99,7 +99,7 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(
         {"name": "KEEP", "value": "yes"},
         {"name": "ANTHROPIC_AUTH_TOKEN", "value": "old", "extra": "keep"},
         {"name": "CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "value": "0"},
-        {"name": "CLAUDE_CODE_AUTO_MODE_SERVER", "value": "1"},
+        {"name": "CLAUDE_CODE_AUTO_MODE_SERVER", "value": "0"},
         {"name": "CLAUDE_CODE_MAX_RETRIES", "value": "10"},
         {"name": "CLAUDE_CODE_RETRY_WATCHDOG", "value": "1"},
         {"name": "CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES", "value": "2"},
@@ -162,7 +162,6 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(
         "editor.fontSize": 16,
         ENV: [
             {"name": "KEEP", "value": "yes"},
-            {"name": "CLAUDE_CODE_AUTO_MODE_SERVER", "value": "1"},
             {"name": "CLAUDE_CODE_MAX_RETRIES", "value": "10"},
             {"name": "CLAUDE_CODE_RETRY_WATCHDOG", "value": "1"},
             {"name": "CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES", "value": "2"},
