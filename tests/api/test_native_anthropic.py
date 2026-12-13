@@ -8,6 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject
@@ -96,10 +97,12 @@ def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> 
         )
 
     p = provider(handle)
-    settings = Settings(
-        MODEL="anthropic/claude-test",
-        ANTHROPIC_API_KEY="key",
-        ENABLE_WEB_SERVER_TOOLS=False,
+    settings = settings_from_env(
+        {
+            "MODEL": "anthropic/claude-test",
+            "ANTHROPIC_API_KEY": "key",
+            "ENABLE_WEB_SERVER_TOOLS": False,
+        }
     )
     app = create_test_app(settings, providers={"anthropic": p})
     body = native_body()
@@ -142,7 +145,9 @@ def test_native_ingress_forwards_system_turns_for_upstream_to_judge() -> None:
         )
 
     app = create_test_app(
-        Settings(MODEL="anthropic/claude-test", ANTHROPIC_API_KEY="key"),
+        settings_from_env(
+            {"MODEL": "anthropic/claude-test", "ANTHROPIC_API_KEY": "key"}
+        ),
         providers={"anthropic": provider(handle)},
     )
     body = native_body()
@@ -187,13 +192,15 @@ def test_native_fallback_excludes_compatibility_and_preserves_alias() -> None:
             },
         )
 
-    settings = Settings(
-        MODEL="anthropic/primary",
-        ANTHROPIC_API_KEY="key",
-        MODEL_FALLBACKS=[
-            ModelFallback(model="nvidia_nim/never"),
-            ModelFallback(model="anthropic/backup"),
-        ],
+    settings = settings_from_env(
+        {
+            "MODEL": "anthropic/primary",
+            "ANTHROPIC_API_KEY": "key",
+            "MODEL_FALLBACKS": [
+                ModelFallback(model="nvidia_nim/never"),
+                ModelFallback(model="anthropic/backup"),
+            ],
+        }
     )
     app = create_test_app(settings, providers={"anthropic": provider(handle)})
     body = native_body()
@@ -276,10 +283,12 @@ def test_stream_failure_after_metadata_exhausts_then_uses_fallback() -> None:
             ),
         )
 
-    settings = Settings(
-        MODEL="anthropic/primary",
-        ANTHROPIC_API_KEY="key",
-        MODEL_FALLBACKS=[ModelFallback(model="anthropic/backup")],
+    settings = settings_from_env(
+        {
+            "MODEL": "anthropic/primary",
+            "ANTHROPIC_API_KEY": "key",
+            "MODEL_FALLBACKS": [ModelFallback(model="anthropic/backup")],
+        }
     )
     app = create_test_app(settings, providers={"anthropic": provider(handle)})
     with TestClient(app) as client:
@@ -308,7 +317,9 @@ def test_native_model_catalog_does_not_advertise_ignored_thinking_variant(
     from free_claude_code.core.gateway_model_ids import decode_gateway_model_id
     from tests.api.support import provider_manager_for_app
 
-    app = create_test_app(Settings(MODEL="anthropic/selected", ANTHROPIC_API_KEY="key"))
+    app = create_test_app(
+        settings_from_env({"MODEL": "anthropic/selected", "ANTHROPIC_API_KEY": "key"})
+    )
     provider_manager_for_app(app).cache_model_infos(
         "anthropic", [ProviderModelInfo("selected", supports_thinking=thinking)]
     )
@@ -335,11 +346,13 @@ def test_native_proxy_auth_remains_separate_from_upstream_key() -> None:
             200, json={"stop_reason": "end_turn", "type": "message", "content": []}
         )
 
-    settings = Settings(
-        MODEL="anthropic/selected",
-        ANTHROPIC_API_KEY="api-key",
-        ANTHROPIC_AUTH_TOKEN="proxy-secret",
-        PROXY_AUTH_ENABLED=True,
+    settings = settings_from_env(
+        {
+            "MODEL": "anthropic/selected",
+            "ANTHROPIC_API_KEY": "api-key",
+            "ANTHROPIC_AUTH_TOKEN": "proxy-secret",
+            "PROXY_AUTH_ENABLED": True,
+        }
     )
     app = create_test_app(settings, providers={"anthropic": provider(handle)})
     with TestClient(app) as client:
@@ -378,11 +391,13 @@ def test_compatibility_primary_keeps_conversion_when_anthropic_is_fallback() -> 
     primary = ControlledFallbackProvider(
         failure=execution_failure("primary unavailable")
     )
-    settings = Settings(
-        MODEL="nvidia_nim/primary",
-        ANTHROPIC_API_KEY="key",
-        MODEL_FALLBACKS=[ModelFallback(model="anthropic/backup")],
-        REASONING_POLICY="off",
+    settings = settings_from_env(
+        {
+            "MODEL": "nvidia_nim/primary",
+            "ANTHROPIC_API_KEY": "key",
+            "MODEL_FALLBACKS": [ModelFallback(model="anthropic/backup")],
+            "REASONING_POLICY": "off",
+        }
     )
     p = provider(handle)
     app = create_test_app(

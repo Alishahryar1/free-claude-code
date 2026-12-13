@@ -13,9 +13,8 @@ from free_claude_code.api.app import create_app
 from free_claude_code.api.ports import ApiServices
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.readiness import InitializationWait
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.paths import claude_desktop_disconnect_path
-from free_claude_code.config.settings import Settings
 from free_claude_code.core.gateway_model_ids import desktop_model_id
 from free_claude_code.harnesses import (
     claude_desktop_integration as desktop,
@@ -47,12 +46,12 @@ from tests.wire_payload import (
 
 @pytest.fixture
 def runtime():
-    settings = Settings.model_validate(
+    settings = settings_from_env(
         {
-            "port": 8000,
-            "proxy_auth_token": TOKEN,
-            "messaging_platform": "none",
-            "model": "nvidia_nim/one",
+            "PORT": 8000,
+            "ANTHROPIC_AUTH_TOKEN": TOKEN,
+            "MESSAGING_PLATFORM": "none",
+            "MODEL": "nvidia_nim/one",
             "NVIDIA_NIM_API_KEY": "test",
         }
     )
