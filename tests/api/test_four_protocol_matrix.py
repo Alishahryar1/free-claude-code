@@ -98,7 +98,7 @@ def test_messages_custom_tool_type_is_translated_to_native_gemini(
         ]
 
 
-def source_events(protocol: str):
+def source_events(protocol: str) -> list[JsonObject]:
     if protocol == "gemini":
         return [
             {
