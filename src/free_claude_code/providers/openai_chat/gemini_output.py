@@ -3,13 +3,13 @@
 from copy import deepcopy
 from typing import override
 
-from free_claude_code.core.gemini.replay import CallReplay
 from free_claude_code.core.gemini.response import (
     GeminiOutput,
     conversion_failure,
     function_arguments,
 )
 from free_claude_code.core.history_replay import (
+    CallReplay,
     ReplayRecord,
     decode_replay,
     is_replay,

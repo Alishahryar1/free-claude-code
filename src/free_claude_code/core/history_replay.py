@@ -56,6 +56,63 @@ class ReplayOrigin:
 
 
 @dataclass(frozen=True, slots=True)
+class CallReplay:
+    origin: ReplayOrigin
+    call_id: str
+    extra_content: JsonObject
+
+
+def decode_call_replay(value: object) -> CallReplay:
+    if not isinstance(value, dict) or set(value) != {
+        "origin",
+        "call_id",
+        "extra_content",
+    }:
+        raise HistoryReplayError("Invalid call replay")
+    origin = value["origin"]
+    if (
+        not isinstance(origin, dict)
+        or set(origin) != {"provider", "protocol", "endpoint", "connection", "model"}
+        or not all(isinstance(item, str) for item in origin.values())
+        or origin["protocol"] != "chat"
+        or not origin["provider"]
+        or not origin["model"]
+        or not isinstance(value["call_id"], str)
+        or not value["call_id"]
+        or not isinstance(value["extra_content"], dict)
+    ):
+        raise HistoryReplayError("Invalid call replay provenance")
+    return CallReplay(
+        ReplayOrigin(
+            origin["provider"],
+            "chat",
+            origin["endpoint"],
+            origin["connection"],
+            origin["model"],
+        ),
+        value["call_id"],
+        deepcopy(value["extra_content"]),
+    )
+
+
+_CALL_REPLAY = "fcc:call:v1"
+
+
+def encode_call_replay(record: CallReplay) -> JsonObject:
+    return {_CALL_REPLAY: asdict(record)}
+
+
+def tool_replay(call: Mapping[str, JsonValue]) -> CallReplay | None:
+    extra = call.get("extra_content")
+    if not isinstance(extra, dict) or _CALL_REPLAY not in extra:
+        return None
+    record = decode_call_replay(extra[_CALL_REPLAY])
+    if record.call_id != call.get("id") or len(extra) != 1:
+        raise HistoryReplayError("Tool metadata does not match its call.")
+    return record
+
+
+@dataclass(frozen=True, slots=True)
 class ContinuationReplay:
     context: tuple[JsonObject, ...]
     # None is an internal draft, sealed only after public overlap processing.
@@ -371,6 +428,9 @@ def resolve_messages_replay(content: Sequence[JsonValue]) -> list[JsonValue]:
     for index, block in enumerate(blocks):
         if not isinstance(block, dict):
             continue
+        if block.get("type") == "tool_use":
+            tool_replay(block)
+            continue
         key = (
             "signature"
             if block.get("type") == "thinking"
@@ -477,7 +537,7 @@ def readable_reasoning(item: Mapping[str, DecimalJsonValue]) -> list[tuple[str, 
 def has_unsupported_metadata(item: Mapping[str, JsonValue]) -> bool:
     """A Google Chat signature is the only compatibility extra we can discard."""
     extra = item.get("extra_content")
-    if not extra:
+    if not extra or tool_replay(item):
         return False
     return not (
         isinstance(extra, dict)
@@ -676,6 +736,16 @@ def prepare_history(
             paths[output_path] = source_path
             continue
         include = scope.includes(index, last_user)
+        calls = message.get(
+            "content" if destination.protocol == "messages" else "tool_calls"
+        )
+        if isinstance(calls, list):
+            for call in calls:
+                if isinstance(call, dict) and (record := tool_replay(call)):
+                    if destination.accepts(record.origin):
+                        call["extra_content"] = record.extra_content
+                    else:
+                        del call["extra_content"]
         if destination.protocol == "messages":
             _prepare_messages_content(
                 message, destination, include, output_path, source_path, paths

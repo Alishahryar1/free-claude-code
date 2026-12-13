@@ -10,7 +10,6 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini.errors import GeminiConversionError
 from free_claude_code.core.gemini.replay import (
-    CallReplay,
     ReplayBundle,
     decode_bundle,
     encode_bundle,
@@ -20,6 +19,7 @@ from free_claude_code.core.gemini.response import (
     GeminiResponseAccumulator,
 )
 from free_claude_code.core.history_replay import (
+    CallReplay,
     ReplayOrigin,
     ReplayRecord,
     prepare_history,

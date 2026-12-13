@@ -6,15 +6,15 @@ import re
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-from typing import cast
 
 from free_claude_code.core.json_types import load_json_value
 
 from ..history_replay import (
     GEMINI_BUNDLE_PREFIX,
-    HistoryProtocol,
+    CallReplay,
     ReplayOrigin,
     ReplayRecord,
+    decode_call_replay,
     decode_replay,
     encode_replay,
     is_gemini_bundle,
@@ -25,13 +25,6 @@ from .errors import GeminiConversionError
 
 _PREFIX = GEMINI_BUNDLE_PREFIX + b"v1:"
 _PROTECTED_PREFIX = GEMINI_BUNDLE_PREFIX + b"v2:"
-
-
-@dataclass(frozen=True, slots=True)
-class CallReplay:
-    origin: ReplayOrigin
-    call_id: str
-    extra_content: JsonObject
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +119,7 @@ def decode_bundle(signature: str) -> ReplayBundle | None:
                 previous_end = end
             if echo and digest is None:
                 raise ValueError("Missing protected echo digest")
-        calls = tuple(_call_record(item) for item in value["calls"])
+        calls = tuple(decode_call_replay(item) for item in value["calls"])
         if len({call.call_id for call in calls}) != len(calls):
             raise ValueError("Duplicate call metadata")
         return ReplayBundle(
@@ -145,39 +138,6 @@ def decode_bundle(signature: str) -> ReplayBundle | None:
         raise GeminiConversionError(
             "Malformed Gemini thoughtSignature replay"
         ) from error
-
-
-def _call_record(value: object) -> CallReplay:
-    if not isinstance(value, dict) or set(value) != {
-        "origin",
-        "call_id",
-        "extra_content",
-    }:
-        raise ValueError("Invalid call replay")
-    origin = value["origin"]
-    if (
-        not isinstance(origin, dict)
-        or set(origin) != {"provider", "protocol", "endpoint", "connection", "model"}
-        or not all(isinstance(item, str) for item in origin.values())
-        or origin["protocol"] != "chat"
-        or not origin["provider"]
-        or not origin["model"]
-        or not isinstance(value["call_id"], str)
-        or not value["call_id"]
-        or not isinstance(value["extra_content"], dict)
-    ):
-        raise ValueError("Invalid call replay provenance")
-    return CallReplay(
-        ReplayOrigin(
-            origin["provider"],
-            cast(HistoryProtocol, origin["protocol"]),
-            origin["endpoint"],
-            origin["connection"],
-            origin["model"],
-        ),
-        value["call_id"],
-        deepcopy(value["extra_content"]),
-    )
 
 
 def apply_call_replay(

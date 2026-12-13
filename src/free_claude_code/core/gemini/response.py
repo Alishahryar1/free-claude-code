@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from hashlib import sha256
 
+from free_claude_code.core.history_replay import CallReplay
 from free_claude_code.core.json_types import load_json_value
 
 from ..failures import ExecutionFailure, FailureKind
@@ -23,7 +24,7 @@ from ..json_types import (
     json_text,
 )
 from ..recovery_limits import RECOVERY_RETENTION_BYTES
-from .replay import CallReplay, ReplayBundle, encode_bundle
+from .replay import ReplayBundle, encode_bundle
 
 
 def gemini_parts[T](payload: Mapping[str, JsonTree[T]]) -> list[dict[str, JsonTree[T]]]:

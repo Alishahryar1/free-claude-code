@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal, cast
 
+from free_claude_code.core.history_replay import CallReplay
+
 from ..anthropic.native import NativeMessagesOptions
 from ..history_replay import (
     ReplayRecord,
@@ -25,7 +27,6 @@ from ..reasoning import ReasoningPolicy
 from .errors import GeminiConversionError
 from .history import normalized_history
 from .models import GeminiRequest, InlineData
-from .replay import CallReplay
 from .schema import json_schema
 
 type Destination = Literal["chat", "messages", "responses"]

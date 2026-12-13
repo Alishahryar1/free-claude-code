@@ -628,14 +628,17 @@ def test_convert_assistant_message_tool_use() -> None:
     ) == {"query": "python"}
 
 
-def test_convert_assistant_tool_use_preserves_extra_content() -> None:
+def test_convert_tool_use_strips_unscoped_signature_and_preserves_siblings() -> None:
     content = [
         MockBlock(
             type="tool_use",
             id="call_1",
             name="search",
             input={"query": "python"},
-            extra_content={"google": {"thought_signature": "sig"}},
+            extra_content={
+                "google": {"thought_signature": "sig", "other": 1},
+                "keep": True,
+            },
         ),
     ]
     messages = [
@@ -648,7 +651,8 @@ def test_convert_assistant_tool_use_preserves_extra_content() -> None:
     result = AnthropicToOpenAIConverter.convert_messages(messages)
 
     assert result[0]["tool_calls"][0]["extra_content"] == {
-        "google": {"thought_signature": "sig"}
+        "google": {"other": 1},
+        "keep": True,
     }
 
 

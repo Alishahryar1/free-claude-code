@@ -10,7 +10,6 @@ from free_claude_code.core.anthropic.native import NativeMessagesOptions
 from free_claude_code.core.gemini import GeminiConversionError, GeminiRequest
 from free_claude_code.core.gemini.native_request import native_gemini_body
 from free_claude_code.core.gemini.replay import (
-    CallReplay,
     ReplayBundle,
     apply_call_replay,
     decode_bundle,
@@ -24,6 +23,7 @@ from free_claude_code.core.gemini.request import (
 from free_claude_code.core.gemini.schema import json_schema
 from free_claude_code.core.history_replay import (
     GEMINI_SKIP_VALIDATOR,
+    CallReplay,
     HistoryMode,
     ReplayOrigin,
     ReplayRecord,

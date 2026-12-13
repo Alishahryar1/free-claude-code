@@ -32,9 +32,9 @@ from free_claude_code.core.diagnostics import (
 )
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini import GeminiConversionError, GeminiRequest
-from free_claude_code.core.gemini.replay import CallReplay, apply_call_replay
+from free_claude_code.core.gemini.replay import apply_call_replay
 from free_claude_code.core.gemini.request import build_gemini_chat_request
-from free_claude_code.core.history_replay import ReplayOrigin
+from free_claude_code.core.history_replay import CallReplay, ReplayOrigin
 from free_claude_code.core.json_types import (
     JsonObject,
     JsonTree,

@@ -15,6 +15,7 @@ from free_claude_code.application.response_collection import (
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.history_replay import HistoryReplayError, tool_replay
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.providers.google_openai import GoogleOpenAIProvider
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
@@ -333,7 +334,11 @@ def test_optional_metadata_does_not_prevent_tool_completion(
             and object_payload(event.data["content_block"])["type"] == "tool_use"
         )
         if isinstance(metadata, dict):
-            assert block["extra_content"] == metadata
+            replay = tool_replay(block)
+            assert replay is not None and replay.extra_content == metadata
+            assert replay.call_id == block["id"]
+            with pytest.raises(HistoryReplayError, match="does not match"):
+                tool_replay({**block, "id": "other-tool"})
         else:
             assert "extra_content" not in block
 
@@ -595,3 +600,57 @@ async def test_google_compat_metadata_replays_under_each_public_id(
         (public_ids[0], {"google": {"thought_signature": "sig-a"}}),
         (public_ids[1], {"google": {"thought_signature": "sig-b"}}),
     ]
+
+
+@pytest.mark.asyncio
+async def test_messages_tool_signature_survives_client_replacement_only_for_issuer() -> (
+    None
+):
+    first = [
+        chat_chunk(
+            {
+                "tool_calls": [
+                    call(
+                        0,
+                        "read_a",
+                        '{"path":"a"}',
+                        metadata={"google": {"thought_signature": "account-a-only"}},
+                    )
+                ]
+            }
+        ),
+        chat_chunk({}, "tool_calls"),
+    ]
+    async with _harness("chat", lambda _: (200, first), key="a") as (send, _, _):
+        saved = await _saved_reply(
+            send(
+                "messages",
+                [{"role": "user", "content": "read"}],
+                tools=_tools("messages"),
+            ),
+            "messages",
+        )
+    history = [
+        *saved,
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "read_a",
+                    "content": "the-result",
+                }
+            ],
+        },
+    ]
+    before = json.dumps(history)
+    for protocol, key in (("messages", "a"), ("chat", "b"), ("chat", "a")):
+        async with _harness(protocol, key=key) as (next_turn, sent, _):
+            await _saved_reply(
+                next_turn("messages", history, tools=_tools("messages")), "messages"
+            )
+            assert len(sent) == 1
+            wire = json.dumps(sent[0])
+            assert ("account-a-only" in wire) == (protocol == "chat" and key == "a")
+            assert "fcc:" not in wire and "the-result" in wire
+    assert json.dumps(history) == before

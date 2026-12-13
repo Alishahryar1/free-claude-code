@@ -43,7 +43,7 @@ def gemini_provider():
     )
 
 
-def test_build_request_body_preserves_tool_call_extra_content(
+def test_build_request_body_omits_unscoped_google_signature(
     gemini_provider: GoogleOpenAIProvider,
 ) -> None:
     req = make_request(
@@ -82,9 +82,8 @@ def test_build_request_body_preserves_tool_call_extra_content(
     tool_call = array_payload(
         object_payload(array_payload(body["messages"])[1])["tool_calls"]
     )[0]
-    assert object_payload(tool_call)["extra_content"] == {
-        "google": {"thought_signature": "sig-from-client"}
-    }
+    assert "extra_content" not in object_payload(tool_call)
+    assert object_payload(tool_call)["id"] == "function-call-1"
 
 
 def cache_origin(provider: GoogleOpenAIProvider):

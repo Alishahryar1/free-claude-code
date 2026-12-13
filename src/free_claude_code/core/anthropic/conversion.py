@@ -144,7 +144,16 @@ def _tool_call_from_tool_use(block: object) -> dict[str, Any]:
     }
     extra_content = get_block_attr(block, "extra_content", None)
     if isinstance(extra_content, dict) and extra_content:
-        tool_call["extra_content"] = deepcopy(extra_content)
+        extra = deepcopy(extra_content)
+        if (
+            isinstance(google := extra.get("google"), dict)
+            and "thought_signature" in google
+        ):
+            del google["thought_signature"]
+            if not google:
+                del extra["google"]
+        if extra:
+            tool_call["extra_content"] = extra
     return tool_call
 
 

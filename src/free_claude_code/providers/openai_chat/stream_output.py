@@ -11,7 +11,11 @@ from free_claude_code.core.anthropic.streaming import (
     AnthropicStreamLedger,
 )
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.history_replay import ReplayOrigin
+from free_claude_code.core.history_replay import (
+    CallReplay,
+    ReplayOrigin,
+    encode_call_replay,
+)
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import (
     ReasoningBlockState,
@@ -369,9 +373,19 @@ class AnthropicChatStreamOutput(ChatStreamOutput):
     def _emit_complete_tool(
         self, tool_index: int, call: CompletedToolCall
     ) -> list[str]:
+        extra = call.extra_content
+        if (
+            extra
+            and self.replay_origin
+            and isinstance(google := extra.get("google"), dict)
+            and google.get("thought_signature")
+        ):
+            extra = encode_call_replay(
+                CallReplay(self.replay_origin, call.tool_id, extra)
+            )
         return [
             self._ledger.start_tool_block(
-                tool_index, call.tool_id, call.name, extra_content=call.extra_content
+                tool_index, call.tool_id, call.name, extra_content=extra
             ),
             self._ledger.emit_tool_delta(tool_index, call.content),
             self._ledger.stop_tool_block(tool_index),
