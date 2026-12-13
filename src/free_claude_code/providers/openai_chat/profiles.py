@@ -19,7 +19,6 @@ from free_claude_code.providers.model_listing import (
     live_provider_context_window_consensus,
 )
 
-from .base_url import openai_v1_base_url
 from .extra_body import (
     validate_extra_body_does_not_override_canonical_fields,
     validate_extra_body_does_not_override_reasoning_fields,
@@ -121,7 +120,6 @@ class OpenAIChatProfile:
     postprocessors: tuple[OpenAIChatPostprocessor, ...] = ()
     model_ids_are_routable: bool = True
     model_listing: OpenAIModelListing = OpenAIModelListing()
-    normalize_base_url: bool = False
     reasoning_delta_field: Literal["reasoning_content", "reasoning"] = (
         "reasoning_content"
     )
@@ -134,9 +132,6 @@ class OpenAIChatProfile:
     @property
     def provider_name(self) -> str:
         return self.request_policy.provider_name
-
-    def base_url(self, configured: str) -> str:
-        return openai_v1_base_url(configured) if self.normalize_base_url else configured
 
     def native_reasoning_delta(self, delta: object) -> tuple[str, str | None]:
         """Return the selected value together with its actual upstream field."""
@@ -490,7 +485,6 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
     "bedrock": OpenAIChatProfile(
         _policy("BEDROCK", ReasoningReplayMode.REASONING_CONTENT),
         NO_REASONING,
-        normalize_base_url=True,
     ),
     "huggingface": OpenAIChatProfile(
         _policy(
@@ -844,7 +838,6 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
         ),
         LLAMACPP_REASONING,
-        normalize_base_url=True,
     ),
     "ollama": OpenAIChatProfile(
         _policy(
@@ -857,7 +850,6 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             disabled_value="none",
             enabled_value="high",
         ),
-        normalize_base_url=True,
         reasoning_delta_field="reasoning",
     ),
     "scaleway": OpenAIChatProfile(
