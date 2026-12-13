@@ -24,6 +24,7 @@ from free_claude_code.application.model_catalog import read_model_catalog
 from free_claude_code.application.model_metadata import ProviderModelRefreshResult
 from free_claude_code.config.admin.custom_providers import CustomProviderMutation
 from free_claude_code.config.admin.manifest import FIELD_BY_KEY
+from free_claude_code.config.constants import LOCAL_PROBE_TIMEOUT_DEFAULT
 from free_claude_code.config.errors import ConfigConflictError
 from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
@@ -170,7 +171,11 @@ async def local_provider_status(
         raise HTTPException(status_code=404, detail="Local provider not found")
     # Probe the endpoint model discovery calls, not the URL as typed.
     base_url = services.admin.local_api_base(provider_id)
-    return await _check_local_provider(provider_id, base_url or "")
+    return await _check_local_provider(
+        provider_id,
+        base_url or "",
+        timeout=services.admin.settings.local_probe_timeout,
+    )
 
 
 @router.post("/admin/api/providers/{provider_id}/test")
@@ -521,7 +526,11 @@ def _filtered_values(values: Mapping[str, JsonValue]) -> JsonObject:
     return {key: value for key, value in values.items() if key in FIELD_BY_KEY}
 
 
-async def _check_local_provider(provider_id: str, base_url: str) -> JsonObject:
+async def _check_local_provider(
+    provider_id: str,
+    base_url: str,
+    timeout: float = LOCAL_PROBE_TIMEOUT_DEFAULT,
+) -> JsonObject:
     path = "/models"
     clean_url = base_url.strip().rstrip("/")
     if not clean_url:
@@ -538,7 +547,7 @@ async def _check_local_provider(provider_id: str, base_url: str) -> JsonObject:
     url = f"{clean_url}{path}"
     started = perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=1.5) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.get(url)
         ok = 200 <= response.status_code < 300
         return {

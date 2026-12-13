@@ -22,6 +22,8 @@ from .api_keys import ApiKeyList
 from .constants import (
     DEFAULT_MODEL,
     HTTP_CONNECT_TIMEOUT_DEFAULT,
+    LOCAL_DISCOVERY_TIMEOUT_DEFAULT,
+    LOCAL_PROBE_TIMEOUT_DEFAULT,
     PROVIDER_MAX_ATTEMPTS_DEFAULT,
 )
 from .custom_providers import CustomProviderDefinition, decode_custom_providers
@@ -321,6 +323,16 @@ class Settings(BaseModel):
     http_connect_timeout: float = Field(
         default=HTTP_CONNECT_TIMEOUT_DEFAULT,
         validation_alias="HTTP_CONNECT_TIMEOUT",
+    )
+    local_probe_timeout: float = Field(
+        default=LOCAL_PROBE_TIMEOUT_DEFAULT,
+        gt=0,
+        validation_alias="LOCAL_PROBE_TIMEOUT",
+    )
+    local_discovery_timeout: float = Field(
+        default=LOCAL_DISCOVERY_TIMEOUT_DEFAULT,
+        gt=0,
+        validation_alias="LOCAL_DISCOVERY_TIMEOUT",
     )
 
     # ==================== Local web server tools (web_search / web_fetch) ====================

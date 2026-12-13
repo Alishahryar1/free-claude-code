@@ -22,13 +22,15 @@ Local providers have three separate timeout rules. The general HTTP settings do 
 
 | Check | Timeout | Can you change it in Settings? |
 |---|---|---|
-| Admin **Test** availability check | Fixed 1.5 seconds | No |
-| Local model discovery (model list) | Fixed 5 seconds total | No |
+| Admin **Test** availability check | `LOCAL_PROBE_TIMEOUT`, 1.5 seconds by default | Yes |
+| Local model discovery (model list) | `LOCAL_DISCOVERY_TIMEOUT`, 5 seconds total by default | Yes |
 | Normal model requests | `HTTP_CONNECT_TIMEOUT` 30 s, `HTTP_READ_TIMEOUT` 120 s, `HTTP_WRITE_TIMEOUT` 30 s by default | Yes |
 
-- The Admin availability check uses its own fixed short timeout. Raising `HTTP_READ_TIMEOUT`, `HTTP_WRITE_TIMEOUT`, or `HTTP_CONNECT_TIMEOUT` does not change it. A server that answers after 1.5 seconds can still show **Offline** in this check.
-- Model discovery for local providers also has a fixed 5-second cap. Raising `HTTP_READ_TIMEOUT` does not raise this cap. Retries do not extend it.
-- The general HTTP timeouts set the underlying client timeouts for normal requests and for discovery attempts. For local discovery, the 5-second cap wins.
+- The Admin availability check uses its own timeout, `LOCAL_PROBE_TIMEOUT`. Raising `HTTP_READ_TIMEOUT`, `HTTP_WRITE_TIMEOUT`, or `HTTP_CONNECT_TIMEOUT` does not change it. Raise `LOCAL_PROBE_TIMEOUT` (Admin UI: **Local Provider Check Timeout**) when a slow-starting server shows **Offline**.
+- Model discovery for local providers has a total cap, `LOCAL_DISCOVERY_TIMEOUT`. Raising `HTTP_READ_TIMEOUT` does not raise this cap, and retries do not extend it. Raise `LOCAL_DISCOVERY_TIMEOUT` (Admin UI: **Local Provider Discovery Timeout**) when the model list times out.
+- The general HTTP timeouts set the underlying client timeouts for normal requests and for discovery attempts. For local discovery, the `LOCAL_DISCOVERY_TIMEOUT` cap wins.
+
+The latency on the provider card can be a little higher than the timeout. It includes connect time, and each phase gets the full timeout value. In one Windows test, a server that never answered took about 1.80 seconds via `localhost` but about 1.53 seconds via `127.0.0.1`; even a fast server took about 330 ms via `localhost`. Name resolution for `localhost` can add a few hundred milliseconds. If the card latency is slightly above the timeout, try `127.0.0.1` instead of `localhost` in the base URL.
 
 ## Test each provider yourself
 
@@ -54,7 +56,7 @@ Replace `localhost` and the port with the values from the provider card if you c
 
 ## What the result means
 
-- **Fast HTTP 200 with `curl`, but Admin **Test** times out:** the server works but answers slowly. It may still be loading a model or busy. Wait and click **Test** again. If discovery also fails, the model list takes longer than 5 seconds: load the model in the local server first, then refresh.
+- **Fast HTTP 200 with `curl`, but Admin **Test** times out:** the server works but answers slowly. It may still be loading a model or busy. Wait and click **Test** again. If discovery also fails, the model list takes longer than `LOCAL_DISCOVERY_TIMEOUT`: load the model in the local server first, then refresh. You can also raise `LOCAL_DISCOVERY_TIMEOUT`.
 - **Fast connection refused:** nothing listens on that host and port. The server is stopped, the port is wrong, or `127.0.0.1` points to the wrong place (see containers below).
 - **`curl` runs to the full time limit:** FCC's network place cannot reach that host and port, or the server is wedged and does not answer HTTP. Check the local server's own log and bind address.
 - **HTTP error code (for example 404):** a server answers, but the base URL path is wrong. For LM Studio and llama.cpp, keep the `/v1` suffix. For Ollama, keep the root base URL and do not add `/api/tags` to it: the check adds that path itself.

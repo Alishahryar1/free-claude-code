@@ -219,6 +219,29 @@ def test_missing_local_url_has_no_network_probe_or_elapsed_time(
     clock.assert_not_called()
 
 
+def test_local_probe_uses_configured_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LM_STUDIO_BASE_URL", "http://127.0.0.1:1234/v1")
+    monkeypatch.setenv("LOCAL_PROBE_TIMEOUT", "3.25")
+    captured: list[float] = []
+    real_client = httpx.AsyncClient
+
+    def client(*, timeout: float):
+        captured.append(timeout)
+        return real_client(
+            timeout=timeout,
+            transport=httpx.MockTransport(lambda _request: httpx.Response(200)),
+        )
+
+    monkeypatch.setattr(admin_routes.httpx, "AsyncClient", client)
+    app = create_test_app()
+    response = TestClient(
+        app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)
+    ).get("/admin/api/providers/lmstudio/local-status")
+
+    assert response.status_code == 200
+    assert captured == [3.25]
+
+
 def test_remote_admin_cannot_trigger_a_local_provider_probe() -> None:
     with patch.object(admin_routes.httpx, "AsyncClient") as client:
         response = TestClient(
