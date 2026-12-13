@@ -190,3 +190,35 @@ def test_azure_openai_admin_status_distinguishes_key_and_url() -> None:
         )["status"]
         == "configured"
     )
+
+
+def test_provider_credential_fields_carry_credential_url() -> None:
+    expected_by_env: dict[str, str] = {}
+    for desc in PROVIDER_CATALOG.values():
+        if desc.credential_env is None or desc.credential_url is None:
+            continue
+        expected_by_env.setdefault(desc.credential_env, desc.credential_url)
+
+    assert expected_by_env, "catalog should define at least one credential URL"
+    for env_key, expected_url in expected_by_env.items():
+        entry = FIELD_BY_KEY[env_key]
+        assert entry.credential_url == expected_url, env_key
+        assert entry.credential_url is not None
+        assert entry.credential_url.startswith("https://"), env_key
+
+
+def test_config_response_includes_credential_url_for_key_fields() -> None:
+    from free_claude_code.config.admin.values import load_config_response
+    from free_claude_code.config.loader import ManagedConfigStore
+
+    store = ManagedConfigStore()
+    store.initialize()
+    raw_fields = load_config_response(store.read(), revision_key=b"test")["fields"]
+    assert isinstance(raw_fields, list)
+    fields: dict[str, JsonObject] = {}
+    for field in raw_fields:
+        assert isinstance(field, dict)
+        fields[str(field["key"])] = field
+
+    assert fields["GROQ_API_KEY"]["credential_url"] == ("https://console.groq.com/keys")
+    assert fields["HOST"]["credential_url"] is None

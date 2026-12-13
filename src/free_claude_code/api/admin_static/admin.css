@@ -586,6 +586,12 @@ button.startup-busy::before,
   border-radius: var(--radius-sm);
 }
 
+.field-credential-link {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 /* Form Inputs, Select, Textareas */
 .field input[type="text"],
 .field input[type="number"],

@@ -947,6 +947,15 @@ function renderField(field) {
   if (field.type === "api_key_list") {
     label.id = `field-${field.key}-label`;
     label.removeAttribute("for");
+    if (field.credential_url?.startsWith("https://")) {
+      const link = document.createElement("a");
+      link.className = "field-credential-link";
+      link.href = field.credential_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Get API key";
+      labelText.append(" ", link);
+    }
     const editor = new window.FccApiKeyEditor(field, updateDirtyState);
     wrapper.append(label, editor.element);
     if (field.description) {

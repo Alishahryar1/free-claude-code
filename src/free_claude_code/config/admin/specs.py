@@ -64,6 +64,7 @@ class ConfigFieldSpec:
     restart_required: bool = False
     session_sensitive: bool = False
     description: str = ""
+    credential_url: str | None = None
 
     def resolved_default(self) -> str | None:
         """Return the Settings-owned default or Admin-only fallback."""
