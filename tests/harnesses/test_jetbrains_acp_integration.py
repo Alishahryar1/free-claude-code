@@ -118,10 +118,10 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
     assert (
         object_payload(object_payload(entry)["env"])["ANTHROPIC_AUTH_TOKEN"] == "token"
     )
-    assert (
-        object_payload(object_payload(entry)["env"])["CLAUDE_CODE_AUTO_MODE_SERVER"]
-        == "0"
+    assert "CLAUDE_CODE_AUTO_MODE_SERVER" not in object_payload(
+        object_payload(entry)["env"]
     )
+    object_payload(object_payload(entry)["env"])["CLAUDE_CODE_AUTO_MODE_SERVER"] = "0"
     object_payload(object_payload(entry)["env"])["KEEP"] = "yes"
     object_payload(object_payload(entry)["env"])["CLAUDE_CODE_MAX_RETRIES"] = "10"
     object_payload(object_payload(entry)["env"])["API_TIMEOUT_MS"] = "1000"
@@ -141,6 +141,9 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
         == "rotated"
     )
     assert object_payload(object_payload(refreshed)["env"])["KEEP"] == "yes"
+    assert "CLAUDE_CODE_AUTO_MODE_SERVER" not in object_payload(
+        object_payload(refreshed)["env"]
+    )
     # Older FCC wrote it; Claude then drops credentials from background agents.
     assert "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" not in object_payload(
         object_payload(refreshed)["env"]

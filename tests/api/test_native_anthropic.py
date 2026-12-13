@@ -83,8 +83,11 @@ def test_native_fallback_applies_selected_effort_after_passthrough_primary(
 
 def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> None:
     sent = []
+    beta = "dangerous-tool-use-2026-09-03"
+    results = [{"type": "dangerous_tool_use", "tool_use_id": "tool_1"}]
 
     def handle(request: httpx.Request):
+        assert request.headers["anthropic-beta"] == beta
         sent.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -93,6 +96,7 @@ def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> 
                 "model": "claude-test",
                 "content": [{"type": "new_hosted_result", "value": 42}],
                 "stop_reason": "pause_turn",
+                "safeguard_results": results,
             },
         )
 
@@ -107,6 +111,7 @@ def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> 
     app = create_test_app(settings, providers={"anthropic": p})
     body = native_body()
     body["model"] = "claude-sonnet-client-alias"
+    body["safeguards"] = [{"type": "dangerous_tool_use"}]
     with (
         patch(
             "free_claude_code.runtime.provider_manager.ProviderGenerationLease.wait_for_token_estimation",
@@ -122,10 +127,13 @@ def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> 
         ),
         TestClient(app) as client,
     ):
-        response = client.post("/v1/messages", json=body)
+        response = client.post(
+            "/v1/messages", json=body, headers={"anthropic-beta": beta}
+        )
     assert response.status_code == 200, response.text
     assert response.json()["model"] == body["model"]
     assert response.json()["stop_reason"] == "pause_turn"
+    assert response.json()["safeguard_results"] == results
     assert without_empty_reasoning(sent) == [{**body, "model": "claude-test"}]
 
 

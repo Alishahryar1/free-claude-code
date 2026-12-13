@@ -10,14 +10,19 @@ CLAUDE_BINARY_NAME = "claude"
 HOST_MANAGED = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 
 
+def is_legacy_claude_setting(name: object, value: object) -> bool:
+    """Match retired FCC settings in IDE connections, preserving explicit opt-ins."""
+    return name == HOST_MANAGED or (
+        name == "CLAUDE_CODE_AUTO_MODE_SERVER" and value == "0"
+    )
+
+
 def claude_proxy_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
     """Settings shared by launched Claude sessions and the VS Code extension."""
     return {
         "ANTHROPIC_BASE_URL": proxy_root_url,
         "ANTHROPIC_AUTH_TOKEN": auth_token,
         "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
-        # FCC uses Claude's separate classifier requests, not Anthropic server checks.
-        "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": CLAUDE_CODE_AUTO_COMPACT_WINDOW,
         # Keep Claude waiting while FCC handles provider recovery.

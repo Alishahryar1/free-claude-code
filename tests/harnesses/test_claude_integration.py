@@ -142,7 +142,7 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(
         object_payload(entries["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])["value"] == "190000"
     )
     assert object_payload(entries["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"])["value"] == "1"
-    assert object_payload(entries["CLAUDE_CODE_AUTO_MODE_SERVER"])["value"] == "0"
+    assert object_payload(entries["CLAUDE_CODE_AUTO_MODE_SERVER"])["value"] == "1"
     for name in (
         "CLAUDE_ENABLE_STREAM_WATCHDOG",
         "CLAUDE_ENABLE_BYTE_WATCHDOG",
@@ -162,6 +162,7 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(
         "editor.fontSize": 16,
         ENV: [
             {"name": "KEEP", "value": "yes"},
+            {"name": "CLAUDE_CODE_AUTO_MODE_SERVER", "value": "1"},
             {"name": "CLAUDE_CODE_MAX_RETRIES", "value": "10"},
             {"name": "CLAUDE_CODE_RETRY_WATCHDOG", "value": "1"},
             {"name": "CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES", "value": "2"},
