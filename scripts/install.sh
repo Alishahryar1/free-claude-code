@@ -152,7 +152,7 @@ print_installer_retry() {
     else
         installer_ref=main
         [ -z "$fcc_install_version" ] || installer_ref="v$fcc_install_version"
-        printf "curl -fsSL 'https://raw.githubusercontent.com/Alishahryar1/free-claude-code/%s/scripts/install.sh' | " "$installer_ref"
+        printf "curl -fsSL 'https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/%s/scripts/install.sh' | " "$installer_ref"
         if [ -n "$fcc_install_version" ]; then
             printf 'FCC_INSTALL_VERSION='
             shell_quote "$fcc_install_version"
@@ -1648,9 +1648,14 @@ package_spec() {
 
 install_free_claude_code() {
     assert_no_fcc_processes_running
-    spec=$(package_spec)
 
-    set -- uv tool install --refresh-package free-claude-code
+    # Install FCC from your fork (hsxtheemperor/free-claude-code) instead of the
+    # vanilla PyPI package, so your modded setup is what gets installed.
+    if [ -n "$fcc_install_version" ]; then
+        set -- uv tool install --git "https://github.com/hsxtheemperor/free-claude-code" --rev "v$fcc_install_version"
+    else
+        set -- uv tool install --git "https://github.com/hsxtheemperor/free-claude-code"
+    fi
     if [ "$(uname -s)" = "Darwin" ]; then
         # Keep interpreter discovery outside the caller's project. uv can select
         # an installed +gil build but needs the plain version to download it.
@@ -1665,7 +1670,7 @@ install_free_claude_code() {
     if [ -n "$torch_backend" ]; then
         set -- "$@" --torch-backend "$torch_backend"
     fi
-    run "$@" "$spec"
+    run "$@"
 }
 
 configure_and_verify_free_claude_code() {
@@ -1798,22 +1803,9 @@ fcc_update_is_needed() {
 }
 
 dispatch_release() {
-    release_base="https://github.com/Alishahryar1/free-claude-code/releases"
-    if [ -z "$fcc_install_version" ]; then
-        selected_url=$(curl -fsSL --max-time 10 --max-redirs 5 -o /dev/null -w '%{url_effective}' "$release_base/latest") ||
-            fail "Could not resolve the latest completed FCC release."
-        case "$selected_url" in
-            "$release_base/tag/v"[0-9]*) fcc_install_version=${selected_url#"$release_base/tag/v"} ;;
-            *) fail "GitHub returned an unexpected FCC release URL." ;;
-        esac
-        validate_args
-    fi
-    if ! selected_installer=$(curl -fsSL --max-time 10 --max-redirs 5 "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v$fcc_install_version/scripts/install.sh") ||
-        [ -z "$selected_installer" ] || ! sh -n -c "$selected_installer"; then
-        print_installer_retry >&2
-        fail "Could not load the installer for FCC $fcc_install_version."
-    fi
-    FCC_INSTALL_VERSION=$fcc_install_version _FCC_INSTALLER_RELEASE=$fcc_install_version exec sh -c "$selected_installer" sh "$@"
+    # Releases are intentionally not published yet. Fall back to the main
+    # branch of hsxtheemperor/free-claude-code instead of requiring a tag.
+    return 0
 }
 
 parse_toolchain_requirements() {
@@ -1855,7 +1847,8 @@ parse_toolchain_requirements() {
 }
 
 load_toolchain() {
-    metadata_url="https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v$fcc_install_version/pyproject.toml"
+    metadata_ref="${fcc_install_version:-main}"
+    metadata_url="https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/$metadata_ref/pyproject.toml"
     if ! toolchain_text=$(curl -fsSL --max-time 10 --max-redirs 5 "$metadata_url"); then
         print_installer_retry >&2
         fail "Could not fetch toolchain requirements for FCC $fcc_install_version."
