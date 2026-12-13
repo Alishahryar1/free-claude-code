@@ -135,6 +135,7 @@ class TelegramMessenger:
             send=self.send_message,
             edit=self.edit_message,
             delete_many=self.delete_messages,
+            send_photo=self.send_photo,
         )
 
     async def _with_retry[T](
@@ -214,6 +215,59 @@ class TelegramMessenger:
             return str(msg.message_id)
 
         return await self._with_retry(_do_send, parse_mode=parse_mode)
+
+    async def send_photo(
+        self,
+        chat_id: str,
+        photo: str,
+        reply_to: str | None = None,
+        message_thread_id: str | None = None,
+        caption: str | None = None,
+    ) -> str | None:
+        """Send a Telegram photo immediately."""
+        app = self._get_application()
+        if not app or not app.bot:
+            raise RuntimeError("Telegram application or bot not initialized")
+
+        async def _do_send(_parse_mode: str | None) -> str:
+            reply_id = int(reply_to) if reply_to else None
+            if message_thread_id is None:
+                msg = await app.bot.send_photo(
+                    chat_id=chat_id,
+                    photo=photo,
+                    reply_to_message_id=reply_id,
+                    caption=caption,
+                )
+            else:
+                msg = await app.bot.send_photo(
+                    chat_id=chat_id,
+                    photo=photo,
+                    reply_to_message_id=reply_id,
+                    caption=caption,
+                    message_thread_id=int(message_thread_id),
+                )
+            return str(msg.message_id)
+
+        return await self._with_retry(_do_send)
+
+    async def queue_send_photo(
+        self,
+        chat_id: str,
+        photo: str,
+        reply_to: str | None = None,
+        fire_and_forget: bool = True,
+        message_thread_id: str | None = None,
+        caption: str | None = None,
+    ) -> str | None:
+        """Queue a Telegram photo send."""
+        return await self._outbox.queue_send_photo(
+            chat_id,
+            photo,
+            reply_to,
+            fire_and_forget,
+            message_thread_id,
+            caption,
+        )
 
     async def edit_message(
         self,

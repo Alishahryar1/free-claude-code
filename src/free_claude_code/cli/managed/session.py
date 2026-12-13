@@ -4,6 +4,7 @@ import asyncio
 import os
 import subprocess
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 from loguru import logger
 
@@ -95,7 +96,11 @@ class ManagedClaudeSession:
         return self._is_busy
 
     async def start_task(
-        self, prompt: str, session_id: str | None = None, fork_session: bool = False
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        fork_session: bool = False,
+        image_path: Path | None = None,
     ) -> AsyncGenerator[JsonObject]:
         """
         Start a new task or continue an existing session.
@@ -103,10 +108,13 @@ class ManagedClaudeSession:
         Args:
             prompt: The user's message/prompt
             session_id: Optional session ID to resume
+            image_path: Optional path to an image to attach to the task
 
         Yields:
             Event dictionaries from the CLI
         """
+        if image_path is not None:
+            prompt = _embed_image_in_prompt(prompt, image_path)
         async with self._cli_lock:
             process: asyncio.subprocess.Process | None = None
             termination_confirmed = False
@@ -121,6 +129,7 @@ class ManagedClaudeSession:
                             prompt=prompt,
                             session_id=session_id,
                             fork_session=fork_session,
+                            image_path=image_path,
                         ),
                         base_env=os.environ,
                     )
@@ -132,10 +141,14 @@ class ManagedClaudeSession:
                         **invocation.trace_metadata,
                     )
 
+                    stdin_pipe = (
+                        asyncio.subprocess.PIPE if image_path is not None else None
+                    )
                     process = await asyncio.create_subprocess_exec(
                         *invocation.argv,
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
+                        stdin=stdin_pipe,
                         cwd=invocation.cwd,
                         env=invocation.env,
                         creationflags=subprocess.CREATE_NO_WINDOW
@@ -145,6 +158,12 @@ class ManagedClaudeSession:
                     self.process = process
                     if process.pid:
                         register_pid(process.pid)
+
+                    if image_path is not None and process.stdin:
+                        assert process.stdin
+                        process.stdin.write(prompt.encode("utf-8"))
+                        await process.stdin.drain()
+                        process.stdin.close()
 
                 if not process.stdout:
                     yield {"type": "exit", "code": 1}
@@ -242,6 +261,11 @@ class ManagedClaudeSession:
                 }
             finally:
                 self._is_busy = False
+                if image_path is not None:
+                    try:
+                        image_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 if (
                     process
                     and process.pid
@@ -296,3 +320,14 @@ class ManagedClaudeSession:
                         type(e).__name__,
                     )
                 return False
+
+
+def _embed_image_in_prompt(prompt: str, image_path: Path) -> str:
+    """Reference an image file by path in the prompt text.
+
+    The image has already been downloaded to a temp file by the platform
+    adapter and persists until the Claude CLI process reads it. Referencing
+    by path avoids base64 data URLs that hit Windows command-line length
+    limits and --image flag compatibility issues.
+    """
+    return f"{prompt}\n\n![image]({image_path})"

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Coroutine
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -173,6 +173,9 @@ class TreeQueueManager:
         node_id = incoming.message_id
         scope = incoming.scope
         prompt = incoming.text or ""
+        image_path = incoming.image_path
+        decision: QueueDecision | None = None
+        tree: MessageTree | None = None
         async with self._transaction() as transaction:
             duplicate_tree = self._repository.get_tree_for_reference(scope, node_id)
             if duplicate_tree is None:
@@ -182,9 +185,17 @@ class TreeQueueManager:
                 )
             if duplicate_tree is not None:
                 await self._prepare_admission(transaction, duplicate_tree)
-                return await duplicate_tree.enqueue_or_claim(node_id)
+                decision = await duplicate_tree.enqueue_or_claim(node_id)
+                if (
+                    decision.claim is None
+                    and not decision.accepted
+                    and image_path is not None
+                ):
+                    with suppress(OSError):
+                        image_path.unlink(missing_ok=True)
+                return decision
 
-            tree: MessageTree | None = None
+            tree = None
             resolved_parent: ReplyTarget | None = None
             if parent_reference_id is not None:
                 tree = self._repository.get_tree_for_reference(
@@ -194,6 +205,9 @@ class TreeQueueManager:
                     resolved_parent = await tree.resolve_reply(parent_reference_id)
 
                 if tree is None or resolved_parent is None:
+                    if image_path is not None:
+                        with suppress(OSError):
+                            image_path.unlink(missing_ok=True)
                     return QueueDecision(
                         claim=None,
                         position=None,
@@ -210,6 +224,7 @@ class TreeQueueManager:
                     status_message_id,
                     resolved_parent.node_id,
                     resolved_parent.reference_id,
+                    image_path=image_path,
                 )
                 self._repository.register_node(
                     identity=tree.identity,
@@ -223,6 +238,7 @@ class TreeQueueManager:
                     scope=scope,
                     prompt=prompt,
                     status_message_id=status_message_id,
+                    image_path=image_path,
                     state=MessageState.PENDING,
                 )
                 tree = MessageTree(root)
@@ -235,9 +251,29 @@ class TreeQueueManager:
                 )
                 logger.info("Created new tree {}", tree.identity)
 
-        if decision.claim is not None:
-            self._processor.launch(tree, decision.claim)
-        return decision
+            if (
+                decision is not None
+                and decision.claim is None
+                and not decision.accepted
+                and image_path is not None
+            ):
+                with suppress(OSError):
+                    image_path.unlink(missing_ok=True)
+
+        if decision is not None and decision.claim is not None and tree is not None:
+            try:
+                self._processor.launch(tree, decision.claim)
+            except Exception:
+                if image_path is not None:
+                    with suppress(OSError):
+                        image_path.unlink(missing_ok=True)
+                raise
+        return decision or QueueDecision(
+            claim=None,
+            position=None,
+            snapshot=None,
+            rejection=AdmissionRejection.DUPLICATE,
+        )
 
     async def resolve_reply(
         self,
@@ -500,6 +536,11 @@ class TreeQueueManager:
             for tree in self._repository.trees():
                 transaction.watch(tree)
                 transitions.append(await tree.cancel_all())
+        # Delete queued image files only after commit succeeds.
+        for transition in transitions:
+            for path in transition.files_to_delete:
+                with suppress(OSError):
+                    path.unlink(missing_ok=True)
         if on_committed is not None:
             on_committed()
         return await self._cancel_committed(transitions, reason)
@@ -550,6 +591,11 @@ class TreeQueueManager:
                 transitions.append(await tree.cancel_all())
                 self._repository.remove_tree(tree.identity)
                 transaction.release_interruptions.add(tree)
+        # Delete queued image files only after commit succeeds.
+        for transition in transitions:
+            for path in transition.files_to_delete:
+                with suppress(OSError):
+                    path.unlink(missing_ok=True)
         if on_committed is not None:
             on_committed()
         return await self._cancel_committed(transitions, reason)
@@ -598,6 +644,10 @@ class TreeQueueManager:
                 transaction.release_interruptions.add(tree)
             else:
                 self._repository.unregister_references(identity, lookup_ids)
+        # Delete queued image files only after commit succeeds.
+        for path in transition.cancellation.files_to_delete:
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
         cancelled_task = (
             self._processor.cancel(transition.cancellation.active_claim, reason)
             if transition.cancellation.active_claim is not None

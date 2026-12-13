@@ -16,8 +16,10 @@ from ..limiter import MessagingRateLimiter
 from ..models import IncomingMessage, MessageScope
 from ..rendering.markdown import TELEGRAM_MARKDOWN_V2
 from ..voice import Transcriber, VoiceCancellationResult
+from .image_flow import ImageFlow
 from .ports import InboundMessageHandler
 from .telegram_inbound import (
+    telegram_photo_request_from_update,
     telegram_text_message_from_update,
     telegram_voice_request_from_update,
 )
@@ -92,6 +94,10 @@ class TelegramRuntime:
             log_raw_messaging_content=log_raw_messaging_content,
             log_api_error_tracebacks=log_api_error_tracebacks,
         )
+        self._image_flow = ImageFlow(
+            log_raw_messaging_content=log_raw_messaging_content,
+            log_api_error_tracebacks=log_api_error_tracebacks,
+        )
         self._log_raw_messaging_content = log_raw_messaging_content
         self._log_api_error_tracebacks = log_api_error_tracebacks
 
@@ -154,6 +160,9 @@ class TelegramRuntime:
             MessageHandler(filters.COMMAND, self._on_telegram_message)
         )
         application.add_handler(MessageHandler(filters.VOICE, self._on_telegram_voice))
+        application.add_handler(
+            MessageHandler(filters.PHOTO, self._on_telegram_photo)
+        )
 
         await self._retry_connection_step(
             application.initialize,
@@ -310,3 +319,35 @@ class TelegramRuntime:
             queue_send_message=self.outbound.queue_send_message,
             queue_delete_messages=self.outbound.queue_delete_messages,
         )
+
+    async def _on_telegram_photo(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        request = telegram_photo_request_from_update(
+            update,
+            context,
+            allowed_user_id=self.allowed_user_id,
+        )
+        if request is None:
+            return
+
+        try:
+            await self._image_flow.handle(
+                request,
+                message_handler=self._message_handler,
+                queue_send_message=self.outbound.queue_send_message,
+                queue_delete_messages=self.outbound.queue_delete_messages,
+            )
+        except Exception as e:
+            if self._log_api_error_tracebacks:
+                logger.error("Error handling photo: {}", e)
+            else:
+                logger.error("Error handling photo: exc_type={}", type(e).__name__)
+            with contextlib.suppress(Exception):
+                await self.outbound.send_message(
+                    request.chat_id,
+                    f"❌ *{TELEGRAM_MARKDOWN_V2.escape('Error:')}* {TELEGRAM_MARKDOWN_V2.escape(format_user_error_preview(e))}",
+                    reply_to=request.message_id,
+                    message_thread_id=request.message_thread_id,
+                    parse_mode="MarkdownV2",
+                )

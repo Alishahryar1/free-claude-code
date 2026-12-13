@@ -58,6 +58,7 @@ def _claim(
     *,
     prompt: str = "hello",
     parent_session_id: str | None = None,
+    image_path: Path | None = None,
 ) -> NodeClaim:
     return NodeClaim(
         identity=TreeIdentity(scope=_SCOPE, root_id="root_1"),
@@ -68,6 +69,7 @@ def _claim(
             status_message_id="status_1",
         ),
         prompt=prompt,
+        image_path=image_path,
         parent_session_id=parent_session_id,
     )
 
@@ -1057,6 +1059,7 @@ async def test_node_runner_success_uses_claim_and_semantic_completion(
     assert session.start_task.call_args.kwargs == {
         "session_id": None,
         "fork_session": False,
+        "image_path": None,
     }
 
 
@@ -1080,7 +1083,29 @@ async def test_node_runner_uses_claim_parent_session_for_fork(
     assert session.start_task.call_args.kwargs == {
         "session_id": "parent_session",
         "fork_session": True,
+        "image_path": None,
     }
+
+
+@pytest.mark.asyncio
+async def test_node_runner_passes_image_path_to_start_task(
+    handler: MessagingWorkflow,
+    mock_cli_manager: MagicMock,
+    tmp_path: Path,
+) -> None:
+    image_file = tmp_path / "test.png"
+    image_file.write_bytes(b"fake image data")
+    claim = _claim(prompt="describe this", image_path=image_file)
+    session = _session([{"type": "exit", "code": 0}])
+    mock_cli_manager.get_or_create_session.return_value = (
+        session,
+        "session_1",
+        False,
+    )
+
+    await handler.node_runner.process_node(claim)
+
+    assert session.start_task.call_args.kwargs["image_path"] == image_file
 
 
 @pytest.mark.asyncio

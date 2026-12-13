@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 from ..models import MessageScope
 from .identity import TreeIdentity
@@ -48,6 +49,7 @@ class NodeClaim:
     node: NodeUiTarget
     prompt: str
     parent_session_id: str | None
+    image_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +97,7 @@ class TreeCancellation:
     nodes: tuple[NodeUiTarget, ...]
     active_claim: NodeClaim | None
     queue_update: tuple[QueueEntry, ...] | None
+    files_to_delete: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

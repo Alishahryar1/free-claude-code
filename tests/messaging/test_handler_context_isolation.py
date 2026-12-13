@@ -20,7 +20,10 @@ def _session_factory(calls: list[tuple[str, str | None, bool]]):
         session = MagicMock()
 
         async def start_task(
-            prompt: str, session_id: str | None = None, fork_session: bool = False
+            prompt: str,
+            session_id: str | None = None,
+            fork_session: bool = False,
+            image_path: object = None,
         ):
             calls.append((prompt, session_id, fork_session))
             yield {"type": "session_info", "session_id": f"sess_{prompt}"}

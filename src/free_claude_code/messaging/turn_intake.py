@@ -1,5 +1,6 @@
 """Inbound messaging turn intake and queue admission."""
 
+import contextlib
 from collections.abc import Awaitable, Callable
 
 from loguru import logger
@@ -163,6 +164,11 @@ class MessagingTurnIntake:
         include_prompt: bool,
     ) -> None:
         """Remove messages created by an admission that cannot commit."""
+        # The downloaded image is orphaned when admission fails: no node is
+        # created, so the session runner never deletes it.
+        if incoming.image_path is not None:
+            with contextlib.suppress(OSError):
+                incoming.image_path.unlink(missing_ok=True)
         message_ids = {status_message_id}
         if include_prompt:
             message_ids.add(incoming.message_id)
