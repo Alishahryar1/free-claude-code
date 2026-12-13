@@ -1233,3 +1233,76 @@ async def test_stream_failure_redacts_credentials_from_customer_diagnostic() -> 
     assert "sk-this-must-never-be-returned" not in exc_info.value.message
     assert "Authorization: <redacted>" in exc_info.value.message
     await provider.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_usage_limit_429_triggers_cooldown_without_retrying_and_blocks_followup() -> (
+    None
+):
+    calls = 0
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        return httpx2.Response(
+            429,
+            headers={
+                "x-codex-active-limit": "premium",
+                "x-codex-primary-used-percent": "100",
+                "x-codex-primary-reset-after-seconds": "10395",
+                "x-codex-rate-limit-reached-type": "workspace_member_credits_depleted",
+            },
+            json={
+                "error": {
+                    "type": "usage_limit_reached",
+                    "message": "The usage limit has been reached",
+                    "plan_type": "team",
+                    "resets_in_seconds": 10395,
+                }
+            },
+            request=request,
+        )
+
+    pool = httpx2.MockTransport(handler)
+    admission_controller = ProviderAdmissionController(
+        provider_name="openai",
+        rate_limit=100,
+        rate_window=1,
+        max_concurrency=2,
+        base_delay=2.0,
+        max_delay=60.0,
+        jitter=0.0,
+    )
+    provider = OpenAICodexProvider(
+        _config(), auth=_FakeAuth(), admission=admission_controller, transport=pool
+    )
+
+    try:
+        with pytest.raises(ExecutionFailure) as first_exc:
+            await _collect(
+                provider.stream_messages(
+                    _request(),
+                    provider_call("claude-opus-4", request_id="req_codex_usage_1"),
+                )
+            )
+
+        assert calls == 1
+        assert first_exc.value.kind is FailureKind.RATE_LIMIT
+        assert first_exc.value.status_code == 429
+        assert "Retry this provider route in" in first_exc.value.message
+
+        with pytest.raises(ExecutionFailure) as second_exc:
+            await _collect(
+                provider.stream_messages(
+                    _request(),
+                    provider_call("claude-opus-4", request_id="req_codex_usage_2"),
+                )
+            )
+
+        assert calls == 1
+        assert second_exc.value.kind is FailureKind.RATE_LIMIT
+        assert second_exc.value.status_code == 429
+        assert "Retry this provider route in" in second_exc.value.message
+    finally:
+        admission_controller.close()
+        await provider.cleanup()

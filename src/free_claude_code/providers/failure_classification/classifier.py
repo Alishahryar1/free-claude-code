@@ -21,6 +21,7 @@ from .evidence import (
     auth_status,
     is_backoff_status,
     is_invalid_request,
+    is_non_retryable_quota_error,
     reported_status,
     reports_context_window_exceeded,
     reports_overload,
@@ -119,6 +120,8 @@ def _canonical(
         return (FailureKind.AUTHENTICATION, 401, False, _AUTHENTICATION_MESSAGE)
     if credential == 403:
         return (FailureKind.PERMISSION, 403, False, _PERMISSION_MESSAGE)
+    if is_non_retryable_quota_error(exc):
+        return (FailureKind.RATE_LIMIT, 429, False, _RATE_LIMIT_MESSAGE)
     if isinstance(exc, openai.APIError):
         return _openai_canonical(exc, transient)
     if isinstance(exc, httpx.HTTPStatusError | httpx2.HTTPStatusError):

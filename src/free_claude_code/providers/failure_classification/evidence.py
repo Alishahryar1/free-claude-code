@@ -19,6 +19,7 @@ from free_claude_code.core.diagnostics import (
 )
 from free_claude_code.core.json_types import load_json_value
 from free_claude_code.providers.canonical_failures import is_context_window_error_code
+from free_claude_code.providers.recovery_policy import has_retry_after_hint
 
 _RATE_LIMIT_MARKERS = frozenset({"rate_limit", "rate limit", "too many requests"})
 _OVERLOAD_MARKERS = frozenset(
@@ -31,6 +32,15 @@ _OVERLOAD_MARKERS = frozenset(
     }
 )
 _INTERNAL_ERROR_MARKERS = frozenset({"internal_server_error", "internal server error"})
+_NON_RETRYABLE_QUOTA_TYPES = frozenset({"usage_not_included", "insufficient_quota"})
+_NON_RETRYABLE_QUOTA_CODES = frozenset(
+    {
+        "insufficient_quota",
+        "credit_balance_exhausted",
+        "organization_usage_limit_exceeded",
+        "spend_limit_reached",
+    }
+)
 
 
 def is_backoff_status(status: int | None) -> bool:
@@ -51,6 +61,8 @@ def transient_status(exc: Exception) -> int | None:
     if reports_context_window_exceeded(exc):
         return None
     if is_invalid_request(exc) or reported_status(exc) == 413:
+        return None
+    if is_non_retryable_quota_error(exc):
         return None
     if isinstance(exc, openai.RateLimitError):
         return 429
@@ -116,6 +128,65 @@ def is_invalid_request(exc: Exception) -> bool:
         for key in ("type", "code")
         if (value := item.get(key)) is not None
     )
+
+
+def is_non_retryable_quota_error(exc: Exception) -> bool:
+    """Return whether an upstream quota failure cannot succeed on immediate retry."""
+    raw_code = getattr(exc, "code", None)
+    if (
+        isinstance(raw_code, str)
+        and raw_code.strip().lower() in _NON_RETRYABLE_QUOTA_CODES
+    ):
+        return True
+
+    bodies: list[object] = [
+        attached_upstream_error_body(exc),
+        getattr(exc, "body", None),
+    ]
+    response: object = getattr(exc, "response", None)
+    if response is not None:
+        with suppress(Exception):
+            bodies.append(getattr(response, "content", None))
+
+    saw_usage_limit_reached = False
+    first_body_dict: dict[str, object] | None = None
+    for body in bodies:
+        if body is None:
+            continue
+        for item in _body_candidates(body):
+            if not isinstance(item, Mapping):
+                continue
+            if first_body_dict is None:
+                first_body_dict = {
+                    key: value for key, value in item.items() if isinstance(key, str)
+                }
+            error_type = item.get("type")
+            error_code = item.get("code")
+            if isinstance(error_type, str):
+                normalized_type = error_type.strip().lower()
+                if normalized_type in _NON_RETRYABLE_QUOTA_TYPES:
+                    return True
+                if normalized_type == "usage_limit_reached":
+                    saw_usage_limit_reached = True
+            if (
+                isinstance(error_code, str)
+                and error_code.strip().lower() in _NON_RETRYABLE_QUOTA_CODES
+            ):
+                return True
+
+    if saw_usage_limit_reached:
+        headers: object = getattr(response, "headers", None)
+        header_map = (
+            {
+                key: value
+                for key, value in headers.items()
+                if isinstance(key, str) and isinstance(value, str)
+            }
+            if isinstance(headers, Mapping)
+            else None
+        )
+        return not has_retry_after_hint(header_map, first_body_dict)
+    return False
 
 
 def reports_context_window_exceeded(exc: Exception) -> bool:

@@ -17,6 +17,7 @@ from free_claude_code.providers.recovery_policy import (
     StartCooldown,
     Wait,
     on_failure,
+    retry_after_from_response,
     retry_after_seconds,
     retry_delay,
 )
@@ -218,3 +219,114 @@ NOW_UTC = datetime(2026, 1, 1, 12, tzinfo=UTC)
 )
 def test_retry_after_seconds(value: int | str | None, expected: float | None) -> None:
     assert retry_after_seconds(value, now=NOW_UTC) == expected
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "expected"),
+    [
+        pytest.param(
+            {
+                "Retry-After": "45",
+                "x-codex-primary-used-percent": "100",
+                "x-codex-primary-reset-after-seconds": "10395",
+            },
+            {"error": {"type": "usage_limit_reached", "resets_in_seconds": 10395}},
+            45.0,
+            id="retry-after-wins-over-body-and-headers",
+        ),
+        pytest.param(
+            None,
+            {"error": {"type": "usage_limit_reached", "resets_in_seconds": 10395}},
+            10395.0,
+            id="body-nested-resets-in-seconds",
+        ),
+        pytest.param(
+            None,
+            {"resets_in_seconds": 120.5},
+            120.5,
+            id="body-top-level-resets-in-seconds",
+        ),
+        pytest.param(
+            None,
+            {"error": {"resets_at": int(NOW_UTC.timestamp()) + 300}},
+            300.0,
+            id="body-resets-at",
+        ),
+        pytest.param(
+            None,
+            {"error": {"resets_in_seconds": True, "resets_at": float("nan")}},
+            None,
+            id="body-rejects-bool-and-nan",
+        ),
+        pytest.param(
+            {
+                "x-codex-active-limit": "premium",
+                "x-codex-primary-used-percent": "100",
+                "x-codex-primary-reset-after-seconds": "10395",
+                "x-codex-secondary-used-percent": "16",
+                "x-codex-secondary-reset-after-seconds": "564383",
+            },
+            None,
+            10395.0,
+            id="codex-primary-exhausted-header",
+        ),
+        pytest.param(
+            {
+                "x-codex-primary-used-percent": "100",
+                "x-codex-primary-reset-at": str(int(NOW_UTC.timestamp()) + 900),
+            },
+            None,
+            900.0,
+            id="codex-primary-reset-at-fallback",
+        ),
+        pytest.param(
+            {
+                "x-codex-primary-used-percent": "20",
+                "x-codex-primary-reset-after-seconds": "60",
+                "x-codex-secondary-used-percent": "100",
+                "x-codex-secondary-reset-after-seconds": "564383",
+            },
+            None,
+            564383.0,
+            id="codex-secondary-exhausted-header",
+        ),
+        pytest.param(
+            {
+                "x-codex-primary-used-percent": "100",
+                "x-codex-primary-reset-after-seconds": "600",
+                "x-codex-secondary-used-percent": "100",
+                "x-codex-secondary-reset-after-seconds": "564383",
+            },
+            None,
+            564383.0,
+            id="codex-both-exhausted-picks-max",
+        ),
+        pytest.param(
+            {
+                "x-codex-active-limit": "codex_other",
+                "x-codex-other-primary-used-percent": "100",
+                "x-codex-other-primary-reset-after-seconds": "420",
+            },
+            None,
+            420.0,
+            id="codex-custom-active-limit-prefix",
+        ),
+        pytest.param(
+            {
+                "x-codex-primary-used-percent": "42",
+                "x-codex-primary-reset-after-seconds": "10395",
+                "x-codex-secondary-used-percent": "16",
+                "x-codex-secondary-reset-after-seconds": "564383",
+            },
+            None,
+            None,
+            id="negative-control-unexhausted-codex-window-ignored",
+        ),
+    ],
+)
+def test_retry_after_from_response(
+    headers: dict[str, str] | None,
+    body: dict[str, object] | None,
+    expected: float | None,
+) -> None:
+    assert retry_after_from_response(headers, body, now=NOW_UTC) == expected
