@@ -50,7 +50,7 @@ CommitConfig = Callable[[], Awaitable[None]]
 LOCAL_DISCOVERY_TIMEOUT_SECONDS = 5.0
 
 
-def _local_endpoint(
+def _effective_endpoint(
     settings: Settings, descriptor: ProviderDescriptor
 ) -> tuple[str | None, str | None]:
     provider = settings.providers[descriptor.provider_id]
@@ -677,9 +677,9 @@ class ProviderRuntimeManager:
                     descriptor = PROVIDER_CATALOG.get(provider_id)
                     if (
                         descriptor is not None
-                        and descriptor.local
-                        and _local_endpoint(previous.settings, descriptor)
-                        != _local_endpoint(settings, descriptor)
+                        and (descriptor.local or descriptor.base_url_env)
+                        and _effective_endpoint(previous.settings, descriptor)
+                        != _effective_endpoint(settings, descriptor)
                     ):
                         cache.remove_provider(provider_id)
                         cache.add_provider(provider_id)

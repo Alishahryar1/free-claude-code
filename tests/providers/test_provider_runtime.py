@@ -894,6 +894,7 @@ async def test_zai_api_provider_config_uses_shared_key_general_base_and_own_prox
 def test_minimax_descriptor_uses_expected_endpoint_and_credential() -> None:
     descriptor = PROVIDER_CATALOG["minimax"]
 
+    assert descriptor.base_url_env == "MINIMAX_BASE_URL"
     assert descriptor.default_base_url == MINIMAX_DEFAULT_BASE
     assert descriptor.credential_env == "MINIMAX_API_KEY"
 
