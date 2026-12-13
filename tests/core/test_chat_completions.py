@@ -33,9 +33,11 @@ def test_chat_preserves_native_fields_and_nulls() -> None:
     assert ChatRequest.model_validate(body).body() == body
 
 
+@pytest.mark.parametrize("position", [{}, {"index": 0}, {"index": 57}])
 @pytest.mark.parametrize("destination", [chat_messages_body, chat_responses_body])
 def test_chat_tool_history_and_thinking_survive_conversion(
     destination: Callable[[ChatRequest], JsonObject],
+    position: JsonObject,
 ) -> None:
     body = {
         "model": "model",
@@ -48,6 +50,7 @@ def test_chat_tool_history_and_thinking_survive_conversion(
                 "reasoning_content": "Need the file",
                 "tool_calls": [
                     {
+                        **position,
                         "id": "call_1",
                         "type": "function",
                         "function": {"name": "read", "arguments": '{"path":"a"}'},
@@ -66,12 +69,40 @@ def test_chat_tool_history_and_thinking_survive_conversion(
         "max_completion_tokens": 200,
     }
     original = deepcopy(body)
-    result = destination(ChatRequest.model_validate(body))
-    assert body == original
+    request = ChatRequest.model_validate(body)
+    result = destination(request)
+    assert request.body() == body == original
     assert "Need the file" in str(result)
     assert "contents" in str(result)
     assert "call_1" in str(result)
     assert result["model"] == "model"
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"index": -1},
+        {"index": True},
+        {"index": 1.0},
+        {"index": "0"},
+        {"index": None},
+        {"index": 0, "extra": True},
+    ],
+)
+def test_translated_chat_rejects_invalid_tool_call_metadata(
+    metadata: JsonObject,
+) -> None:
+    call: JsonObject = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "read", "arguments": "{}"},
+        **metadata,
+    }
+    request = ChatRequest(
+        model="model", messages=[{"role": "assistant", "tool_calls": [call]}]
+    )
+    with pytest.raises(ChatConversionError, match="Unsupported tool call metadata"):
+        chat_messages_body(request)
 
 
 @pytest.mark.parametrize("destination", [chat_messages_body, chat_responses_body])
