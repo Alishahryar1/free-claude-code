@@ -4,15 +4,15 @@ Use this page when LM Studio, llama.cpp, or Ollama shows **Offline** or **timeou
 
 ## Defaults and endpoints
 
-| Provider | Settings key | Default base URL | Admin **Test** check | Model discovery |
+| Provider | Settings key | Default base URL | Admin availability check | Model discovery |
 |---|---|---|---|---|
-| LM Studio | `LM_STUDIO_BASE_URL` | `http://localhost:1234/v1` | `GET /models` on the base URL | `GET /v1/models` |
-| llama.cpp | `LLAMACPP_BASE_URL` | `http://localhost:8080/v1` | `GET /models` on the base URL | `GET /v1/models` |
-| Ollama | `OLLAMA_BASE_URL` | `http://localhost:11434` | `GET /api/tags` on the base URL | `GET /v1/models` |
+| LM Studio | `LM_STUDIO_BASE_URL` | `http://localhost:1234/v1` | `GET /v1/models` | `GET /v1/models` |
+| llama.cpp | `LLAMACPP_BASE_URL` | `http://localhost:8080/v1` | `GET /v1/models` | `GET /v1/models` |
+| Ollama | `OLLAMA_BASE_URL` | `http://localhost:11434` | `GET /v1/models` | `GET /v1/models` |
 
-The Admin check adds its path to the configured base URL. For the defaults, LM Studio and llama.cpp therefore check `/v1/models`, and Ollama checks `/api/tags`.
+Both checks call the same endpoint. Each one does `GET /models` on the provider's API base. For the default base URLs above, that API base ends in `/v1`, so both checks use `GET /v1/models`. For Ollama, FCC adds `/v1` to the root base URL itself.
 
-Model discovery is different for Ollama. Discovery uses the OpenAI-compatible `/v1/models` endpoint for all three providers. The `/api/tags` path is used only by the Admin availability check.
+The difference is the timeout that caps each check (see below). The availability check uses `LOCAL_PROBE_TIMEOUT`. Model discovery uses `LOCAL_DISCOVERY_TIMEOUT`. The Admin **Test** button refreshes the model list, so **Test** is a discovery check, not the availability check.
 
 If the provider card shows a different base URL or probe path, trust the card. Change the examples below to match the card.
 
@@ -22,15 +22,15 @@ Local providers have three separate timeout rules. The general HTTP settings do 
 
 | Check | Timeout | Can you change it in Settings? |
 |---|---|---|
-| Admin **Test** availability check | `LOCAL_PROBE_TIMEOUT`, 1.5 seconds by default | Yes |
-| Local model discovery (model list) | `LOCAL_DISCOVERY_TIMEOUT`, 5 seconds total by default | Yes |
+| Admin availability check (provider card) | `LOCAL_PROBE_TIMEOUT`, 1.5 seconds by default | Yes |
+| Local model discovery (model list), including Admin **Test** | `LOCAL_DISCOVERY_TIMEOUT`, 5 seconds total by default | Yes |
 | Normal model requests | `HTTP_CONNECT_TIMEOUT` 30 s, `HTTP_READ_TIMEOUT` 120 s, `HTTP_WRITE_TIMEOUT` 30 s by default | Yes |
 
-- The Admin availability check uses its own timeout, `LOCAL_PROBE_TIMEOUT`. Raising `HTTP_READ_TIMEOUT`, `HTTP_WRITE_TIMEOUT`, or `HTTP_CONNECT_TIMEOUT` does not change it. Raise `LOCAL_PROBE_TIMEOUT` (Admin UI: **Local Provider Check Timeout**) when a slow-starting server shows **Offline**.
-- Model discovery for local providers has a total cap, `LOCAL_DISCOVERY_TIMEOUT`. Raising `HTTP_READ_TIMEOUT` does not raise this cap, and retries do not extend it. Raise `LOCAL_DISCOVERY_TIMEOUT` (Admin UI: **Local Provider Discovery Timeout**) when the model list times out.
+- The Admin availability check uses its own timeout, `LOCAL_PROBE_TIMEOUT`. Raising `HTTP_READ_TIMEOUT`, `HTTP_WRITE_TIMEOUT`, or `HTTP_CONNECT_TIMEOUT` does not change it. Raise `LOCAL_PROBE_TIMEOUT` (Admin UI: **Local Provider Check Timeout**) when a slow-starting server shows **Offline** on the provider card. The Admin **Test** button does not use this timeout.
+- Model discovery for local providers has a total cap, `LOCAL_DISCOVERY_TIMEOUT`. Raising `HTTP_READ_TIMEOUT` does not raise this cap, and retries do not extend it. Raise `LOCAL_DISCOVERY_TIMEOUT` (Admin UI: **Local Provider Discovery Timeout**) when the model list times out. This cap also applies to Admin **Test**, because **Test** refreshes the model list through discovery.
 - The general HTTP timeouts set the underlying client timeouts for normal requests and for discovery attempts. For local discovery, the `LOCAL_DISCOVERY_TIMEOUT` cap wins.
 
-The latency on the provider card can be a little higher than the timeout. It includes connect time, and each phase gets the full timeout value. In one Windows test, a server that never answered took about 1.80 seconds via `localhost` but about 1.53 seconds via `127.0.0.1`; even a fast server took about 330 ms via `localhost`. Name resolution for `localhost` can add a few hundred milliseconds. If the card latency is slightly above the timeout, try `127.0.0.1` instead of `localhost` in the base URL.
+The latency on the provider card comes from the availability check, so it follows `LOCAL_PROBE_TIMEOUT`. It can be a little higher than that timeout. It includes connect time, and each phase gets the full timeout value. In one Windows test, a server that never answered took about 1.80 seconds via `localhost` but about 1.53 seconds via `127.0.0.1`; even a fast server took about 330 ms via `localhost`. Name resolution for `localhost` can add a few hundred milliseconds. If the card latency is slightly above the timeout, try `127.0.0.1` instead of `localhost` in the base URL.
 
 ## Test each provider yourself
 
@@ -45,8 +45,7 @@ curl --max-time 10 http://localhost:1234/v1/models
 # llama.cpp
 curl --max-time 10 http://localhost:8080/v1/models
 
-# Ollama: test the Admin check path and the discovery path
-curl --max-time 10 http://localhost:11434/api/tags
+# Ollama (both checks use this endpoint with the default base URL)
 curl --max-time 10 http://localhost:11434/v1/models
 ```
 
@@ -56,10 +55,10 @@ Replace `localhost` and the port with the values from the provider card if you c
 
 ## What the result means
 
-- **Fast HTTP 200 with `curl`, but Admin **Test** times out:** the server works but answers slowly. It may still be loading a model or busy. Wait and click **Test** again. If discovery also fails, the model list takes longer than `LOCAL_DISCOVERY_TIMEOUT`: load the model in the local server first, then refresh. You can also raise `LOCAL_DISCOVERY_TIMEOUT`.
+- **Fast HTTP 200 with `curl`, but Admin **Test** fails or times out:** **Test** refreshes the model list through discovery. The model list may take longer than `LOCAL_DISCOVERY_TIMEOUT`, or discovery may return an error. The server may still be loading a model or busy. Wait and click **Test** again, load the model in the local server first, or raise `LOCAL_DISCOVERY_TIMEOUT`. If the provider card instead shows **Offline** or a timeout near 1.5 seconds, that is the availability check: raise `LOCAL_PROBE_TIMEOUT`.
 - **Fast connection refused:** nothing listens on that host and port. The server is stopped, the port is wrong, or `127.0.0.1` points to the wrong place (see containers below).
 - **`curl` runs to the full time limit:** FCC's network place cannot reach that host and port, or the server is wedged and does not answer HTTP. Check the local server's own log and bind address.
-- **HTTP error code (for example 404):** a server answers, but the base URL path is wrong. For LM Studio and llama.cpp, keep the `/v1` suffix. For Ollama, keep the root base URL and do not add `/api/tags` to it: the check adds that path itself.
+- **HTTP error code (for example 404):** a server answers, but the base URL path is wrong. For LM Studio, keep the `/v1` suffix in the base URL. For llama.cpp and Ollama, FCC adds `/v1` if the base URL does not end with it. Do not add `/models` to the base URL: both checks add `/models` to the API base themselves.
 - **Invalid URL:** the base URL must start with `http://` or `https://` and include the port if the server uses one.
 
 ## Docker and containers
