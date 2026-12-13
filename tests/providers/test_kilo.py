@@ -419,7 +419,8 @@ async def test_stream_hides_readable_reasoning_and_preserves_opaque_when_disable
     ]
     assert len(carriers) == 1
     assert chat_details(carriers[0]) == [
-        {"type": "reasoning.encrypted", "data": "opaque"}
+        {"type": "reasoning.text", "text": "plan "},
+        {"type": "reasoning.encrypted", "data": "opaque"},
     ]
     assert stream.closed
 

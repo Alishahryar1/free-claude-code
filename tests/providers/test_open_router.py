@@ -484,13 +484,15 @@ async def test_stream_maps_reasoning_content_and_details(
     parsed = parse_sse_text(event_text)
     assert thinking_content(parsed) == "plan "
     carriers = [
-        object_payload(event.data["content_block"])["data"]
+        object_payload(event.data["delta"])["signature"]
         for event in parsed
-        if event.event == "content_block_start"
-        and object_payload(event.data["content_block"])["type"] == "redacted_thinking"
+        if object_payload(event.data.get("delta", {})).get("type") == "signature_delta"
     ]
     assert len(carriers) == 1
-    assert chat_details(carriers[0]) == [redacted]
+    assert chat_details(carriers[0]) == [
+        {"type": "reasoning.text", "text": "plan "},
+        redacted,
+    ]
     assert text_content(parsed) == "done"
     assert stream.closed
 

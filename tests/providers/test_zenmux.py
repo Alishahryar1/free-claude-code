@@ -367,7 +367,10 @@ async def test_stream_preserves_signed_details_without_duplicating_reasoning(
         if object_payload(event.data.get("delta", {})).get("type") == "signature_delta"
     ]
     assert [decode_replay(string_payload(record)).native for record in records] == [
-        {"reasoning_details": [detail]}
+        {
+            "reasoning_details": [detail],
+            **({"reasoning": native_reasoning} if native_reasoning else {}),
+        }
     ]
     assert stream.closed
 

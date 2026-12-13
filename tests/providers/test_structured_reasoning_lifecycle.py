@@ -442,3 +442,53 @@ async def test_first_metadata_after_text_does_not_invent_earlier_reasoning(
         if wire == "responses"
         else object_array(saved[0]["content"])[0]["type"] == "text"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", ["messages", "responses"])
+@pytest.mark.parametrize(
+    "details",
+    [
+        [
+            {
+                "type": "reasoning.text",
+                "text": "First.",
+                "signature": "first-signature",
+                "index": 0,
+            },
+            {"type": "reasoning.encrypted", "data": "middle-private", "index": 1},
+            {
+                "type": "reasoning.text",
+                "text": "Second.",
+                "signature": "second-signature",
+                "index": 2,
+            },
+        ],
+        [
+            {"type": "reasoning.summary", "summary": "First.", "index": 0},
+            {
+                "type": "reasoning.summary",
+                "summary": "Second.",
+                "signature": "second-signature",
+                "index": 1,
+            },
+        ],
+    ],
+)
+async def test_replay_chat_detail_group_in_original_order(
+    wire: WireProtocol, details: list[JsonObject]
+) -> None:
+    events = _chat_reasoning_events([{"reasoning_details": details}])
+    async with _harness("chat", lambda _: (200, events)) as (send, bodies, _):
+        saved = await _saved_reply(
+            send(wire, [{"role": "user", "content": "hello"}]), wire
+        )
+        history = [*saved, {"role": "user", "content": "next"}]
+        await _saved_reply(send(wire, history), wire)
+        assert object_array(bodies[-1]["messages"])[0]["reasoning_details"] == details
+        assert chat_details(_carrier(saved, wire)) == details
+        async with _harness("chat", key="other") as (other, public, _):
+            await _saved_reply(other(wire, history), wire)
+    outgoing = json.dumps(public[-1])
+    assert outgoing.count("First.") == outgoing.count("Second.") == 1
+    assert "second-signature" not in outgoing and "middle-private" not in outgoing

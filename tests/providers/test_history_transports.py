@@ -931,9 +931,8 @@ async def test_successful_fallback_labels_private_state_and_gets_unmodified_inpu
             ),
             "messages",
         )
-        assert (
-            chat_details(_carrier(saved, "messages"))
-            == object_array(_native("chat")["reasoning_details"])[1:]
+        assert chat_details(_carrier(saved, "messages")) == object_array(
+            _native("chat")["reasoning_details"]
         )
         assert object_array(bodies[0]["messages"])[0]["content"] == "hello"
         assert routed.request.model_dump() == original
@@ -1181,9 +1180,8 @@ async def test_chat_pending_reasoning_is_discarded_on_failure_or_retry(
         if not committed:
             saved = await _saved_reply(stream, wire)
             assert len(bodies) == 2
-            assert (
-                chat_details(_carrier(saved, wire))
-                == object_array(_native("chat")["reasoning_details"])[1:]
+            assert chat_details(_carrier(saved, wire)) == object_array(
+                _native("chat")["reasoning_details"]
             )
             return
         from tests.api.test_tool_call_buffer import _response
@@ -1300,7 +1298,10 @@ async def test_chat_summary_fragments_remain_readable_in_native_fields(
                 {"type": "summary_text", "text": "Short summary."}
             ]
         if encrypted:
-            assert chat_details(_carrier(saved, wire)) == [opaque]
+            assert chat_details(_carrier(saved, wire)) == [
+                {**first, "summary": "Short summary."},
+                opaque,
+            ]
         history = [*saved, {"role": "user", "content": "next"}]
         async with _harness("responses", key="b") as (foreign, bodies, _):
             await _saved_reply(foreign(wire, history), wire)

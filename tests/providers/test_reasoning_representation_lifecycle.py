@@ -373,8 +373,9 @@ async def test_chat_signed_details_keep_their_own_text_on_replay(
             for item in saved
             if item["type"] == "reasoning"
         ]
-    assert [text for text, _ in pairs] == ["Alpha.", "Beta."]
-    native = [decode_replay(string_payload(carrier)).native for _, carrier in pairs]
+    [(visible, carrier)] = pairs
+    assert visible == "Alpha.Beta."
+    native = decode_replay(string_payload(carrier)).native
     expected = [
         {
             "type": "reasoning.text",
@@ -389,7 +390,7 @@ async def test_chat_signed_details_keep_their_own_text_on_replay(
             "index": 1,
         },
     ]
-    assert native == [{"reasoning_details": [detail]} for detail in expected]
+    assert native["reasoning_details"] == expected
     details = object_array(bodies[-1]["messages"])[0]["reasoning_details"]
     assert details == expected
     assert json.dumps(bodies[-1]).count("Alpha.") == 1

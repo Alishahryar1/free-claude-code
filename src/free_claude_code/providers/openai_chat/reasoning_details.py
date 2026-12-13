@@ -8,7 +8,6 @@ from typing import TypeGuard
 from free_claude_code.core.history_replay import (
     ReplayRecord,
     encode_replay,
-    protected_reasoning,
     readable_reasoning,
 )
 from free_claude_code.core.json_types import JsonObject, wire_field
@@ -24,7 +23,6 @@ class _ReasoningGroup:
     native_parts: list[str] = field(default_factory=list)
     native_fields: dict[str, list[str]] = field(default_factory=dict)
     visible_parts: dict[tuple[str, int], str] = field(default_factory=dict)
-    output_sources: dict[tuple[str, int], int] = field(default_factory=dict)
     output_reasoning: bool = True
     after_content: bool = False
     # Publish the first readable source while later aliases retain native metadata.
@@ -157,11 +155,9 @@ class StructuredReasoningStream:
                         )
                     )
         for key, text, summary in visible_parts:
-            source = _output_source(group, key)
-            group.output_sources[key] = source
-            yield from output.ensure_reasoning_block(source=source)
+            yield from output.ensure_reasoning_block()
             yield output.emit_reasoning_delta(
-                text, summary=summary, source=source, replay_owner=group.replay_owner
+                text, summary=summary, replay_owner=group.replay_owner
             )
             group.visible_parts[key] = group.visible_parts.get(key, "") + text
 
@@ -178,7 +174,6 @@ class StructuredReasoningStream:
         aliases = _native_aliases(group)
         for key, text, summary in typed:
             if key in aliases:
-                group.output_sources[key] = 0
                 group.visible_parts[key] = text
                 continue
             yield from self._remaining_part(output, group, key, text, summary=summary)
@@ -210,107 +205,45 @@ class StructuredReasoningStream:
     ) -> Iterator[str]:
         remaining = text.removeprefix(group.visible_parts.get(key, ""))
         if remaining:
-            source = _output_source(group, key)
-            group.output_sources[key] = source
-            yield from output.begin_reasoning_record(source=source)
+            yield from output.begin_reasoning_record()
             yield output.emit_reasoning_delta(
                 remaining,
                 summary=summary,
-                source=source,
                 replay_owner=group.replay_owner,
             )
 
     def finish(self, output: ChatStreamOutput) -> Iterator[str]:
         group, self._group = self._group, None
-        if group is not None:
-            yield from self._remaining_readable(output, group)
-            native = _native_record(group)
-            captured = bool(native) and output.capture_reasoning_record(
-                native, replay_owner=group.replay_owner
-            )
-            captured_zero = bool(
-                not captured
-                and output.replay_origin
-                and _native_aliases(group)
-                and any(
-                    protected_reasoning(detail)
-                    for slot, detail in enumerate(group.details)
-                    if _output_source(group, ("detail", slot)) == 0
-                )
-            )
-            if captured_zero:
-                # Late typed aliases belong to the already published scalar.
-                # Other full-text sources retain their own records and signatures.
-                yield from output.complete_reasoning_record(
-                    [_alias_carrier(output, group, native)],
-                    source=0,
-                )
-            for slot, detail in enumerate(group.details):
-                if detail.get("type") != "reasoning.text":
-                    continue
-                key = ("detail", slot)
-                source = group.output_sources.get(key, slot + 1)
-                opaque = (
-                    _reasoning_detail_opaque(detail)
-                    if not captured and not (captured_zero and source == 0)
-                    else []
-                )
-                if opaque and output.replay_origin is not None:
-                    # Preserve this source boundary through history conversion.
-                    # An independent ordinary thought may have identical text.
-                    opaque = [
-                        encode_replay(
-                            ReplayRecord(
-                                output.replay_origin, {"reasoning_details": [detail]}
-                            )
-                        )
-                    ]
-                if (
-                    group.output_reasoning
-                    and detail.get("text") == ""
-                    and opaque
-                    and key not in group.output_sources
-                ):
-                    yield from output.begin_reasoning_record(source=source)
-                    yield output.emit_reasoning_delta(
-                        "", source=source, replay_owner=group.replay_owner
-                    )
-                yield from output.complete_reasoning_record(opaque, source=source)
-            if not captured and not captured_zero:
-                private = [
-                    detail
-                    for detail in group.details
-                    if detail.get("type") != "reasoning.text"
-                    and _reasoning_detail_opaque(detail)
-                ]
-                if private and output.replay_origin:
-                    record = ReplayRecord(
-                        output.replay_origin, {"reasoning_details": private}
-                    )
-                    yield from output.complete_reasoning_record([encode_replay(record)])
-                elif private:
-                    yield from output.complete_reasoning_record(
-                        [
-                            value
-                            for detail in private
-                            for value in _reasoning_detail_opaque(detail)
-                        ]
-                    )
+        if group is None:
+            return
+        yield from self._remaining_readable(output, group)
+        native = _native_record(group)
+        if native and output.capture_reasoning_record(
+            native, replay_owner=group.replay_owner
+        ):
+            yield from output.complete_reasoning_record([])
+            return
 
-
-def _alias_carrier(
-    output: ChatStreamOutput, group: _ReasoningGroup, native: JsonObject
-) -> str:
-    assert output.replay_origin is not None
-    scoped: JsonObject = {
-        **native,
-        "reasoning_details": [
-            detail
-            for slot, detail in enumerate(group.details)
-            if _output_source(group, ("detail", slot)) == 0
-        ],
-    }
-    return encode_replay(ReplayRecord(output.replay_origin, scoped))
+        opaque = [
+            value
+            for detail in group.details
+            for value in _reasoning_detail_opaque(detail)
+        ]
+        if opaque and output.replay_origin:
+            # One carrier owns the original sequence, including its unsigned siblings.
+            opaque = [encode_replay(ReplayRecord(output.replay_origin, native))]
+        if (
+            opaque
+            and group.output_reasoning
+            and not group.visible_parts
+            and any(
+                detail.get("type") == "reasoning.text" and detail.get("text") == ""
+                for detail in group.details
+            )
+        ):
+            yield from output.begin_reasoning_record()
+            yield output.emit_reasoning_delta("", replay_owner=group.replay_owner)
+        yield from output.complete_reasoning_record(opaque)
 
 
 def _native_aliases(group: _ReasoningGroup) -> set[tuple[str, int]]:
@@ -338,14 +271,6 @@ def _native_aliases(group: _ReasoningGroup) -> set[tuple[str, int]]:
         }:
             aliases.update(key for key, _ in parts)
     return aliases
-
-
-def _output_source(group: _ReasoningGroup, key: tuple[str, int]) -> int:
-    if key in group.output_sources:
-        return group.output_sources[key]
-    if key[0] == "detail" and group.details[key[1]].get("type") == "reasoning.text":
-        return key[1] + 1
-    return 0
 
 
 def _native_record(group: _ReasoningGroup) -> JsonObject:

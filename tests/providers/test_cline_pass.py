@@ -344,7 +344,7 @@ async def test_stream_uses_upstream_sse_and_preserves_reasoning_details(
         if object_payload(event.data.get("delta", {})).get("type") == "signature_delta"
     ]
     assert [decode_replay(string_payload(record)).native for record in records] == [
-        {"reasoning_details": [detail]}
+        {"reasoning_details": [detail], "reasoning": "plan "}
     ]
     assert stream.closed
 
