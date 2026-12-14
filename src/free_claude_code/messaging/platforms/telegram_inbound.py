@@ -11,6 +11,11 @@ from ..rendering.markdown import TELEGRAM_MARKDOWN_V2
 from .voice_flow import VoiceNoteRequest, audio_suffix_from_metadata
 
 
+def is_allowed_telegram_user(user_id: str, allowed_user_id: str | None) -> bool:
+    """Accept only the configured user. Without one, accept nobody."""
+    return allowed_user_id is not None and user_id == allowed_user_id.strip()
+
+
 def telegram_text_message_from_update(
     update: Update,
     *,
@@ -28,7 +33,7 @@ def telegram_text_message_from_update(
 
     user_id = str(update.effective_user.id)
     chat_id = str(update.effective_chat.id)
-    if allowed_user_id and user_id != allowed_user_id.strip():
+    if not is_allowed_telegram_user(user_id, allowed_user_id):
         logger.warning("Unauthorized access attempt from {}", user_id)
         return None
 
@@ -94,7 +99,7 @@ def telegram_voice_request_from_update(
         return None
 
     user_id = str(effective_user.id)
-    if allowed_user_id and user_id != allowed_user_id.strip():
+    if not is_allowed_telegram_user(user_id, allowed_user_id):
         logger.warning("Unauthorized voice access attempt from {}", user_id)
         return None
 
