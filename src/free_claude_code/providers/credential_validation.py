@@ -179,6 +179,7 @@ _PROBES = (
     _Probe("nebius", "/models", _MODELS, _AUTH_401),
     _Probe("scaleway", "/models", _MODELS, _AUTH_401),
     _Probe("opper", "/models", _MODELS, _AUTH_401),
+    _Probe("hopscotch", "/models", _MODELS, _AUTH_401),
     _Probe(
         "vercel",
         "/credits",

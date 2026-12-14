@@ -22,6 +22,7 @@ from free_claude_code.config.provider_catalog import (
     DEEPINFRA_DEFAULT_BASE,
     EXPERIENTIAL_DEFAULT_BASE,
     FEATHERLESS_DEFAULT_BASE,
+    HOPSCOTCH_DEFAULT_BASE,
     HUGGINGFACE_DEFAULT_BASE,
     KIMI_CODE_DEFAULT_BASE,
     LLM7_DEFAULT_BASE,
@@ -97,6 +98,7 @@ _BASE_ENV: dict[str, object] = {
     "NEBIUS_API_KEY": "test_nebius_key",
     "SCW_SECRET_KEY": "test_scw_key",
     "OPPER_API_KEY": "test_opper_key",
+    "HOPSCOTCH_API_KEY": "test_hopscotch_key",
     "CHUTES_API_KEY": "test_chutes_key",
     "FEATHERLESS_API_KEY": "test_featherless_key",
     "MISTRAL_API_KEY": "test_mistral_key",
@@ -632,6 +634,32 @@ async def test_opper_provider_config_uses_key_base_and_proxy() -> None:
 
 
 @pytest.mark.asyncio
+async def test_hopscotch_provider_config_uses_key_base_and_proxy() -> None:
+    descriptor = PROVIDER_CATALOG["hopscotch"]
+    settings = _make_settings(
+        HOPSCOTCH_API_KEY="hopscotch-token",
+        HOPSCOTCH_PROXY="http://proxy.test:8080",
+    )
+
+    config = build_provider_config(descriptor, settings)
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+        provider = await create_provider(
+            "hopscotch",
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
+        )
+
+    assert descriptor.display_name == "Hopscotch"
+    assert descriptor.credential_env == "HOPSCOTCH_API_KEY"
+    assert descriptor.default_base_url == HOPSCOTCH_DEFAULT_BASE
+    assert descriptor.base_url_env is None
+    assert config.api_key == "hopscotch-token"
+    assert config.base_url == HOPSCOTCH_DEFAULT_BASE
+    assert config.proxy == "http://proxy.test:8080"
+    assert isinstance(provider, OpenAIChatProvider)
+
+
+@pytest.mark.asyncio
 async def test_chutes_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["chutes"]
     settings = _make_settings(
@@ -1110,6 +1138,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "nebius": OpenAIChatProvider,
         "scaleway": OpenAIChatProvider,
         "opper": OpenAIChatProvider,
+        "hopscotch": OpenAIChatProvider,
         "chutes": OpenAIChatProvider,
         "featherless": OpenAIChatProvider,
         "azure_openai": OpenAIChatProvider,

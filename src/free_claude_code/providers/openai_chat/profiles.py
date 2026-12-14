@@ -811,6 +811,29 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
         model_listing=OpenAIModelListing(path="/models"),
     ),
+    # Measured against api.hopscotchlabs.ai/v1: ``low`` and ``high`` are accepted by
+    # every model tested (``medium`` is a 400 for z-ai/glm-5.3 and
+    # moonshot-kimi/kimi-k3.1-pro, ``none`` for z-ai/glm-5.3; anthropic/* ids drop
+    # the field), so the efforts map onto those two and "off" sends no field.
+    "hopscotch": OpenAIChatProfile(
+        _policy(
+            "HOPSCOTCH",
+            ReasoningReplayMode.REASONING_CONTENT,
+            default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+        ),
+        NamedEffortReasoning(
+            (
+                (ReasoningEffort.MINIMAL, "low"),
+                (ReasoningEffort.LOW, "low"),
+                (ReasoningEffort.MEDIUM, "high"),
+                (ReasoningEffort.HIGH, "high"),
+                (ReasoningEffort.XHIGH, "high"),
+                (ReasoningEffort.MAX, "high"),
+            ),
+            enabled_value="high",
+        ),
+        model_listing=OpenAIModelListing(path="/models"),
+    ),
     "ollama_cloud": OpenAIChatProfile(
         _policy(
             "OLLAMA_CLOUD",
