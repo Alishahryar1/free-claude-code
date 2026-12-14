@@ -56,6 +56,7 @@ _ADMIN_ASSET_FILENAMES = frozenset(
         "app-icon.svg",
         "code_sessions.css",
         "code_sessions.js",
+        "routing.js",
         "session_layout.css",
         "session_ui.js",
         "model_combobox.js",
@@ -108,6 +109,7 @@ def admin_page_response() -> HTMLResponse:
 @router.get("/admin/model_config", include_in_schema=False)
 @router.get("/admin/messaging", include_in_schema=False)
 @router.get("/admin/integrations", include_in_schema=False)
+@router.get("/admin/routing", include_in_schema=False)
 def admin_page(request: Request):
     require_loopback_admin(request)
     return admin_page_response()

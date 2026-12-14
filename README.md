@@ -417,6 +417,10 @@ AUTO_ROUTING_PRICES='{"light":0,"standard":0.5,"heavy":3}' fcc-routing stats --s
 
 `AUTO_ROUTING_PRICES` is $ per 1M input tokens per tier (missing tier = 0). The report compares estimated cost with an always-HEAVY baseline. Output tokens are not included.
 
+Add `--by-model` to list per-model request counts and estimated $/1M input prices
+(the CLI knows tier prices only; the Admin Routing tab uses live model prices).
+The same data is in the Admin UI at `/admin/routing`.
+
 Privacy guard (for free models that may train on prompts):
 
 ```dotenv

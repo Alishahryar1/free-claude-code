@@ -4,7 +4,7 @@ import argparse
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -59,6 +59,115 @@ def read_records(path: Path, since: datetime) -> list[dict[str, object]]:
 
 
 @dataclass(frozen=True, slots=True)
+class LogWindow:
+    rows: tuple[dict[str, object], ...]
+    offset: int
+    truncated: bool
+    skipped_lines: int
+
+
+_REQUIRED_FIELDS = (
+    "ts",
+    "input_tokens",
+    "served",
+    "latency_ms",
+    "escalations",
+    "secondary",
+)
+
+
+def _parse_lines(raw: bytes, since: datetime) -> tuple[list[dict[str, object]], int]:
+    """Parse complete JSONL lines; malformed ones are skipped, never fatal."""
+    rows: list[dict[str, object]] = []
+    skipped = 0
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = _parse_object(line)
+            if any(key not in row for key in _REQUIRED_FIELDS):
+                raise KeyError("missing field")
+            timestamp = datetime.fromisoformat(str(row["ts"]))
+            if timestamp.tzinfo is None:
+                raise ValueError("naive timestamp")
+            int(str(row["input_tokens"]))
+            int(str(row["latency_ms"]))
+            served = str(row["served"])
+            if served not in _TIERS:
+                raise ValueError(f"unknown tier {served!r}")
+            keep = timestamp >= since
+        except ValueError, KeyError, TypeError:
+            skipped += 1
+            continue
+        if keep:
+            rows.append(row)
+    return rows, skipped
+
+
+def _complete_prefix(buffer: bytes) -> bytes:
+    """Drop a trailing partial line so a writer mid-append is re-read next poll."""
+    if buffer.endswith(b"\n"):
+        return buffer
+    cut = buffer.rfind(b"\n")
+    return buffer[: cut + 1] if cut >= 0 else b""
+
+
+def read_window(
+    path: Path,
+    since: datetime,
+    *,
+    chunk: int = 262_144,
+    cap: int = 8_388_608,
+) -> LogWindow:
+    """Read backward from EOF until the window is covered or the cap is hit."""
+    if not path.exists():
+        return LogWindow((), 0, False, 0)
+    size = path.stat().st_size
+    consumed = 0
+    pos = size
+    with path.open("rb") as handle:
+        buffer = b""
+        while pos > 0 and consumed < cap:
+            step = min(chunk, pos, cap - consumed)
+            pos -= step
+            handle.seek(pos)
+            buffer = handle.read(step) + buffer
+            consumed += step
+    truncated = pos > 0
+    if truncated:
+        # The first line is probably cut mid-record; drop it.
+        buffer = buffer.split(b"\n", 1)[1] if b"\n" in buffer else b""
+    complete = _complete_prefix(buffer)
+    rows, skipped = _parse_lines(complete, since)
+    return LogWindow(
+        tuple(rows), size - (len(buffer) - len(complete)), truncated, skipped
+    )
+
+
+def read_tail(
+    path: Path,
+    offset: int,
+    since: datetime,
+    *,
+    cap: int = 8_388_608,
+) -> LogWindow:
+    """Read records appended past a byte offset, bounded by ``cap`` bytes."""
+    if not path.exists():
+        return LogWindow((), offset, False, 0)
+    size = path.stat().st_size
+    if offset > size or size - offset > cap:
+        # Restart from the beginning when the log was replaced or the tail is
+        # larger than the cap; ``truncated`` surfaces the capped slice.
+        return read_window(path, since, cap=cap)
+    with path.open("rb") as handle:
+        handle.seek(offset)
+        buffer = handle.read()
+    complete = _complete_prefix(buffer)
+    rows, skipped = _parse_lines(complete, since)
+    return LogWindow(tuple(rows), offset + len(complete), False, skipped)
+
+
+@dataclass(frozen=True, slots=True)
 class Summary:
     total: int
     served: dict[str, int]
@@ -95,6 +204,104 @@ def _rate(part: int, total: int) -> float:
     return part / total if total else 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class ModelSummary:
+    model: str
+    requests: int
+    tiers: dict[str, int]
+    input_tokens: int
+    avg_latency_ms: float
+    usd_per_1m_input: float | None
+    price_source: str
+
+
+@dataclass(frozen=True, slots=True)
+class CostBreakdown:
+    estimated_usd: float
+    baseline_heavy_usd: float
+    saved_usd: float
+    priced_by_model: int
+    priced_by_tier: int
+    unpriced: int
+
+
+@dataclass(slots=True)
+class _ModelAcc:
+    requests: int = 0
+    tiers: dict[str, int] = field(default_factory=dict)
+    tokens: int = 0
+    latency_total: int = 0
+    first_tier: str = ""
+
+
+def aggregate_models(
+    rows: Sequence[Mapping[str, object]],
+    tier_prices: dict[str, float],
+    model_prices: Mapping[str, float],
+) -> list[ModelSummary]:
+    """Group rows by model, newest data only; sorted by request count."""
+    grouped: dict[str, _ModelAcc] = {}
+    for row in rows:
+        model = str(row.get("model", ""))
+        if not model:
+            continue
+        acc = grouped.setdefault(model, _ModelAcc())
+        if not acc.first_tier:
+            acc.first_tier = str(row.get("served", ""))
+        acc.requests += 1
+        tier = str(row.get("served", ""))
+        acc.tiers[tier] = acc.tiers.get(tier, 0) + 1
+        acc.tokens += int(str(row.get("input_tokens", 0)))
+        acc.latency_total += int(str(row.get("latency_ms", 0)))
+
+    summaries: list[ModelSummary] = []
+    for model, acc in grouped.items():
+        if model in model_prices:
+            usd, source = model_prices[model], "model"
+        else:
+            usd, source = tier_prices[acc.first_tier], "tier"
+        summaries.append(
+            ModelSummary(
+                model=model,
+                requests=acc.requests,
+                tiers=dict(acc.tiers),
+                input_tokens=acc.tokens,
+                avg_latency_ms=acc.latency_total / acc.requests,
+                usd_per_1m_input=usd,
+                price_source=source,
+            )
+        )
+    summaries.sort(key=lambda item: item.requests, reverse=True)
+    return summaries
+
+
+def cost_breakdown(
+    summaries: Sequence[ModelSummary], tier_prices: dict[str, float]
+) -> CostBreakdown:
+    priced_by_model = priced_by_tier = 0
+    estimated = 0.0
+    tokens_total = 0
+    for summary in summaries:
+        tokens_total += summary.input_tokens
+        if summary.usd_per_1m_input is None:
+            continue
+        estimated += summary.input_tokens * summary.usd_per_1m_input / 1_000_000
+        if summary.price_source == "model":
+            priced_by_model += summary.requests
+        else:
+            priced_by_tier += summary.requests
+    baseline = tokens_total * tier_prices["heavy"] / 1_000_000
+    unpriced = sum(s.requests for s in summaries) - (priced_by_model + priced_by_tier)
+    return CostBreakdown(
+        estimated_usd=estimated,
+        baseline_heavy_usd=baseline,
+        saved_usd=baseline - estimated,
+        priced_by_model=priced_by_model,
+        priced_by_tier=priced_by_tier,
+        unpriced=unpriced,
+    )
+
+
 def render(summary: Summary, since_label: str) -> str:
     lines = [
         f"Auto routing stats (since {since_label})",
@@ -117,11 +324,22 @@ def render(summary: Summary, since_label: str) -> str:
     return "\n".join(lines)
 
 
+def render_by_model(models: Sequence[ModelSummary]) -> str:
+    lines = ["model                          reqs  $/1M"]
+    for item in models:
+        price = (
+            "n/a" if item.usd_per_1m_input is None else f"${item.usd_per_1m_input:.4f}"
+        )
+        lines.append(f"{item.model:<30} {item.requests:>4}  {price}")
+    return "\n".join(lines)
+
+
 @dataclass
 class _Args:
     command: str = ""
     since: str = "7d"
     path: Path | None = None
+    by_model: bool = False
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -130,12 +348,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     stats = sub.add_parser("stats", help="Summarize auto routing decisions.")
     stats.add_argument("--since", default="7d", help="Window: 30m, 24h, 7d.")
     stats.add_argument("--path", type=Path, default=None, help="Decision log file.")
+    stats.add_argument("--by-model", action="store_true", help="Per-model totals.")
     args = parser.parse_args(argv, namespace=_Args())
 
     now = datetime.now(UTC)
     since = parse_since(args.since, now)
     prices = parse_prices(get_settings().auto_routing_prices)
     rows = read_records(args.path or log_path(), since)
+    if args.by_model:
+        print(render_by_model(aggregate_models(rows, prices, {})))
+        return 0
     print(render(aggregate(rows, prices), args.since))
     return 0
 

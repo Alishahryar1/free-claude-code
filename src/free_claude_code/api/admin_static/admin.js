@@ -56,6 +56,13 @@ const VIEW_GROUPS = [
     containerId: "view-integrations",
   },
   {
+    id: "routing",
+    label: "Routing",
+    title: "Routing",
+    sections: [],
+    containerId: "view-routing",
+  },
+  {
     id: "code",
     label: "Code sessions",
     title: "Code sessions",
@@ -295,6 +302,8 @@ function setActiveView(viewId, { scroll = false } = {}) {
   }
   if (activeView.id === "code") window.CodeSessions.activate(window.location.pathname);
   else window.CodeSessions.deactivate();
+  if (activeView.id === "routing") window.RoutingDashboard.activate();
+  else window.RoutingDashboard.deactivate();
   if (activeView.id === "integrations") {
     refreshClaudeIntegration();
     refreshClaudeOnboarding();
