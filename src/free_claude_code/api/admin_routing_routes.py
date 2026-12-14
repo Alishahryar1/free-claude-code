@@ -1,10 +1,13 @@
 """Read-only auto-routing dashboard endpoints."""
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
+from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.autorouter.decision_log import log_path
 from free_claude_code.autorouter.report import (
     aggregate,
@@ -26,16 +29,17 @@ router = APIRouter()
 _TAIL_LIMIT = 50
 
 
-def _model_prices(services: ApiServices) -> dict[str, float]:
-    snapshot = services.requests.catalog_snapshot()
+def _model_prices(model_infos: Iterable[ProviderModelInfo]) -> dict[str, float]:
     return {
         info.model_id: info.input_price_per_token * 1_000_000
-        for info in snapshot.cached_prefixed_model_infos()
+        for info in model_infos
         if info.input_price_per_token is not None
     }
 
 
-def _session_filter(rows: tuple[dict[str, object], ...], session: str | None):
+def _session_filter(
+    rows: tuple[dict[str, object], ...], session: str | None
+) -> tuple[dict[str, object], ...]:
     if session is None:
         return rows
     return tuple(row for row in rows if str(row.get("session")) == session)
@@ -75,6 +79,9 @@ def _payload(
             "priced_by_model": cost.priced_by_model,
             "priced_by_tier": cost.priced_by_tier,
             "unpriced": cost.unpriced,
+            # False when neither a model price nor a non-zero tier price exists,
+            # so the UI can show "not set" instead of a misleading $0.0000.
+            "prices_configured": bool(model_prices) or any(tier_prices.values()),
         },
         "models": [
             {
@@ -93,7 +100,7 @@ def _payload(
 
 
 @router.get("/admin/api/routing")
-def routing_summary(
+async def routing_summary(
     request: Request,
     since: str = "24h",
     after: int | None = None,
@@ -104,13 +111,17 @@ def routing_summary(
     require_loopback_admin(request)
     if after is not None and after < 0:
         raise HTTPException(status_code=400, detail="after must be >= 0")
-    settings = services.requests.catalog_snapshot().settings
     since_dt: datetime = parse_since(since, datetime.now(UTC))
+    # Read the catalog snapshot on the event loop: it mutates the model cache's
+    # provider map, which a worker thread must not touch concurrently.
+    snapshot = services.requests.catalog_snapshot()
+    settings = snapshot.settings
+    model_infos = snapshot.cached_prefixed_model_infos()
     path: Path = log_path()
     window = (
-        read_tail(path, after, since_dt)
+        await run_in_threadpool(read_tail, path, after, since_dt)
         if after is not None
-        else read_window(path, since_dt)
+        else await run_in_threadpool(read_window, path, since_dt)
     )
     rows = _session_filter(window.rows, session)
     return _payload(
@@ -120,5 +131,5 @@ def routing_summary(
         offset=window.offset,
         truncated=window.truncated,
         skipped=window.skipped_lines,
-        model_prices=_model_prices(services),
+        model_prices=_model_prices(model_infos),
     )

@@ -92,6 +92,37 @@ def test_seeded_log_reports_tier_mix_and_models(
     assert len(body["tail"]) == 2
 
 
+def test_prices_not_configured_is_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No model prices and all-zero tier prices must not look like a real $0."""
+    client = _local_client(_app_with_log(monkeypatch, tmp_path))
+    body = client.get("/admin/api/routing?since=24h").json()
+    assert body["cost"]["prices_configured"] is False
+
+
+def test_configured_tier_price_marks_prices_configured(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    log = tmp_path / "decisions.jsonl"
+    _seed(log)
+    monkeypatch.setattr(
+        "free_claude_code.api.admin_routing_routes.log_path", lambda: log
+    )
+    client = _local_client(
+        create_test_app(
+            Settings(
+                model="open_router/cheap",
+                auto_routing_enabled=True,
+                auto_routing_prices='{"light":0,"standard":1,"heavy":3}',
+            )
+        )
+    )
+    body = client.get("/admin/api/routing?since=24h").json()
+    assert body["cost"]["prices_configured"] is True
+    assert body["cost"]["baseline_heavy_usd"] > 0
+
+
 def test_tail_after_offset_returns_only_new_rows(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
