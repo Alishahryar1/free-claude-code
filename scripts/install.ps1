@@ -1572,10 +1572,21 @@ function Install-FccLaunchShims {
         $escapedRuntime = $runtime.Replace("%", "%%")
         $launcherLine = '"{0}" -P -m free_claude_code.cli.windows_shim {1} %*' -f $escapedRuntime, $commandName
         $shimPath = Join-Path $shimDir "$commandName.cmd"
-        $lines = @("@echo off", "setlocal", "chcp 65001 >nul", $launcherLine, "exit /b %errorlevel%")
+        $lines = @(
+            "@echo off",
+            "setlocal",
+            "for /f ""tokens=2 delims=:"" %%p in ('chcp') do set ""FCC_CODE_PAGE=%%p""",
+            "set ""FCC_CODE_PAGE=%FCC_CODE_PAGE: =%""",
+            "chcp 65001 >nul",
+            $launcherLine,
+            "set ""FCC_EXIT_CODE=%errorlevel%""",
+            "if defined FCC_CODE_PAGE chcp %FCC_CODE_PAGE% >nul",
+            "exit /b %FCC_EXIT_CODE%"
+        )
         # cmd decodes each line as it parses it, so the ASCII prologue switches it to UTF-8 before
-        # it reaches the interpreter path. This matches the installer's UTF-8 verification console
-        # and keeps non-ASCII paths working in terminals that use an OEM code page.
+        # it reaches the interpreter path and restores the caller's code page afterwards. This
+        # keeps non-ASCII paths working in the installer's UTF-8 console and in OEM-code-page
+        # terminals without leaving the caller's console changed.
         [IO.File]::WriteAllLines($shimPath, $lines, [Text.UTF8Encoding]::new($false))
         Write-Host "+ wrote $(Format-Argument $shimPath)"
         Write-InstallLog "Wrote launcher: $shimPath"

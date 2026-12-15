@@ -6340,7 +6340,10 @@ def test_install_ps1_falls_back_to_cmd_launchers_under_app_control(
         )
         assert lines[0] == "@echo off"
         assert lines.index("chcp 65001 >nul") < lines.index(launcher)
-        assert "exit /b %errorlevel%" in lines
+        assert lines.index(launcher) < lines.index(
+            "if defined FCC_CODE_PAGE chcp %FCC_CODE_PAGE% >nul"
+        )
+        assert "exit /b %FCC_EXIT_CODE%" in lines
     calls = powershell_harness.calls()
     assert calls.index("fcc-server:--version") < calls.index(
         "python:-P -m free_claude_code.cli.windows_shim fcc-server --version"
