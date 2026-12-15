@@ -48,14 +48,13 @@ def parse_prices(raw: str | None) -> dict[str, float]:
 
 
 def read_records(path: Path, since: datetime) -> list[dict[str, object]]:
-    if not path.exists():
-        return []
-    rows = [
-        _parse_object(line)
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    return [row for row in rows if datetime.fromisoformat(str(row["ts"])) >= since]
+    """Read a bounded window. Kept as the CLI's entry point.
+
+    Delegates to ``read_window`` so the CLI gets the same size cap, schema
+    validation and partial-line handling as the dashboard instead of loading
+    the whole file and raising on the first malformed row.
+    """
+    return list(read_window(path, since).rows)
 
 
 @dataclass(frozen=True, slots=True)

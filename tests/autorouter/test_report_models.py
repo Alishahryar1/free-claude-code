@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from free_claude_code.autorouter.report import (
@@ -125,3 +128,26 @@ def test_cost_breakdown_matches_aggregate_for_multitier() -> None:
     tier_cost = aggregate(rows, PRICES).cost
     model_cost = cost_breakdown(aggregate_models(rows, PRICES, {}), PRICES)
     assert model_cost.estimated_usd == pytest.approx(tier_cost)
+
+
+def test_read_records_skips_malformed_and_caps(tmp_path: Path) -> None:
+    """The CLI entry point must not 500 on a hand-edited or huge log."""
+    from datetime import UTC, datetime, timedelta
+
+    from free_claude_code.autorouter.report import read_records
+
+    path = tmp_path / "decisions.jsonl"
+    good = {
+        "ts": datetime.now(UTC).isoformat(),
+        "served": "light",
+        "input_tokens": 1,
+        "latency_ms": 1,
+        "escalations": [],
+        "secondary": False,
+    }
+    path.write_text(
+        json.dumps(good) + "\nnot json\n" + json.dumps(good) + "\n",
+        encoding="utf-8",
+    )
+    rows = read_records(path, datetime.now(UTC) - timedelta(days=1))
+    assert len(rows) == 2

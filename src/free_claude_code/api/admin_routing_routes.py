@@ -1,6 +1,6 @@
 """Read-only auto-routing dashboard endpoints."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.autorouter.decision_log import log_path
 from free_claude_code.autorouter.report import (
+    ModelSummary,
     aggregate,
     aggregate_models,
     cost_breakdown,
@@ -35,6 +36,23 @@ def _model_prices(model_infos: Iterable[ProviderModelInfo]) -> dict[str, float]:
         for info in model_infos
         if info.input_price_per_token is not None
     }
+
+
+def _display_names(
+    settings: Settings, models: Sequence[ModelSummary]
+) -> dict[str, str]:
+    """Short provider labels for model refs, so the table does not show raw ids."""
+    names: dict[str, str] = {}
+    for item in models:
+        ref = item.model
+        provider_id = ref.partition("/")[0]
+        if not provider_id:
+            continue
+        definition = settings.custom_provider(provider_id)
+        names[ref] = (
+            f"{definition.display_name}/{ref.partition('/')[2]}" if definition else ref
+        )
+    return names
 
 
 def _session_filter(
@@ -95,6 +113,10 @@ def _payload(
             }
             for item in models
         ],
+        "display_names": _display_names(settings, models),
+        "sessions": sorted(
+            {str(row.get("session", "")) for row in rows if row.get("session")}
+        )[:20],
         "tail": list(rows[-_TAIL_LIMIT:]),
     }
 

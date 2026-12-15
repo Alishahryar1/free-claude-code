@@ -8,9 +8,13 @@
   let active = false;
   let timer = null;
   let offset = null;
-  let since = "24h";
+  let since = storedSince();
   let tailList = null;
   let pollsSinceFull = 0;
+  let sortKey = "requests";
+  let sortDesc = true;
+  let sessionFilter = "";
+  let lastSummary = null;
 
   function el(tag, text, className) {
     const node = document.createElement(tag);
@@ -24,6 +28,36 @@
     node.append(el("p", label, "section-heading"), el("h3", value));
     if (note) node.append(el("p", note));
     return node;
+  }
+
+  function humanizeInt(value) {
+    const n = Number(value || 0);
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+    return String(n);
+  }
+
+  function humanizeMs(value) {
+    const n = Number(value || 0);
+    return n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`;
+  }
+
+  function storedSince() {
+    try {
+      const saved = sessionStorage.getItem("fcc.routing.since");
+      if (saved === "24h" || saved === "7d" || saved === "30d") return saved;
+    } catch (error) {
+      /* private mode or blocked storage */
+    }
+    return "24h";
+  }
+
+  function rememberSince(value) {
+    try {
+      sessionStorage.setItem("fcc.routing.since", value);
+    } catch (error) {
+      /* ignore */
+    }
   }
 
   function usd(value) {
@@ -50,7 +84,7 @@
         `L ${mix.light || 0} · S ${mix.standard || 0} · H ${mix.heavy || 0}`
       ),
       card("Escalations", `${((summary.escalation_rate || 0) * 100).toFixed(1)}%`),
-      card("Avg latency", `${Math.round(summary.avg_latency_ms || 0)} ms`),
+      card("Avg latency", humanizeMs(summary.avg_latency_ms)),
       card(
         "Est. cost",
         costValue(summary.cost, "estimated_usd"),
@@ -65,38 +99,117 @@
     return wrap;
   }
 
+  const COLUMNS = [
+    ["model", "Model"],
+    ["requests", "Requests"],
+    ["tiers", "Tiers"],
+    ["input_tokens", "Tokens"],
+    ["usd_per_1m_input", "$/1M input"],
+    ["price_source", "Price"],
+  ];
+
+  function sortModels(models) {
+    const copy = [...models];
+    copy.sort((a, b) => {
+      let left = a[sortKey];
+      let right = b[sortKey];
+      if (sortKey === "tiers") {
+        left = Object.keys(left || {}).join(",");
+        right = Object.keys(right || {}).join(",");
+      }
+      if (typeof left === "number" || typeof right === "number") {
+        left = Number(left || 0);
+        right = Number(right || 0);
+      } else {
+        left = String(left || "");
+        right = String(right || "");
+      }
+      if (left < right) return sortDesc ? 1 : -1;
+      if (left > right) return sortDesc ? -1 : 1;
+      return 0;
+    });
+    return copy;
+  }
+
   function renderModels(summary) {
     const table = el("table");
+    table.style.width = "100%";
+    table.style.borderCollapse = "collapse";
+    table.style.fontSize = "12px";
+    table.style.display = "block";
+    table.style.overflowX = "auto";
     const head = table.createTHead().insertRow();
-    ["Model", "Requests", "Tiers", "Tokens", "$/1M input", "Price"].forEach((h) =>
-      head.appendChild(el("th", h))
-    );
+    for (const [key, label] of COLUMNS) {
+      const th = el("th", label);
+      th.style.cursor = "pointer";
+      th.style.textAlign = "left";
+      th.style.padding = "6px 8px";
+      th.style.whiteSpace = "nowrap";
+      th.style.borderBottom = "1px solid var(--line-strong)";
+      if (key === sortKey) {
+        th.setAttribute("aria-sort", sortDesc ? "descending" : "ascending");
+        th.textContent = `${label} ${sortDesc ? "\u2193" : "\u2191"}`;
+      }
+      th.addEventListener("click", () => {
+        if (sortKey === key) sortDesc = !sortDesc;
+        else {
+          sortKey = key;
+          sortDesc = true;
+        }
+        if (lastSummary) {
+          const fresh = renderModels(lastSummary);
+          table.replaceWith(fresh);
+        }
+      });
+      head.appendChild(th);
+    }
     const body = table.createTBody();
     const pricesSet = !!(summary.cost && summary.cost.prices_configured !== false);
-    for (const row of summary.models || []) {
+    const names = summary.display_names || {};
+    for (const row of sortModels(summary.models || [])) {
       const tr = body.insertRow();
-      tr.appendChild(el("td", row.model));
-      tr.appendChild(el("td", String(row.requests)));
-      tr.appendChild(el("td", Object.keys(row.tiers || {}).sort().join(", ")));
-      tr.appendChild(el("td", String(row.input_tokens)));
-      tr.appendChild(
-        el(
-          "td",
-          row.usd_per_1m_input == null || !pricesSet
-            ? "n/a"
-            : `$${row.usd_per_1m_input}`
-        )
-      );
-      tr.appendChild(el("td", row.price_source));
+      const label = names[row.model] || row.model;
+      const modelCell = el("td", label);
+      modelCell.title = row.model;
+      modelCell.style.padding = "6px 8px";
+      modelCell.style.maxWidth = "220px";
+      modelCell.style.overflow = "hidden";
+      modelCell.style.textOverflow = "ellipsis";
+      modelCell.style.whiteSpace = "nowrap";
+      tr.appendChild(modelCell);
+      for (const value of [
+        humanizeInt(row.requests),
+        Object.keys(row.tiers || {}).sort().join(", "),
+        humanizeInt(row.input_tokens),
+      ]) {
+        const cell = el("td", value);
+        cell.style.padding = "6px 8px";
+        cell.style.whiteSpace = "nowrap";
+        tr.appendChild(cell);
+      }
+      for (const value of [
+        row.usd_per_1m_input == null || !pricesSet
+          ? "n/a"
+          : `$${row.usd_per_1m_input}`,
+        row.price_source,
+      ]) {
+        const cell = el("td", value);
+        cell.style.padding = "6px 8px";
+        cell.style.whiteSpace = "nowrap";
+        tr.appendChild(cell);
+      }
     }
     return table;
   }
 
-  function tailItem(row) {
-    return el(
+  function tailItem(row, names) {
+    const label = (names && names[row.model]) || row.model;
+    const item = el(
       "li",
-      `${row.ts} · ${row.served} · ${row.model} · ${(row.reasons || []).join(", ")}`
+      `${row.ts} · ${row.served} · ${label} · ${(row.reasons || []).join(", ")}`
     );
+    item.title = row.model;
+    return item;
   }
 
   function trimTail() {
@@ -104,9 +217,9 @@
     while (tailList.children.length > MAX_TAIL) tailList.firstElementChild.remove();
   }
 
-  function appendTail(rows) {
+  function appendTail(rows, names) {
     if (!tailList || !rows || !rows.length) return;
-    for (const row of rows) tailList.appendChild(tailItem(row));
+    for (const row of rows) tailList.appendChild(tailItem(row, names));
     trimTail();
   }
 
@@ -115,10 +228,13 @@
     for (const label of ["24h", "7d", "30d"]) {
       const button = el("button", label, "secondary-button");
       button.type = "button";
-      if (label === since) button.classList.add("primary-button");
+      const activeWindow = label === since;
+      if (activeWindow) button.classList.add("primary-button");
+      button.setAttribute("aria-pressed", String(activeWindow));
       button.addEventListener("click", () => {
         if (since === label) return;
         since = label;
+        rememberSince(label);
         offset = null;
         pollsSinceFull = 0;
         void loadFull();
@@ -129,23 +245,53 @@
     return wrap;
   }
 
+  function sessionPicker(summary) {
+    const sessions = summary.sessions || [];
+    if (!sessions.length) return null;
+    const select = el("select");
+    select.setAttribute("aria-label", "Filter by session");
+    select.append(el("option", "All sessions"));
+    select.firstElementChild.value = "";
+    for (const id of sessions) {
+      const option = el("option", id);
+      option.value = id;
+      select.append(option);
+    }
+    select.value = sessionFilter;
+    select.addEventListener("change", () => {
+      sessionFilter = select.value;
+      offset = null;
+      pollsSinceFull = 0;
+      void loadFull();
+      schedule();
+    });
+    const wrap = el("div", undefined, "integration-actions");
+    wrap.append(select);
+    return wrap;
+  }
+
   function render(summary) {
+    lastSummary = summary;
     if (!root) return;
     root.replaceChildren();
     tailList = null;
-    const picker = windowPicker();
     if (summary.window.truncated) {
       root.append(
-        picker,
         el(
           "p",
           "Showing a capped slice of a large log; narrow the window if counts look low.",
           "message-area error"
         )
       );
-    } else {
-      root.append(picker);
     }
+    const controls = el("div", undefined, "integration-actions");
+    controls.append(windowPicker());
+    const sessionControl = sessionPicker(summary);
+    if (sessionControl) controls.append(sessionControl.firstElementChild);
+    const live = el("span", "live", "section-heading live");
+    live.style.marginLeft = "auto";
+    controls.append(live);
+    root.append(controls);
     if (summary.window.records === 0) {
       root.append(
         el(
@@ -157,9 +303,16 @@
       return;
     }
     tailList = el("ol");
-    for (const row of summary.tail || []) tailList.appendChild(tailItem(row));
+    for (const row of summary.tail || [])
+      tailList.appendChild(tailItem(row, summary.display_names));
     trimTail();
     root.append(renderSummary(summary), renderModels(summary), tailList);
+  }
+
+  function queryParams(extra) {
+    const params = new URLSearchParams({ since, ...(extra || {}) });
+    if (sessionFilter) params.set("session", sessionFilter);
+    return params;
   }
 
   async function fetchSummary(query) {
@@ -170,11 +323,12 @@
 
   async function loadFull() {
     try {
-      const summary = await fetchSummary(new URLSearchParams({ since }));
+      const summary = await fetchSummary(queryParams());
       if (!active) return;
       offset = summary.window.after;
       pollsSinceFull = 0;
       render(summary);
+      setLive();
     } catch (error) {
       offset = null;
       message(`Routing data unavailable: ${error}`, "message-area error");
@@ -184,16 +338,22 @@
   async function pollTail() {
     if (!active || offset == null) return;
     try {
-      const query = new URLSearchParams({ since, after: String(offset) });
-      const summary = await fetchSummary(query);
+      const summary = await fetchSummary(
+        queryParams({ after: String(offset) })
+      );
       if (!active) return;
       offset = summary.window.after;
       if (!tailList && (summary.tail || []).length) await loadFull();
-      else appendTail(summary.tail);
+      else appendTail(summary.tail, lastSummary && lastSummary.display_names);
     } catch (error) {
       offset = null;
       message(`Routing data unavailable: ${error}`, "message-area error");
     }
+  }
+
+  function setLive() {
+    const badge = root && root.querySelector(".live");
+    if (badge) badge.textContent = "live";
   }
 
   function schedule() {
