@@ -368,7 +368,7 @@ async def test_atlascloud_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "Atlas Cloud"
     assert descriptor.credential_env == "ATLASCLOUD_API_KEY"
-    assert descriptor.credential_url == "https://console.atlascloud.ai/api-keys"
+    assert descriptor.credential_url == "https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=free-claude-code"
     assert descriptor.default_base_url == ATLASCLOUD_DEFAULT_BASE
     assert descriptor.base_url_env is None
     assert descriptor.proxy_env == "ATLASCLOUD_PROXY"
