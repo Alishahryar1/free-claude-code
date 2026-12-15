@@ -1572,9 +1572,11 @@ function Install-FccLaunchShims {
         $escapedRuntime = $runtime.Replace("%", "%%")
         $launcherLine = '"{0}" -P -m free_claude_code.cli.windows_shim {1} %*' -f $escapedRuntime, $commandName
         $shimPath = Join-Path $shimDir "$commandName.cmd"
-        $lines = @("@echo off", "setlocal", $launcherLine, "exit /b %errorlevel%")
-        # cmd reads batch files with the system ANSI code page, not UTF-8.
-        [IO.File]::WriteAllLines($shimPath, $lines, [Text.Encoding]::GetEncoding(0))
+        $lines = @("@echo off", "setlocal", "chcp 65001 >nul", $launcherLine, "exit /b %errorlevel%")
+        # cmd decodes each line as it parses it, so the ASCII prologue switches it to UTF-8 before
+        # it reaches the interpreter path. This matches the installer's UTF-8 verification console
+        # and keeps non-ASCII paths working in terminals that use an OEM code page.
+        [IO.File]::WriteAllLines($shimPath, $lines, [Text.UTF8Encoding]::new($false))
         Write-Host "+ wrote $(Format-Argument $shimPath)"
         Write-InstallLog "Wrote launcher: $shimPath"
     }

@@ -6332,16 +6332,14 @@ def test_install_ps1_falls_back_to_cmd_launchers_under_app_control(
     home = Path(powershell_harness.env["USERPROFILE"])
     interpreter = powershell_harness.fixtures / "fake-python.cmd"
     for command_name in ("fcc-server", "fcc-desktop"):
-        lines = (
-            (home / ".fcc" / "bin" / f"{command_name}.cmd")
-            .read_text(encoding="utf-8")
-            .splitlines()
+        raw = (home / ".fcc" / "bin" / f"{command_name}.cmd").read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf")
+        lines = raw.decode("utf-8").splitlines()
+        launcher = (
+            f'"{interpreter}" -P -m free_claude_code.cli.windows_shim {command_name} %*'
         )
         assert lines[0] == "@echo off"
-        assert (
-            f'"{interpreter}" -P -m free_claude_code.cli.windows_shim {command_name} %*'
-            in lines
-        )
+        assert lines.index("chcp 65001 >nul") < lines.index(launcher)
         assert "exit /b %errorlevel%" in lines
     calls = powershell_harness.calls()
     assert calls.index("fcc-server:--version") < calls.index(
@@ -6351,6 +6349,66 @@ def test_install_ps1_falls_back_to_cmd_launchers_under_app_control(
         encoding="utf-8"
     ).strip() == "fake shim icon"
     assert (home / "Desktop" / "Free Claude Code.lnk").is_file()
+
+
+def test_install_ps1_falls_back_to_cmd_launchers_with_non_ascii_python_path(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.bin_dir / "opencode.cmd").unlink()
+    powershell_harness.env["FCC_BLOCK_TRAMPOLINE"] = "1"
+    interpreter_dir = powershell_harness.fixtures / "José"
+    interpreter_dir.mkdir()
+    interpreter = interpreter_dir / "fake-python.cmd"
+    shutil.copyfile(powershell_harness.fixtures / "fake-python.cmd", interpreter)
+    powershell_harness.env["FCC_INSTALLER_PYTHON"] = str(interpreter)
+
+    result = powershell_harness.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "Free Claude Code is installed and verified." in result.stdout
+    assert ".cmd launchers instead" in result.stdout
+    assert (
+        "python:-P -m free_claude_code.cli.windows_shim fcc-server --version"
+        in powershell_harness.calls()
+    )
+
+
+def test_install_ps1_cmd_launchers_run_from_non_ascii_python_path(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_uv(UV_MINIMUM)
+    interpreter_dir = powershell_harness.fixtures / "José"
+    interpreter_dir.mkdir()
+    interpreter = interpreter_dir / "fake-python.cmd"
+    shutil.copyfile(powershell_harness.fixtures / "fake-python.cmd", interpreter)
+    powershell_harness.env["FCC_INSTALLER_PYTHON"] = str(interpreter)
+    shim = (
+        Path(powershell_harness.env["USERPROFILE"]) / ".fcc" / "bin" / "fcc-server.cmd"
+    )
+
+    result = powershell_harness.run_functions(
+        "$uv = Get-ApplicationCommand 'uv'\n"
+        "Install-FccLaunchShims -UvPath $uv.Source\n"
+        f'$shim = "{shim}"\n'
+        "$previous = [Console]::OutputEncoding\n"
+        "$command = 'chcp 437 >nul & call \"' + $shim + '\" --version'\n"
+        "$output = & $env:ComSpec /d /c $command\n"
+        "$exitCode = $LASTEXITCODE\n"
+        "[Console]::OutputEncoding = $previous\n"
+        'Write-Output "shim-exit:$exitCode"\n'
+        'Write-Output "shim-output:$output"'
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "shim-exit:0" in result.stdout
+    assert "free-claude-code 3.5.18" in result.stdout
+    assert (
+        "python:-P -m free_claude_code.cli.windows_shim fcc-server --version"
+        in powershell_harness.calls()
+    )
+    raw = shim.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert str(interpreter) in raw.decode("utf-8")
 
 
 def test_install_ps1_prefers_cmd_launchers_on_path_after_fallback(
