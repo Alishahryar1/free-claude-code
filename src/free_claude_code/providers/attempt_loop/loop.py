@@ -97,6 +97,7 @@ class AttemptPlan:
     # Trace fields and payload, read from the body before any attempt prepares it.
     sent_fields: Callable[[JsonObject], Mapping[str, Any]] | None = None
     sent_payload: Callable[[JsonObject], Mapping[str, Any]] | None = None
+    api_key_number: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +136,9 @@ async def run_attempts(plan: AttemptPlan) -> AsyncGenerator[StreamOutput]:
         body = request.build(body, plan.continuation)
         operation_kind = ProviderOperationKind.CONTINUATION
     execution = plan.admission.start_execution(
-        request_id=plan.request_id, model=str(plan.body["model"])
+        request_id=plan.request_id,
+        model=str(plan.body["model"]),
+        api_key_number=plan.api_key_number,
     )
     try:
         async with aclosing(

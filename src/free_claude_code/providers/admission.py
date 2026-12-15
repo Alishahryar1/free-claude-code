@@ -116,12 +116,14 @@ class ProviderExecution:
         max_attempts: int,
         request_id: str | None,
         model: str | None,
+        api_key_number: int = 1,
     ) -> None:
         self._controller = controller
         self._execution_id = str(uuid.uuid4())
         self._max_attempts = max_attempts
         self._request_id = request_id
         self._model = model
+        self._api_key_number = api_key_number
         self._attempts_started = 0
         self._active_claim: _AttemptClaim | None = None
         self._failure: Exception | None = None
@@ -147,6 +149,10 @@ class ProviderExecution:
     @property
     def model(self) -> str | None:
         return self._model
+
+    @property
+    def api_key_number(self) -> int:
+        return self._api_key_number
 
     @property
     def attempts_started(self) -> int:
@@ -488,6 +494,7 @@ class ProviderAttempt:
             status_code=status,
             exc_type=(None if error is None else type(error).__name__),
             retry_allowed=retry_allowed,
+            api_key_number=self._execution.api_key_number,
         )
 
 
@@ -542,6 +549,7 @@ class ProviderAdmissionController:
         *,
         request_id: str | None = None,
         model: str | None = None,
+        api_key_number: int = 1,
     ) -> ProviderExecution:
         """Own one operation, with None reserved for model discovery recovery."""
         return ProviderExecution(
@@ -549,6 +557,7 @@ class ProviderAdmissionController:
             max_attempts=self._max_attempts,
             request_id=request_id,
             model=model,
+            api_key_number=api_key_number,
         )
 
     async def _open_attempt(
@@ -593,6 +602,7 @@ class ProviderAdmissionController:
                     max_attempts=execution.max_attempts,
                     probe=permit.probe,
                     recovery_generation=permit.generation,
+                    api_key_number=execution.api_key_number,
                 )
                 return attempt
             except BaseException:

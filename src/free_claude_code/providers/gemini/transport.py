@@ -84,11 +84,13 @@ class GeminiTransport:
         history_cache: HistoryModeCache,
         *,
         read_timeout: float,
+        api_key_number: int = 1,
     ) -> None:
         self._client = client
         self._admission = admission
         self._history_cache = history_cache
         self._read_timeout = read_timeout
+        self._api_key_number = api_key_number
 
     def stream(
         self,
@@ -106,6 +108,7 @@ class GeminiTransport:
                 admission=self._admission,
                 request_id=call.request_id,
                 continuation=call.continuation,
+                api_key_number=self._api_key_number,
                 corrector=partial(
                     RequestCorrector, "gemini", reasoning=reasoning_correction
                 ),

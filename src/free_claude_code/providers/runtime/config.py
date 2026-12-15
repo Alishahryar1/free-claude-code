@@ -95,6 +95,7 @@ def build_provider_config(
         proxy=provider.proxy,
         log_raw_sse_events=settings.log_raw_sse_events,
         log_api_error_tracebacks=settings.log_api_error_tracebacks,
+        api_key_number=api_key_number,
     )
 
 
@@ -116,4 +117,5 @@ def build_custom_provider_config(
         http_connect_timeout=settings.http_connect_timeout,
         log_raw_sse_events=settings.log_raw_sse_events,
         log_api_error_tracebacks=settings.log_api_error_tracebacks,
+        api_key_number=api_key_number,
     )

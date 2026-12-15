@@ -111,6 +111,7 @@ class OpenAIAPIProvider(BaseProvider):
             provider_name="OpenAI API",
             read_timeout_s=config.http_read_timeout,
             log_raw_sse_events=config.log_raw_sse_events,
+            api_key_number=config.api_key_number,
             correction_steps=(
                 CorrectionStep("sampling", _sampling_retry_body, once=False),
             ),
@@ -120,7 +121,9 @@ class OpenAIAPIProvider(BaseProvider):
         await self._client.close()
 
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
-        payload = await self._admission.start_execution(model=None).run_call(
+        payload = await self._admission.start_execution(
+            model=None, api_key_number=self._config.api_key_number
+        ).run_call(
             self._client.models.list,
             operation_kind=ProviderOperationKind.MODEL_DISCOVERY,
         )

@@ -414,7 +414,9 @@ async def test_each_physical_call_has_one_correlated_trace_pair() -> None:
 
     with patch("free_claude_code.providers.admission.trace_event") as trace:
         assert (
-            await controller.start_execution(request_id="req_attempts").run_call(
+            await controller.start_execution(
+                request_id="req_attempts", api_key_number=3
+            ).run_call(
                 recover,
                 operation_kind=ProviderOperationKind.MODEL_DISCOVERY,
             )
@@ -442,6 +444,7 @@ async def test_each_physical_call_has_one_correlated_trace_pair() -> None:
         "accepted",
     ]
     assert {row["request_id"] for row in attempt_rows} == {"req_attempts"}
+    assert {row["api_key_number"] for row in attempt_rows} == {3}
     assert {row["operation_kind"] for row in attempt_rows} == {
         ProviderOperationKind.MODEL_DISCOVERY.value
     }

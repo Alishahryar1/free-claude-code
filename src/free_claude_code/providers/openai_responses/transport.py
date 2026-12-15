@@ -114,6 +114,7 @@ class OpenAIResponsesTransport:
         provider_name: str,
         read_timeout_s: float,
         log_raw_sse_events: bool,
+        api_key_number: int = 1,
         endpoint_transport: httpx2.AsyncBaseTransport | None = None,
         event_adapter_factory: Callable[[], ResponsesEventAdapter] | None = None,
         correction_steps: Sequence[CorrectionStep] = (),
@@ -133,6 +134,7 @@ class OpenAIResponsesTransport:
         self._provider_name = provider_name
         self._read_timeout_s = read_timeout_s
         self._log_raw_sse_events = log_raw_sse_events
+        self._api_key_number = api_key_number
 
     def stream_messages(
         self,
@@ -345,6 +347,7 @@ class OpenAIResponsesTransport:
             admission=self._admission,
             request_id=call.request_id,
             continuation=call.continuation,
+            api_key_number=self._api_key_number,
             corrector=partial(self._corrector, reasoning_correction),
             start=partial(
                 _ResponsesAttempt,

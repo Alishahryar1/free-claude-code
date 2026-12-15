@@ -212,6 +212,7 @@ class OpenAIChatTransport:
         read_timeout_s: float,
         log_raw_sse_events: bool,
         log_api_error_tracebacks: bool,
+        api_key_number: int = 1,
         endpoint_transport: httpx2.AsyncBaseTransport | None = None,
         api_key_provider: OpenAIAsyncCredentialProvider | None = None,
         validate_prepared_body: PreparedBodyValidator | None = None,
@@ -227,6 +228,7 @@ class OpenAIChatTransport:
         self._read_timeout_s = read_timeout_s
         self._log_raw_sse_events = log_raw_sse_events
         self._log_api_error_tracebacks = log_api_error_tracebacks
+        self._api_key_number = api_key_number
         self._endpoint_transport = endpoint_transport
         self._api_key_provider = api_key_provider
         self._validate_prepared_body = validate_prepared_body
@@ -685,6 +687,7 @@ class OpenAIChatTransport:
             admission=self._admission,
             request_id=call.request_id,
             continuation=call.continuation,
+            api_key_number=self._api_key_number,
             corrector=partial(self._corrector, reasoning_correction),
             start=partial(
                 _ChatAttempt,

@@ -94,6 +94,7 @@ class OpenAICodexProvider(BaseProvider):
             provider_name="OpenAI",
             read_timeout_s=config.http_read_timeout,
             log_raw_sse_events=config.log_raw_sse_events,
+            api_key_number=config.api_key_number,
             endpoint_transport=self._pool,
             omitted_request_fields=frozenset({"max_output_tokens", "metadata"}),
         )
@@ -115,7 +116,9 @@ class OpenAICodexProvider(BaseProvider):
 
     async def _list_models_payload(self) -> object:
         """Admit each catalog GET while borrowing request-scoped SDK credentials."""
-        execution = self._admission.start_execution(model=None)
+        execution = self._admission.start_execution(
+            model=None, api_key_number=self._config.api_key_number
+        )
         endpoint = RequestEndpoint(self._endpoint())
         request_client = OpenAIRequestClient(self._pool)
         refreshed = False

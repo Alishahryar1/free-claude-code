@@ -163,6 +163,7 @@ class AnthropicMessagesTransport:
         provider_name: str,
         replay_scope: str,
         read_timeout_s: float,
+        api_key_number: int = 1,
         capabilities: MessagesModelCapabilities = MessagesModelCapabilities(),
     ) -> None:
         self._client = client
@@ -173,6 +174,7 @@ class AnthropicMessagesTransport:
         self._provider_name = provider_name
         self._replay_scope = replay_scope
         self._read_timeout_s = read_timeout_s
+        self._api_key_number = api_key_number
         self._capabilities = capabilities
 
     def _effective_capabilities(
@@ -404,6 +406,7 @@ class AnthropicMessagesTransport:
                 admission=self._admission,
                 request_id=call.request_id,
                 continuation=call.continuation,
+                api_key_number=self._api_key_number,
                 corrector=partial(
                     RequestCorrector, "messages", reasoning=reasoning_correction
                 ),

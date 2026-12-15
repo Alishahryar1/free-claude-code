@@ -39,6 +39,7 @@ async def list_messages_models(
     *,
     base_url: str,
     headers: Mapping[str, str],
+    api_key_number: int = 1,
 ) -> tuple[JsonObject, ...]:
     params = {"limit": "1000"}
     seen: set[str] = set()
@@ -52,7 +53,9 @@ async def list_messages_models(
             response.raise_for_status()
             return response.json()
 
-        page = await admission.start_execution(model=None).run_call(
+        page = await admission.start_execution(
+            model=None, api_key_number=api_key_number
+        ).run_call(
             fetch, operation_kind=ProviderOperationKind.MODEL_DISCOVERY
         )
         if (

@@ -141,6 +141,7 @@ class AnthropicProvider(BaseProvider):
                 self._admission,
                 base_url=self._snapshot.base_url,
                 headers=self._snapshot.headers,
+                api_key_number=self._config.api_key_number,
             )
             records = tuple(model_record(item) for item in items)
             self._records = MappingProxyType(
@@ -168,7 +169,9 @@ class AnthropicProvider(BaseProvider):
                 return response.json()
 
             try:
-                item = await self._admission.start_execution(model=None).run_call(
+                item = await self._admission.start_execution(
+                    model=None, api_key_number=self._config.api_key_number
+                ).run_call(
                     fetch, operation_kind=ProviderOperationKind.MODEL_DISCOVERY
                 )
                 if not isinstance(item, dict):
@@ -196,6 +199,7 @@ class AnthropicProvider(BaseProvider):
             provider_name="anthropic",
             replay_scope="anthropic",
             read_timeout_s=self._config.http_read_timeout,
+            api_key_number=self._config.api_key_number,
             capabilities=(
                 record.messages if record is not None else MessagesModelCapabilities()
             ),

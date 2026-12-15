@@ -162,7 +162,9 @@ class CloudflareProvider(OpenAIChatProvider):
                 raise
             return response
 
-        execution = self._admission.start_execution(model=None)
+        execution = self._admission.start_execution(
+            model=None, api_key_number=self._config.api_key_number
+        )
         response = await execution.run_call(
             request,
             operation_kind=ProviderOperationKind.MODEL_DISCOVERY,

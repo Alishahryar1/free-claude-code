@@ -4,6 +4,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Unpack
+from unittest.mock import patch
 
 import httpx
 import httpx2
@@ -204,10 +205,11 @@ def test_fallback_sequence_uses_each_rows_selected_key(
         else {"input": "hello"}
     )
     app = create_test_app(settings)
-    with TestClient(app) as client:
-        result = client.post(
-            f"/v1/{wire}", json={"model": model, "stream": True, **body}
-        )
+    with patch("free_claude_code.providers.admission.trace_event") as trace:
+        with TestClient(app) as client:
+            result = client.post(
+                f"/v1/{wire}", json={"model": model, "stream": True, **body}
+            )
     assert result.status_code == 200, result.text
     assert "selected key worked" in result.text
     tokens = [token for token, _ in calls]
@@ -223,4 +225,9 @@ def test_fallback_sequence_uses_each_rows_selected_key(
             + [KEYS[2]]
         )
     assert all(body["model"] == "same-model" for _, body in calls)
+    attempt_rows = [
+        call.kwargs for call in trace.call_args_list
+        if str(call.kwargs.get("event", "")).startswith("provider.attempt.")
+    ]
+    assert {row["api_key_number"] for row in attempt_rows} == {1, 2, 3}
     assert all(key not in result.text for key in KEYS)

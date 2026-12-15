@@ -635,8 +635,15 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
     executions = []
     start = shared.start_execution
 
-    def capture(*, request_id: str | None = None, model: str | None = None):
-        execution = start(request_id=request_id, model=model)
+    def capture(
+        *,
+        request_id: str | None = None,
+        model: str | None = None,
+        api_key_number: int = 1,
+    ):
+        execution = start(
+            request_id=request_id, model=model, api_key_number=api_key_number
+        )
         executions.append(execution)
         return execution
 

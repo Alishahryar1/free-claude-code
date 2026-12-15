@@ -32,6 +32,7 @@ class ProviderConfig:
     proxy: str | None
     log_raw_sse_events: bool
     log_api_error_tracebacks: bool
+    api_key_number: int = 1
 
 
 class BaseProvider(ABC):

@@ -207,6 +207,7 @@ class OpenCodeCatalog:
         self._snapshot: OpenCodeCatalogSnapshot | None = None
         self._lock = asyncio.Lock()
         self._read_timeout = config.http_read_timeout
+        self._api_key_number = config.api_key_number
 
     @property
     def current_snapshot(self) -> OpenCodeCatalogSnapshot | None:
@@ -264,7 +265,9 @@ class OpenCodeCatalog:
             finally:
                 await response.aclose()
 
-        execution = self._admission.start_execution(request_id=request_id, model=None)
+        execution = self._admission.start_execution(
+            request_id=request_id, model=None, api_key_number=self._api_key_number
+        )
         snapshot = await execution.run_call(
             request,
             operation_kind=ProviderOperationKind.MODEL_DISCOVERY,

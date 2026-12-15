@@ -99,6 +99,7 @@ class GeminiProvider(BaseProvider):
             admission,
             self._history_cache,
             read_timeout=config.http_read_timeout,
+            api_key_number=config.api_key_number,
         )
 
     async def cleanup(self) -> None:
@@ -128,7 +129,9 @@ class GeminiProvider(BaseProvider):
                     )
                 return payload
 
-            execution = self._admission.start_execution(model=None)
+            execution = self._admission.start_execution(
+                model=None, api_key_number=self._config.api_key_number
+            )
             payload = await execution.run_call(
                 fetch, operation_kind=ProviderOperationKind.MODEL_DISCOVERY
             )

@@ -104,6 +104,7 @@ class OpenCodeProvider(BaseProvider):
             read_timeout_s=config.http_read_timeout,
             log_raw_sse_events=config.log_raw_sse_events,
             log_api_error_tracebacks=config.log_api_error_tracebacks,
+            api_key_number=config.api_key_number,
         )
         self._opencode_profile = profile
         self._catalog = OpenCodeCatalog(
@@ -119,6 +120,7 @@ class OpenCodeProvider(BaseProvider):
             history_cache=self._history_cache,
             provider_name=profile.provider_name,
             read_timeout_s=config.http_read_timeout,
+            api_key_number=config.api_key_number,
             log_raw_sse_events=config.log_raw_sse_events,
             tool_policy=ResponsesToolPolicy(
                 custom_tools_as_functions=True,

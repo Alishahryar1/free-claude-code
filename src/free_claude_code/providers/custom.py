@@ -153,6 +153,7 @@ class CustomProvider(BaseProvider):
                 provider_name=definition.provider_id,
                 replay_scope=definition.provider_id,
                 read_timeout_s=config.http_read_timeout,
+                api_key_number=config.api_key_number,
                 capabilities=capabilities,
             )
         else:
@@ -183,6 +184,7 @@ class CustomProvider(BaseProvider):
                     read_timeout_s=config.http_read_timeout,
                     log_raw_sse_events=config.log_raw_sse_events,
                     log_api_error_tracebacks=config.log_api_error_tracebacks,
+                    api_key_number=config.api_key_number,
                     endpoint_transport=openai_transport,
                 )
             else:
@@ -193,6 +195,7 @@ class CustomProvider(BaseProvider):
                     provider_name=definition.provider_id,
                     read_timeout_s=config.http_read_timeout,
                     log_raw_sse_events=config.log_raw_sse_events,
+                    api_key_number=config.api_key_number,
                     endpoint_transport=openai_transport,
                 )
 
@@ -344,7 +347,9 @@ class CustomProvider(BaseProvider):
             binding = OpenAIRequestClient(self._openai_transport)
             try:
                 client = binding.for_endpoint(self._sdk, self._snapshot)
-                payload = await self._admission.start_execution(model=None).run_call(
+                payload = await self._admission.start_execution(
+                    model=None, api_key_number=self._config.api_key_number
+                ).run_call(
                     lambda: client.models.list(extra_headers=binding.openai_headers()),
                     operation_kind=ProviderOperationKind.MODEL_DISCOVERY,
                 )
@@ -358,7 +363,8 @@ class CustomProvider(BaseProvider):
         if self._config.api_key:
             headers["x-api-key"] = self._config.api_key
         records = await list_messages_models(
-            self._http, self._admission, base_url=self._config.base_url, headers=headers
+            self._http, self._admission, base_url=self._config.base_url,
+            headers=headers, api_key_number=self._config.api_key_number,
         )
         return frozenset(
             messages_model_info(item, self._definition.provider_id) for item in records

@@ -102,8 +102,11 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
         *,
         request_id: str | None = None,
         model: str | None = None,
+        api_key_number: int = 1,
     ):
-        execution = original(self, request_id=request_id, model=model)
+        execution = original(
+            self, request_id=request_id, model=model, api_key_number=api_key_number
+        )
         executions.append(execution)
         return execution
 
