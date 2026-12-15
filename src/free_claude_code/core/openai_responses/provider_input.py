@@ -102,6 +102,8 @@ def build_responses_provider_request(
     tool_choice = resolve_anthropic_tool_choice(request.tools, request.tool_choice)
     if tool_choice is not None:
         body["tool_choice"] = _tool_choice(tool_choice, tool_names=tool_names)
+        if tool_choice.get("disable_parallel_tool_use") is True:
+            body["parallel_tool_calls"] = False
     if reasoning_config := responses_reasoning_config(reasoning):
         body["reasoning"] = reasoning_config
     return body

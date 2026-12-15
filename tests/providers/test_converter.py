@@ -163,6 +163,70 @@ def test_openai_build_materializes_auto_tool_choice_when_tools_are_declared() ->
     assert body["tool_choice"] == "auto"
 
 
+@pytest.mark.parametrize(
+    ("tool_choice", "expected_choice"),
+    [
+        ({"type": "auto", "disable_parallel_tool_use": True}, "auto"),
+        ({"type": "any", "disable_parallel_tool_use": True}, "required"),
+        (
+            {"type": "tool", "name": "echo", "disable_parallel_tool_use": True},
+            {"type": "function", "function": {"name": "echo"}},
+        ),
+    ],
+)
+def test_openai_build_forwards_disable_parallel_tool_use(
+    tool_choice: JsonObject, expected_choice: JsonValue
+) -> None:
+    request = MessagesRequest.model_validate(
+        {
+            "model": "model",
+            "messages": [{"role": "user", "content": "Use the echo tool."}],
+            "tools": [
+                {
+                    "name": "echo",
+                    "description": "Echo a value.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                        "required": ["value"],
+                    },
+                }
+            ],
+            "tool_choice": tool_choice,
+        }
+    )
+
+    body = build_base_request_body(request)
+
+    assert body["tool_choice"] == expected_choice
+    assert body["parallel_tool_calls"] is False
+
+
+def test_openai_build_leaves_parallel_tool_calls_to_upstream_default() -> None:
+    request = MessagesRequest.model_validate(
+        {
+            "model": "model",
+            "messages": [{"role": "user", "content": "Use the echo tool."}],
+            "tools": [
+                {
+                    "name": "echo",
+                    "description": "Echo a value.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                        "required": ["value"],
+                    },
+                }
+            ],
+            "tool_choice": {"type": "auto", "disable_parallel_tool_use": False},
+        }
+    )
+
+    body = build_base_request_body(request)
+
+    assert "parallel_tool_calls" not in body
+
+
 def test_openai_build_omits_tool_choice_when_tools_are_absent() -> None:
     request = MessagesRequest.model_validate(
         {
