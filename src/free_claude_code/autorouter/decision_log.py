@@ -3,6 +3,7 @@
 Records hold metadata only: no prompt, response, or tool text.
 """
 
+import contextlib
 import hashlib
 import json
 from collections.abc import Mapping
@@ -36,13 +37,50 @@ class DecisionRecord:
     classifier_ms: int = 0
 
 
+ROTATE_SUFFIX = ".1"
+
+
 def log_path() -> Path:
     return paths.config_dir_path() / "routing" / "decisions.jsonl"
 
 
-def append_record(record: DecisionRecord, path: Path | None = None) -> None:
+def rotated_path(path: Path) -> Path:
+    """The single archived generation kept beside the active log."""
+    return path.with_name(path.name + ROTATE_SUFFIX)
+
+
+def _rotate_if_needed(path: Path, max_bytes: int) -> None:
+    """Move the log aside once it passes ``max_bytes``, keeping one archive.
+
+    The dashboard reads only the active file, so rotation deliberately drops
+    older decisions from the UI. The archive stays for manual inspection.
+    """
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return
+    if size < max_bytes:
+        return
+    archive = rotated_path(path)
+    with contextlib.suppress(FileNotFoundError):
+        archive.unlink()
+    # Another process may be mid-rename; keep appending rather than lose data.
+    with contextlib.suppress(OSError):
+        path.rename(archive)
+
+
+MAX_LOG_BYTES = 32 * 1024 * 1024
+
+
+def append_record(
+    record: DecisionRecord,
+    path: Path | None = None,
+    *,
+    max_bytes: int = MAX_LOG_BYTES,
+) -> None:
     target = path or log_path()
     target.parent.mkdir(parents=True, exist_ok=True)
+    _rotate_if_needed(target, max_bytes)
     with target.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(asdict(record), ensure_ascii=False) + "\n")
 

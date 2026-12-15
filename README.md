@@ -417,6 +417,8 @@ AUTO_ROUTING_PRICES='{"light":0,"standard":0.5,"heavy":3}' fcc-routing stats --s
 
 `AUTO_ROUTING_PRICES` is $ per 1M input tokens per tier (missing tier = 0). The report compares estimated cost with an always-HEAVY baseline. Output tokens are not included.
 
+The log rotates once it passes 32 MiB: the previous file is kept as `decisions.jsonl.1` and the active file starts empty. The Admin Routing tab reads only the active file, so a rotation drops older decisions from the dashboard; the archive stays for inspection.
+
 Add `--by-model` to list per-model request counts and estimated $/1M input prices
 (the CLI knows tier prices only; the Admin Routing tab uses live model prices).
 The same data is in the Admin UI at `/admin/routing`.

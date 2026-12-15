@@ -126,3 +126,64 @@ def test_escalation_arg_reaches_record(
     row: dict[str, object] = json.loads((tmp_path / "decisions.jsonl").read_text())
     assert row["escalations"] == ["context_overflow"]
     assert row["session"] == "none"
+
+
+def test_log_rotates_and_keeps_one_archive(tmp_path: Path) -> None:
+    from free_claude_code.autorouter.decision_log import (
+        DecisionRecord,
+        append_record,
+        rotated_path,
+    )
+
+    path = tmp_path / "decisions.jsonl"
+    record = DecisionRecord(
+        ts=NOW.isoformat(),
+        session="s",
+        turn="t",
+        proposed="light",
+        locked="light",
+        served="light",
+        model="open_router/x",
+        confidence=1.0,
+        reasons=("r",),
+        secondary=False,
+        escalations=(),
+        input_tokens=1,
+        latency_ms=1,
+    )
+    append_record(record, path, max_bytes=10)
+    append_record(record, path, max_bytes=10)
+    append_record(record, path, max_bytes=10)
+
+    archive = rotated_path(path)
+    assert archive.exists()
+    # Only the active file and one archive exist; no .1.1 chain.
+    assert not rotated_path(archive).exists()
+    assert path.exists()
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_cli_archive_flag_reads_the_rotated_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from free_claude_code.autorouter import report as report_module
+
+    active = tmp_path / "decisions.jsonl"
+    archive = tmp_path / "decisions.jsonl.1"
+    from datetime import UTC, datetime
+
+    row = {
+        "ts": datetime.now(UTC).isoformat(),
+        "served": "heavy",
+        "input_tokens": 100,
+        "latency_ms": 5,
+        "escalations": [],
+        "secondary": False,
+    }
+    active.write_text("", encoding="utf-8")
+    archive.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    monkeypatch.setattr(report_module, "log_path", lambda: active)
+    monkeypatch.setattr(report_module, "rotated_path", lambda _p: archive)
+
+    assert report_module.main(["stats", "--since", "7d", "--archive"]) == 0
+    assert "decisions        1" in capsys.readouterr().out

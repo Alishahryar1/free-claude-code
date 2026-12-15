@@ -1,4 +1,7 @@
+import pytest
+
 from free_claude_code.autorouter.report import (
+    aggregate,
     aggregate_models,
     cost_breakdown,
 )
@@ -10,6 +13,8 @@ def _row(model: str, served: str, tokens: int, latency: int = 100) -> dict[str, 
     return {
         "model": model,
         "served": served,
+        "escalations": [],
+        "secondary": False,
         "input_tokens": tokens,
         "latency_ms": latency,
     }
@@ -95,3 +100,28 @@ def test_missing_required_field_line_is_skipped() -> None:
     rows, skipped = _parse_lines(raw, datetime(2026, 12, 13, tzinfo=UTC))
     assert rows == []
     assert skipped == 1
+
+
+def test_multitier_model_is_priced_per_tier() -> None:
+    """A model that escalates light->heavy must not be billed entirely at light."""
+    rows = [
+        _row("open_router/flappy", "light", 1_000_000),
+        _row("open_router/flappy", "heavy", 1_000_000),
+    ]
+    (only,) = aggregate_models(rows, PRICES, {})
+    # 1M tokens at light ($0) + 1M at heavy ($3) = $3, not $6 (all heavy)
+    # and not $0 (all light, the old first_tier bug).
+    assert only.estimated_usd == pytest.approx(3.0)
+    cost = cost_breakdown([only], PRICES)
+    assert cost.estimated_usd == pytest.approx(3.0)
+    assert cost.baseline_heavy_usd == pytest.approx(6.0)
+
+
+def test_cost_breakdown_matches_aggregate_for_multitier() -> None:
+    rows = [
+        _row("open_router/flappy", "light", 1_000_000),
+        _row("open_router/flappy", "heavy", 1_000_000),
+    ]
+    tier_cost = aggregate(rows, PRICES).cost
+    model_cost = cost_breakdown(aggregate_models(rows, PRICES, {}), PRICES)
+    assert model_cost.estimated_usd == pytest.approx(tier_cost)

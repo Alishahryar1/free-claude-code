@@ -112,7 +112,7 @@
 
   function windowPicker() {
     const wrap = el("div", undefined, "integration-actions");
-    for (const label of ["24h", "7d"]) {
+    for (const label of ["24h", "7d", "30d"]) {
       const button = el("button", label, "secondary-button");
       button.type = "button";
       if (label === since) button.classList.add("primary-button");
