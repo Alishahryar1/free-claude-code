@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator, Mapping
 from functools import cache
+from math import isfinite
 from types import MappingProxyType
 from typing import Annotated, override
 
@@ -313,13 +314,15 @@ class Settings(BaseModel):
 
     # ==================== HTTP Client Timeouts ====================
     http_read_timeout: float = Field(
-        default=120.0, validation_alias="HTTP_READ_TIMEOUT"
+        default=120.0, gt=0, allow_inf_nan=False, validation_alias="HTTP_READ_TIMEOUT"
     )
     http_write_timeout: float = Field(
-        default=30.0, validation_alias="HTTP_WRITE_TIMEOUT"
+        default=30.0, gt=0, allow_inf_nan=False, validation_alias="HTTP_WRITE_TIMEOUT"
     )
     http_connect_timeout: float = Field(
         default=HTTP_CONNECT_TIMEOUT_DEFAULT,
+        gt=0,
+        allow_inf_nan=False,
         validation_alias="HTTP_CONNECT_TIMEOUT",
     )
 
@@ -478,8 +481,8 @@ class Settings(BaseModel):
     @field_validator("messaging_rate_window")
     @classmethod
     def validate_messaging_rate_window(cls, v: float) -> float:
-        if v <= 0:
-            raise ValueError("messaging_rate_window must be > 0")
+        if not isfinite(v) or v <= 0:
+            raise ValueError("messaging_rate_window must be finite and > 0")
         return float(v)
 
     @field_validator("web_fetch_allowed_schemes")
