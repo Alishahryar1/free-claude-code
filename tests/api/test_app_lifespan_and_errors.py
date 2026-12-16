@@ -34,6 +34,7 @@ from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.api.support import create_test_app
 from tests.assertions import record_extra
 from tests.mock_calls import positional_arguments
+from tests.providers.support import bound_controller
 from tests.wire_payload import object_payload, response_object
 
 
@@ -501,7 +502,9 @@ async def test_bootstrap_constructs_isolated_runtime_resource_graphs(
 
         assert isinstance(first_provider, NvidiaNimProvider)
         assert isinstance(second_provider, NvidiaNimProvider)
-        assert first_provider._admission is not second_provider._admission
+        assert bound_controller(first_provider._admission) is not bound_controller(
+            second_provider._admission
+        )
         assert (
             first.runtime._messaging._transcriber
             is second.runtime._messaging._transcriber

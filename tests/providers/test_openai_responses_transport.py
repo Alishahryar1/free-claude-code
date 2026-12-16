@@ -26,6 +26,7 @@ from free_claude_code.core.openai_responses import (
     build_responses_chat_request,
 )
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.openai_chat.stream_output import (
     ChatStreamUsage,
     CompletedToolCall,
@@ -217,11 +218,13 @@ def _transport(
     client: AsyncOpenAI,
     *,
     max_attempts: int = 5,
+    admission: ProviderAdmission | None = None,
     tool_policy: ResponsesToolPolicy = ResponsesToolPolicy(),
 ):
     return OpenAIResponsesTransport(
         client=client,
-        admission=immediate_admission(
+        admission=admission
+        or immediate_admission(
             provider_name="TEST_RESPONSES",
             max_attempts=max_attempts,
         ),

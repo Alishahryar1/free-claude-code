@@ -18,6 +18,7 @@ from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.mock_calls import keyword_arguments, positional_arguments
+from tests.providers.support import bound_controller
 from tests.runtime.catalog_support import finish_discovery, finish_publication
 
 
@@ -464,7 +465,9 @@ async def test_hot_replacement_shares_admission_and_retires_clients() -> None:
             assert isinstance(old_provider, NvidiaNimProvider)
             assert isinstance(new_provider, NvidiaNimProvider)
             assert new_provider is not old_provider
-            assert new_provider._admission is old_provider._admission
+            assert bound_controller(new_provider._admission) is bound_controller(
+                old_provider._admission
+            )
             assert (await old_lease.resolve_provider("nvidia_nim")) is old_provider
             clients[0].close.assert_not_awaited()
 

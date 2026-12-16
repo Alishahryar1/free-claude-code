@@ -18,7 +18,7 @@ from free_claude_code.core.openai_responses import (
 )
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
@@ -78,7 +78,7 @@ class OpenAIAPIProvider(BaseProvider):
         self,
         config: ProviderConfig,
         *,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:

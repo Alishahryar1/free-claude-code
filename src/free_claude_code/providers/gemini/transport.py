@@ -15,7 +15,7 @@ from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecode
 from free_claude_code.core.history_replay import HistoryReplayError
 from free_claude_code.core.json_types import JsonObject, normalize_empty_array_field
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
@@ -80,7 +80,7 @@ class GeminiTransport:
     def __init__(
         self,
         client: httpx.AsyncClient,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache,
         *,
         read_timeout: float,

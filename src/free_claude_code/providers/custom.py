@@ -27,7 +27,7 @@ from free_claude_code.core.reasoning import (
 )
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.anthropic_messages.discovery import (
@@ -102,7 +102,7 @@ class CustomProvider(BaseProvider):
         config: ProviderConfig,
         *,
         definition: CustomProviderDefinition,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         openai_transport: httpx2.AsyncBaseTransport | None = None,
         messages_transport: httpx.AsyncBaseTransport | None = None,

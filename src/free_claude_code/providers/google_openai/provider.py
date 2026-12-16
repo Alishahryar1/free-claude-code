@@ -7,7 +7,7 @@ from typing import Any, override
 from free_claude_code.core.history_replay import ReplayOrigin
 from free_claude_code.core.json_types import wire_field
 from free_claude_code.core.reasoning import ReasoningPolicy
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.openai_chat import (
@@ -110,7 +110,7 @@ class GoogleOpenAIProvider(OpenAIChatProvider):
         config: ProviderConfig,
         *,
         profile: OpenAIChatProfile,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         api_key_provider: OpenAIAsyncCredentialProvider | None = None,
         default_headers: Mapping[str, str] | None = None,

@@ -22,7 +22,7 @@ from openai import Omit
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.json_types import JsonValue, json_object, json_objects
 from free_claude_code.core.reasoning import ReasoningEffort
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
@@ -72,7 +72,7 @@ class LMStudioProvider(OpenAIChatProvider):
         self,
         config: ProviderConfig,
         *,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ):
         super().__init__(

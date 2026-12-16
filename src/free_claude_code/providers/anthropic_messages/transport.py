@@ -48,7 +48,7 @@ from free_claude_code.core.reasoning import (
     ReasoningPolicy,
 )
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
@@ -158,7 +158,7 @@ class AnthropicMessagesTransport:
         self,
         *,
         client: httpx.AsyncClient,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         provider_name: str,
         replay_scope: str,

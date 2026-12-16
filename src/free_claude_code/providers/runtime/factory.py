@@ -12,7 +12,7 @@ from free_claude_code.application.errors import (
 from free_claude_code.config.custom_providers import CustomProviderDefinition
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.history_negotiation import HistoryModeCache
@@ -24,7 +24,7 @@ from free_claude_code.providers.openai_chat import (
 from .config import build_provider_config
 
 ProviderFactory = Callable[
-    [ProviderConfig, Settings, ProviderAdmissionController, HistoryModeCache | None],
+    [ProviderConfig, Settings, ProviderAdmission, HistoryModeCache | None],
     BaseProvider,
 ]
 
@@ -101,7 +101,7 @@ def _load(implementation: _Implementation) -> ProviderFactory:
     def construct(
         config: ProviderConfig,
         settings: Settings,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ) -> BaseProvider:
         return target(
@@ -157,7 +157,9 @@ def prepare_provider(
             config = build_custom_provider_config(
                 custom_definition, settings, api_key_number=api_key_number
             )
-            admission = admission_registry.get(provider_id, api_key=config.api_key)
+            admission = admission_registry.get(
+                provider_id, api_key=config.api_key
+            ).for_key(api_key_number)
             return CustomProvider(
                 config,
                 definition=custom_definition,
@@ -190,7 +192,9 @@ def prepare_provider(
         config = build_provider_config(
             descriptor, settings, api_key_number=api_key_number
         )
-        admission = admission_registry.get(provider_id, api_key=config.api_key)
+        admission = admission_registry.get(provider_id, api_key=config.api_key).for_key(
+            api_key_number
+        )
         if factory is not None:
             provider = factory(config, settings, admission, history_cache)
             if (

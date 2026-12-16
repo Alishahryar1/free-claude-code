@@ -69,8 +69,15 @@ def lmstudio_config():
 
 
 @pytest.fixture
-def lmstudio_provider(lmstudio_config: ProviderConfig):
-    provider = LMStudioProvider(lmstudio_config, admission=immediate_admission())
+def lmstudio_admission() -> ProviderAdmissionController:
+    return immediate_admission()
+
+
+@pytest.fixture
+def lmstudio_provider(
+    lmstudio_config: ProviderConfig, lmstudio_admission: ProviderAdmissionController
+):
+    provider = LMStudioProvider(lmstudio_config, admission=lmstudio_admission)
     with patch.object(
         provider._client,
         "get",
@@ -85,11 +92,21 @@ def metadata_response(context: int = 100_000):
     )
 
 
+def http_admission() -> ProviderAdmissionController:
+    return ProviderAdmissionController(
+        provider_name="LMSTUDIO",
+        rate_limit=1_000_000,
+        rate_window=1.0,
+        max_concurrency=1,
+    )
+
+
 @asynccontextmanager
 async def provider_with_http(
     handler: Callable[[httpx2.Request], httpx2.Response],
     *,
     base_url: str = LMSTUDIO_DEFAULT_BASE,
+    admission: ProviderAdmissionController | None = None,
 ):
     config = make_provider_config(api_key="lm-studio", base_url=base_url)
     client = AsyncOpenAI(
@@ -105,15 +122,7 @@ async def provider_with_http(
         "free_claude_code.providers.openai_chat.provider.create_chat_client",
         return_value=client,
     ):
-        provider = LMStudioProvider(
-            config,
-            admission=ProviderAdmissionController(
-                provider_name="LMSTUDIO",
-                rate_limit=1_000_000,
-                rate_window=1.0,
-                max_concurrency=1,
-            ),
-        )
+        provider = LMStudioProvider(config, admission=admission or http_admission())
     try:
         yield provider
     finally:
@@ -354,7 +363,9 @@ def test_build_request_body_never_replays_prior_thinking(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_startup_builds_before_context_budget_and_preserves_policy(
-    lmstudio_provider: LMStudioProvider, wire: str
+    lmstudio_provider: LMStudioProvider,
+    lmstudio_admission: ProviderAdmissionController,
+    wire: str,
 ) -> None:
     request = input_request(wire)
     calls: list[tuple[str, ReasoningPolicy | JsonObject]] = []
@@ -389,9 +400,9 @@ async def test_startup_builds_before_context_budget_and_preserves_policy(
             side_effect=check_context,
         ),
         patch.object(
-            lmstudio_provider._chat._admission,
+            lmstudio_admission,
             "start_execution",
-            wraps=lmstudio_provider._chat._admission.start_execution,
+            wraps=lmstudio_admission.start_execution,
         ) as admission,
     ):
         stream = stream_request(
@@ -407,7 +418,7 @@ async def test_startup_builds_before_context_budget_and_preserves_policy(
     assert body["messages"]
     assert object_payload(body["extra_body"])["reasoning_effort"] == "none"
     admission.assert_called_once()
-    assert lmstudio_provider._chat._admission._capacity._active_attempts == 0
+    assert lmstudio_admission._capacity._active_attempts == 0
 
 
 @pytest.mark.parametrize("wire", ["messages", "responses"])
@@ -436,7 +447,9 @@ def test_startup_conversion_failure_skips_context_budget(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses", "gemini"])
 async def test_context_rejection_releases_admission_without_generation(
-    lmstudio_provider: LMStudioProvider, wire: str
+    lmstudio_provider: LMStudioProvider,
+    lmstudio_admission: ProviderAdmissionController,
+    wire: str,
 ) -> None:
     request = input_request(wire)
     with (
@@ -444,9 +457,9 @@ async def test_context_rejection_releases_admission_without_generation(
             lmstudio_provider, "_loaded_context_length", new=AsyncMock(return_value=1)
         ),
         patch.object(
-            lmstudio_provider._chat._admission,
+            lmstudio_admission,
             "start_execution",
-            wraps=lmstudio_provider._chat._admission.start_execution,
+            wraps=lmstudio_admission.start_execution,
         ) as admission,
         patch.object(
             lmstudio_provider._client.chat.completions, "create"
@@ -456,14 +469,16 @@ async def test_context_rejection_releases_admission_without_generation(
         await anext(stream_request(lmstudio_provider, wire, request=request))
     assert error.value.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
     admission.assert_called_once()
-    assert lmstudio_provider._chat._admission._capacity._active_attempts == 0
+    assert lmstudio_admission._capacity._active_attempts == 0
     generation.assert_not_called()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses", "gemini"])
 async def test_continuation_prefix_counts_before_generation(
-    lmstudio_provider: LMStudioProvider, wire: str
+    lmstudio_provider: LMStudioProvider,
+    lmstudio_admission: ProviderAdmissionController,
+    wire: str,
 ) -> None:
     request = input_request(wire)
     original = request.model_dump(mode="json")
@@ -474,9 +489,9 @@ async def test_continuation_prefix_counts_before_generation(
             new=AsyncMock(return_value=2000),
         ),
         patch.object(
-            lmstudio_provider._chat._admission,
+            lmstudio_admission,
             "start_execution",
-            wraps=lmstudio_provider._chat._admission.start_execution,
+            wraps=lmstudio_admission.start_execution,
         ) as admission,
         patch.object(
             lmstudio_provider._client.chat.completions, "create"
@@ -494,7 +509,7 @@ async def test_continuation_prefix_counts_before_generation(
     assert error.value.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
     assert request.model_dump(mode="json") == original
     admission.assert_called_once()
-    assert lmstudio_provider._chat._admission._capacity._active_attempts == 0
+    assert lmstudio_admission._capacity._active_attempts == 0
     generation.assert_not_called()
 
 
