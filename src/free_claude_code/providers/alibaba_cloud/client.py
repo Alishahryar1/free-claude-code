@@ -7,7 +7,7 @@ from openai import AsyncOpenAI
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import ProviderConfig
@@ -49,7 +49,7 @@ class AlibabaCloudProvider(OpenAIChatProvider):
         self,
         config: ProviderConfig,
         *,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         client: AsyncOpenAI | None = None,
     ) -> None:

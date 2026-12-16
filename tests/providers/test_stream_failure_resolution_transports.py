@@ -6,19 +6,13 @@ structured traces.
 """
 
 import json
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
 
 import httpx
 import httpx2
 import pytest
-from loguru import logger
-
-from tests.provider_calls import provider_call
-
-if TYPE_CHECKING:
-    from loguru import Message
 
 from free_claude_code.config.provider_catalog import GEMINI_DEFAULT_BASE
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
@@ -28,13 +22,13 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.gemini.transport import GeminiTransport
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
+from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_gemini import _request as gemini_ingress_request
 from tests.providers.test_gemini import _sse as gemini_sse
@@ -51,22 +45,6 @@ class _TimedOut(httpx.AsyncByteStream, httpx2.AsyncByteStream):
     async def __aiter__(self):
         raise self._timeout("upstream went quiet")
         yield b""
-
-
-@pytest.fixture
-def traces() -> Iterator[list[dict[str, Any]]]:
-    payloads: list[dict[str, Any]] = []
-
-    def sink(message: Message) -> None:
-        payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
-        if isinstance(payload, dict):
-            payloads.append(payload)
-
-    handle = logger.add(sink, level="DEBUG")
-    try:
-        yield payloads
-    finally:
-        logger.remove(handle)
 
 
 def _events(traces: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
@@ -132,12 +110,15 @@ async def test_continuation_failure_before_first_event_reaches_admission(
             return 200, _TimedOut(module)
         return 200, text_events(protocol, "world.")
 
-    async with _harness(protocol, reply, max_attempts=4) as (send, bodies, _):
+    admission = immediate_admission(max_attempts=4).for_key(2)
+    async with _harness(protocol, reply, admission=admission) as (send, bodies, _):
         await delivered(
             send("messages", [{"role": "user", "content": "greet"}]), "messages"
         )
 
     assert len(bodies) == 3
+    for event in ("provider.attempt.started", "provider.attempt.resolved"):
+        assert [row["api_key_number"] for row in _events(traces, event)] == [2, 2, 2]
     assert _outcomes(traces) == [
         ("generation", "accepted"),
         ("continuation", "retryable_failure"),

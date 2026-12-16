@@ -15,7 +15,7 @@ from free_claude_code.core.reasoning import (
     ReasoningEffort,
     ReasoningPolicy,
 )
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.openai_chat import (
@@ -198,7 +198,7 @@ class GroqProvider(OpenAIChatProvider):
         self,
         config: ProviderConfig,
         *,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ) -> None:
         super().__init__(

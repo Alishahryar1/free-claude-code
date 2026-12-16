@@ -18,6 +18,7 @@ from free_claude_code.providers.runtime.config import (
     build_provider_config,
 )
 from tests.api.support import ApiTestRuntime
+from tests.providers.support import bound_controller
 
 KEYS = ["synthetic-first", "synthetic-second", "synthetic-third"]
 
@@ -77,8 +78,9 @@ async def test_concurrent_resolutions_coalesce_by_provider_and_key() -> None:
         assert first is not second and second is not third
         assert [provider._config.api_key for provider in (first, second, third)] == KEYS
         assert runtime.is_cached("groq") and runtime.is_cached("groq", 2)
-        assert first._admission is not second._admission
-        assert second._admission is not third._admission
+        assert (
+            len({bound_controller(p._admission) for p in (first, second, third)}) == 3
+        )
     finally:
         await runtime.cleanup()
     assert not runtime.is_cached("groq")

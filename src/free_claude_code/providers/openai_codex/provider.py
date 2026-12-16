@@ -18,7 +18,7 @@ from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderCorrectionAction,
     ProviderOperationKind,
 )
@@ -58,7 +58,7 @@ class OpenAICodexProvider(BaseProvider):
         config: ProviderConfig,
         *,
         auth: OpenAIAuthManager,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:

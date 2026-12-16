@@ -1,21 +1,24 @@
 import asyncio
 import contextlib
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Unpack
+from typing import TYPE_CHECKING, Unpack
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
+from loguru import logger
 
 from free_claude_code.config import env_migrations, paths
 from free_claude_code.config.loader import clear_settings_cache
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
 )
+from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
 from free_claude_code.harnesses import (
     antigravity,
     claude_desktop_integration,
@@ -38,12 +41,31 @@ from tests.providers.support import (
     make_provider_config,
 )
 
+if TYPE_CHECKING:
+    from loguru import Message
+
 # Set deterministic process overrides before any test resolves Settings.
 os.environ.setdefault("NVIDIA_NIM_API_KEY", "test_key")
 os.environ.setdefault("MODEL", "nvidia_nim/test-model")
 os.environ["PTB_TIMEDELTA"] = "1"
 # Tests keep proxy authentication disabled unless a case enables it explicitly.
 os.environ["ANTHROPIC_AUTH_TOKEN"] = ""
+
+
+@pytest.fixture
+def traces() -> Iterator[list[JsonObject]]:
+    payloads: list[JsonObject] = []
+
+    def sink(message: Message) -> None:
+        payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
+        if isinstance(payload, dict):
+            payloads.append(payload)
+
+    handle = logger.add(sink, level="DEBUG")
+    try:
+        yield payloads
+    finally:
+        logger.remove(handle)
 
 
 @pytest.fixture(autouse=True)

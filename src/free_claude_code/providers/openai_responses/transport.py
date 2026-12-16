@@ -48,7 +48,7 @@ from free_claude_code.core.openai_responses import (
 from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
@@ -109,7 +109,7 @@ class OpenAIResponsesTransport:
         self,
         *,
         client: AsyncOpenAI,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         provider_name: str,
         read_timeout_s: float,

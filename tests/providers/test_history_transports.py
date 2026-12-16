@@ -42,6 +42,7 @@ from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
@@ -203,6 +204,7 @@ def _harness(
     key: str = "a",
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
+    admission: ProviderAdmission | None = None,
 ) -> AsyncGenerator[_Harness[AnthropicMessagesTransport]]: ...
 
 
@@ -215,6 +217,7 @@ def _harness(
     key: str = "a",
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
+    admission: ProviderAdmission | None = None,
 ) -> AsyncGenerator[_Harness[OpenAIResponsesTransport]]: ...
 
 
@@ -227,6 +230,7 @@ def _harness[T: OpenAIChatProvider](
     key: str = "a",
     chat_provider_factory: Callable[[], T],
     max_attempts: int = 5,
+    admission: ProviderAdmission | None = None,
 ) -> AsyncGenerator[_Harness[T]]: ...
 
 
@@ -239,6 +243,7 @@ def _harness(
     key: str = "a",
     chat_provider_factory: None = None,
     max_attempts: int = 5,
+    admission: ProviderAdmission | None = None,
 ) -> AsyncGenerator[_Harness[OpenRouterProvider]]: ...
 
 
@@ -251,6 +256,7 @@ def _harness(
     key: str = "a",
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
+    admission: ProviderAdmission | None = None,
 ) -> AsyncGenerator[
     _Harness[AnthropicMessagesTransport | OpenAIResponsesTransport | OpenAIChatProvider]
 ]: ...
@@ -264,6 +270,7 @@ async def _harness(
     key: str = "a",
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
+    admission: ProviderAdmission | None = None,
 ) -> AsyncGenerator[
     _Harness[AnthropicMessagesTransport | OpenAIResponsesTransport | OpenAIChatProvider]
 ]:
@@ -314,14 +321,16 @@ async def _harness(
     if protocol == "messages":
         client = httpx.AsyncClient(transport=httpx.MockTransport(reply_messages))
         provider = messages_transport(
-            client, immediate_admission(max_attempts=max_attempts)
+            client, admission or immediate_admission(max_attempts=max_attempts)
         )
         messages_endpoint = Endpoint()
         messages_endpoint.token = key
     else:
         client = _client(reply_openai, api_key=key)
         if protocol == "responses":
-            provider = responses_transport(client, max_attempts=max_attempts)
+            provider = responses_transport(
+                client, max_attempts=max_attempts, admission=admission
+            )
         else:
             with patch(
                 "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
@@ -334,7 +343,8 @@ async def _harness(
                         make_provider_config(
                             api_key=key, base_url="https://provider.invalid/v1"
                         ),
-                        admission=immediate_admission(max_attempts=max_attempts),
+                        admission=admission
+                        or immediate_admission(max_attempts=max_attempts),
                     )
                 )
 

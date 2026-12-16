@@ -9,7 +9,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.model_listing import (
@@ -35,7 +35,7 @@ def messages_model_info(item: JsonObject, provider_name: str) -> ProviderModelIn
 
 async def list_messages_models(
     client: httpx.AsyncClient,
-    admission: ProviderAdmissionController,
+    admission: ProviderAdmission,
     *,
     base_url: str,
     headers: Mapping[str, str],

@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Awaitable, Callable, Mapping
+from hashlib import sha256
 from pathlib import Path
 from typing import Unpack
 
@@ -44,6 +45,7 @@ def upstream(
 ):
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing-ca.pem"))
     calls = []
+    lookups: list[str] = []
     failure_status: int = fixture_parameter(request, int)
     build = ProviderAdmissionController.__init__
 
@@ -75,11 +77,12 @@ def upstream(
     def payload(
         request: httpx.Request | httpx2.Request,
     ) -> tuple[int, JsonObject | bytes]:
-        if request.method == "GET":
-            return 200, {"id": "same-model", "data": []}
         token = request.headers.get("x-api-key") or request.headers.get(
             "authorization", ""
         ).removeprefix("Bearer ")
+        if request.method == "GET":
+            lookups.append(token)
+            return 200, {"id": "same-model", "data": []}
         body = decode_object(request.content)
         calls.append((token, body))
         if token != "synthetic-third":
@@ -147,7 +150,7 @@ def upstream(
 
     monkeypatch.setattr(httpx.AsyncClient, "__init__", init_native_client)
     monkeypatch.setattr(httpx2.AsyncClient, "__init__", init_sdk_client)
-    return calls, failure_status
+    return calls, lookups, failure_status
 
 
 @pytest.mark.parametrize("wire", ["messages", "responses"])
@@ -163,12 +166,13 @@ def upstream(
     ],
 )
 def test_fallback_sequence_uses_each_rows_selected_key(
-    upstream: tuple[list[tuple[str, JsonObject]], int],
+    upstream: tuple[list[tuple[str, JsonObject]], list[str], int],
+    traces: list[JsonObject],
     provider: str,
     api_format: str,
     wire: str,
 ) -> None:
-    calls, failure_status = upstream
+    calls, lookups, failure_status = upstream
     model = f"{provider}/same-model"
     custom = (
         [
@@ -224,3 +228,17 @@ def test_fallback_sequence_uses_each_rows_selected_key(
         )
     assert all(body["model"] == "same-model" for _, body in calls)
     assert all(key not in result.text for key in KEYS)
+
+    if provider == "anthropic":
+        assert lookups[-2:] == KEYS[1:]
+    for event in ("provider.attempt.started", "provider.attempt.resolved"):
+        rows = [row for row in traces if row["event"] == event]
+        for kind, sent in (("generation", tokens), ("model_discovery", lookups)):
+            slots = [
+                row["api_key_number"] for row in rows if row["operation_kind"] == kind
+            ]
+            assert slots == [KEYS.index(token) + 1 for token in sent]
+        logged = json.dumps(rows)
+        for key in KEYS:
+            assert key not in logged
+            assert sha256(key.encode()).hexdigest() not in logged

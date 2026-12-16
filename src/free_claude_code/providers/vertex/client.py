@@ -9,7 +9,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.json_types import JsonValue
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import ProviderConfig
@@ -51,7 +51,7 @@ class VertexProvider(GoogleOpenAIProvider):
         *,
         project_id: str,
         location: str,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         access_token_provider: GoogleAccessTokenProvider | None = None,
     ) -> None:

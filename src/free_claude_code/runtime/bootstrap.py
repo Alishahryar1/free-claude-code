@@ -27,7 +27,7 @@ from free_claude_code.providers.openai_codex.auth import OpenAIAuthManager
 from free_claude_code.providers.runtime.runtime import ProviderRuntime, create_provider
 
 if TYPE_CHECKING:
-    from free_claude_code.providers.admission import ProviderAdmissionController
+    from free_claude_code.providers.admission import ProviderAdmission
     from free_claude_code.providers.runtime.factory import ProviderFactory
 
 from .application import ApplicationRuntime, RestartCallback
@@ -110,7 +110,7 @@ def _load_openai_provider(*, auth: OpenAIAuthManager) -> ProviderFactory:
     def construct(
         config: ProviderConfig,
         _settings: Settings,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ) -> BaseProvider:
         return OpenAICodexProvider(
@@ -126,7 +126,7 @@ def _load_copilot_provider(*, auth: CopilotAuthManager) -> ProviderFactory:
     def construct(
         config: ProviderConfig,
         _settings: Settings,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ) -> BaseProvider:
         return GitHubCopilotProvider(

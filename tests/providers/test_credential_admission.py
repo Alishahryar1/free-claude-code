@@ -7,6 +7,7 @@ import pytest
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.config.loader import settings_from_env
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.admission import ProviderOperationKind
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
@@ -78,6 +79,7 @@ async def test_models_and_credentials_share_capacity_and_limit_updates(
 async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
     new_first: str,
     retry_after: str,
+    traces: list[JsonObject],
 ) -> None:
     old_settings = settings_from_env(
         {
@@ -102,6 +104,14 @@ async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
         assert isinstance(old_first, GroqProvider)
         assert isinstance(healthy, GroqProvider)
         assert isinstance(same_credential, GroqProvider)
+        controller = registry.get("groq", api_key="synthetic-first")
+        moved = same_credential._admission.start_execution(model="model")
+        async with await moved.open_attempt(
+            ProviderOperationKind.GENERATION
+        ) as attempt:
+            await attempt.accept()
+        moved.succeed()
+
         execution = old_first._admission.start_execution(model="model")
         old_attempt = await execution.open_attempt(ProviderOperationKind.GENERATION)
         response = httpx.Response(
@@ -116,11 +126,16 @@ async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
         )
         await old_attempt.aclose()
         execution.abandon()
-        timer = old_first._admission._expiry_timer
+        for event in ("provider.attempt.started", "provider.attempt.resolved"):
+            assert [
+                (row["execution_id"], row["api_key_number"])
+                for row in traces
+                if row["event"] == event
+            ] == [(moved.execution_id, 2), (execution.execution_id, 1)]
+        timer = controller._expiry_timer
         assert timer is not None
         await old_runtime.cleanup()
-        assert same_credential._admission is old_first._admission
-        assert same_credential._admission._expiry_timer is timer
+        assert controller._expiry_timer is timer
         assert not timer.cancelled()
         blocked = same_credential._admission.start_execution(model="model")
         same_route = blocked.open_attempt(ProviderOperationKind.GENERATION)

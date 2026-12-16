@@ -19,7 +19,7 @@ from free_claude_code.core.openai_responses import (
     ResponsesToolPolicy,
 )
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.http import close_provider_stream
@@ -85,7 +85,7 @@ class OpenCodeProvider(BaseProvider):
         config: ProviderConfig,
         *,
         profile: OpenCodeProfile,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         catalog_client: httpx.AsyncClient | None = None,
     ) -> None:
@@ -293,7 +293,7 @@ def create_opencode_provider(
     config: ProviderConfig,
     *,
     provider_id: str,
-    admission: ProviderAdmissionController,
+    admission: ProviderAdmission,
     history_cache: HistoryModeCache | None = None,
     catalog_client: httpx.AsyncClient | None = None,
 ) -> OpenCodeProvider:

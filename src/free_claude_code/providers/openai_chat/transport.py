@@ -58,7 +58,7 @@ from free_claude_code.core.reasoning import (
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.trace import provider_chat_body_snapshot, trace_event
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.attempt_loop import (
@@ -206,7 +206,7 @@ class OpenAIChatTransport:
         self,
         *,
         client: AsyncOpenAI,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         behavior: OpenAIChatBehavior,
         read_timeout_s: float,

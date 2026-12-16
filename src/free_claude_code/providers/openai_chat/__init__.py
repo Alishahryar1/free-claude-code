@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 
@@ -43,7 +43,7 @@ from .usage import usage_int
 def create_openai_chat_provider(
     provider_id: str,
     config: ProviderConfig,
-    admission: ProviderAdmissionController,
+    admission: ProviderAdmission,
     history_cache: HistoryModeCache | None = None,
 ) -> OpenAIChatProvider:
     """Construct one profile-driven provider."""

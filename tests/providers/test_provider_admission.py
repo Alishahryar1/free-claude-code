@@ -401,7 +401,8 @@ async def test_recovery_traces_keep_the_logical_request_id() -> None:
 
 
 @pytest.mark.asyncio
-async def test_each_physical_call_has_one_correlated_trace_pair() -> None:
+@pytest.mark.parametrize("slot", [1, 3])
+async def test_each_physical_call_has_one_correlated_trace_pair(slot: int) -> None:
     controller = _controller(max_attempts=2)
     calls = 0
 
@@ -412,9 +413,10 @@ async def test_each_physical_call_has_one_correlated_trace_pair() -> None:
             raise _status_error(503)
         return "ok"
 
+    execution = controller.for_key(slot).start_execution(request_id="req_attempts")
     with patch("free_claude_code.providers.admission.trace_event") as trace:
         assert (
-            await controller.start_execution(request_id="req_attempts").run_call(
+            await execution.run_call(
                 recover,
                 operation_kind=ProviderOperationKind.MODEL_DISCOVERY,
             )
@@ -442,6 +444,7 @@ async def test_each_physical_call_has_one_correlated_trace_pair() -> None:
         "accepted",
     ]
     assert {row["request_id"] for row in attempt_rows} == {"req_attempts"}
+    assert {row["api_key_number"] for row in attempt_rows} == {slot}
     assert {row["operation_kind"] for row in attempt_rows} == {
         ProviderOperationKind.MODEL_DISCOVERY.value
     }
@@ -1156,7 +1159,11 @@ async def test_terminal_episode_selects_late_attempt_failure(
     controller = _controller(max_attempts=2, max_delay=60)
     leader = controller.start_execution(model="primary")
     late = ProviderExecution(
-        controller, max_attempts=late_budget, request_id=None, model="primary"
+        controller,
+        max_attempts=late_budget,
+        request_id=None,
+        model="primary",
+        api_key_number=1,
     )
     first = await _open(leader)
     late_attempt = await _open(late)
