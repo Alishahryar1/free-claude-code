@@ -649,7 +649,7 @@ class TestManagedClaudeSession:
             env: dict[str, str] = mock_exec.call_args.kwargs["env"]
             assert env["ANTHROPIC_AUTH_TOKEN"] == "proxy-token"
             assert env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"
-            assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "190000"
+            assert "CLAUDE_CODE_AUTO_COMPACT_WINDOW" not in env
             assert env["DISABLE_TELEMETRY"] == "1"
             assert "ANTHROPIC_API_KEY" not in env
             assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in env

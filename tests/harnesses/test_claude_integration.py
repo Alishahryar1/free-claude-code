@@ -122,7 +122,6 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(
         "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL",
         "CLAUDE_CODE_AUTO_MODE_SERVER",
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
         "CLAUDE_ENABLE_STREAM_WATCHDOG",
         "CLAUDE_ENABLE_BYTE_WATCHDOG",
         "API_FORCE_IDLE_TIMEOUT",
@@ -138,9 +137,7 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(
         "value": TOKEN,
         "extra": "keep",
     }
-    assert (
-        object_payload(entries["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])["value"] == "190000"
-    )
+    assert "CLAUDE_CODE_AUTO_COMPACT_WINDOW" not in entries
     assert object_payload(entries["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"])["value"] == "1"
     assert object_payload(entries["CLAUDE_CODE_AUTO_MODE_SERVER"])["value"] == "1"
     for name in (

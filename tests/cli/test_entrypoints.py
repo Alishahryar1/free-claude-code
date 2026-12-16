@@ -482,7 +482,7 @@ def test_claude_child_env_targets_current_proxy_config(auto_mode_server: str) ->
     assert env["ANTHROPIC_AUTH_TOKEN"] == "proxy-token"
     assert env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"
     assert env["CLAUDE_CODE_AUTO_MODE_SERVER"] == auto_mode_server
-    assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "190000"
+    assert "CLAUDE_CODE_AUTO_COMPACT_WINDOW" not in env
     assert env["DISABLE_AUTOUPDATER"] == "0"
     assert env["DISABLE_FEEDBACK_COMMAND"] == "1"
     assert env["DISABLE_ERROR_REPORTING"] == "1"

@@ -8,7 +8,12 @@ from typing import cast
 
 from free_claude_code.config.server_urls import same_proxy_url
 from free_claude_code.core.json_types import JsonObject
-from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
+from free_claude_code.harnesses.claude import (
+    HOST_MANAGED,
+    LEGACY_CLAUDE_AUTO_COMPACT_VALUE,
+    LEGACY_CLAUDE_AUTO_COMPACT_WINDOW,
+    claude_ide_values,
+)
 from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
 
 _ENV = "claudeCode.environmentVariables"
@@ -82,7 +87,15 @@ def _connect(
 ) -> bool:
     before = json.dumps(document, allow_nan=False)
     document[_LOGIN] = True
-    entries[:] = [entry for entry in entries if entry["name"] != HOST_MANAGED]
+    entries[:] = [
+        entry
+        for entry in entries
+        if entry["name"] != HOST_MANAGED
+        and not (
+            entry["name"] == LEGACY_CLAUDE_AUTO_COMPACT_WINDOW
+            and entry["value"] == LEGACY_CLAUDE_AUTO_COMPACT_VALUE
+        )
+    ]
     remaining = dict(values)
     for entry in entries:
         name = cast(str, entry["name"])
@@ -115,6 +128,10 @@ def _disconnect(
         entry
         for entry in entries
         if entry["name"] not in values and entry["name"] != HOST_MANAGED
+        and not (
+            entry["name"] == LEGACY_CLAUDE_AUTO_COMPACT_WINDOW
+            and entry["value"] == LEGACY_CLAUDE_AUTO_COMPACT_VALUE
+        )
     ]
     if len(retained) != len(entries):
         if retained:

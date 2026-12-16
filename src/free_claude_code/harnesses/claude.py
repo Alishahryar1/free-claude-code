@@ -4,7 +4,8 @@ from collections.abc import Mapping
 
 from free_claude_code.harnesses.environment import client_environment
 
-CLAUDE_CODE_AUTO_COMPACT_WINDOW = "190000"
+LEGACY_CLAUDE_AUTO_COMPACT_WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+LEGACY_CLAUDE_AUTO_COMPACT_VALUE = "190000"
 CLAUDE_BINARY_NAME = "claude"
 # Claude drops host-managed credentials from background agents; FCC wrote it before.
 HOST_MANAGED = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
@@ -17,7 +18,6 @@ def claude_proxy_values(proxy_root_url: str, auth_token: str) -> dict[str, str]:
         "ANTHROPIC_AUTH_TOKEN": auth_token,
         "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": CLAUDE_CODE_AUTO_COMPACT_WINDOW,
         # Keep Claude waiting while FCC handles provider recovery.
         "CLAUDE_ENABLE_STREAM_WATCHDOG": "0",
         "CLAUDE_ENABLE_BYTE_WATCHDOG": "0",
@@ -46,10 +46,13 @@ def build_claude_proxy_env(
     """Return the canonical environment for Claude Code proxy sessions."""
 
     # Claude's aggregate traffic flag also suppresses gateway model discovery.
-    return client_environment(
+    env = client_environment(
         base_env,
         proxy_root_url=proxy_root_url,
         remove_prefixes=("ANTHROPIC_",),
         remove_keys=("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", HOST_MANAGED),
         updates=claude_proxy_values(proxy_root_url, auth_token),
     )
+    if env.get(LEGACY_CLAUDE_AUTO_COMPACT_WINDOW) == LEGACY_CLAUDE_AUTO_COMPACT_VALUE:
+        env.pop(LEGACY_CLAUDE_AUTO_COMPACT_WINDOW)
+    return env

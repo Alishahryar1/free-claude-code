@@ -136,3 +136,31 @@ def test_claude_launch_extends_waiting_without_changing_retries(
             assert env[name] == retry_value
     for name in expected:
         assert os.environ[name] == "1"
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        (None, None),
+        ("190000", None),
+        ("500000", "500000"),
+    ],
+)
+def test_claude_launcher_does_not_force_legacy_compact_window(
+    configured: str | None,
+    expected: str | None,
+    launch_capture: LaunchCapture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if configured is None:
+        monkeypatch.delenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", raising=False)
+    else:
+        monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", configured)
+
+    launch("claude", [])
+
+    env = launch_capture.environments[0]
+    if expected is None:
+        assert "CLAUDE_CODE_AUTO_COMPACT_WINDOW" not in env
+    else:
+        assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == expected
