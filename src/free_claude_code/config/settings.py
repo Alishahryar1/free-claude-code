@@ -206,6 +206,7 @@ class Settings(BaseModel):
             "model_opus",
             "model_sonnet",
             "model_haiku",
+            "model_embeddings",
             "model_fallbacks",
         ):
             value: str | tuple[ModelFallback, ...] | None = getattr(self, field)
@@ -273,6 +274,12 @@ class Settings(BaseModel):
     model_fallbacks: ModelFallbacks = Field(
         default=None,
         validation_alias="MODEL_FALLBACKS",
+    )
+
+    # Default embedding model (optional, use MODEL when unset)
+    # Format: provider_type/model/name
+    model_embeddings: OptionalNonEmptyString = Field(
+        default=None, validation_alias="MODEL_EMBEDDINGS"
     )
 
     # ==================== Provider Rate Limiting ====================
@@ -496,7 +503,12 @@ class Settings(BaseModel):
         return ",".join(schemes)
 
     @field_validator(
-        "model", "model_fable", "model_opus", "model_sonnet", "model_haiku"
+        "model",
+        "model_fable",
+        "model_opus",
+        "model_sonnet",
+        "model_haiku",
+        "model_embeddings",
     )
     @classmethod
     def validate_model_format(cls, v: str | None) -> str | None:

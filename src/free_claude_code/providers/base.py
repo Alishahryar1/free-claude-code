@@ -10,6 +10,7 @@ from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.embeddings import EmbeddingsRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
@@ -85,3 +86,9 @@ class BaseProvider(ABC):
         self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         """Validate the request before yielding OpenAI Responses SSE events."""
+
+    def stream_embeddings(
+        self, request: EmbeddingsRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        """Validate the request before yielding an OpenAI-compatible embeddings response."""
+        raise InvalidRequestError("This provider does not support embeddings execution.")

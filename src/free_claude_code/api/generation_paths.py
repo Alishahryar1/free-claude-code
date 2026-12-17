@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-type WireApi = Literal["messages", "responses", "gemini", "chat"]
+type WireApi = Literal["messages", "responses", "gemini", "chat", "embeddings"]
 
 _GEMINI_ACTIONS = (":generateContent", ":streamGenerateContent")
 
@@ -14,6 +14,8 @@ def generation_api(path: str) -> WireApi | None:
         return "responses"
     if path == "/v1/chat/completions":
         return "chat"
+    if path == "/v1/embeddings":
+        return "embeddings"
     if path.startswith("/v1beta/models/"):
         return "gemini"
     # Gemini SDKs with a custom base URL call /v1/models/... too. OpenAI clients

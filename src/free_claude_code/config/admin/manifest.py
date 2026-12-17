@@ -127,6 +127,16 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         ),
     ),
     ConfigFieldSpec(
+        "MODEL_EMBEDDINGS",
+        "Default Embedding Model",
+        "models",
+        "optional_model",
+        description=(
+            "Provider/model used for /v1/embeddings requests that do not specify a "
+            "model. Leave unset to require a model on every embeddings request."
+        ),
+    ),
+    ConfigFieldSpec(
         "REASONING_POLICY",
         "Default Effort",
         "models",

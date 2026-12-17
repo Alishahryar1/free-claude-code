@@ -24,6 +24,7 @@ from free_claude_code.core.anthropic import (
 )
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.embeddings import EmbeddingsRequest
 from free_claude_code.core.gateway_model_ids import (
     DESKTOP_MODEL_PREFIX,
     DESKTOP_NO_THINKING_PREFIX,
@@ -119,6 +120,12 @@ class RoutedChatRequest:
 @dataclass(frozen=True, slots=True)
 class RoutedTokenCountRequest:
     request: TokenCountRequest | NativeTokenCountRequest
+    resolved: ResolvedModelRoute
+
+
+@dataclass(frozen=True, slots=True)
+class RoutedEmbeddingsRequest:
+    request: EmbeddingsRequest
     resolved: ResolvedModelRoute
 
 
@@ -391,4 +398,16 @@ class ModelRouter:
             reasoning=resolve_chat_reasoning_policy(
                 request, resolved.reasoning_preference
             ),
+        )
+
+    def resolve_embeddings_request(
+        self, request: EmbeddingsRequest
+    ) -> RoutedEmbeddingsRequest:
+        """Route an embeddings request to its primary provider model."""
+        resolved = self.resolve(request.model)
+        return RoutedEmbeddingsRequest(
+            request=request.model_copy(
+                update={"model": resolved.primary.provider_model}, deep=True
+            ),
+            resolved=resolved,
         )

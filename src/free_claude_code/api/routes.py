@@ -26,6 +26,7 @@ from free_claude_code.core.anthropic.native import (
 )
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.embeddings import EmbeddingsRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -39,7 +40,7 @@ from .dependencies import (
     require_proxy_auth,
     resolve_provider,
 )
-from .handlers import MessagesHandler, ResponsesHandler, TokenCountHandler
+from .handlers import EmbeddingsHandler, MessagesHandler, ResponsesHandler, TokenCountHandler
 from .handlers.chat import ChatHandler
 from .handlers.gemini import GeminiHandler
 from .inline_system_turns import reject_inline_system_turns
@@ -322,6 +323,33 @@ async def create_response(
 
 @router.api_route("/v1/responses", methods=["HEAD", "OPTIONS"])
 async def probe_responses(_auth=Depends(require_proxy_auth)):
+    return _probe_response("POST, HEAD, OPTIONS")
+
+
+@router.post("/v1/embeddings")
+async def create_embeddings(
+    request: Request,
+    request_data: EmbeddingsRequest,
+    services: ApiServices = Depends(get_services),
+    _auth=Depends(require_proxy_auth),
+):
+    """Create embeddings through an OpenAI-compatible endpoint."""
+    lease = await services.requests.acquire()
+    try:
+        handler = EmbeddingsHandler(
+            lease.settings,
+            _provider_resolver(lease),
+            generation_id=lease.generation_id,
+            request_headers=request.headers,
+            model_info_lookup=lease.model_info,
+        )
+        return await handler.create(request_data, request_id=get_request_id(request))
+    finally:
+        await lease.release()
+
+
+@router.api_route("/v1/embeddings", methods=["HEAD", "OPTIONS"])
+async def probe_embeddings(_auth=Depends(require_proxy_auth)):
     return _probe_response("POST, HEAD, OPTIONS")
 
 
