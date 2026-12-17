@@ -1,5 +1,6 @@
 """Provider identity, HTTP resource ownership, and model discovery."""
 
+import json
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 from typing import override
@@ -11,6 +12,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.embeddings import EmbeddingsRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
@@ -228,3 +230,21 @@ class OpenAIChatProvider(BaseProvider):
         self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         return self._chat.stream_responses(request, call)
+
+    @override
+    def stream_embeddings(
+        self, request: EmbeddingsRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        async def _stream() -> AsyncIterator[StreamOutput]:
+            response = await self._client.embeddings.create(
+                model=request.model,
+                input=request.input,
+                user=request.user,
+                encoding_format=request.encoding_format,
+                dimensions=request.dimensions,
+                extra_body=request.extra_body,
+            )
+            payload = response.model_dump(mode="json", exclude_none=True)
+            yield StreamOutput((f"data: {json.dumps(payload)}\n\n",))
+
+        return _stream()

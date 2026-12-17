@@ -71,7 +71,7 @@ def create_app(services: ApiServices) -> FastAPI:
 
     @app.exception_handler(HTTPException)
     async def public_http_error_handler(request: Request, exc: HTTPException):
-        if generation_api(request.url.path) == "chat":
+        if generation_api(request.url.path) in {"chat", "embeddings"}:
             return JSONResponse(
                 status_code=exc.status_code,
                 headers=exc.headers,
@@ -136,16 +136,19 @@ def create_app(services: ApiServices) -> FastAPI:
             message_summary=message_summary,
             tool_names=tool_names,
         )
-        if generation_api(request.url.path) in {"gemini", "chat"}:
+        if generation_api(request.url.path) in {"gemini", "chat", "embeddings"}:
             message = "; ".join(
                 f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
                 for error in errors
             )
+            if generation_api(request.url.path) == "gemini":
+                return JSONResponse(
+                    status_code=400,
+                    content=gemini_error_payload(400, message),
+                )
             return JSONResponse(
                 status_code=400,
-                content=gemini_error_payload(400, message)
-                if generation_api(request.url.path) == "gemini"
-                else openai_error_payload(
+                content=openai_error_payload(
                     message=message, error_type="invalid_request_error"
                 ),
             )
@@ -199,7 +202,7 @@ def create_app(services: ApiServices) -> FastAPI:
             message = safe_exception_message(exc)
             if generation_api(request.url.path) == "gemini":
                 content = gemini_error_payload(500, message)
-            elif generation_api(request.url.path) in {"responses", "chat"}:
+            elif generation_api(request.url.path) in {"responses", "chat", "embeddings"}:
                 content = openai_error_payload(message=message, error_type="api_error")
             else:
                 content = anthropic_error_payload(

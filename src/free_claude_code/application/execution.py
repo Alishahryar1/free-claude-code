@@ -1,5 +1,6 @@
 """Provider execution shared by inbound API adapters."""
 
+import inspect
 import json
 from collections.abc import AsyncIterator, Callable, Mapping
 from types import MappingProxyType
@@ -13,6 +14,7 @@ from free_claude_code.core.anthropic import (
 )
 from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.gemini.tokens import estimate_gemini_input_tokens
+from free_claude_code.core.embeddings import EmbeddingsRequest
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     estimate_responses_input_tokens,
@@ -41,6 +43,7 @@ from .routing import (
     ProviderModelTarget,
     ResolvedModelRoute,
     RoutedChatRequest,
+    RoutedEmbeddingsRequest,
     RoutedGeminiRequest,
     RoutedMessagesRequest,
     RoutedNativeMessagesRequest,
@@ -383,6 +386,89 @@ class ProviderExecutor:
             request_id=request_id,
             open_candidate=open_candidate,
         )
+
+    def stream_embeddings(
+        self,
+        routed: RoutedEmbeddingsRequest,
+        *,
+        raw_log_payload: Callable[[], object],
+        request_id: str,
+    ) -> AsyncIterator[StreamOutput]:
+        """Execute one embeddings request through the primary provider.
+
+        Embeddings is a single non-streaming request/response, so the provider
+        yields one StreamOutput with the complete JSON payload.
+        """
+
+        async def _stream() -> AsyncIterator[StreamOutput]:
+            target = routed.resolved.primary
+            provider = await self._provider_resolver(
+                target.provider_id, target.api_key_number
+            )
+            provider_stream = provider.stream_embeddings(
+                routed.request,
+                self._call(
+                    request_id=request_id,
+                    response_model=routed.resolved.original_model,
+                    reasoning=ReasoningPolicy.provider_default(),
+                    input_tokens=0,
+                    target=target,
+                    continuation=None,
+                ),
+            )
+            try:
+                async for output in provider_stream:
+                    yield output
+            finally:
+                close = getattr(provider_stream, "aclose", None)
+                if close is not None:
+                    result = close()
+                    if inspect.isawaitable(result):
+                        await result
+
+        trace_event(
+            stage="routing",
+            event="free_claude_code.api.route.resolved",
+            source="api",
+            request_id=request_id,
+            provider_id=routed.resolved.primary.provider_id,
+            provider_model=routed.resolved.primary.provider_model,
+            provider_model_ref=routed.resolved.primary.provider_model_ref,
+            fallback_count=0,
+            gateway_model=routed.resolved.original_model,
+            wire_api="embeddings",
+            reasoning_control="provider_default",
+            reasoning_effort=None,
+            reasoning_budget_tokens=None,
+        )
+        trace_event(
+            lambda: {
+                "snapshot": {
+                    "model": routed.request.model,
+                    "input_count": (
+                        len(routed.request.input)
+                        if isinstance(routed.request.input, list)
+                        else 1
+                    ),
+                }
+            },
+            stage="ingress",
+            event="free_claude_code.api.request.received",
+            source="api",
+            request_id=request_id,
+            input_count=(
+                len(routed.request.input)
+                if isinstance(routed.request.input, list)
+                else 1
+            ),
+        )
+        if self._log_raw_payloads:
+            logger.opt(lazy=True).debug(
+                "FULL_EMBEDDINGS_PAYLOAD [{}]: {}",
+                lambda: request_id,
+                raw_log_payload,
+            )
+        return _stream()
 
     def _call(
         self,

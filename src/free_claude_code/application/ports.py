@@ -8,6 +8,7 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import MessagesRequest
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.embeddings import EmbeddingsRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -58,6 +59,10 @@ class ProviderPort(Protocol):
 
     def stream_responses(
         self, request: OpenAIResponsesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]: ...
+
+    def stream_embeddings(
+        self, request: EmbeddingsRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]: ...
 
 
