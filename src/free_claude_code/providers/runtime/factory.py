@@ -61,6 +61,9 @@ _IMPLEMENTATIONS: dict[str, _Implementation] = {
     "mistral": _Implementation("free_claude_code.providers.mistral:MistralProvider"),
     "kilo": _Implementation("free_claude_code.providers.kilo:KiloProvider"),
     "deepseek": _Implementation("free_claude_code.providers.deepseek:DeepSeekProvider"),
+    "iflytek_token_plan": _Implementation(
+        "free_claude_code.providers.iflytek_token_plan:IFlytekTokenPlanProvider"
+    ),
     "lmstudio": _Implementation("free_claude_code.providers.lmstudio:LMStudioProvider"),
     "cloudflare": _Implementation(
         "free_claude_code.providers.cloudflare:CloudflareProvider",
