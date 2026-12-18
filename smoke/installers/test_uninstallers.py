@@ -47,11 +47,13 @@ def _create_windows_shortcut(
     shortcut_path: Path,
     target_path: Path,
     module_path: str,
+    arguments: str = "",
 ) -> None:
     shortcut_path.parent.mkdir(parents=True, exist_ok=True)
     env = os.environ | {
         "FCC_TEST_SHORTCUT": str(shortcut_path),
         "FCC_TEST_TARGET": str(target_path),
+        "FCC_TEST_ARGUMENTS": arguments,
         "PSMODULEPATH": module_path,
     }
     subprocess.run(
@@ -63,6 +65,7 @@ def _create_windows_shortcut(
                 "$shell = New-Object -ComObject WScript.Shell; "
                 "$shortcut = $shell.CreateShortcut($env:FCC_TEST_SHORTCUT); "
                 "$shortcut.TargetPath = $env:FCC_TEST_TARGET; "
+                "$shortcut.Arguments = $env:FCC_TEST_ARGUMENTS; "
                 "$shortcut.Save()"
             ),
         ],
@@ -755,7 +758,34 @@ function Get-Process {
         }
     }
 }
-$installer = [scriptblock]::Create([IO.File]::ReadAllText($env:FCC_UNINSTALLER))
+function Get-CimInstance {
+    [CmdletBinding()]
+    param([string] $ClassName, [string] $Filter)
+
+    if ([string]::IsNullOrWhiteSpace($env:FCC_RUNNING_PYTHON)) {
+        return
+    }
+    if ($ClassName -ne "Win32_Process") {
+        return
+    }
+    [pscustomobject] @{
+        ProcessId = 5151
+        Name = "python.exe"
+        CommandLine = "-m free_claude_code.cli.windows_shim $($env:FCC_RUNNING_PYTHON) --auto-started"
+    }
+}
+$installerSource = [IO.File]::ReadAllText($env:FCC_UNINSTALLER)
+$installerSource = $installerSource.Replace(
+    '[Environment]::GetEnvironmentVariable("Path", "User")',
+    '$env:FCC_TEST_USER_PATH'
+)
+if ($env:FCC_TEST_USER_PATH_OUT) {
+    $installerSource = $installerSource.Replace(
+        '[Environment]::SetEnvironmentVariable("Path", $updatedPath, "User")',
+        '[IO.File]::WriteAllText($env:FCC_TEST_USER_PATH_OUT, $updatedPath)'
+    )
+}
+$installer = [scriptblock]::Create($installerSource)
 $uninstallOptions = @{}
 if ($env:UNINSTALL_DRY_RUN -eq "1") {
     $uninstallOptions.DryRun = $true
@@ -805,6 +835,10 @@ if ($env:UNINSTALL_KEEP_INTEGRATIONS -eq "1") {
             "FAIL_STEP": "",
             "UNINSTALL_DRY_RUN": "0",
             "UNINSTALL_KEEP_INTEGRATIONS": "0",
+            "FCC_TEST_USER_PATH": "",
+            "FCC_TEST_USER_PATH_OUT": "",
+            "FCC_INSTALLER_NO_USER_PATH": "1",
+            "FCC_RUNNING_PYTHON": "",
         }
     )
     return PowerShellUninstallHarness(
@@ -886,6 +920,50 @@ def test_uninstall_ps1_preserves_unowned_desktop_shortcut(
     assert result.returncode == 0, result.stderr
     assert "not managed by Free Claude Code" in result.stdout
     assert desktop_shortcut.read_bytes() == original_shortcut
+
+
+def test_uninstall_ps1_removes_launch_shim_directory_from_user_path(
+    powershell_uninstall_harness: PowerShellUninstallHarness,
+) -> None:
+    shim_dir = powershell_uninstall_harness.fcc_home / "bin"
+    shim_dir.mkdir()
+    other = r"C:\Tools"
+    user_path_out = powershell_uninstall_harness.home / "user-path.txt"
+    powershell_uninstall_harness.env["FCC_INSTALLER_NO_USER_PATH"] = ""
+    powershell_uninstall_harness.env["FCC_TEST_USER_PATH"] = (
+        f"{other};{shim_dir};C:\\Dev"
+    )
+    powershell_uninstall_harness.env["FCC_TEST_USER_PATH_OUT"] = str(user_path_out)
+
+    result = powershell_uninstall_harness.run()
+
+    assert result.returncode == 0, result.stderr
+    assert user_path_out.read_text(encoding="utf-8") == f"{other};C:\\Dev"
+    assert not powershell_uninstall_harness.fcc_home.exists()
+
+
+def test_uninstall_ps1_removes_shim_desktop_shortcut(
+    powershell_uninstall_harness: PowerShellUninstallHarness,
+) -> None:
+    desktop_shortcut = (
+        Path(powershell_uninstall_harness.env["USERPROFILE"])
+        / "Desktop"
+        / "Free Claude Code.lnk"
+    )
+    pythonw = powershell_uninstall_harness.home / "pythonw.exe"
+    pythonw.write_text("", encoding="utf-8")
+    _create_windows_shortcut(
+        powershell_uninstall_harness.powershell,
+        desktop_shortcut,
+        pythonw,
+        powershell_uninstall_harness.env["PSMODULEPATH"],
+        arguments="-m free_claude_code.cli.windows_shim fcc-desktop",
+    )
+
+    result = powershell_uninstall_harness.run()
+
+    assert result.returncode == 0, result.stderr
+    assert not desktop_shortcut.exists()
 
 
 def test_uninstall_ps1_is_idempotent_when_tool_is_already_absent(
@@ -1045,6 +1123,38 @@ def test_uninstall_ps1_rejects_running_fcc_before_mutation(
         for name in FCC_COMMANDS
     )
     assert powershell_uninstall_harness.calls() == []
+
+
+def test_uninstall_ps1_rejects_shim_launched_python_process(
+    powershell_uninstall_harness: PowerShellUninstallHarness,
+) -> None:
+    powershell_uninstall_harness.env["FCC_RUNNING_PYTHON"] = "fcc-desktop"
+
+    result = powershell_uninstall_harness.run()
+
+    assert result.returncode != 0
+    assert "Free Claude Code via Python (PID 5151)" in " ".join(result.stderr.split())
+    assert powershell_uninstall_harness.fcc_home.exists()
+    assert powershell_uninstall_harness.calls() == []
+
+
+def test_uninstall_ps1_uses_shim_doctor_for_integration_cleanup(
+    powershell_uninstall_harness: PowerShellUninstallHarness,
+) -> None:
+    shim_dir = powershell_uninstall_harness.fcc_home / "bin"
+    shim_dir.mkdir()
+    (shim_dir / "fcc-doctor.cmd").write_text(
+        '@echo off\necho shim-doctor:%*>>"%CALL_LOG%"\nexit /b 0\n',
+        encoding="utf-8",
+    )
+
+    result = powershell_uninstall_harness.run(include_doctor=False)
+
+    assert result.returncode == 0, result.stderr
+    calls = powershell_uninstall_harness.calls()
+    assert "shim-doctor:--disconnect-integrations" in calls
+    assert "uv:tool uninstall free-claude-code" in calls
+    assert not powershell_uninstall_harness.fcc_home.exists()
 
 
 def test_uninstallers_guard_running_commands_and_preserve_shared_owners() -> None:
