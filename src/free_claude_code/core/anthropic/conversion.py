@@ -902,5 +902,7 @@ def build_base_request_body(
         body["tool_choice"] = AnthropicToOpenAIConverter.convert_tool_choice(
             tool_choice
         )
+        if tool_choice.get("disable_parallel_tool_use") is True:
+            body["parallel_tool_calls"] = False
 
     return body
