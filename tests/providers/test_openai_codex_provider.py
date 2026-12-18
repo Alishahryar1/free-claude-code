@@ -405,6 +405,50 @@ async def test_provider_uses_subscription_headers_and_visible_model_catalog() ->
 
 
 @pytest.mark.asyncio
+async def test_messages_keep_codex_affinity_per_claude_code_session() -> None:
+    sessions: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sessions.append(request.headers["session_id"])
+        return httpx2.Response(200, content=_complete_stream("hello").encode())
+
+    first = "f19abefa-dc13-432e-9217-7af3aa386525"
+    second = "b62620a5-75a1-4ae1-9963-96d3f3334350"
+    key = "x-claude-code-session-id"
+    provider = OpenAICodexProvider(
+        _config(),
+        auth=_FakeAuth(),
+        admission=_admission(),
+        transport=httpx2.MockTransport(handler),
+    )
+    header_cases: tuple[dict[str, str], ...] = (
+        {key: first},
+        {key.upper(): first.upper()},
+        {key: second},
+        {},
+        {},
+        {key: "invalid"},
+        {key: "invalid"},
+        {key: first, key.upper(): second},
+        {key: first, key.upper(): second},
+    )
+    try:
+        for headers in header_cases:
+            await _collect(
+                provider.stream_messages(
+                    _request(), provider_call("gpt-test", request_headers=headers)
+                )
+            )
+    finally:
+        await provider.cleanup()
+
+    assert len(sessions) == 9
+    assert sessions[0] == sessions[1]
+    assert first not in sessions and second not in sessions
+    assert len(set(sessions)) == 8
+
+
+@pytest.mark.asyncio
 async def test_generation_close_failure_preserves_success_and_permit() -> None:
     responses: list[_CloseTrackingResponse] = []
 
