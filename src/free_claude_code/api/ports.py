@@ -14,6 +14,7 @@ from free_claude_code.application.ports import RequestRuntimePort, TaskControlle
 from free_claude_code.application.web_tools.ports import WebToolsPort
 from free_claude_code.config.admin.custom_providers import CustomProviderMutation
 from free_claude_code.config.admin.state import ConfigInputValue, ValueState
+from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject
 
 
@@ -75,6 +76,9 @@ class AdminIntegrationsPort(Protocol):
 
 class AdminRuntimePort(Protocol):
     """Runtime operations exposed by the local Admin API."""
+
+    @property
+    def settings(self) -> Settings: ...
 
     async def apply_admin_config(
         self,

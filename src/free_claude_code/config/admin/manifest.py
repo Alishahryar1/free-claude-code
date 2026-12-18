@@ -233,6 +233,28 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         "number",
     ),
     ConfigFieldSpec(
+        "LOCAL_PROBE_TIMEOUT",
+        "Local Provider Check Timeout",
+        "runtime",
+        "number",
+        description=(
+            "Seconds to wait for the Admin availability check of a local "
+            "provider (LM Studio, llama.cpp, Ollama). Raise it when a local "
+            "server answers slowly, for example while a model loads."
+        ),
+    ),
+    ConfigFieldSpec(
+        "LOCAL_DISCOVERY_TIMEOUT",
+        "Local Provider Discovery Timeout",
+        "runtime",
+        "number",
+        description=(
+            "Total seconds allowed to fetch the model list from a local "
+            "provider. Raise it when model discovery times out on a slow "
+            "local server."
+        ),
+    ),
+    ConfigFieldSpec(
         "HOST",
         "Server Host",
         "runtime",

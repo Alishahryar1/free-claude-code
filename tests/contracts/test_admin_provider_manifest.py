@@ -13,6 +13,16 @@ def _test_value(value: str) -> ConfigValueState:
     return ConfigValueState(value=value, source="test")
 
 
+def test_local_timeout_settings_in_admin_manifest() -> None:
+    probe = FIELD_BY_KEY["LOCAL_PROBE_TIMEOUT"]
+    discovery = FIELD_BY_KEY["LOCAL_DISCOVERY_TIMEOUT"]
+
+    assert probe.settings_backed and probe.section_id == "runtime"
+    assert probe.resolved_default() == "1.5"
+    assert discovery.settings_backed and discovery.section_id == "runtime"
+    assert discovery.resolved_default() == "5.0"
+
+
 def test_every_catalog_env_key_has_an_admin_field_for_its_provider() -> None:
     missing: list[str] = []
 

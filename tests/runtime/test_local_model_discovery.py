@@ -21,7 +21,6 @@ from free_claude_code.providers.admission import (
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.runtime import ProviderRuntime
-from free_claude_code.runtime import provider_manager
 from free_claude_code.runtime.provider_manager import (
     ModelCatalogPublisher,
     ProviderRuntimeManager,
@@ -166,12 +165,9 @@ async def test_shutdown_cancels_owned_local_probes_and_cleans_providers() -> Non
 
 
 @pytest.mark.asyncio
-async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_readiness(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        provider_manager, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05, raising=False
-    )
+async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_readiness() -> (
+    None
+):
     entered = set()
     cancelled = set()
     all_started = asyncio.Event()
@@ -189,7 +185,12 @@ async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_read
         return list_models
 
     providers = {name: provider(error=held(name)) for name in LOCAL_IDS}
-    manager = manager_for(settings_from_env({"NVIDIA_NIM_API_KEY": "test"}), providers)
+    manager = manager_for(
+        settings_from_env(
+            {"NVIDIA_NIM_API_KEY": "test", "LOCAL_DISCOVERY_TIMEOUT": "0.05"}
+        ),
+        providers,
+    )
     try:
         manager.start_model_list_refresh()
         await asyncio.wait_for(all_started.wait(), 1)
@@ -355,9 +356,8 @@ async def test_local_endpoint_change_discards_old_inventory_on_failed_rediscover
 
 @pytest.mark.asyncio
 async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_quiet(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setattr(provider_manager, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05)
     controller = ProviderAdmissionController(
         provider_name="ollama",
         rate_limit=1000,
@@ -380,7 +380,10 @@ async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_
         name: provider(error=list_models if name == "ollama" else ConnectionError())
         for name in LOCAL_IDS
     }
-    manager = manager_for(providers=providers)
+    manager = manager_for(
+        Settings.model_validate({"LOCAL_DISCOVERY_TIMEOUT": "0.05"}),
+        providers=providers,
+    )
     try:
         result = await manager.refresh_model_list_cache()
         assert not result.failed_provider_ids
@@ -414,9 +417,8 @@ async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_
 )
 @pytest.mark.asyncio
 async def test_local_deadline_preserves_actual_failure_during_admission_backoff(
-    monkeypatch: pytest.MonkeyPatch, failure: Exception
+    failure: Exception,
 ) -> None:
-    monkeypatch.setattr(provider_manager, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05)
     controller = ProviderAdmissionController(
         provider_name="ollama",
         rate_limit=1000,
@@ -437,7 +439,10 @@ async def test_local_deadline_preserves_actual_failure_during_admission_backoff(
             broken, operation_kind=ProviderOperationKind.MODEL_DISCOVERY
         )
 
-    manager = manager_for(providers={"ollama": provider(error=list_models)})
+    manager = manager_for(
+        Settings.model_validate({"LOCAL_DISCOVERY_TIMEOUT": "0.05"}),
+        providers={"ollama": provider(error=list_models)},
+    )
     try:
         result = await manager.refresh_model_list_cache()
         assert result.failed_provider_ids == ("ollama",)
@@ -445,5 +450,23 @@ async def test_local_deadline_preserves_actual_failure_during_admission_backoff(
             "DNS lookup failed" if isinstance(failure, socket.gaierror) else "HTTP 503"
         )
         assert expected in result.failure_messages["ollama"]
+    finally:
+        await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_local_discovery_uses_configured_timeout() -> None:
+    async def slow():
+        await asyncio.sleep(0.2)
+        return frozenset({ProviderModelInfo("slow-model")})
+
+    manager = manager_for(
+        Settings.model_validate({"LOCAL_DISCOVERY_TIMEOUT": "2"}),
+        providers={"ollama": provider(error=slow)},
+    )
+    try:
+        result = await manager.refresh_provider("ollama")
+        assert result.failed_provider_ids == ()
+        assert manager.cached_model_ids()["ollama"] == {"slow-model"}
     finally:
         await manager.close()

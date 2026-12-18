@@ -47,8 +47,6 @@ ProviderRuntimeFactory = Callable[
 ConnectedProviderIds = Callable[[], tuple[str, ...]]
 CommitConfig = Callable[[], Awaitable[None]]
 
-LOCAL_DISCOVERY_TIMEOUT_SECONDS = 5.0
-
 
 def local_api_base(settings: Settings, descriptor: ProviderDescriptor) -> str | None:
     """Return the API base a local provider's adapter calls."""
@@ -328,7 +326,7 @@ class ProviderRuntimeManager:
 
             descriptor = PROVIDER_CATALOG.get(provider_id)
             timeout = (
-                LOCAL_DISCOVERY_TIMEOUT_SECONDS
+                generation.settings.local_discovery_timeout
                 if descriptor is not None and descriptor.local
                 else None
             )

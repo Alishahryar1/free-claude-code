@@ -47,6 +47,8 @@ RUNTIME_FIELDS = (
     "http_read_timeout",
     "http_write_timeout",
     "http_connect_timeout",
+    "local_probe_timeout",
+    "local_discovery_timeout",
     "log_level",
     "log_raw_api_payloads",
     "log_raw_sse_events",

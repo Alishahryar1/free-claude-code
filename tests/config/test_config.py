@@ -323,6 +323,8 @@ def test_settings_defaults_are_valid_and_nonempty() -> None:
     assert settings.http_read_timeout == 120.0
     assert settings.http_write_timeout == 30.0
     assert settings.http_connect_timeout == 30.0
+    assert settings.local_probe_timeout == 1.5
+    assert settings.local_discovery_timeout == 5.0
     assert settings.voice_note_enabled is True
     assert settings.whisper_device == "cpu"
     assert settings.whisper_model == "base"
@@ -368,6 +370,8 @@ def test_direct_settings_construction_performs_no_environment_io(
         ("MODEL", "deepseek/deepseek-chat", "deepseek/deepseek-chat"),
         ("PROVIDER_RATE_LIMIT", "20", 20),
         ("HTTP_READ_TIMEOUT", "600", 600.0),
+        ("LOCAL_PROBE_TIMEOUT", "0.25", 0.25),
+        ("LOCAL_DISCOVERY_TIMEOUT", "7.5", 7.5),
         ("FCC_OPEN_BROWSER", "false", False),
         ("REASONING_POLICY", "off", ReasoningPreference.OFF),
         ("GROQ_API_KEY", " secret ", (SecretStr("secret"),)),
