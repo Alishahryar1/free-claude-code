@@ -55,13 +55,20 @@ def _observe(exc: Exception) -> Observed:
 
 
 def _openai_status(
-    error_type: type[openai.APIStatusError], status_code: int, message: str
+    error_type: type[openai.APIStatusError],
+    status_code: int,
+    message: str,
+    *,
+    body: dict[str, object] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> Callable[[], Exception]:
     def build() -> Exception:
         request = httpx2.Request("POST", _URL)
-        response = httpx2.Response(status_code, request=request)
+        response = httpx2.Response(status_code, request=request, headers=headers)
         return error_type(
-            message, response=response, body={"error": {"message": message}}
+            message,
+            response=response,
+            body=body if body is not None else {"error": {"message": message}},
         )
 
     return build
@@ -327,6 +334,86 @@ _ROWS: dict[str, tuple[Callable[[], Exception], Observed]] = {
     "coded_context_window_on_read_timeout": (
         lambda: _CodedReadTimeout("context_length_exceeded"),
         _o(K.CONTEXT_WINDOW_EXCEEDED, 400, False),
+    ),
+    "codex_usage_not_included": (
+        _openai_status(
+            openai.RateLimitError,
+            429,
+            "not included",
+            body={"error": {"type": "usage_not_included", "message": "not included"}},
+        ),
+        _o(K.RATE_LIMIT, 429, False),
+    ),
+    "codex_insufficient_quota": (
+        _openai_status(
+            openai.RateLimitError,
+            429,
+            "insufficient quota",
+            body={"error": {"type": "insufficient_quota", "message": "no quota"}},
+        ),
+        _o(K.RATE_LIMIT, 429, False),
+    ),
+    "codex_credit_balance_exhausted": (
+        _openai_status(
+            openai.RateLimitError,
+            429,
+            "credits exhausted",
+            body={
+                "error": {
+                    "type": "usage_limit_reached",
+                    "code": "credit_balance_exhausted",
+                    "resets_in_seconds": 600,
+                }
+            },
+        ),
+        _o(K.RATE_LIMIT, 429, False),
+    ),
+    "codex_organization_usage_limit_exceeded": (
+        _openai_status(
+            openai.RateLimitError,
+            429,
+            "org limit",
+            body={"error": {"code": "organization_usage_limit_exceeded"}},
+        ),
+        _o(K.RATE_LIMIT, 429, False),
+    ),
+    "codex_spend_limit_reached": (
+        _openai_status(
+            openai.RateLimitError,
+            429,
+            "spend limit",
+            body={
+                "error": {
+                    "type": "usage_limit_reached",
+                    "code": "spend_limit_reached",
+                }
+            },
+        ),
+        _o(K.RATE_LIMIT, 429, False),
+    ),
+    "codex_usage_limit_reached_without_reset": (
+        _openai_status(
+            openai.RateLimitError,
+            429,
+            "usage limit reached",
+            body={"error": {"type": "usage_limit_reached", "message": "limit hit"}},
+        ),
+        _o(K.RATE_LIMIT, 429, False),
+    ),
+    "codex_usage_limit_reached_with_reset_stays_retryable_for_cooldown": (
+        _openai_status(
+            openai.RateLimitError,
+            429,
+            "usage limit reached",
+            body={
+                "error": {
+                    "type": "usage_limit_reached",
+                    "message": "limit hit",
+                    "resets_in_seconds": 10395,
+                }
+            },
+        ),
+        _o(K.RATE_LIMIT, 429, True, transient=429),
     ),
 }
 

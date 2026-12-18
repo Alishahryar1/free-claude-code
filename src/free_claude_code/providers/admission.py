@@ -1,11 +1,12 @@
 """Provider-owned admission, concurrency, and coordinated retry lifecycle."""
 
 import asyncio
+import json
 import random
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -16,7 +17,10 @@ from typing import Protocol, TypeVar
 from loguru import logger
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
-from free_claude_code.core.diagnostics import reported_http_status
+from free_claude_code.core.diagnostics import (
+    attached_upstream_error_body,
+    reported_http_status,
+)
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     current_stream_delivery,
@@ -39,7 +43,7 @@ from free_claude_code.providers.recovery_policy import (
     StartCooldown,
     Wait,
     on_failure,
-    retry_after_seconds,
+    retry_after_from_response,
 )
 
 T = TypeVar("T")
@@ -841,8 +845,10 @@ class ProviderAdmissionController:
             FailedAttempt(
                 attempt=execution.attempts_started,
                 can_retry=execution.can_attempt,
-                retry_after=retry_after_seconds(
-                    _retry_after_header(error), now=datetime.now(UTC)
+                retry_after=retry_after_from_response(
+                    _response_headers(error),
+                    _error_body(error),
+                    now=datetime.now(UTC),
                 ),
             ),
             None
@@ -1186,7 +1192,41 @@ class ProviderAdmissionController:
         return f"Provider transient error ({type(error).__name__})"
 
 
-def _retry_after_header(error: Exception) -> object:
-    response = getattr(error, "response", None)
+def _response_headers(error: Exception) -> dict[str, str] | None:
+    response: object = getattr(error, "response", None)
     headers: object = getattr(response, "headers", None)
-    return headers.get("retry-after") if isinstance(headers, Mapping) else None
+    if not isinstance(headers, Mapping):
+        return None
+    return {
+        key: value
+        for key, value in headers.items()
+        if isinstance(key, str) and isinstance(value, str)
+    }
+
+
+def _error_body(error: Exception) -> dict[str, object] | None:
+    candidates: list[object] = [
+        getattr(error, "body", None),
+        attached_upstream_error_body(error),
+    ]
+    response: object = getattr(error, "response", None)
+    if response is not None:
+        with suppress(Exception):
+            candidates.append(getattr(response, "content", None))
+    for raw in candidates:
+        if raw is None:
+            continue
+        parsed: object = raw
+        if isinstance(parsed, bytes):
+            parsed = parsed.decode("utf-8", errors="replace")
+        if isinstance(parsed, str):
+            stripped = parsed.strip()
+            if not stripped:
+                continue
+            try:
+                parsed = json.loads(stripped)
+            except ValueError:
+                continue
+        if isinstance(parsed, Mapping):
+            return {key: value for key, value in parsed.items() if isinstance(key, str)}
+    return None

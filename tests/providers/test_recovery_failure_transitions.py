@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
 import pytest
 from httpx import HTTPStatusError
 
@@ -396,3 +397,128 @@ async def test_transitions_finish_without_yielding(clock: _Clock) -> None:
     await asyncio.sleep(0)
     assert task.done()
     await attempt.aclose()
+
+
+def _codex_429(
+    *,
+    headers: dict[str, str] | None = None,
+    body: dict[str, object] | None = None,
+) -> HTTPStatusError:
+    request = httpx.Request("POST", "https://chatgpt.com/backend-api/codex/responses")
+    response = httpx.Response(
+        429,
+        request=request,
+        headers=headers,
+        json=body,
+    )
+    return HTTPStatusError("Too Many Requests", request=request, response=response)
+
+
+@pytest.mark.asyncio
+async def test_codex_usage_limit_body_starts_immediate_cooldown_and_fails_waiters(
+    clock: _Clock,
+):
+    controller = _controller()
+    leader = controller.start_execution(model="gpt-codex", request_id="req-1")
+    waiter = controller.start_execution(model="gpt-codex", request_id="req-2")
+    first = await _attempt(leader)
+    await _fail(first, _status_error(503))
+
+    waiter_task = asyncio.create_task(_attempt(waiter))
+    await asyncio.sleep(0)
+    assert not waiter_task.done()
+
+    clock.value += 2.0
+    probe = await _attempt(leader)
+    error = _codex_429(
+        headers={
+            "x-codex-primary-used-percent": "100",
+            "x-codex-primary-reset-after-seconds": "10395",
+        },
+        body={
+            "error": {
+                "type": "usage_limit_reached",
+                "message": "The usage limit has been reached",
+                "resets_in_seconds": 10395,
+            }
+        },
+    )
+    decision, rows = await _fail(probe, error)
+
+    assert not decision.retry_allowed
+    assert [row["event"] for row in rows] == ["provider.recovery.cooldown"]
+    assert isinstance(decision.error, ProviderRecoveryExhausted)
+    assert decision.error.retry_not_before == clock.value + 10395.0
+    with pytest.raises(ProviderRecoveryExhausted) as waiter_exc:
+        await asyncio.wait_for(waiter_task, timeout=1.0)
+    assert waiter_exc.value.retry_not_before == clock.value + 10395.0
+
+
+@pytest.mark.asyncio
+async def test_codex_header_only_usage_limit_starts_immediate_cooldown(clock: _Clock):
+    controller = _controller()
+    execution = controller.start_execution(model="gpt-codex", request_id="req-hdr")
+    error = _codex_429(
+        headers={
+            "x-codex-primary-used-percent": "100",
+            "x-codex-primary-reset-after-seconds": "10395",
+        },
+        body={"error": {"message": "Too many requests"}},
+    )
+
+    decision, rows = await _fail(await _attempt(execution), error)
+
+    assert not decision.retry_allowed
+    assert [row["event"] for row in rows] == [
+        "provider.recovery.opened",
+        "provider.recovery.cooldown",
+    ]
+    assert isinstance(decision.error, ProviderRecoveryExhausted)
+    assert decision.error.retry_not_before == clock.value + 10395.0
+
+
+@pytest.mark.asyncio
+async def test_codex_transient_429_below_100_percent_uses_normal_backoff(clock: _Clock):
+    controller = _controller()
+    execution = controller.start_execution(
+        model="gpt-codex", request_id="req-transient"
+    )
+    error = _codex_429(
+        headers={
+            "x-codex-primary-used-percent": "40",
+            "x-codex-primary-reset-after-seconds": "10395",
+        },
+        body={"error": {"type": "rate_limit_exceeded", "message": "Slow down"}},
+    )
+
+    decision, rows = await _fail(await _attempt(execution), error)
+
+    assert decision.retry_allowed
+    assert [row["event"] for row in rows] == [
+        "provider.recovery.opened",
+        "provider.retry.scheduled",
+    ]
+    assert rows[1]["delay_s"] == 2.0
+
+
+@pytest.mark.asyncio
+async def test_codex_json_bytes_body_without_headers_starts_cooldown(clock: _Clock):
+    controller = _controller()
+    execution = controller.start_execution(model="gpt-codex", request_id="req-bytes")
+    request = httpx.Request("POST", "https://chatgpt.com/backend-api/codex/responses")
+    response = httpx.Response(
+        429,
+        request=request,
+        content=b'{"error": {"type": "usage_limit_reached", "resets_in_seconds": 900}}',
+    )
+    error = HTTPStatusError("Too Many Requests", request=request, response=response)
+
+    decision, rows = await _fail(await _attempt(execution), error)
+
+    assert not decision.retry_allowed
+    assert [row["event"] for row in rows] == [
+        "provider.recovery.opened",
+        "provider.recovery.cooldown",
+    ]
+    assert isinstance(decision.error, ProviderRecoveryExhausted)
+    assert decision.error.retry_not_before == clock.value + 900.0
