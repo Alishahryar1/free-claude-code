@@ -21,7 +21,11 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.deepseek import DeepSeekProvider
-from free_claude_code.providers.model_listing import ModelListResponseError
+from free_claude_code.providers.model_listing import (
+    ModelListResponseError,
+    extract_openai_model_infos,
+    extract_tool_capable_model_infos,
+)
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.open_router import OpenRouterProvider
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
@@ -370,7 +374,11 @@ async def test_openrouter_lists_tool_metadata_with_thinking_support() -> None:
 
     assert infos == frozenset(
         {
-            ProviderModelInfo("reasoning-tool-model", supports_thinking=True),
+            ProviderModelInfo(
+                "reasoning-tool-model",
+                supports_thinking=True,
+                capabilities=("chat", "thinking"),
+            ),
             ProviderModelInfo("plain-tool-model", supports_thinking=False),
         }
     )
@@ -456,6 +464,165 @@ async def test_model_listing_propagates_upstream_errors() -> None:
         pytest.raises(RuntimeError, match="upstream unavailable"),
     ):
         await provider.list_model_infos()
+
+
+@pytest.mark.asyncio
+async def test_model_listing_captures_optional_upstream_metadata() -> None:
+    """Upstream context/pricing/capability fields are surfaced when present."""
+    provider = profiled_provider(
+        "llamacpp",
+        make_provider_config(api_key="llamacpp", base_url="http://localhost:8080/v1"),
+        admission=immediate_admission(),
+    )
+    with patch.object(
+        provider._client.models,
+        "list",
+        new_callable=AsyncMock,
+        return_value=SimpleNamespace(
+            data=[
+                SimpleNamespace(
+                    id="rich/model",
+                    context_window=128000,
+                    max_output_tokens=8192,
+                    vision=True,
+                    tools=True,
+                    pricing={"input": 0.0001, "output": 0.0002},
+                ),
+                SimpleNamespace(id="plain/model"),
+                SimpleNamespace(
+                    id="free/model",
+                    pricing={"input": 0, "output": 0},
+                ),
+                SimpleNamespace(
+                    id="negative/model",
+                    pricing={"input": -0.5, "output": 0.0002},
+                ),
+                SimpleNamespace(
+                    id="nonfinite/model",
+                    pricing={"input": float("nan"), "output": float("inf")},
+                ),
+            ]
+        ),
+    ):
+        infos = await provider.list_model_infos()
+
+    rich = next(info for info in infos if info.model_id == "rich/model")
+    assert rich.capabilities == ("chat", "vision", "tools")
+    assert rich.pricing is not None
+    assert rich.pricing.input == 0.0001
+    assert rich.pricing.output == 0.0002
+
+    # A bare id-only item keeps all optional metadata unset (backward compat).
+    plain = next(info for info in infos if info.model_id == "plain/model")
+    assert plain.capabilities == ()
+    assert plain.pricing is None
+
+    # Zero is a valid (free-tier) price and must be preserved per side.
+    free = next(info for info in infos if info.model_id == "free/model")
+    assert free.pricing is not None
+    assert free.pricing.input == 0.0
+    assert free.pricing.output == 0.0
+
+    # Invalid prices are dropped per side, never published.
+    negative = next(info for info in infos if info.model_id == "negative/model")
+    assert negative.pricing is not None
+    assert negative.pricing.input is None
+    assert negative.pricing.output == 0.0002
+
+    nonfinite = next(info for info in infos if info.model_id == "nonfinite/model")
+    assert nonfinite.pricing is None
+
+
+def test_capabilities_include_reasoning_inferred_from_supported_parameters() -> None:
+    """OpenRouter-style ``supported_parameters`` reasoning advertises thinking."""
+    infos = extract_openai_model_infos(
+        {"data": [{"id": "reasoner", "supported_parameters": ["reasoning", "tools"]}]},
+        provider_name="open_router",
+    )
+    reasoner = next(info for info in infos if info.model_id == "reasoner")
+    assert reasoner.capabilities == ("chat", "thinking")
+
+
+def test_pricing_ignores_overflowing_values() -> None:
+    """Values too large for a float are dropped instead of raising."""
+    infos = extract_openai_model_infos(
+        {"data": [{"id": "huge", "pricing": {"input": 10**400, "output": 0.5}}]},
+        provider_name="test",
+    )
+    huge = next(info for info in infos if info.model_id == "huge")
+    assert huge.pricing is not None
+    assert huge.pricing.input is None
+    assert huge.pricing.output == 0.5
+
+
+def test_tool_capable_extractor_surfaces_pricing_and_capabilities() -> None:
+    """OpenRouter's tool-capable extractor keeps pricing/capability metadata."""
+    infos = extract_tool_capable_model_infos(
+        {
+            "data": [
+                {
+                    "id": "openai/gpt-x",
+                    "supported_parameters": ["tools", "reasoning"],
+                    "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+                },
+                {
+                    "id": "openai/gpt-free",
+                    "supported_parameters": ["tools"],
+                    "pricing": {"prompt": "0", "completion": "free"},
+                },
+            ]
+        },
+        provider_name="open_router",
+    )
+    by_id = {info.model_id: info for info in infos}
+
+    info = by_id["openai/gpt-x"]
+    assert info.capabilities == ("chat", "thinking")
+    assert info.pricing is not None
+    # OpenRouter advertises USD per token; PCM publishes USD per 1K tokens.
+    assert info.pricing.input == pytest.approx(0.001)
+    assert info.pricing.output == pytest.approx(0.002)
+
+    # Malformed sides are dropped individually; zero remains a valid price.
+    free = by_id["openai/gpt-free"]
+    assert free.pricing is not None
+    assert free.pricing.input == 0.0
+    assert free.pricing.output is None
+
+
+def test_pricing_accepts_decimal_strings_without_scaling_generic_models() -> None:
+    """Generic extractors parse decimal-string prices in their published units."""
+    infos = extract_openai_model_infos(
+        {
+            "data": [
+                {"id": "stringy", "pricing": {"input": "0.0001", "output": "0.0002"}}
+            ]
+        },
+        provider_name="test",
+    )
+    stringy = next(info for info in infos if info.model_id == "stringy")
+    assert stringy.pricing is not None
+    assert stringy.pricing.input == pytest.approx(0.0001)
+    assert stringy.pricing.output == pytest.approx(0.0002)
+
+
+def test_pricing_rejects_malformed_and_overflowing_strings() -> None:
+    """Non-numeric and non-finite string prices are dropped, never raising."""
+    infos = extract_openai_model_infos(
+        {
+            "data": [
+                {"id": "malformed", "pricing": {"input": "free", "output": ""}},
+                {"id": "overflow", "pricing": {"input": "1e400", "output": "0.5"}},
+            ]
+        },
+        provider_name="test",
+    )
+    by_id = {info.model_id: info for info in infos}
+    assert by_id["malformed"].pricing is None
+    overflow = by_id["overflow"]
+    assert overflow.pricing is not None
+    assert overflow.pricing.input is None
+    assert overflow.pricing.output == 0.5
 
 
 class FakeProvider(BaseProvider):

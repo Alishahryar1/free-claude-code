@@ -115,6 +115,7 @@ async def test_model_catalog_extracts_modalities_and_exhaustive_reasoning_suppor
                 input_modalities=frozenset(
                     {ModelInputModality.TEXT, ModelInputModality.IMAGE}
                 ),
+                capabilities=("chat", "thinking"),
             ),
             ProviderModelInfo(
                 "text-only",

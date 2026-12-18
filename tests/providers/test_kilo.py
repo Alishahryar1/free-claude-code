@@ -485,6 +485,7 @@ async def test_model_list_filters_to_chat_tool_models_with_capabilities(
                 ),
                 context_window_tokens=200000,
                 max_output_tokens=16000,
+                capabilities=("chat", "thinking"),
             ),
             ProviderModelInfo("plain-tool", supports_thinking=False),
             ProviderModelInfo(
