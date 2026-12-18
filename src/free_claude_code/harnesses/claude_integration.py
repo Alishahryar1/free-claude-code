@@ -127,7 +127,8 @@ def _disconnect(
     retained = [
         entry
         for entry in entries
-        if entry["name"] not in values and entry["name"] != HOST_MANAGED
+        if entry["name"] not in values
+        and entry["name"] != HOST_MANAGED
         and not (
             entry["name"] == LEGACY_CLAUDE_AUTO_COMPACT_WINDOW
             and entry["value"] == LEGACY_CLAUDE_AUTO_COMPACT_VALUE

@@ -291,6 +291,42 @@ def test_refresh_connected_extends_waiting_without_changing_retries(
 
 
 @pytest.mark.parametrize(
+    ("saved", "expected"), [("190000", None), ("500000", "500000")]
+)
+@pytest.mark.parametrize("action", ["connect", "refresh", "disconnect"])
+def test_old_fixed_compact_window_is_removed_and_custom_value_survives(
+    tmp_path: Path, action: str, saved: str, expected: str | None
+) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(
+        json.dumps(
+            {
+                LOGIN: True,
+                ENV: [
+                    {"name": "ANTHROPIC_BASE_URL", "value": URL},
+                    {"name": "ANTHROPIC_AUTH_TOKEN", "value": TOKEN},
+                    {
+                        "name": "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+                        "value": "1",
+                    },
+                    {"name": "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "value": saved},
+                ],
+            }
+        )
+    )
+
+    if action == "refresh":
+        assert claude_integration.refresh_connected(path, URL, TOKEN)
+    else:
+        assert operate(path, action == "connect") == {"connected": action == "connect"}
+    entries = {
+        entry["name"]: entry["value"]
+        for entry in object_array(decode_object(path.read_text()).get(ENV, []))
+    }
+    assert entries.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW") == expected
+
+
+@pytest.mark.parametrize(
     "field,value",
     [
         ("ANTHROPIC_BASE_URL", "http://localhost:9000"),

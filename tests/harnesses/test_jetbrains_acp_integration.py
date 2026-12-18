@@ -190,6 +190,37 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
     ]
 
 
+@pytest.mark.parametrize(
+    ("saved", "expected"), [("190000", None), ("500000", "500000")]
+)
+@pytest.mark.parametrize("action", ["connect", "refresh"])
+def test_old_fixed_compact_window_is_removed_and_custom_value_survives(
+    files: tuple[Path, Path, Path], action: str, saved: str, expected: str | None
+) -> None:
+    config, registry, systems = files
+    install(registry, systems)
+    assert jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+    document = decode_object(config.read_text())
+    entry = object_payload(document["agent_servers"])["Claude Code (FCC)"]
+    object_payload(object_payload(entry)["env"])["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = (
+        saved
+    )
+    write(config, document)
+
+    if action == "refresh":
+        assert jb.refresh_connected(config, "http://localhost:9090", "rotated")
+    else:
+        assert jb.configure(config, "http://localhost:9090", "rotated", True)[
+            "connected"
+        ]
+    refreshed = object_payload(decode_object(config.read_text())["agent_servers"])[
+        "Claude Code (FCC)"
+    ]
+    env = object_payload(object_payload(refreshed)["env"])
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "rotated"
+    assert env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW") == expected
+
+
 def test_missing_installation_never_creates_config(
     files: tuple[Path, Path, Path],
 ) -> None:
