@@ -98,7 +98,7 @@ def test_messages_custom_tool_type_is_translated_to_native_gemini(
         ]
 
 
-def source_events(protocol: str):
+def source_events(protocol: str) -> list[JsonObject]:
     if protocol == "gemini":
         return [
             {
@@ -720,7 +720,11 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
     app = matrix_app(protocol, native_reply=reply, sdk_reply=reply)
     with TestClient(app) as client:
         path, body = ingress_request(wire, streaming)
+        if wire == "messages":
+            body["safeguards"] = [{"type": "dangerous_tool_use"}]
         first = response_value(client.post(path, json=body), wire, streaming)
+        if wire == "messages":
+            assert "safeguards" not in bodies[0]
         assert "Find 17." in json.dumps(first)
         path, body = ingress_request(wire, streaming, reply_history(first, wire))
         response_value(client.post(path, json=body), wire, streaming)

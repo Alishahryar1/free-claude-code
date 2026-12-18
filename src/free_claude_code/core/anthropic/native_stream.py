@@ -278,11 +278,17 @@ class NativeMessagesRelay:
     def feed(self, event_type: str, payload: Mapping[str, JsonValue]) -> str:
         self._state.accept(event_type, payload)
         body = self._indexes.project(event_type, payload)
-        if event_type == "message_start":
-            message = body.get("message")
-            if not isinstance(message, dict):
-                raise AssertionError("Validated message_start must contain a message.")
-            body["message"] = {**message, "model": self._public_model}
+        # Translated requests never ask this provider to review tool calls.
+        body.pop("safeguard_results", None)
+        if event_type in {"message_start", "message_delta"}:
+            key = "message" if event_type == "message_start" else "delta"
+            value = body[key]
+            assert isinstance(value, Mapping)
+            fields = dict(value)
+            fields.pop("safeguard_results", None)
+            if event_type == "message_start":
+                fields["model"] = self._public_model
+            body[key] = fields
         return _event(event_type, body)
 
 

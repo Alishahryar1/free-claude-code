@@ -48,7 +48,7 @@ from free_claude_code.core.openai_responses import (
 from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
@@ -109,7 +109,7 @@ class OpenAIResponsesTransport:
         self,
         *,
         client: AsyncOpenAI,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         provider_name: str,
         read_timeout_s: float,
@@ -557,8 +557,8 @@ class _ResponsesAttempt(TransportAttempt):
                 if (failed or context_exceeded) and group[-1][0] == upstream_event.type:
                     payload = group[-1][1]
                     continue
-                if frames := _present(presenter, group):
-                    yield completed_output(frames)
+                if packet := _present(presenter, group):
+                    yield packet
             if failed:
                 raise responses_stream_failure_from_event(upstream_event.type, payload)
             if context_exceeded:
@@ -580,8 +580,8 @@ class _ResponsesAttempt(TransportAttempt):
         if self._presenter is None:
             return
         for group in self._tool_buffer.abandon():
-            if frames := _present(self._presenter, group):
-                yield completed_output(frames)
+            if packet := _present(self._presenter, group):
+                yield packet
 
     @override
     def failure_payload(
@@ -601,7 +601,12 @@ class _ResponsesAttempt(TransportAttempt):
 def _present(
     presenter: ResponsesStreamPresenter,
     group: Iterable[tuple[str, JsonObject]],
-) -> tuple[str, ...]:
-    return tuple(
+) -> StreamOutput | None:
+    frames = tuple(
         event for kind, value in group for event in presenter.feed(kind, value)
+    )
+    if not frames:
+        return None
+    return completed_output(
+        frames, translated_chat=isinstance(presenter, ChatResponsesStream)
     )

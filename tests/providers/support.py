@@ -25,7 +25,11 @@ from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import (
+    ProviderAdmission,
+    ProviderAdmissionController,
+    _ClientAdmission,
+)
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
@@ -233,6 +237,12 @@ async def capture_openai_chat_wire_body(body: JsonObject) -> JsonObject:
 
     assert len(captured) == 1
     return captured[0]
+
+
+def bound_controller(admission: ProviderAdmission) -> ProviderAdmissionController:
+    """Compare credential recovery ownership independently of the client's slot."""
+    assert isinstance(admission, _ClientAdmission)
+    return admission._controller
 
 
 def immediate_admission(

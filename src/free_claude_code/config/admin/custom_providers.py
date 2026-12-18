@@ -27,7 +27,7 @@ def merge_custom_provider(
     snapshot: ManagedConfigSnapshot,
     mutation: CustomProviderMutation,
 ) -> str:
-    if snapshot.sources["custom_providers"] == ConfigSource.PROCESS:
+    if snapshot.sources["FCC_CUSTOM_PROVIDERS"] == ConfigSource.PROCESS:
         raise ValueError("Custom providers are managed by the process environment")
     definitions = {
         item.provider_id: item for item in snapshot.settings.custom_providers

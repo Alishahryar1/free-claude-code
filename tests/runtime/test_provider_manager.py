@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import MutableMapping
 from typing import cast, override
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -9,13 +10,15 @@ from pydantic import ValidationError
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ModelCatalogPort
-from free_claude_code.config.api_keys import normalize_api_keys
+from free_claude_code.config.loader import settings_from_env
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.mock_calls import keyword_arguments, positional_arguments
+from tests.providers.support import bound_controller
 from tests.runtime.catalog_support import finish_discovery, finish_publication
 
 
@@ -88,10 +91,8 @@ class RecordingModelCatalogPublisher:
         )
 
 
-def _settings(model: str) -> Settings:
-    return Settings().model_copy(
-        update={"model": model, "nvidia_nim_api_keys": normalize_api_keys("test-key")}
-    )
+def _settings(model: str, **env: str) -> Settings:
+    return settings_from_env({"MODEL": model, "NVIDIA_NIM_API_KEY": "test-key", **env})
 
 
 @pytest.mark.asyncio
@@ -409,6 +410,8 @@ async def test_replacement_keeps_leased_generation_open_until_final_release() ->
     ):
         with pytest.raises(ValidationError, match="frozen_instance"):
             settings.__setattr__("model", "nvidia_nim/mutated")
+        assert not isinstance(settings.providers, MutableMapping)
+        assert not isinstance(settings.providers["vertex"].options, MutableMapping)
     committed: list[str] = []
 
     generation_id = await manager.replace(
@@ -462,7 +465,9 @@ async def test_hot_replacement_shares_admission_and_retires_clients() -> None:
             assert isinstance(old_provider, NvidiaNimProvider)
             assert isinstance(new_provider, NvidiaNimProvider)
             assert new_provider is not old_provider
-            assert new_provider._admission is old_provider._admission
+            assert bound_controller(new_provider._admission) is bound_controller(
+                old_provider._admission
+            )
             assert (await old_lease.resolve_provider("nvidia_nim")) is old_provider
             clients[0].close.assert_not_awaited()
 
@@ -862,6 +867,41 @@ async def test_cancelled_shutdown_reuses_the_same_owned_cleanup_task() -> None:
     assert manager._closed
 
 
+@pytest.mark.parametrize(
+    ("provider_id", "before", "after", "kept"),
+    [
+        (
+            "lmstudio",
+            {},
+            {"LM_STUDIO_BASE_URL": PROVIDER_CATALOG["lmstudio"].default_base_url},
+            True,
+        ),
+        ("lmstudio", {}, {"LM_STUDIO_BASE_URL": "http://studio.test/v1"}, False),
+        ("lmstudio", {"LM_STUDIO_BASE_URL": "http://localhost:1234/v1/"}, {}, True),
+        ("ollama", {"OLLAMA_BASE_URL": "http://localhost:11434/"}, {}, True),
+        ("ollama", {"OLLAMA_BASE_URL": "http://localhost:11434/v1"}, {}, True),
+        ("ollama", {}, {"OLLAMA_BASE_URL": "http://localhost:11435"}, False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_local_model_cache_follows_the_effective_endpoint(
+    provider_id: str,
+    before: dict[str, str],
+    after: dict[str, str],
+    kept: bool,
+) -> None:
+    manager = ProviderRuntimeManager(
+        _settings("nvidia_nim/one", **before), runtime_factory=RuntimeFactory()
+    )
+    manager.cache_model_infos(provider_id, {ProviderModelInfo("cached")})
+
+    await manager.replace(_settings("nvidia_nim/one", **after), commit=AsyncMock())
+
+    cached = manager.cached_model_ids().get(provider_id)
+    assert (cached == frozenset({"cached"})) is kept
+    await manager.close()
+
+
 @pytest.mark.asyncio
 async def test_failed_shutdown_cleanup_is_retryable() -> None:
     factory = RuntimeFactory()
@@ -921,9 +961,7 @@ async def test_application_catalog_survives_generation_replacement() -> None:
 @pytest.mark.asyncio
 async def test_generation_lease_keeps_its_model_metadata_after_replacement() -> None:
     factory = RuntimeFactory()
-    first_settings = _settings("open_router/one").model_copy(
-        update={"open_router_api_keys": normalize_api_keys("open-router-key")}
-    )
+    first_settings = _settings("open_router/one", OPENROUTER_API_KEY="open-router-key")
     manager = ProviderRuntimeManager(first_settings, runtime_factory=factory)
     manager.cache_model_infos(
         "open_router",
@@ -971,9 +1009,7 @@ async def test_generation_lease_keeps_its_model_metadata_after_replacement() -> 
 @pytest.mark.asyncio
 async def test_replacement_prunes_and_rejects_removed_remote_provider_cache() -> None:
     factory = RuntimeFactory()
-    first_settings = _settings("open_router/one").model_copy(
-        update={"open_router_api_keys": normalize_api_keys("open-router-key")}
-    )
+    first_settings = _settings("open_router/one", OPENROUTER_API_KEY="open-router-key")
     manager = ProviderRuntimeManager(first_settings, runtime_factory=factory)
     manager.cache_model_infos("open_router", {ProviderModelInfo("old-model")})
 

@@ -17,7 +17,7 @@ from free_claude_code.core.openai_responses import (
 )
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
@@ -44,7 +44,7 @@ class OpenAIChatProvider(BaseProvider):
         *,
         profile: OpenAIChatProfile | None = None,
         behavior: OpenAIChatBehavior | None = None,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         default_headers: Mapping[str, str] | None = None,
         api_key_provider: OpenAIAsyncCredentialProvider | None = None,
@@ -63,7 +63,7 @@ class OpenAIChatProvider(BaseProvider):
         self._profile = behavior.profile
         self._provider_name = self._profile.provider_name
         self._api_key = config.api_key
-        self._base_url = self._profile.base_url(config.base_url).rstrip("/")
+        self._base_url = config.base_url.rstrip("/")
         self._admission = admission
         self._owns_client = client is None
         self._client = client or create_chat_client(

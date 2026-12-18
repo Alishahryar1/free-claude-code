@@ -8,6 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from free_claude_code.config.admin.credentials import CredentialSubmission
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers import credential_validation as validation
 
@@ -53,7 +54,7 @@ async def test_all_rows_use_their_own_credential_and_keep_result_order(
     clients = mock_http(monkeypatch, respond)
     credentials = tuple(SecretStr(f"key-{index}") for index in range(14))
     results = await validation.check_credentials(
-        Settings(GROQ_API_KEY="runtime-primary"),
+        settings_from_env({"GROQ_API_KEY": "runtime-primary"}),
         (CredentialSubmission("GROQ_API_KEY", credentials),),
     )
     assert set(seen) == {f"key-{index}" for index in range(14)}

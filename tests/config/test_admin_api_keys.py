@@ -68,7 +68,7 @@ async def test_reorder_replace_and_clear_masked_keys_round_trip(
         {"OPENAI_API_KEY": edit}, service._store.read().settings
     )
     assert prepared.valid
-    assert require_present(prepared.settings).openai_api_keys == tuple(
+    assert require_present(prepared.settings).providers["openai_api"].api_keys == tuple(
         map(SecretStr, ("private-third", "replacement", "private-first"))
     )
     await service.commit(prepared)
@@ -82,7 +82,7 @@ async def test_reorder_replace_and_clear_masked_keys_round_trip(
     )
     assert prepared.valid
     await service.commit(prepared)
-    assert service._store.read().settings.openai_api_keys == ()
+    assert service._store.read().settings.providers["openai_api"].api_keys == ()
     assert "OPENAI_API_KEY" not in service._store.read().managed
 
 

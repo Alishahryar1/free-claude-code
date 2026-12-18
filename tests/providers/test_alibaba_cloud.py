@@ -8,8 +8,8 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
-from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.model_capabilities import ModelInputModality
@@ -54,8 +54,8 @@ async def provider_for(
 ):
     from free_claude_code.providers.alibaba_cloud import AlibabaCloudProvider
 
-    settings = Settings(
-        ALIBABA_CLOUD_API_KEY="test-key", ALIBABA_CLOUD_BASE_URL=base_url
+    settings = settings_from_env(
+        {"ALIBABA_CLOUD_API_KEY": "test-key", "ALIBABA_CLOUD_BASE_URL": base_url}
     )
     config = build_provider_config(PROVIDER_CATALOG["alibaba_cloud"], settings)
     async with AsyncOpenAI(
@@ -77,20 +77,22 @@ async def provider_for(
 
 def test_configuration_defaults_and_region_override() -> None:
     descriptor = PROVIDER_CATALOG["alibaba_cloud"]
-    settings = Settings(ALIBABA_CLOUD_API_KEY=" key ")
+    settings = settings_from_env({"ALIBABA_CLOUD_API_KEY": " key "})
     config = build_provider_config(descriptor, settings)
     assert config.api_key == "key"
     assert config.base_url == BASE_URL
-    assert descriptor.configuration_attrs() == ("alibaba_cloud_api_keys",)
+    assert descriptor.configuration_envs() == ("ALIBABA_CLOUD_API_KEY",)
 
-    settings = Settings(
-        ALIBABA_CLOUD_API_KEY="regional-key",
-        ALIBABA_CLOUD_BASE_URL="https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
-        ALIBABA_CLOUD_PROXY="http://proxy.test:8080",
+    settings = settings_from_env(
+        {
+            "ALIBABA_CLOUD_API_KEY": "regional-key",
+            "ALIBABA_CLOUD_BASE_URL": "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+            "ALIBABA_CLOUD_PROXY": "http://proxy.test:8080",
+        }
     )
     config = build_provider_config(descriptor, settings)
     assert config.api_key == "regional-key"
-    assert config.base_url == settings.alibaba_cloud_base_url
+    assert config.base_url == settings.providers["alibaba_cloud"].base_url
     assert config.proxy == "http://proxy.test:8080"
 
 

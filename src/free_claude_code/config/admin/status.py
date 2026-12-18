@@ -8,7 +8,7 @@ from free_claude_code.config.provider_catalog import (
 )
 from free_claude_code.core.json_types import JsonObject
 
-from .manifest import FIELDS
+from .manifest import FIELD_BY_KEY, FIELDS
 from .state import ConfigValueState
 
 
@@ -39,29 +39,27 @@ def provider_config_status(
             )
             continue
 
-        configuration_attrs = descriptor.configuration_attrs()
-        configuration_keys = [
-            _field_key_for_settings_attr(attr) for attr in configuration_attrs
-        ]
-        missing_attrs = tuple(
-            attr
-            for attr in configuration_attrs
-            if not _value_for_settings_attr(state, attr)
-        )
+        configuration_keys = list(descriptor.configuration_envs())
         missing_configuration_keys = [
-            _field_key_for_settings_attr(attr) for attr in missing_attrs
+            key for key in configuration_keys if not _value(state, key)
         ]
 
         if descriptor.local:
-            base_url: str | None = None
-            if descriptor.base_url_attr is not None:
-                base_url = _value_for_settings_attr(state, descriptor.base_url_attr)
+            base_url = (
+                _value(state, descriptor.base_url_env)
+                if descriptor.base_url_env is not None
+                else None
+            )
             statuses.append(
                 {
                     **metadata,
                     "kind": "local",
-                    "status": "missing_url" if missing_attrs else "configured",
-                    "label": "Missing URL" if missing_attrs else "Configured",
+                    "status": "missing_url"
+                    if missing_configuration_keys
+                    else "configured",
+                    "label": "Missing URL"
+                    if missing_configuration_keys
+                    else "Configured",
                     "base_url": base_url or descriptor.default_base_url or "",
                     "configuration_keys": configuration_keys,
                     "missing_configuration_keys": missing_configuration_keys,
@@ -70,8 +68,8 @@ def provider_config_status(
             )
             continue
 
-        configured = not missing_attrs
-        missing_key = descriptor.credential_attr in missing_attrs
+        configured = not missing_configuration_keys
+        missing_key = descriptor.credential_env in missing_configuration_keys
         statuses.append(
             {
                 **metadata,
@@ -98,19 +96,6 @@ def provider_config_status(
     return statuses
 
 
-def _value_for_settings_attr(
-    state: Mapping[str, ConfigValueState], settings_attr: str
-) -> str | None:
-    for field in FIELDS:
-        if field.settings_attr == settings_attr:
-            entry = state.get(field.key)
-            value = entry.value if entry is not None else field.resolved_default()
-            return value
-    return None
-
-
-def _field_key_for_settings_attr(settings_attr: str) -> str:
-    for field in FIELDS:
-        if field.settings_attr == settings_attr:
-            return field.key
-    raise AssertionError(f"No admin field owns settings attribute {settings_attr!r}")
+def _value(state: Mapping[str, ConfigValueState], key: str) -> str | None:
+    entry = state.get(key)
+    return entry.value if entry is not None else FIELD_BY_KEY[key].resolved_default()

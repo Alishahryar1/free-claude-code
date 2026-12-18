@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from free_claude_code.config.api_keys import normalize_api_keys
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
@@ -27,7 +27,7 @@ async def test_workspace_replacement_retires_http_and_capabilities_with_lease() 
     ):
         def handle(request: httpx.Request):
             requests.append(request)
-            if settings.anthropic_workspace_id == "new":
+            if settings.providers["anthropic"].options["workspace_id"] == "new":
                 return httpx.Response(403, json={"error": {"type": "permission_error"}})
             if request.url.path == "/v1/models":
                 return httpx.Response(
@@ -38,7 +38,7 @@ async def test_workspace_replacement_retires_http_and_capabilities_with_lease() 
 
         owner = AnthropicProvider(
             build_provider_config(PROVIDER_CATALOG["anthropic"], settings),
-            workspace_id=settings.anthropic_workspace_id,
+            workspace_id=settings.providers["anthropic"].options["workspace_id"],
             admission=immediate_admission(max_attempts=1),
             transport=httpx.MockTransport(handle),
         )
@@ -48,11 +48,13 @@ async def test_workspace_replacement_retires_http_and_capabilities_with_lease() 
     async def commit():
         return None
 
-    settings = Settings(
-        MODEL="anthropic/same-model",
-        NVIDIA_NIM_API_KEY=(),
-        ANTHROPIC_API_KEY="old-key",
-        ANTHROPIC_WORKSPACE_ID="old",
+    settings = settings_from_env(
+        {
+            "MODEL": "anthropic/same-model",
+            "NVIDIA_NIM_API_KEY": (),
+            "ANTHROPIC_API_KEY": "old-key",
+            "ANTHROPIC_WORKSPACE_ID": "old",
+        }
     )
     manager = ProviderRuntimeManager(settings, runtime_factory=factory)
     old_lease = await manager.acquire()
@@ -62,10 +64,12 @@ async def test_workspace_replacement_retires_http_and_capabilities_with_lease() 
         assert isinstance(old, AnthropicProvider)
         record = await old.model_record("same-model")
         await manager.replace(
-            settings.model_copy(
-                update={
-                    "anthropic_api_keys": normalize_api_keys("new-key"),
-                    "anthropic_workspace_id": "new",
+            settings_from_env(
+                {
+                    "MODEL": "anthropic/same-model",
+                    "NVIDIA_NIM_API_KEY": (),
+                    "ANTHROPIC_API_KEY": "new-key",
+                    "ANTHROPIC_WORKSPACE_ID": "new",
                 }
             ),
             commit=commit,

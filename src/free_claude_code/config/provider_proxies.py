@@ -5,12 +5,11 @@ from collections.abc import Mapping
 import httpx
 
 from .provider_catalog import PROVIDER_CATALOG
-from .settings import ENV_KEY_BY_SETTING
 
 PROVIDER_PROXY_ENV_KEYS = tuple(
-    ENV_KEY_BY_SETTING[descriptor.proxy_attr]
+    descriptor.proxy_env
     for descriptor in PROVIDER_CATALOG.values()
-    if descriptor.proxy_attr is not None
+    if descriptor.proxy_env is not None
 )
 
 

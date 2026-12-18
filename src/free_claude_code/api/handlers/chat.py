@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+import simplejson
 from fastapi.responses import JSONResponse, Response
 
 from free_claude_code.api.request_errors import (
@@ -80,7 +81,16 @@ class ChatHandler:
             for frame in await collect_response(body, protocol="chat"):
                 for event in decoder.feed_frames(frame):
                     consume(event)
-            return JSONResponse(content=aggregate.result())
+            return Response(
+                content=simplejson.dumps(
+                    aggregate.result(),
+                    use_decimal=True,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                ),
+                media_type="application/json",
+            )
         except (Exception, BaseExceptionGroup) as error:
             return self._error(error, request_id)
 

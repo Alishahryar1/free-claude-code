@@ -19,7 +19,10 @@ from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import (
+    ProviderAdmission,
+    ProviderAdmissionController,
+)
 from free_claude_code.providers.anthropic_messages.request_policy import (
     MessagesModelCapabilities,
 )
@@ -270,7 +273,7 @@ def _events(text: str = "hello", stop: str = "end_turn") -> list[JsonObject]:
 
 def _transport(
     client: httpx.AsyncClient,
-    admission: ProviderAdmissionController | None = None,
+    admission: ProviderAdmission | None = None,
     capabilities: MessagesModelCapabilities = MessagesModelCapabilities(),
 ) -> AnthropicMessagesTransport:
     return AnthropicMessagesTransport(

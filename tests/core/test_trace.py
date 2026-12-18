@@ -114,10 +114,9 @@ def test_trace_redacts_credential_lists_and_all_catalog_aliases() -> None:
     from free_claude_code.core.trace import sanitize_trace_value
 
     owners = {
-        name
+        descriptor.credential_env
         for descriptor in PROVIDER_CATALOG.values()
-        for name in (descriptor.credential_env, descriptor.credential_attr)
-        if name
+        if descriptor.credential_env
     }
     values = {
         name: ["trace-first-sentinel", "trace-inactive-sentinel"] for name in owners

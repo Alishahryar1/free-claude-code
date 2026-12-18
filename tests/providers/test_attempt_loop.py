@@ -73,9 +73,15 @@ class _RecordingAdmission(ProviderAdmissionController):
 
     @override
     def start_execution(
-        self, *, request_id: str | None = None, model: str | None = None
+        self,
+        *,
+        request_id: str | None = None,
+        model: str | None = None,
+        api_key_number: int = 1,
     ) -> ProviderExecution:
-        execution = super().start_execution(request_id=request_id, model=model)
+        execution = super().start_execution(
+            request_id=request_id, model=model, api_key_number=api_key_number
+        )
         self.executions.append(execution)
         return execution
 
