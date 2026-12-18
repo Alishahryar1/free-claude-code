@@ -32,6 +32,7 @@ from .request_options import (
     NIM_REQUEST_POLICY,
     apply_nim_request_options,
     build_nim_request_body,
+    clamp_nim_effort,
 )
 from .retry import (
     clone_body_without_chat_template,
@@ -57,6 +58,10 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
 
     def __init__(self) -> None:
         super().__init__(_PROFILE)
+        # Reasoning-effort values each model's deployment rejected at least
+        # once, learned from in-stream "Invalid request" corrections. Used to
+        # clamp efforts before sending so known-bad values are not retried.
+        self._rejected_efforts: dict[str, set[str]] = {}
 
     @property
     @override
@@ -90,7 +95,23 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
     @override
     def prepare_create_body(self, body: dict[str, Any]) -> dict[str, Any]:
         """Strip private request metadata before calling NVIDIA NIM."""
+        self._apply_learned_effort_clamp(body)
         return body_without_nim_tool_argument_aliases(body)
+
+    def _apply_learned_effort_clamp(self, body: dict[str, Any]) -> None:
+        """Clamp an effort this model already rejected, before sending."""
+        model = body.get("model")
+        effort = body.get("reasoning_effort")
+        if not isinstance(model, str) or not isinstance(effort, str):
+            return
+        rejected = self._rejected_efforts.get(model)
+        if not rejected or effort not in rejected:
+            return
+        clamped = clamp_nim_effort(model, effort, rejected=frozenset(rejected))
+        if clamped is None:
+            body.pop("reasoning_effort", None)
+        else:
+            body["reasoning_effort"] = clamped
 
     @override
     def tool_argument_aliases(self, body: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -113,6 +134,10 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
             error_text = f"{error_text} {json.dumps(error_body, default=str)}"
         error_text = error_text.lower()
 
+        effort_proposal = self._effort_downgrade_proposal(error, body, error_text)
+        if effort_proposal is not None:
+            return effort_proposal
+
         if not bad_request_like:
             return None
 
@@ -123,6 +148,41 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
             return Proposal(retry_body, "dropped chat_template")
 
         return None
+
+    def _effort_downgrade_proposal(
+        self, error: Exception, body: dict[str, Any], error_text: str
+    ) -> Proposal | None:
+        """Learn from in-stream 'Invalid request' rejections of an effort.
+
+        NIM deployments with a narrower effort vocabulary answer HTTP 200 and
+        emit {"error":{"message":"Invalid request"}} as the first SSE event;
+        the OpenAI SDK surfaces that as openai.APIError without a status
+        code, so the bad_request_like gate never sees it. The rejected value
+        is remembered per model so later requests clamp before sending.
+        """
+        if isinstance(error, openai.BadRequestError):
+            return None
+        if "invalid request" not in error_text:
+            return None
+        model = body.get("model")
+        effort = body.get("reasoning_effort")
+        if not isinstance(model, str) or not isinstance(effort, str):
+            return None
+        rejected = self._rejected_efforts.setdefault(model, set())
+        if effort in rejected:
+            # Already learned as bad; the pre-send clamp should have
+            # prevented it, so never loop on the same correction.
+            return None
+        rejected.add(effort)
+        clamped = clamp_nim_effort(model, effort, rejected=frozenset(rejected))
+        retry_body = dict(body)
+        if clamped is None:
+            retry_body.pop("reasoning_effort", None)
+            note = f"dropped unsupported reasoning_effort={effort} for {model}"
+        else:
+            retry_body["reasoning_effort"] = clamped
+            note = f"downgraded reasoning_effort {effort} -> {clamped} for {model}"
+        return Proposal(retry_body, note)
 
     @override
     def failure_override(self, error: Exception) -> ExecutionFailure | None:
