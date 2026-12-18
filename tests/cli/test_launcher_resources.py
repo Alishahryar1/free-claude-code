@@ -1,6 +1,9 @@
 """Observe configuration while children run and after launch scopes unwind."""
 
 import os
+import subprocess
+import sys
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -70,6 +73,20 @@ def test_cleanup_after_partial_configuration(launch_capture: LaunchCapture) -> N
         launch("cline", [], exit_code=1)
     assert not launch_capture.commands
     assert list(launcher_temp_dir_path().iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACL inheritance")
+def test_windows_shared_base_inherits_parent_access() -> None:
+    # An owner-only base locks out normal runs once an elevated run owns it.
+    with ExitStack() as stack:
+        assert LaunchResources(stack).directory.is_dir()
+    acl = subprocess.run(
+        ["icacls", str(launcher_temp_dir_path())],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "(I)" in acl, acl
 
 
 def test_cleanup_after_directory_creation_error(launch_capture: LaunchCapture) -> None:
