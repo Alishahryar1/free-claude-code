@@ -517,12 +517,14 @@ function Add-KnownBinDirectories {
     }
     if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
         Add-PathEntry (Join-Path $env:LOCALAPPDATA "hermes\hermes-agent\bin")
-    }
-    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Add-PathEntry (Join-Path $env:LOCALAPPDATA "hermes\bin")
         Add-PathEntry (Join-Path $env:LOCALAPPDATA "Programs\OpenAI\Codex\bin")
         Add-PathEntry (Join-Path $env:LOCALAPPDATA "pi-node\current")
         Add-PathEntry (Join-Path $env:LOCALAPPDATA "Programs\Muse Code\bin")
         Add-PathEntry (Join-Path $env:LOCALAPPDATA "agy\bin")
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:HERMES_HOME)) {
+        Add-PathEntry (Join-Path $env:HERMES_HOME "bin")
     }
     if (-not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
         Add-PathEntry (Join-Path $env:APPDATA "npm")
