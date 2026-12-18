@@ -83,6 +83,7 @@ def test_hermes_config_pins_responses_catalog_and_fallbacks() -> None:
     }
     assert managed.config["fallback_providers"] == []
     assert managed.config["fallback_model"] == []
+    assert managed.config["gateway"] == {"unmanaged_idle_exit_seconds": 1}
     assert managed.config["model_overrides"] == {
         "custom": {
             "future_provider/unknown-model": {"context_window": 200000},
