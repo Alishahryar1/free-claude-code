@@ -25,7 +25,7 @@ from tests.core.test_native_gemini_history import ORIGIN
 from tests.wire_payload import array_payload, object_array
 
 
-def recovered(*, echo: bool = True):
+def recovered(*, echo: bool = True) -> ReplayRecord:
     return ReplayRecord(
         ORIGIN,
         {
@@ -46,7 +46,7 @@ def recovered(*, echo: bool = True):
     )
 
 
-def request(record: ReplayRecord):
+def request(record: ReplayRecord) -> dict[str, list[JsonObject]]:
     return {
         "contents": [
             {"role": "user", "parts": [{"text": "original"}]},

@@ -1,7 +1,6 @@
 """Gemini tool batches retain their result boundary and signed call ordering."""
 
 from copy import deepcopy
-from typing import Any, cast
 
 import pytest
 
@@ -23,40 +22,30 @@ ORIGIN = ReplayOrigin(
 )
 
 
-def parallel_turn(shared_name: bool = False):
-    native: dict[str, Any] = {
-        "role": "model",
-        "parts": [
+def parallel_turn(
+    shared_name: bool = False,
+) -> tuple[JsonObject, JsonObject, list[JsonObject]]:
+    parts: list[JsonObject] = []
+    blocks: list[JsonObject] = []
+    for call_id, name, value in [("a", "first", "A"), ("b", "second", "B")]:
+        tool = "echo" if shared_name else name
+        args = {"value": value}
+        parts.append(
             {
-                "functionCall": {
-                    "id": call_id,
-                    "name": "echo" if shared_name else name,
-                    "args": {"value": value},
-                },
+                "functionCall": {"id": call_id, "name": tool, "args": args},
                 "thoughtSignature": f"signature-{call_id}",
             }
-            for call_id, name, value in [("a", "first", "A"), ("b", "second", "B")]
-        ],
-    }
-    assistant = {
-        "role": "assistant",
-        "content": [
-            {
-                "type": "tool_use",
-                "id": part["functionCall"]["id"],
-                "name": part["functionCall"]["name"],
-                "input": part["functionCall"]["args"],
-            }
-            for part in cast(list[dict[str, Any]], native["parts"])
-        ]
-        + [
-            {
-                "type": "redacted_thinking",
-                "data": encode_replay(ReplayRecord(ORIGIN, native)),
-            }
-        ],
-    }
-    results = [
+        )
+        blocks.append({"type": "tool_use", "id": call_id, "name": tool, "input": args})
+    native: JsonObject = {"role": "model", "parts": parts}
+    blocks.append(
+        {
+            "type": "redacted_thinking",
+            "data": encode_replay(ReplayRecord(ORIGIN, native)),
+        }
+    )
+    assistant: JsonObject = {"role": "assistant", "content": blocks}
+    results: list[JsonObject] = [
         {
             "type": "tool_result",
             "tool_use_id": "a",
@@ -95,9 +84,7 @@ def test_parallel_results_share_one_turn_before_followup(
     )
     before = request.model_dump()
     body = messages_to_gemini(request)
-    prepared = cast(
-        dict[str, Any], prepare_history(body, ORIGIN, scope=HistoryMode.ALL)
-    )
+    prepared = prepare_history(body, ORIGIN, scope=HistoryMode.ALL)
     assert prepared["contents"] == [
         native,
         {
@@ -141,51 +128,40 @@ def test_trailing_prompt_and_image_result_keep_their_own_positions() -> None:
             },
         ],
     }
-    body = cast(
-        dict[str, Any],
-        messages_to_gemini(
-            MessagesRequest(
-                model="models/test",
-                messages=[
-                    assistant,
-                    {"role": "user", "content": [results[1]]},
-                    {
-                        "role": "user",
-                        "content": [results[0], {"type": "text", "text": "Summarize"}],
-                    },
-                ],
-            )
-        ),
+    body = messages_to_gemini(
+        MessagesRequest(
+            model="models/test",
+            messages=[
+                assistant,
+                {"role": "user", "content": [results[1]]},
+                {
+                    "role": "user",
+                    "content": [results[0], {"type": "text", "text": "Summarize"}],
+                },
+            ],
+        )
     )
-    contents: list[JsonObject] = body["contents"]
-    response_turn = contents[1]
-    assert [
-        object_payload(part["functionResponse"])["id"]
-        for part in object_array(response_turn["parts"])
-    ] == [
-        "a",
-        "b",
+    contents = object_array(body["contents"])
+    responses = [
+        object_payload(part["functionResponse"])
+        for part in object_array(contents[1]["parts"])
     ]
-    assert object_payload(object_array(response_turn["parts"])[1]["functionResponse"])[
-        "parts"
-    ] == [{"inlineData": {"mimeType": "image/png", "data": "aGVsbG8="}}]
-    assert body["contents"][2] == {"role": "user", "parts": [{"text": "Summarize"}]}
-    prepared = cast(
-        dict[str, Any], prepare_history(body, ORIGIN, scope=HistoryMode.ALL)
-    )
-    assert prepared["contents"][0] == native
+    assert [response["id"] for response in responses] == ["a", "b"]
+    assert responses[1]["parts"] == [
+        {"inlineData": {"mimeType": "image/png", "data": "aGVsbG8="}}
+    ]
+    assert contents[2] == {"role": "user", "parts": [{"text": "Summarize"}]}
+    prepared = prepare_history(body, ORIGIN, scope=HistoryMode.ALL)
+    assert object_array(prepared["contents"])[0] == native
 
 
 def test_result_groups_do_not_cross_assistant_turns() -> None:
     _, assistant, results = parallel_turn()
     turn = [assistant, *[{"role": "user", "content": [r]} for r in results]]
-    body = cast(
-        dict[str, Any],
-        messages_to_gemini(
-            MessagesRequest(model="models/test", messages=[*turn, *deepcopy(turn)])
-        ),
+    body = messages_to_gemini(
+        MessagesRequest(model="models/test", messages=[*turn, *deepcopy(turn)])
     )
-    contents: list[JsonObject] = body["contents"]
+    contents = object_array(body["contents"])
     assert [content["role"] for content in contents] == [
         "model",
         "user",
@@ -222,14 +198,12 @@ def test_invalid_result_batches_are_rejected(invalid: str) -> None:
 
 def test_pending_call_projection_retains_partial_results() -> None:
     _, assistant, results = parallel_turn()
-    body = cast(
-        dict[str, Any],
-        messages_to_gemini(
-            MessagesRequest(
-                model="models/test",
-                messages=[assistant, {"role": "user", "content": [results[1]]}],
-            ),
-            allow_pending_calls=True,
+    body = messages_to_gemini(
+        MessagesRequest(
+            model="models/test",
+            messages=[assistant, {"role": "user", "content": [results[1]]}],
         ),
+        allow_pending_calls=True,
     )
-    assert body["contents"][1]["parts"][0]["functionResponse"]["id"] == "b"
+    parts = object_array(object_array(body["contents"])[1]["parts"])
+    assert object_payload(parts[0]["functionResponse"])["id"] == "b"
