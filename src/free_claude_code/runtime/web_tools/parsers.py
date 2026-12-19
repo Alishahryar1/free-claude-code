@@ -50,6 +50,61 @@ class SearchResultParser(HTMLParser):
         self._title_parts = []
 
 
+_BLOCK_TAGS = frozenset(
+    {
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "body",
+        "br",
+        "button",
+        "caption",
+        "dd",
+        "details",
+        "dialog",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "header",
+        "hgroup",
+        "hr",
+        "html",
+        "legend",
+        "li",
+        "main",
+        "menu",
+        "nav",
+        "ol",
+        "option",
+        "p",
+        "pre",
+        "search",
+        "section",
+        "select",
+        "summary",
+        "table",
+        "td",
+        "textarea",
+        "th",
+        "tr",
+        "ul",
+    }
+)
+
+
 class HTMLTextParser(HTMLParser):
     """Strip scripts/styles and collect visible text + title for fetch previews."""
 
@@ -57,9 +112,21 @@ class HTMLTextParser(HTMLParser):
         super().__init__()
         self.title = ""
         self.text_parts: list[str] = []
+        self._line: list[str] = []
         self._in_title = False
         self._skip_depth = 0
         self._svg_depth = 0
+
+    def _flush_line(self) -> None:
+        text = " ".join("".join(self._line).split())
+        self._line = []
+        if text != "":
+            self.text_parts.append(text)
+
+    @override
+    def close(self) -> None:
+        super().close()
+        self._flush_line()
 
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -69,6 +136,8 @@ class HTMLTextParser(HTMLParser):
             self._svg_depth += 1
         elif tag == "title":
             self._in_title = True
+        elif tag in _BLOCK_TAGS:
+            self._flush_line()
 
     @override
     def handle_endtag(self, tag: str) -> None:
@@ -78,18 +147,18 @@ class HTMLTextParser(HTMLParser):
             self._svg_depth -= 1
         elif tag == "title":
             self._in_title = False
+        elif tag in _BLOCK_TAGS:
+            self._flush_line()
 
     @override
     def handle_data(self, data: str) -> None:
-        text = " ".join(data.split())
-        if text == "":
-            return
         if self._in_title:
+            text = " ".join(data.split())
             # An SVG <title> is an icon tooltip, not the document title.
-            if self._svg_depth == 0:
+            if text != "" and self._svg_depth == 0:
                 self.title = f"{self.title} {text}".strip()
         elif self._skip_depth == 0:
-            self.text_parts.append(text)
+            self._line.append(data)
 
 
 _CONTENT_CHARSET = re.compile(r"charset\s*=\s*[\"']?\s*([\w.:-]+)", re.IGNORECASE)
