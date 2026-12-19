@@ -409,15 +409,16 @@ class AnthropicMessagesTransport:
                 ),
                 start=partial(
                     _MessagesAttempt,
-                    transport=self,
+                    client=self._client,
+                    replay_scope=self._replay_scope,
                     endpoint=endpoint,
                     presenter_factory=presenter_factory,
                     betas=betas,
                     forwarding=forwarding,
                 ),
-                reporting=FailureReporting(
-                    read_timeout_s=self._read_timeout_s, upstream_evidence=native
-                ),
+                history_cache=self._history_cache,
+                read_timeout_s=self._read_timeout_s,
+                reporting=FailureReporting(upstream_evidence=native),
                 provider_name=self._provider_name,
                 transport="messages",
                 gateway_model=call.response_model,
@@ -434,14 +435,16 @@ class _MessagesAttempt(TransportAttempt):
         self,
         context: AttemptContext,
         *,
-        transport: AnthropicMessagesTransport,
+        client: httpx.AsyncClient,
+        replay_scope: str,
         endpoint: RequestEndpoint,
         presenter_factory: Callable[[ReplayOrigin], _Presenter],
         betas: tuple[str, ...],
         forwarding: _Forwarding | None,
     ) -> None:
         super().__init__(context)
-        self._transport = transport
+        self._client = client
+        self._replay_scope = replay_scope
         self._endpoint = endpoint
         self._presenter_factory = presenter_factory
         self._betas = betas
@@ -458,12 +461,11 @@ class _MessagesAttempt(TransportAttempt):
 
     @override
     async def prepare(self) -> None:
-        transport = self._transport
         forwarding = self._forwarding
         endpoint = await self._endpoint.resolve()
         self.body = resolve_history_overrides(self.body)
         origin = replay_origin(
-            transport._replay_scope,
+            self._replay_scope,
             "messages",
             str(self.body["model"]),
             endpoint=endpoint,
@@ -471,7 +473,6 @@ class _MessagesAttempt(TransportAttempt):
         self.sent_body = self.context.history.prepare(
             self.body,
             origin,
-            transport._history_cache,
             continuation=self.context.continuing,
         )
         self._presenter = self._presenter_factory(origin)
@@ -490,7 +491,7 @@ class _MessagesAttempt(TransportAttempt):
             headers["anthropic-beta"] = ",".join(
                 dict.fromkeys([*filter(None, existing.split(",")), *self._betas])
             )
-        self._request = transport._client.build_request(
+        self._request = self._client.build_request(
             "POST",
             f"{endpoint.base_url.rstrip('/')}/messages",
             json=self.sent_body,
@@ -504,9 +505,7 @@ class _MessagesAttempt(TransportAttempt):
         forwarding = self._forwarding
         history = self.context.history
         attempt = scope.attempt
-        response = scope.retain(
-            await self._transport._client.send(self._request, stream=True)
-        )
+        response = scope.retain(await self._client.send(self._request, stream=True))
         if not response.is_success:
             raise await messages_status_error(response)
         if forwarding is not None and not forwarding.streaming:
@@ -522,9 +521,7 @@ class _MessagesAttempt(TransportAttempt):
             raise RetryableProviderProtocolError(
                 "Messages upstream did not return an SSE stream."
             )
-        upstream = messages_events(
-            response, read_timeout_s=self._transport._read_timeout_s
-        )
+        upstream = messages_events(response, read_timeout_s=self.context.read_timeout_s)
         try:
             async for event_type, payload in upstream:
                 self._stopped |= is_messages_stop(event_type, payload)

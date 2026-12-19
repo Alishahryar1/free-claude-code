@@ -1,5 +1,6 @@
 """Bind resolved endpoints to isolated OpenAI SDK request clients."""
 
+from collections.abc import Mapping
 from typing import override
 
 import httpx
@@ -7,6 +8,11 @@ import httpx2
 from openai import AsyncOpenAI, Omit
 
 from free_claude_code.providers.endpoint_types import HttpEndpoint
+
+
+def snapshot_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
+    """Copy request headers now, before the stream is iterated."""
+    return dict(headers) if headers is not None else {}
 
 
 class _BorrowedTransport(httpx2.AsyncBaseTransport):

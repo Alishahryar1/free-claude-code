@@ -9,6 +9,7 @@ from collections.abc import (
     Mapping,
 )
 from contextlib import aclosing
+from dataclasses import dataclass
 from functools import partial
 from typing import Any, override
 
@@ -34,7 +35,6 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini import GeminiConversionError, GeminiRequest
 from free_claude_code.core.gemini.replay import CallReplay, apply_call_replay
 from free_claude_code.core.gemini.request import build_gemini_chat_request
-from free_claude_code.core.history_replay import ReplayOrigin
 from free_claude_code.core.json_types import (
     JsonObject,
     JsonTree,
@@ -60,7 +60,6 @@ from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.trace import provider_chat_body_snapshot, trace_event
 from free_claude_code.providers.admission import (
     ProviderAdmission,
-    ProviderOperationKind,
 )
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
@@ -73,7 +72,6 @@ from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.history_negotiation import (
     HistoryModeCache,
-    RequestHistory,
     resolve_history_overrides,
 )
 from free_claude_code.providers.history_replay import (
@@ -83,7 +81,10 @@ from free_claude_code.providers.history_replay import (
 from free_claude_code.providers.http import (
     ProviderAttemptScope,
 )
-from free_claude_code.providers.openai_client import OpenAIRequestClient
+from free_claude_code.providers.openai_client import (
+    OpenAIRequestClient,
+    snapshot_headers,
+)
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
 from free_claude_code.providers.reasoning_compatibility import (
     ReasoningCorrection,
@@ -327,99 +328,6 @@ class OpenAIChatTransport:
             tool_adapter=translated.tool_adapter,
         )
 
-    async def _prepare_create(
-        self,
-        body: JsonObject,
-        operation_kind: ProviderOperationKind,
-        *,
-        history: RequestHistory,
-        endpoint: RequestEndpoint | None = None,
-        request_client: OpenAIRequestClient | None = None,
-        on_origin: Callable[[ReplayOrigin], None] | None = None,
-        call_replay: tuple[CallReplay, ...] = (),
-        native_chat: bool = False,
-    ) -> tuple[JsonObject, JsonObject, AsyncOpenAI]:
-        """Return the intended body, the body to send, and the client to send it."""
-        body = self._output_caps.clamp(body)
-        body, replaced = self._text_only.strip(body)
-        if replaced != 0:
-            logger.warning(
-                "{}_REQUEST: model {} rejected media earlier; replaced {} media "
-                "part(s) with a note. The model will not see them.",
-                self._provider_name,
-                body.get("model"),
-                replaced,
-            )
-        create_body = resolve_history_overrides(
-            body if native_chat else self._behavior.prepare_create_body(body)
-        )
-        client = self._client
-        if endpoint is not None:
-            assert request_client is not None
-            client = request_client.for_endpoint(self._client, await endpoint.resolve())
-        elif self._api_key_provider is not None:
-            # A borrowed view pins the same credential for provenance and
-            # inference, without owning or closing the provider's HTTP pool.
-            client = self._client.with_options(api_key=await self._api_key_provider())
-        origin = replay_origin(
-            self._provider_name,
-            "chat",
-            str(create_body["model"]),
-            client=client,
-            endpoint=endpoint.snapshot if endpoint is not None else None,
-        )
-        if on_origin is not None:
-            on_origin(origin)
-        prepared = history.prepare(
-            create_body,
-            origin,
-            self._history_cache,
-            reasoning_field=self._profile.request_policy.reasoning_replay.value,
-            structured_details=self._profile.structured_reasoning_details,
-            native_chat=native_chat,
-            continuation=operation_kind is ProviderOperationKind.CONTINUATION,
-            finalize=lambda projected, origin=origin: (
-                self._behavior.prepare_history_body(
-                    apply_call_replay(projected, origin, call_replay)
-                    if call_replay
-                    else projected,
-                    origin,
-                )
-            ),
-        )
-        return body, prepared, client
-
-    async def _open_stream(
-        self,
-        scope: ProviderAttemptScope,
-        client: AsyncOpenAI,
-        create_body: dict[str, Any],
-        body: JsonObject,
-        *,
-        history: RequestHistory,
-        on_event: Callable[[ChatCompletionChunk], None] | None = None,
-        native_chat: bool = False,
-    ) -> AsyncIterator[ChatCompletionChunk]:
-        """Open one streaming chat completion owned by an admitted attempt."""
-
-        def observed(event: ChatCompletionChunk) -> None:
-            if event.choices or event.usage is not None:
-                history.accepted()
-            if on_event is not None:
-                on_event(event)
-
-        stream = scope.retain(
-            OpenAIStreamAdapter(
-                await client.chat.completions.create(**create_body, stream=True),
-                read_timeout_s=self._read_timeout_s,
-                on_event=observed,
-                transform_event=self._behavior.normalize_chunk,
-            )
-        )
-        if native_chat:
-            return stream
-        return scope.adopt(self._behavior.normalize_stream(stream, body))
-
     def _corrector(
         self, reasoning: ReasoningCorrection | None = None
     ) -> RequestCorrector:
@@ -469,7 +377,7 @@ class OpenAIChatTransport:
                 and bool(options.get("include_usage")),
             ),
             endpoint_context=endpoint_context,
-            extra_headers=dict(extra_headers or {}),
+            extra_headers=snapshot_headers(extra_headers),
             native_choices=request.n if request.n is not None else 1,
         )
 
@@ -514,7 +422,7 @@ class OpenAIChatTransport:
                 log_raw_events=self._log_raw_sse_events,
             ),
             endpoint_context=endpoint_context,
-            extra_headers=dict(extra_headers or {}),
+            extra_headers=snapshot_headers(extra_headers),
             reasoning_correction=correction,
         )
 
@@ -558,7 +466,7 @@ class OpenAIChatTransport:
                 input_tokens=call.input_tokens,
             ),
             endpoint_context=endpoint_context,
-            extra_headers=dict(extra_headers or {}),
+            extra_headers=snapshot_headers(extra_headers),
             call_replay=prepared.call_replay,
         )
 
@@ -585,7 +493,7 @@ class OpenAIChatTransport:
                 response_model=call.response_model,
             ),
             endpoint_context=endpoint_context,
-            extra_headers=dict(extra_headers or {}),
+            extra_headers=snapshot_headers(extra_headers),
         )
 
     async def _run_stream(
@@ -652,25 +560,31 @@ class OpenAIChatTransport:
             RequestEndpoint(endpoint_context) if endpoint_context is not None else None
         )
         request_client = OpenAIRequestClient(self._endpoint_transport)
+        request = _ChatRequest(
+            client=self._client,
+            request_client=request_client,
+            endpoint=endpoint,
+            api_key_provider=self._api_key_provider,
+            behavior=self._behavior,
+            output_caps=self._output_caps,
+            text_only=self._text_only,
+            validate_prepared_body=self._validate_prepared_body,
+            extra_headers=extra_headers,
+            call_replay=call_replay,
+            native_chat=native_chat,
+            input_tokens=call.input_tokens,
+            presenter_factory=presenter_factory,
+        )
         plan = AttemptPlan(
             body=resolved,
             admission=self._admission,
             request_id=call.request_id,
             continuation=call.continuation,
             corrector=partial(self._corrector, reasoning_correction),
-            start=partial(
-                _ChatAttempt,
-                transport=self,
-                endpoint=endpoint,
-                request_client=request_client,
-                extra_headers=extra_headers,
-                call_replay=call_replay,
-                native_chat=native_chat,
-                input_tokens=call.input_tokens,
-                presenter_factory=presenter_factory,
-            ),
+            start=partial(_ChatAttempt, request=request),
+            history_cache=self._history_cache,
+            read_timeout_s=self._read_timeout_s,
             reporting=FailureReporting(
-                read_timeout_s=self._read_timeout_s,
                 failure_override=self._behavior.failure_override,
                 trace_error_message=self._log_api_error_tracebacks,
                 report_terminal_error=partial(
@@ -704,33 +618,43 @@ def _sent_counts(body: JsonObject) -> dict[str, int]:
     }
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _ChatRequest:
+    """Inputs shared by every attempt of one Chat request."""
+
+    client: AsyncOpenAI
+    request_client: OpenAIRequestClient
+    endpoint: RequestEndpoint | None
+    api_key_provider: OpenAIAsyncCredentialProvider | None
+    behavior: OpenAIChatBehavior
+    output_caps: OutputCapMemory
+    text_only: TextOnlyModels
+    validate_prepared_body: PreparedBodyValidator | None
+    extra_headers: Mapping[str, str]
+    call_replay: tuple[CallReplay, ...]
+    native_chat: bool
+    input_tokens: int
+    presenter_factory: Callable[[], ChatStreamPresenter | NativeChatStreamPresenter]
+
+    async def resolve_client(self) -> AsyncOpenAI:
+        if self.endpoint is not None:
+            return self.request_client.for_endpoint(
+                self.client, await self.endpoint.resolve()
+            )
+        if self.api_key_provider is not None:
+            # Pin the same credential for provenance and inference without
+            # taking ownership of the provider's HTTP pool.
+            return self.client.with_options(api_key=await self.api_key_provider())
+        return self.client
+
+
 class _ChatAttempt(TransportAttempt):
     """One Chat Completions attempt."""
 
-    def __init__(
-        self,
-        context: AttemptContext,
-        *,
-        transport: OpenAIChatTransport,
-        endpoint: RequestEndpoint | None,
-        request_client: OpenAIRequestClient,
-        extra_headers: Mapping[str, str],
-        call_replay: tuple[CallReplay, ...],
-        native_chat: bool,
-        input_tokens: int,
-        presenter_factory: Callable[
-            [], ChatStreamPresenter | NativeChatStreamPresenter
-        ],
-    ) -> None:
+    def __init__(self, context: AttemptContext, *, request: _ChatRequest) -> None:
         super().__init__(context)
-        self._transport = transport
-        self._endpoint = endpoint
-        self._request_client = request_client
-        self._extra_headers = extra_headers
-        self._call_replay = call_replay
-        self._native_chat = native_chat
-        self._input_tokens = input_tokens
-        self._presenter = presenter_factory()
+        self._request = request
+        self._presenter = request.presenter_factory()
         self._client: AsyncOpenAI | None = None
         self._validating = False
 
@@ -741,47 +665,86 @@ class _ChatAttempt(TransportAttempt):
 
     @override
     async def prepare(self) -> None:
-        (
-            self.body,
-            self.sent_body,
-            self._client,
-        ) = await self._transport._prepare_create(
-            self.body,
-            self.context.operation_kind,
-            history=self.context.history,
-            endpoint=self._endpoint,
-            request_client=self._request_client,
-            on_origin=partial(setattr, self._presenter.output, "replay_origin"),
-            call_replay=self._call_replay,
-            native_chat=self._native_chat,
+        request = self._request
+        behavior = request.behavior
+        body = request.output_caps.clamp(self.body)
+        body, replaced = request.text_only.strip(body)
+        if replaced != 0:
+            logger.warning(
+                "{}_REQUEST: model {} rejected media earlier; replaced {} media "
+                "part(s) with a note. The model will not see them.",
+                self.context.provider_name,
+                body.get("model"),
+                replaced,
+            )
+        create_body = resolve_history_overrides(
+            body if request.native_chat else behavior.prepare_create_body(body)
         )
+        client = await request.resolve_client()
+        origin = replay_origin(
+            self.context.provider_name,
+            "chat",
+            str(create_body["model"]),
+            client=client,
+            endpoint=request.endpoint.snapshot
+            if request.endpoint is not None
+            else None,
+        )
+        self._presenter.output.replay_origin = origin
+        call_replay = request.call_replay
+
+        def finalize(projected: JsonObject) -> JsonObject:
+            if len(call_replay) > 0:
+                projected = apply_call_replay(projected, origin, call_replay)
+            return behavior.prepare_history_body(projected, origin)
+
+        self.sent_body = self.context.history.prepare(
+            create_body,
+            origin,
+            reasoning_field=behavior.profile.request_policy.reasoning_replay.value,
+            structured_details=behavior.profile.structured_reasoning_details,
+            native_chat=request.native_chat,
+            continuation=self.context.continuing,
+            finalize=finalize,
+        )
+        self.body = body
+        self._client = client
+
+    async def _open_stream(
+        self, scope: ProviderAttemptScope, create_body: dict[str, Any]
+    ) -> AsyncIterator[ChatCompletionChunk]:
+        """Open one streaming chat completion owned by an admitted attempt."""
+        assert self._client is not None
+        behavior = self._request.behavior
+        stream = scope.retain(
+            OpenAIStreamAdapter(
+                await self._client.chat.completions.create(**create_body, stream=True),
+                read_timeout_s=self.context.read_timeout_s,
+                on_event=self._observe,
+                transform_event=behavior.normalize_chunk,
+            )
+        )
+        if self._request.native_chat:
+            return stream
+        return scope.adopt(behavior.normalize_stream(stream, self.body))
 
     @override
     async def stream(self, scope: ProviderAttemptScope) -> AsyncIterator[StreamOutput]:
-        assert self._client is not None
-        transport = self._transport
+        request = self._request
         presenter = self._presenter
-        if transport._validate_prepared_body is not None:
+        if request.validate_prepared_body is not None:
             self._validating = True
-            await transport._validate_prepared_body(self.sent_body)
+            await request.validate_prepared_body(self.sent_body)
             self._validating = False
-        if self._native_chat:
+        if request.native_chat:
             self.sent_body = _sdk_create_body(self.sent_body)
         create_body: dict[str, JsonTree[Omit | None]] = dict(self.sent_body)
-        if self._extra_headers or self._endpoint is not None:
+        if len(request.extra_headers) > 0 or request.endpoint is not None:
             create_body["extra_headers"] = {
-                **self._extra_headers,
-                **self._request_client.openai_headers(),
+                **request.extra_headers,
+                **request.request_client.openai_headers(),
             }
-        stream = await transport._open_stream(
-            scope,
-            self._client,
-            create_body,
-            self.body,
-            history=self.context.history,
-            on_event=self._observe,
-            native_chat=self._native_chat,
-        )
+        stream = await self._open_stream(scope, create_body)
         async for chunk in stream:
             if not scope.attempt.accepted:
                 await scope.attempt.accept()
@@ -802,10 +765,15 @@ class _ChatAttempt(TransportAttempt):
         if completion.provider_input_tokens is not None:
             logger.debug(
                 "TOKEN_ESTIMATE: our={} provider={} diff={:+d}",
-                self._input_tokens,
+                self._request.input_tokens,
                 completion.provider_input_tokens,
-                completion.provider_input_tokens - self._input_tokens,
+                completion.provider_input_tokens - self._request.input_tokens,
             )
+        behavior = request.behavior
+        cached_tokens = behavior.cached_input_tokens(presenter.usage_info)
+        reasoning_tokens = nested_usage_int(
+            presenter.usage_info, "completion_tokens_details", "reasoning_tokens"
+        )
         usage = ChatStreamUsage(
             finish_reason=completion.finish_reason,
             reported={
@@ -817,39 +785,17 @@ class _ChatAttempt(TransportAttempt):
                         usage_int(presenter.usage_info, "completion_tokens"),
                     ),
                     ("total_tokens", usage_int(presenter.usage_info, "total_tokens")),
-                    (
-                        "cached_tokens",
-                        transport._behavior.cached_input_tokens(presenter.usage_info),
-                    ),
-                    (
-                        "reasoning_tokens",
-                        nested_usage_int(
-                            presenter.usage_info,
-                            "completion_tokens_details",
-                            "reasoning_tokens",
-                        ),
-                    ),
+                    ("cached_tokens", cached_tokens),
+                    ("reasoning_tokens", reasoning_tokens),
                 )
                 if value is not None
             },
             input_tokens=completion.input_tokens,
             output_tokens=completion.output_tokens,
-            cached_tokens=transport._behavior.cached_input_tokens(presenter.usage_info)
-            or 0,
-            cache_write_tokens=transport._behavior.cache_write_input_tokens(
-                presenter.usage_info
-            ),
-            reasoning_tokens=(
-                nested_usage_int(
-                    presenter.usage_info,
-                    "completion_tokens_details",
-                    "reasoning_tokens",
-                )
-                or 0
-            ),
-            anthropic_fields=transport._behavior.anthropic_usage_fields(
-                presenter.usage_info
-            ),
+            cached_tokens=cached_tokens if cached_tokens is not None else 0,
+            cache_write_tokens=behavior.cache_write_input_tokens(presenter.usage_info),
+            reasoning_tokens=reasoning_tokens if reasoning_tokens is not None else 0,
+            anthropic_fields=behavior.anthropic_usage_fields(presenter.usage_info),
         )
         for event in presenter.terminal_events(usage=usage):
             if event:
@@ -878,14 +824,16 @@ class _ChatAttempt(TransportAttempt):
             "finish_reason": completion.finish_reason,
             "output_tokens": completion.output_tokens,
             "prompt_tokens": completion.input_tokens,
-            "prompt_tokens_estimate": self._input_tokens,
+            "prompt_tokens_estimate": self._request.input_tokens,
         }
 
     def _observe(self, chunk: ChatCompletionChunk) -> None:
+        if chunk.choices or chunk.usage is not None:
+            self.context.history.accepted()
         self._presenter.observe_upstream_chunk(chunk)
         source = self.context.source
         continuing = self.context.continuing
-        if self._native_chat:
+        if self._request.native_chat:
             source.observe(
                 "chat",
                 native_chunk_payload(chunk),

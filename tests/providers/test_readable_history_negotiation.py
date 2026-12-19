@@ -612,8 +612,8 @@ def test_precise_native_repair_keeps_other_records_in_same_carrier() -> None:
         ],
     }
     corrections = RequestCorrector("chat")
-    history = RequestHistory()
-    sent = history.prepare(source, origin, HistoryModeCache())
+    history = RequestHistory(HistoryModeCache())
+    sent = history.prepare(source, origin)
     response = httpx.Response(
         400,
         request=httpx.Request("POST", "https://provider.test"),
@@ -638,7 +638,7 @@ def test_precise_native_repair_keeps_other_records_in_same_carrier() -> None:
         )
     )
     assert isinstance(corrected, Correction)
-    retried = history.prepare(corrected.body, origin, HistoryModeCache())
+    retried = history.prepare(corrected.body, origin)
     assert object_array(retried["messages"])[0]["reasoning_details"] == [second]
     assert "first-sig" not in json.dumps(retried)
     original = object_array(source["messages"])[0]

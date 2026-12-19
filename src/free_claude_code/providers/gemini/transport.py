@@ -111,14 +111,15 @@ class GeminiTransport:
                 ),
                 start=partial(
                     _GeminiAttempt,
-                    transport=self,
+                    client=self._client,
                     endpoint=endpoint,
                     response_model=call.response_model,
                     output_factory=output_factory,
                     include_thoughts=call.reasoning.output_enabled,
                 ),
+                history_cache=self._history_cache,
+                read_timeout_s=self._read_timeout,
                 reporting=FailureReporting(
-                    read_timeout_s=self._read_timeout,
                     # History the caller sent cannot be replayed; that is their error.
                     raise_unfinalized=(InvalidRequestError,),
                 ),
@@ -137,14 +138,14 @@ class _GeminiAttempt(TransportAttempt):
         self,
         context: AttemptContext,
         *,
-        transport: GeminiTransport,
+        client: httpx.AsyncClient,
         endpoint: RequestEndpoint,
         response_model: str,
         output_factory: Callable[[], ChatStreamOutput | None],
         include_thoughts: bool,
     ) -> None:
         super().__init__(context)
-        self._transport = transport
+        self._client = client
         self._endpoint = endpoint
         self._response_model = response_model
         self._output_factory = output_factory
@@ -163,13 +164,12 @@ class _GeminiAttempt(TransportAttempt):
         context = self.context
         snapshot = await self._endpoint.resolve()
         self._origin = replay_origin(
-            "GEMINI", "gemini", str(self.body["model"]), endpoint=snapshot
+            context.provider_name, "gemini", str(self.body["model"]), endpoint=snapshot
         )
         try:
             self.sent_body = context.history.prepare(
                 self.body,
                 self._origin,
-                self._transport._history_cache,
                 continuation=context.continuing,
             )
         except HistoryReplayError as error:
@@ -178,7 +178,7 @@ class _GeminiAttempt(TransportAttempt):
         headers = {"Accept": "text/event-stream", **snapshot.headers}
         if snapshot.api_key:
             headers["x-goog-api-key"] = snapshot.api_key
-        self._request = self._transport._client.build_request(
+        self._request = self._client.build_request(
             "POST",
             f"{snapshot.base_url.rstrip('/')}/models/{quote(model, safe='')}:streamGenerateContent",
             params={"alt": "sse"},
@@ -194,8 +194,7 @@ class _GeminiAttempt(TransportAttempt):
         history = self.context.history
         source, paths = history.source, history.paths
         assert source is not None and paths is not None
-        client = self._transport._client
-        response = scope.retain(await client.send(self._request, stream=True))
+        response = scope.retain(await self._client.send(self._request, stream=True))
         if not response.is_success:
             await response.aread()
             response.raise_for_status()
@@ -244,7 +243,7 @@ class _GeminiAttempt(TransportAttempt):
                 source_paths=paths,
             ),
         )
-        upstream = _events(response, read_timeout=self._transport._read_timeout)
+        upstream = _events(response, read_timeout=self.context.read_timeout_s)
         try:
             async for payload in upstream:
                 self.context.source.observe(

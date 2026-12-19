@@ -109,6 +109,7 @@ async def test_chat_headers_stay_out_of_prepared_json() -> None:
 
     async with responses_client(reply) as client:
         transport = _transport(client, validate=validate)
+        headers = {"x-route": "transport"}
         stream = transport.stream_chat(
             ChatRequest.model_validate(
                 {
@@ -118,8 +119,9 @@ async def test_chat_headers_stay_out_of_prepared_json() -> None:
                 }
             ),
             provider_call("model"),
-            extra_headers={"x-route": "transport"},
+            extra_headers=headers,
         )
+        headers["x-route"] = "next-request"
         frames = [frame async for event in stream for frame in event.frames]
     assert frames[-1] == "data: [DONE]\n\n"
     assert len(prepared) == 1

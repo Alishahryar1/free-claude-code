@@ -41,7 +41,10 @@ from free_claude_code.providers.continuation import (
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.failure_classification import classify
 from free_claude_code.providers.failure_reporting import finalize_provider_failure
-from free_claude_code.providers.history_negotiation import RequestHistory
+from free_claude_code.providers.history_negotiation import (
+    HistoryModeCache,
+    RequestHistory,
+)
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.recovery_errors import underlying_provider_error
 from free_claude_code.providers.request_correction import (
@@ -66,7 +69,6 @@ from .attempt import AttemptContext, TransportAttempt
 class FailureReporting:
     """How one transport reports the failures it cannot recover."""
 
-    read_timeout_s: float
     failure_override: ProviderFailureOverride | None = None
     # Request errors that must reach the caller exactly as raised.
     raise_unfinalized: tuple[type[Exception], ...] = ()
@@ -86,6 +88,8 @@ class AttemptPlan:
     corrector: Callable[[], RequestCorrector]
     start: Callable[[AttemptContext], TransportAttempt]
     reporting: FailureReporting
+    history_cache: HistoryModeCache
+    read_timeout_s: float
     provider_name: str
     transport: UpstreamProtocol
     gateway_model: str
@@ -160,7 +164,7 @@ async def _attempts(
 ) -> AsyncGenerator[StreamOutput]:
     shell = _Shell(plan, execution, request)
     corrections = plan.corrector()
-    history = RequestHistory()
+    history = RequestHistory(plan.history_cache)
     trace_event(
         partial(plan.sent_payload, body) if plan.sent_payload is not None else None,
         stage="provider",
@@ -178,7 +182,15 @@ async def _attempts(
     while execution.can_attempt:
         source = SourceRecoveryState(execution, previous=source)
         attempt = plan.start(
-            AttemptContext(body, operation_kind, history, source, request)
+            AttemptContext(
+                body=body,
+                operation_kind=operation_kind,
+                history=history,
+                source=source,
+                continuation=request,
+                provider_name=plan.provider_name,
+                read_timeout_s=plan.read_timeout_s,
+            )
         )
         scope: ProviderAttemptScope | None = None
         stream: AsyncIterator[StreamOutput] | None = None
@@ -216,7 +228,7 @@ async def _attempts(
                     body = next_body
                     operation_kind = ProviderOperationKind.CONTINUATION
                     corrections = plan.corrector()
-                    history = RequestHistory()
+                    history = RequestHistory(plan.history_cache)
                 case _Handoff():
                     for output in attempt.handoff():
                         yield output
@@ -421,7 +433,7 @@ class _Shell:
         finalized = finalize_provider_failure(
             error,
             provider_name=plan.provider_name,
-            read_timeout_s=reporting.read_timeout_s,
+            read_timeout_s=plan.read_timeout_s,
             request_id=self._execution.request_id,
             provider_failure_override=reporting.failure_override,
             upstream_evidence=reporting.upstream_evidence,

@@ -39,6 +39,10 @@ from free_claude_code.providers.attempt_loop import (
 )
 from free_claude_code.providers.attempt_loop import loop as loop_module
 from free_claude_code.providers.continuation import PublicRecovery
+from free_claude_code.providers.history_negotiation import (
+    HistoryModeCache,
+    RequestHistory,
+)
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.request_correction import (
     CorrectionStep,
@@ -122,6 +126,7 @@ class Record:
     traces: list[JsonObject]
     bodies: list[JsonObject] = field(default_factory=list)
     kinds: list[ProviderOperationKind] = field(default_factory=list)
+    histories: list[RequestHistory] = field(default_factory=list)
     attempts_at_prepare: list[int] = field(default_factory=list)
 
     def events(self, name: str) -> list[JsonObject]:
@@ -140,7 +145,7 @@ def record(traces: list[JsonObject]) -> Record:
     return Record(traces=traces)
 
 
-_REPORTING = FailureReporting(read_timeout_s=30, raise_unfinalized=(_Unfinalized,))
+_REPORTING = FailureReporting(raise_unfinalized=(_Unfinalized,))
 
 
 async def _run(
@@ -162,6 +167,7 @@ async def _run(
             self.step = next(script)
             record.bodies.append(context.body)
             record.kinds.append(context.operation_kind)
+            record.histories.append(context.history)
 
         @override
         async def prepare(self) -> None:
@@ -227,6 +233,8 @@ def _plan(
         ),
         start=start,
         reporting=reporting,
+        history_cache=HistoryModeCache(),
+        read_timeout_s=30,
         provider_name="TEST",
         transport="messages",
         gateway_model="public",
@@ -270,6 +278,7 @@ async def test_retryable_failure_before_acceptance_retries_the_same_body(
     assert (frames, raised) == (["abandoned", "ok"], None)
     assert record.bodies == [BODY] * 2
     assert record.attempts_at_prepare == [0, 1]
+    assert record.histories[0] is record.histories[1]
     assert record.outcomes == ["retryable_failure", "accepted"]
     assert len(record.events("provider.recovery.early_retry")) == 1
 
@@ -410,6 +419,7 @@ async def test_preparation_failure_after_delivered_content_is_terminal(
 
     assert isinstance(raised, ExecutionFailure) and raised.status_code == 503
     assert frames == ["a", "abandoned"]
+    assert record.histories[0] is not record.histories[1]
     assert record.kinds == [
         ProviderOperationKind.GENERATION,
         ProviderOperationKind.CONTINUATION,

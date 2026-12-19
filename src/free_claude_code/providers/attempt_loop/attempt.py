@@ -23,6 +23,8 @@ class AttemptContext:
     source: SourceRecoveryState
     # The request's continuation state, shared by every attempt.
     continuation: ContinuationRequest
+    provider_name: str
+    read_timeout_s: float
 
     @property
     def continuing(self) -> bool:
