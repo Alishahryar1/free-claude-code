@@ -40,7 +40,7 @@ def test_reads_are_fresh_read_only_snapshots() -> None:
 def test_read_does_not_recreate_missing_storage() -> None:
     store = ManagedConfigStore()
     with pytest.raises(ValueError, match="initializ"):
-        store.read()
+        _ = store.read()
     assert not store.path.exists()
 
 
@@ -83,7 +83,7 @@ def test_reads_and_commits_fail_closed_on_uninitialized_or_newer_schema(
     text = f"FCC_CONFIG_SCHEMA={schema}\nANTHROPIC_AUTH_TOKEN=preserve\n"
     _ = store.path.write_text(text)
     with pytest.raises(ValueError, match="schema"):
-        store.read()
+        _ = store.read()
     with pytest.raises(ValueError, match="schema"):
         store.commit({"FCC_CONFIG_SCHEMA": "1"})
     assert store.path.read_text() == text

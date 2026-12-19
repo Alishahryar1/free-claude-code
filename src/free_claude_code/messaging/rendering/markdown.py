@@ -18,9 +18,9 @@ class _ListFrame(TypedDict):
 _LINK_URL_SPECIAL = frozenset("\\)")
 _STRONG_MARKERS = frozenset({"strong_open", "strong_close"})
 
-_MD = MarkdownIt("commonmark", {"html": False, "breaks": False})
-_MD.enable("strikethrough")
-_MD.enable("table")
+_MD = MarkdownIt("commonmark", {"html": False, "breaks": False}).enable(
+    ["strikethrough", "table"]
+)
 
 
 def _escape_chars(text: str, chars: frozenset[str]) -> str:

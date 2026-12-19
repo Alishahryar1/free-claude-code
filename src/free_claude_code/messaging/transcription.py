@@ -136,7 +136,7 @@ async def _wait_for_thread_exit(worker: asyncio.Task[str]) -> None:
         except asyncio.CancelledError:
             continue
     if not worker.cancelled():
-        worker.exception()
+        _ = worker.exception()
 
 
 def _load_audio(file_path: Path) -> _AudioInput:

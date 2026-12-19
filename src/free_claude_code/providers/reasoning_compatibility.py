@@ -48,7 +48,7 @@ def prepare_messages_reasoning(
         ReasoningCapability.OPTIONAL,
     } or (capability is ReasoningCapability.OPTIONAL and not can_disable)
     output_config = dict(request.output_config or {})
-    output_config.pop("effort", None)
+    _ = output_config.pop("effort", None)
     limit = request.max_tokens
     if normal_allowance:
         limit = (

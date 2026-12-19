@@ -110,7 +110,7 @@ def test_refresh_claude_retry_finishes_partial_write(
     with monkeypatch.context() as patch:
         patch.setattr(claude_integration, "atomic_write_text", fail_settings)
         with pytest.raises(PermissionError):
-            claude_integration.refresh_connected(settings, URL, TOKEN)
+            _ = claude_integration.refresh_connected(settings, URL, TOKEN)
     assert settings.read_bytes() == before
     assert not state.exists()
     assert claude_integration.refresh_connected(settings, URL, TOKEN) is True
@@ -171,8 +171,10 @@ def test_refresh_rejects_malformed_input_without_writing(
     _ = path.write_text("{invalid")
     with pytest.raises(ValueError):
         if integration == "claude":
-            claude_integration.refresh_connected(path, URL, TOKEN)
+            _ = claude_integration.refresh_connected(path, URL, TOKEN)
         else:
-            codex_integration.refresh_connected(path, tmp_path / "catalog.json", URL)
+            _ = codex_integration.refresh_connected(
+                path, tmp_path / "catalog.json", URL
+            )
     assert path.read_text() == "{invalid"
     assert list(tmp_path.iterdir()) == [path]

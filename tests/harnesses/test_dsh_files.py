@@ -34,7 +34,7 @@ def test_yaml_errors_never_quote_credentials(tmp_path: Path) -> None:
     path = tmp_path / ".credentials.yaml"
     _ = path.write_text("refs: {KEY: super-secret, KEY: another-secret}")
     with pytest.raises(ValueError) as error:
-        dsh_files.read_yaml(path)
+        _ = dsh_files.read_yaml(path)
     assert "secret" not in str(error.value)
 
 

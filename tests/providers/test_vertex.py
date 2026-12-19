@@ -150,13 +150,13 @@ def test_vertex_endpoints_use_global_or_regional_hosts(
 @pytest.mark.parametrize("project_id", ["", "   "])
 def test_vertex_endpoint_requires_project_id(project_id: str) -> None:
     with pytest.raises(ApplicationUnavailableError, match="VERTEX_PROJECT_ID"):
-        vertex_openai_base_url(project_id, "global")
+        _ = vertex_openai_base_url(project_id, "global")
 
 
 @pytest.mark.parametrize("location", ["", "US central1", "us/central1"])
 def test_vertex_endpoint_rejects_unsafe_locations(location: str) -> None:
     with pytest.raises(ApplicationUnavailableError, match="VERTEX_LOCATION"):
-        vertex_service_endpoint(location)
+        _ = vertex_service_endpoint(location)
 
 
 @pytest.mark.asyncio
@@ -365,7 +365,7 @@ def test_vertex_rejects_caller_thinking_config_with_fcc_reasoning_control() -> N
     )
 
     with pytest.raises(InvalidRequestError, match="thinking_config"):
-        messages_chat_body(
+        _ = messages_chat_body(
             provider, request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
         )
 
@@ -399,7 +399,7 @@ def test_vertex_model_page_translates_google_resource_names_generically() -> Non
 )
 def test_vertex_model_page_rejects_malformed_responses(payload: JsonValue) -> None:
     with pytest.raises(ModelListResponseError, match="VERTEX model-list response"):
-        extract_vertex_model_page(payload)
+        _ = extract_vertex_model_page(payload)
 
 
 @pytest.mark.asyncio

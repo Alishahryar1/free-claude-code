@@ -89,7 +89,7 @@ def test_admission_rejects_invalid_configuration(
     factory: Callable[[], ProviderAdmissionController], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        factory()
+        _ = factory()
 
 
 @pytest.mark.asyncio

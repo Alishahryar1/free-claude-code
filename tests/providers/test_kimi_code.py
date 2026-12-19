@@ -143,7 +143,7 @@ def test_caller_extra_body_is_rejected(kimi_code_provider: OpenAIChatProvider) -
     request = _request(extra_body={"thinking": {"type": "enabled"}})
 
     with pytest.raises(InvalidRequestError, match="Kimi Code Chat Completions"):
-        messages_chat_body(kimi_code_provider, request)
+        _ = messages_chat_body(kimi_code_provider, request)
 
 
 @pytest.mark.asyncio

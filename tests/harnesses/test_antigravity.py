@@ -132,7 +132,7 @@ def test_invalid_record_is_preserved_without_native_mutation(
     _ = state.write_text(bad_state)
     before = path.read_bytes(), state.read_bytes()
     with pytest.raises(ValueError):
-        antigravity.cleanup_previous_connection(path, state)
+        _ = antigravity.cleanup_previous_connection(path, state)
     assert (path.read_bytes(), state.read_bytes()) == before
 
 
@@ -144,7 +144,7 @@ def test_record_for_another_path_is_not_used(native_files: tuple[Path, Path]) ->
     _ = state.write_text(json.dumps(record))
     before = path.read_bytes(), state.read_bytes()
     with pytest.raises(ValueError, match="connection record"):
-        antigravity.cleanup_previous_connection(path, state)
+        _ = antigravity.cleanup_previous_connection(path, state)
     assert (path.read_bytes(), state.read_bytes()) == before
 
 
@@ -168,7 +168,7 @@ def test_invalid_native_settings_are_not_replaced(
     _ = path.write_text(source)
     before = path.read_bytes(), state.read_bytes()
     with pytest.raises(ValueError):
-        antigravity.cleanup_previous_connection(path, state)
+        _ = antigravity.cleanup_previous_connection(path, state)
     assert (path.read_bytes(), state.read_bytes()) == before
 
 
@@ -185,7 +185,7 @@ def test_failed_native_write_keeps_record_for_retry(
 
         patch.setattr(antigravity, "atomic_write_text", denied)
         with pytest.raises(PermissionError):
-            antigravity.cleanup_previous_connection(path, state)
+            _ = antigravity.cleanup_previous_connection(path, state)
     assert (path.read_bytes(), state.read_bytes()) == before
     antigravity.cleanup_previous_connection(path, state)
     assert json.loads(path.read_text()) == original and not state.exists()
@@ -206,7 +206,7 @@ def test_interrupted_record_removal_is_safe_to_retry(
 
         patch.setattr(Path, "unlink", denied)
         with pytest.raises(PermissionError):
-            antigravity.cleanup_previous_connection(path, state)
+            _ = antigravity.cleanup_previous_connection(path, state)
     assert json.loads(path.read_text()) == original and state.exists()
     antigravity.cleanup_previous_connection(path, state)
     assert json.loads(path.read_text()) == original and not state.exists()
@@ -220,7 +220,7 @@ def test_two_first_launches_safely_share_cleanup(
     gate = Barrier(2)
 
     def cleanup() -> bool:
-        gate.wait(timeout=5)
+        _ = gate.wait(timeout=5)
         return antigravity.cleanup_previous_connection(path, state)
 
     with ThreadPoolExecutor(max_workers=2) as pool:

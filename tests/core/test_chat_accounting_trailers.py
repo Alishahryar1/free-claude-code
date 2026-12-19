@@ -130,7 +130,7 @@ def test_accounting_does_not_hide_late_content_or_contradictions(
         0, array_payload(terminal(choice=1)["choices"])[0]
     )
     with pytest.raises(ExecutionFailure):
-        buffer.feed(invalid)
+        _ = buffer.feed(invalid)
     assert len(frames(buffer.feed(terminal(choice=1)))) > 0
 
 
@@ -142,7 +142,7 @@ def test_empty_repeated_choice_requires_accounting(
     buffer = ChatToolCallBuffer(native=native)
     buffer.feed(terminal())
     with pytest.raises(ExecutionFailure):
-        buffer.feed({**terminal(), "usage": usage})
+        _ = buffer.feed({**terminal(), "usage": usage})
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -210,7 +210,7 @@ def test_accounting_is_idempotent_but_finished_identity_retention_remains_bounde
         assert (budget.bytes, budget.records) == retained
     with pytest.raises(ToolBufferLimitError):
         for index in range(1, 6):
-            buffer.feed(terminal(choice=index))
+            _ = buffer.feed(terminal(choice=index))
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -219,7 +219,7 @@ def test_retained_finish_markers_count_toward_byte_limit(native: bool) -> None:
     final = terminal()
     object_array(final["choices"])[0]["native_finish_reason"] = "x" * 600
     with pytest.raises(ToolBufferLimitError):
-        buffer.feed(final)
+        _ = buffer.feed(final)
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -232,5 +232,5 @@ def test_duplicate_choice_index_is_rejected_before_first_completion(
         array_payload(event(content="late")["choices"])[0]
     )
     with pytest.raises(ExecutionFailure):
-        buffer.feed(invalid)
+        _ = buffer.feed(invalid)
     assert len(frames(buffer.feed(terminal()))) > 0

@@ -60,7 +60,7 @@ def write_codex_model_catalog(
     temp_path = catalog_path.with_name(f".{catalog_path.name}.{uuid.uuid4().hex}.tmp")
     try:
         _ = temp_path.write_bytes(content)
-        temp_path.replace(catalog_path)
+        _ = temp_path.replace(catalog_path)
     finally:
         temp_path.unlink(missing_ok=True)
     return True

@@ -201,7 +201,7 @@ def test_native_rejects_ambiguous_bare_names() -> None:
     other["name"] = "other"
     adapter = _native_adapter([AGENTS, other])
     with pytest.raises(ResponsesConversionError, match="Ambiguous"):
-        adapter.restore_item(
+        _ = adapter.restore_item(
             {
                 "type": "function_call",
                 "name": "spawn_agent",
@@ -680,9 +680,11 @@ def test_interrupted_discovery_cannot_leave_empty_provider_input(native: bool) -
     )
     with pytest.raises(ResponsesConversionError, match="usable input"):
         if native:
-            ResponsesToolAdapter(request, ResponsesToolPolicy(client_tool_search=True))
+            _ = ResponsesToolAdapter(
+                request, ResponsesToolPolicy(client_tool_search=True)
+            )
         else:
-            build_responses_chat_request(
+            _ = build_responses_chat_request(
                 request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
             )
 
@@ -701,7 +703,7 @@ def test_completed_discovery_history_still_requires_object_arguments(
     if status != "omitted":
         call["status"] = status
     with pytest.raises(ResponsesConversionError, match="arguments must be an object"):
-        ResponsesToolAdapter(
+        _ = ResponsesToolAdapter(
             OpenAIResponsesRequest(model="example", input=[call], tools=[SEARCH]),
             ResponsesToolPolicy(client_tool_search=True),
         )
@@ -829,7 +831,7 @@ def test_search_lowering_does_not_shadow_a_real_function() -> None:
 
 def test_flattened_function_collision_is_rejected() -> None:
     with pytest.raises(ResponsesConversionError, match="collide"):
-        _native_adapter(
+        _ = _native_adapter(
             [
                 AGENTS,
                 {
@@ -948,7 +950,7 @@ def test_conflicting_discovered_definitions_are_rejected() -> None:
         tools=[SEARCH],
     )
     with pytest.raises(ResponsesConversionError, match="Conflicting"):
-        ResponsesToolAdapter(request, ResponsesToolPolicy(client_tool_search=True))
+        _ = ResponsesToolAdapter(request, ResponsesToolPolicy(client_tool_search=True))
 
 
 def test_native_custom_namespace_is_removed_from_provider_definition() -> None:
@@ -1370,9 +1372,11 @@ def test_discovery_rejects_conflicting_execution_for_one_call(native: bool) -> N
     )
     with pytest.raises(ResponsesConversionError, match="execution"):
         if native:
-            ResponsesToolAdapter(request, ResponsesToolPolicy(client_tool_search=True))
+            _ = ResponsesToolAdapter(
+                request, ResponsesToolPolicy(client_tool_search=True)
+            )
         else:
-            build_responses_chat_request(
+            _ = build_responses_chat_request(
                 request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
             )
 
@@ -1643,7 +1647,7 @@ def test_discovery_preserves_outer_namespace_in_nested_tools(
 
 def test_chat_does_not_turn_missing_search_arguments_into_a_successful_call() -> None:
     with pytest.raises(ExecutionFailure, match="cannot be represented"):
-        _completed_tool_events(
+        _ = _completed_tool_events(
             OpenAIResponsesRequest(model="example", input="Search", tools=[SEARCH]),
             native=False,
             name="fcc_tool_search",
@@ -1698,9 +1702,11 @@ def test_malformed_namespace_is_not_silently_dropped(native: bool) -> None:
     )
     with pytest.raises(ResponsesConversionError, match="list"):
         if native:
-            ResponsesToolAdapter(request, ResponsesToolPolicy(flatten_namespaces=True))
+            _ = ResponsesToolAdapter(
+                request, ResponsesToolPolicy(flatten_namespaces=True)
+            )
         else:
-            build_responses_chat_request(
+            _ = build_responses_chat_request(
                 request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
             )
 
@@ -1890,12 +1896,12 @@ def test_non_finite_arguments_are_opaque_except_in_object_conversion(
     arguments = '{"nested":[{"limit":' + constant + "}]}"
     if search and native:
         with pytest.raises(ResponsesConversionError, match="arguments"):
-            _completed_tool_events(
+            _ = _completed_tool_events(
                 request, native=native, name=name, arguments=arguments
             )
     elif search:
         with pytest.raises(ExecutionFailure, match="cannot be represented"):
-            _completed_tool_events(
+            _ = _completed_tool_events(
                 request, native=native, name=name, arguments=arguments
             )
     else:
@@ -1909,7 +1915,7 @@ def test_non_finite_arguments_are_opaque_except_in_object_conversion(
             )["arguments"]
             == arguments
         )
-        json.dumps(events, allow_nan=False)
+        _ = json.dumps(events, allow_nan=False)
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -1930,7 +1936,7 @@ def test_non_finite_spellings_remain_valid_custom_text(native: bool) -> None:
         )["input"]
         == "NaN Infinity -Infinity"
     )
-    json.dumps(events, allow_nan=False)
+    _ = json.dumps(events, allow_nan=False)
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -1955,7 +1961,7 @@ def test_non_finite_spellings_in_json_strings_remain_valid(
     )
     assert arguments == {"text": "NaN Infinity -Infinity", "limit": 8}
     assert type(object_payload(arguments)["limit"]) is (int if search else float)
-    json.dumps(events, allow_nan=False)
+    _ = json.dumps(events, allow_nan=False)
 
 
 @pytest.mark.parametrize("native", [False, True])

@@ -503,4 +503,4 @@ async def _settle(task: asyncio.Task[None]) -> None:
 
 def _retrieve_failure(task: asyncio.Task[None]) -> None:
     if not task.cancelled():
-        task.exception()
+        _ = task.exception()

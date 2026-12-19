@@ -56,7 +56,7 @@ def conversion_failure(message: str) -> ExecutionFailure:
 def function_arguments(arguments: str) -> JsonObject:
     try:
         value = load_json_value(arguments)
-        json.dumps(value, allow_nan=False)
+        _ = json.dumps(value, allow_nan=False)
     except (ValueError, TypeError) as error:
         raise conversion_failure(
             "Upstream function arguments are not valid JSON"

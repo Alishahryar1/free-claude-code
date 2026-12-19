@@ -320,7 +320,7 @@ def atomic_write_managed_config(
     temp_path = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
         with temp_path.open("x", encoding="utf-8", newline="\n") as handle:
-            handle.write(rendered)
+            _ = handle.write(rendered)
             handle.flush()
             os.fsync(handle.fileno())
         if os.name != "nt":

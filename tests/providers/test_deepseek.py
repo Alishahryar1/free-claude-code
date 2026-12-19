@@ -997,7 +997,7 @@ def test_startup_rejects_mcp_servers() -> None:
         admission=immediate_admission(),
     )
     with pytest.raises(InvalidRequestError, match="mcp_servers"):
-        provider.stream_messages(request, provider_call(request.model))
+        _ = provider.stream_messages(request, provider_call(request.model))
 
 
 def test_startup_rejects_listed_server_tools_in_tools_list() -> None:
@@ -1014,7 +1014,7 @@ def test_startup_rejects_listed_server_tools_in_tools_list() -> None:
         admission=immediate_admission(),
     )
     with pytest.raises(InvalidRequestError, match="web_search"):
-        provider.stream_messages(request, provider_call(request.model))
+        _ = provider.stream_messages(request, provider_call(request.model))
 
 
 def test_startup_preserves_completed_server_tool_history() -> None:
@@ -2010,7 +2010,7 @@ def test_rejects_unportable_image_without_exposing_source(
     )
 
     with pytest.raises(InvalidRequestError, match=error) as exc_info:
-        messages_chat_body(deepseek_provider, request, reasoning=REASONING_OFF)
+        _ = messages_chat_body(deepseek_provider, request, reasoning=REASONING_OFF)
 
     assert "private_" not in str(exc_info.value)
 
@@ -2030,7 +2030,7 @@ def test_shared_conversion_rejects_assistant_image(
     )
 
     with pytest.raises(InvalidRequestError, match="Assistant image blocks"):
-        messages_chat_body(deepseek_provider, request, reasoning=REASONING_OFF)
+        _ = messages_chat_body(deepseek_provider, request, reasoning=REASONING_OFF)
 
 
 @pytest.mark.asyncio

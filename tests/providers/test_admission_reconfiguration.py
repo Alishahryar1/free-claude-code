@@ -173,13 +173,13 @@ async def test_shorter_window_wakes_waiter_and_longer_window_uses_retained_histo
 @pytest.mark.parametrize("value", [0, -1])
 def test_settings_reject_invalid_admission_limits(field: str, value: int) -> None:
     with pytest.raises(ValidationError):
-        Settings.model_validate({field: value})
+        _ = Settings.model_validate({field: value})
 
 
 @pytest.mark.parametrize("window", [float("inf"), float("nan"), 0, -1])
 def test_internal_policy_rejects_invalid_window(window: float | int) -> None:
     with pytest.raises(ValueError, match="rate_window"):
-        ProviderAdmissionLimits(1, window, 1, PROVIDER_MAX_ATTEMPTS_DEFAULT)
+        _ = ProviderAdmissionLimits(1, window, 1, PROVIDER_MAX_ATTEMPTS_DEFAULT)
 
 
 @pytest.mark.asyncio

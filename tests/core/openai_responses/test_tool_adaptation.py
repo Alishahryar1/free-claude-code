@@ -282,7 +282,7 @@ def test_image_only_web_search_is_not_silently_replaced_with_text_search() -> No
         tools=[{"type": "web_search", "search_content_types": ["image"]}],
     )
     with pytest.raises(ResponsesConversionError, match="text web search only"):
-        _adapter(request)
+        _ = _adapter(request)
 
 
 @pytest.mark.parametrize("status", ["completed", "incomplete", "failed"])
@@ -347,7 +347,7 @@ def test_custom_and_function_names_cannot_collide_after_conversion() -> None:
         ],
     )
     with pytest.raises(ResponsesConversionError, match="names collide"):
-        _adapter(request)
+        _ = _adapter(request)
 
 
 @pytest.mark.parametrize(

@@ -126,7 +126,7 @@ logger.complete()
 logger.remove()
 """
     for message in ("first run", "second run"):
-        subprocess.run(
+        _ = subprocess.run(
             [sys.executable, "-c", script, str(log_file), message],
             check=True,
             capture_output=True,

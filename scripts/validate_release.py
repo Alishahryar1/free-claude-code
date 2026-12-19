@@ -130,8 +130,8 @@ class _Arguments(argparse.Namespace):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    parser.add_argument("--version", required=True)
+    _ = parser.add_argument("directory", type=Path)
+    _ = parser.add_argument("--version", required=True)
     args = parser.parse_args(namespace=_Arguments())
     try:
         validate(args.directory, args.version)

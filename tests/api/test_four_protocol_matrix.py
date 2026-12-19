@@ -236,9 +236,9 @@ def test_matrix_requires_the_handler_for_its_protocol(
 
     with pytest.raises(ValueError, match=required):
         if required == "native_reply":
-            matrix_app(protocol, sdk_reply=unexpected_request)
+            _ = matrix_app(protocol, sdk_reply=unexpected_request)
         else:
-            matrix_app(protocol, native_reply=unexpected_request)
+            _ = matrix_app(protocol, native_reply=unexpected_request)
 
 
 def ingress_request(

@@ -53,7 +53,7 @@ def test_custom_provider_configuration_selects_the_numbered_key() -> None:
 def test_missing_selected_key_never_falls_back_to_first() -> None:
     settings = settings_from_env({"GROQ_API_KEY": KEYS[:1]})
     with pytest.raises(ApplicationUnavailableError, match="Key 2"):
-        build_provider_config(PROVIDER_CATALOG["groq"], settings, api_key_number=2)
+        _ = build_provider_config(PROVIDER_CATALOG["groq"], settings, api_key_number=2)
 
 
 @pytest.mark.asyncio

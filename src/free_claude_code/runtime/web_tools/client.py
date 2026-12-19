@@ -145,7 +145,7 @@ def _text_encoding(charset: str | None) -> str:
     if isinstance(charset, str) and charset != "":
         try:
             name = codecs.lookup(charset).name
-            b"a".decode(name, "replace")  # rejects non-text codecs such as base64
+            _ = b"a".decode(name, "replace")  # rejects non-text codecs such as base64
             return name
         except LookupError, ValueError:
             pass

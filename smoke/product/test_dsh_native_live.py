@@ -61,7 +61,7 @@ def test_dsh_native_operations_e2e(
     elif operation == "vision_no_thinking":
         full_model = f"alibaba_cloud/{model}"
         image = tmp_path / "vision.png"
-        shutil.copyfile(smoke_config.root / "smoke/assets/vision-fcc.png", image)
+        _ = shutil.copyfile(smoke_config.root / "smoke/assets/vision-fcc.png", image)
         scenario.tool_call = ("read_image", {"file_path": str(image)})
     else:
         scenario.protocol = "responses"

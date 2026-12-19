@@ -193,7 +193,7 @@ def test_retry_delay(
 )
 def test_timing_rejects_invalid_bounds(kwargs: dict[str, float], message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        RecoveryTiming(**kwargs)
+        _ = RecoveryTiming(**kwargs)
 
 
 NOW_UTC = datetime(2026, 1, 1, 12, tzinfo=UTC)

@@ -286,7 +286,7 @@ def test_catalog_rejects_malformed_route_critical_data(
     match: str,
 ) -> None:
     with pytest.raises(ModelListResponseError, match=match):
-        parse_open_code_catalog(
+        _ = parse_open_code_catalog(
             payload,
             provider_key="opencode",
             provider_name="OPENCODE_ZEN",
@@ -313,7 +313,7 @@ def test_catalog_degrades_malformed_optional_capabilities_to_unknown() -> None:
 
 def test_catalog_rejects_duplicate_normalized_selectors() -> None:
     with pytest.raises(ModelListResponseError, match="duplicate normalized"):
-        parse_open_code_catalog(
+        _ = parse_open_code_catalog(
             catalog_payload(
                 {
                     "same": {"id": "first"},

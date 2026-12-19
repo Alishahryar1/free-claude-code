@@ -798,7 +798,7 @@ async def test_auto_is_never_resolved_by_an_inference_turn(tmp_path: Path) -> No
     harness = Harness(tmp_path, CopilotEgress.CHAT)
     try:
         with pytest.raises(InvalidRequestError, match="concrete"):
-            harness.provider.stream_responses(
+            _ = harness.provider.stream_responses(
                 OpenAIResponsesRequest(model="auto", input="hi"), provider_call("auto")
             )
         assert harness.seen == [] and harness.runtime.session_calls == 0

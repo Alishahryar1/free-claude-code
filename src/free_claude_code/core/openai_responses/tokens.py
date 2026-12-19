@@ -130,4 +130,4 @@ def _bounded_json_text(value: JsonValue, *, limit: int) -> str:
 def _write_bounded(output: StringIO, text: str, *, limit: int) -> None:
     remaining = limit - output.tell()
     if remaining > 0:
-        output.write(text[:remaining])
+        _ = output.write(text[:remaining])

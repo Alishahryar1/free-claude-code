@@ -88,7 +88,7 @@ def test_same_model_can_use_distinct_keys_without_duplicate_discovery_refs() -> 
 
 def test_different_efforts_do_not_allow_duplicate_model_key_pairs() -> None:
     with pytest.raises(ValidationError, match="duplicate"):
-        settings_from_env(
+        _ = settings_from_env(
             {
                 "GROQ_API_KEY": KEYS,
                 "MODEL_FALLBACKS": [
@@ -104,7 +104,7 @@ def test_key_number_requires_a_positive_integer(
     number: bool | float | int | str,
 ) -> None:
     with pytest.raises(ValidationError) as rejected:
-        settings_from_env(
+        _ = settings_from_env(
             {
                 "GROQ_API_KEY": KEYS,
                 "MODEL_FALLBACKS": [{"model": "groq/one", "api_key_number": number}],
@@ -117,7 +117,7 @@ def test_key_number_requires_a_positive_integer(
 
 def test_unavailable_key_is_rejected_without_disclosing_keys() -> None:
     with pytest.raises(ValidationError, match="Key 4") as rejected:
-        settings_from_env(
+        _ = settings_from_env(
             {
                 "GROQ_API_KEY": KEYS,
                 "MODEL_FALLBACKS": [{"model": "groq/one", "api_key_number": 4}],
@@ -134,7 +134,9 @@ def test_other_authentication_has_only_the_default_selection(provider: str) -> N
     assert default.model_fallbacks is not None
     assert default.model_fallbacks[0].api_key_number == 1
     with pytest.raises(ValidationError, match="API key list"):
-        Settings(MODEL_FALLBACKS=[{"model": f"{provider}/one", "api_key_number": 2}])
+        _ = Settings(
+            MODEL_FALLBACKS=[{"model": f"{provider}/one", "api_key_number": 2}]
+        )
 
 
 @pytest.mark.parametrize("provider", ["zai", "zai_api", "opencode_zen", "opencode_go"])
@@ -170,7 +172,7 @@ def test_custom_provider_key_selection_and_unauthenticated_default() -> None:
     assert anonymous.model_fallbacks is not None
     assert anonymous.model_fallbacks[0].api_key_number == 1
     with pytest.raises(ValidationError, match="Key 2"):
-        Settings(
+        _ = Settings(
             FCC_CUSTOM_PROVIDERS=[definition | {"api_keys": []}],
             MODEL_FALLBACKS=[{"model": f"{CUSTOM_ID}/one", "api_key_number": 2}],
         )

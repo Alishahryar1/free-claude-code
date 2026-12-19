@@ -172,7 +172,7 @@ async def test_catalog_change_during_write_is_coalesced_without_loss(
         nonlocal calls
         calls += 1
         if calls == 1:
-            loop.call_soon_threadsafe(entered.set)
+            _ = loop.call_soon_threadsafe(entered.set)
             assert release.wait(5)
         return original(home, proxy_root_url, auth_token, catalog)
 

@@ -288,13 +288,13 @@ async def test_context_metadata_wait_keeps_event_loop_responsive(
     )
 
     def synchronous_lookup(*args: object, **kwargs: object) -> httpx.Response:
-        loop.call_soon_threadsafe(events.append, "peer ran")
+        _ = loop.call_soon_threadsafe(events.append, "peer ran")
         time.sleep(0.02)
         events.append("metadata returned")
         return response
 
     async def asynchronous_lookup(*args: object, **kwargs: object) -> httpx.Response:
-        loop.call_soon_threadsafe(events.append, "peer ran")
+        _ = loop.call_soon_threadsafe(events.append, "peer ran")
         await asyncio.sleep(0)
         events.append("metadata returned")
         return response
@@ -467,7 +467,9 @@ def test_startup_conversion_failure_skips_context_budget(
         patch.object(lmstudio_provider._chat, "_validate_prepared_body") as context,
         pytest.raises(InvalidRequestError, match="invalid request conversion"),
     ):
-        stream_request(lmstudio_provider, wire, request=request, reasoning=REASONING_ON)
+        _ = stream_request(
+            lmstudio_provider, wire, request=request, reasoning=REASONING_ON
+        )
 
     context.assert_not_called()
 

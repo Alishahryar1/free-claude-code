@@ -98,7 +98,7 @@ class Publisher:
     def publish(self, target: str) -> None:
         if re.fullmatch(r"[0-9a-f]{40}", target) is None:
             raise ValueError("Release target must be a full commit SHA")
-        command(["git", "fetch", "--tags", "origin", "main"])
+        _ = command(["git", "fetch", "--tags", "origin", "main"])
         history = git("rev-list", "--first-parent", "origin/main").splitlines()
         if target not in history:
             raise ValueError("Release target is not on main's first-parent history")
@@ -158,8 +158,8 @@ class Publisher:
             print(f"{tag} already published")
             return
         if tag not in tags:
-            command(["git", "tag", tag, target])
-            command(["git", "push", "origin", f"refs/tags/{tag}"])
+            _ = command(["git", "tag", tag, target])
+            _ = command(["git", "push", "origin", f"refs/tags/{tag}"])
         if release is None:
             notes = self.release_api(
                 "/generate-notes",
@@ -184,12 +184,12 @@ class Publisher:
             root = Path(temporary).resolve()
             source, dist = root / "source", root / "dist"
             dist.mkdir()
-            command(["git", "worktree", "add", "--detach", str(source), target])
+            _ = command(["git", "worktree", "add", "--detach", str(source), target])
             try:
                 if command(["git", "status", "--porcelain"], cwd=source).strip() != "":
                     raise ValueError("Release source must be clean")
                 self.stage(tag, release["id"], version, source, dist)
-                command(
+                _ = command(
                     [
                         "uv",
                         "publish",
@@ -198,14 +198,14 @@ class Publisher:
                         *(str(dist / name) for name in distribution_names(version)),
                     ]
                 )
-                self.gh("edit", tag, "--draft=false", "--latest", "--verify-tag")
+                _ = self.gh("edit", tag, "--draft=false", "--latest", "--verify-tag")
             finally:
                 if not source.is_relative_to(root):
                     raise ValueError("Release worktree escaped its temporary directory")
-                command(["git", "worktree", "remove", "--force", str(source)])
+                _ = command(["git", "worktree", "remove", "--force", str(source)])
 
     def validate(self, source: Path, dist: Path, version: str) -> None:
-        command(
+        _ = command(
             [
                 sys.executable,
                 str(source / "scripts/validate_release.py"),
@@ -229,18 +229,20 @@ class Publisher:
             and all(asset["state"] == "uploaded" for asset in assets)
         )
         if complete:
-            self.gh("download", tag, "--dir", str(dist))
+            _ = self.gh("download", tag, "--dir", str(dist))
         else:
             # Publication never begins until both uploaded assets are verified.
             for asset in assets:
-                self.gh("delete-asset", tag, asset["name"], "--yes")
+                _ = self.gh("delete-asset", tag, asset["name"], "--yes")
             builder = source / "scripts/build_macos_launcher.py"
             # Historical releases predate the native templates and retain their format.
             if builder.is_file():
-                command([sys.executable, str(builder)], cwd=source)
-            command(["uv", "build", "--no-sources", "--out-dir", str(dist)], cwd=source)
+                _ = command([sys.executable, str(builder)], cwd=source)
+            _ = command(
+                ["uv", "build", "--no-sources", "--out-dir", str(dist)], cwd=source
+            )
             self.validate(source, dist, version)
-            self.gh("upload", tag, *(str(dist / name) for name in sorted(names)))
+            _ = self.gh("upload", tag, *(str(dist / name) for name in sorted(names)))
             assets = self.release_api(release_id)["assets"]
         if {asset["name"] for asset in assets} != names or len(assets) != 2:
             raise ValueError(f"Incomplete staged distributions for {tag}")
@@ -267,8 +269,8 @@ class _Arguments(argparse.Namespace):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repository", required=True)
-    parser.add_argument("--commit", required=True)
+    _ = parser.add_argument("--repository", required=True)
+    _ = parser.add_argument("--commit", required=True)
     args = parser.parse_args(namespace=_Arguments())
     try:
         Publisher(args.repository).publish(args.commit)

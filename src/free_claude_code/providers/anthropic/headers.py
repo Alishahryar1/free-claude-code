@@ -44,7 +44,7 @@ def native_request(
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", version) is None:
             raise InvalidRequestError("Invalid anthropic-version header.")
         try:
-            date.fromisoformat(version)
+            _ = date.fromisoformat(version)
         except ValueError as error:
             raise InvalidRequestError("Invalid anthropic-version header.") from error
         protocol["anthropic-version"] = version

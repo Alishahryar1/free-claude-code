@@ -579,7 +579,7 @@ async def test_startup_rejects_invalid_conversion_without_request_io() -> None:
     async with httpx.AsyncClient() as client:
         transport = messages_transport(client)
         with pytest.raises(InvalidRequestError):
-            transport.stream_responses(
+            _ = transport.stream_responses(
                 OpenAIResponsesRequest(
                     model="native", input=[{"type": "input_file", "file_id": "remote"}]
                 ),

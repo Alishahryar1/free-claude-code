@@ -56,7 +56,7 @@ class CodeControl:
             try:
                 yield
             finally:
-                self.loop.call_soon_threadsafe(admission.set)
+                _ = self.loop.call_soon_threadsafe(admission.set)
 
 
 type FolderSelection = tuple[str | None, asyncio.Future[str | None], asyncio.Event]

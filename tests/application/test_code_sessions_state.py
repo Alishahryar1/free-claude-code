@@ -52,7 +52,7 @@ def test_admission_installs_only_the_acknowledged_records() -> None:
     assert state.items[item.id] == item and item.sequence == 1
     assert state.busy and state.pending_items == ()
     with pytest.raises(CodeConflictError, match="busy"):
-        state.prepare_admission("another", "next", session.model, None, "config")
+        _ = state.prepare_admission("another", "next", session.model, None, "config")
 
 
 def test_terminal_bundle_preserves_null_turn_prompt_and_requires_buffer_acknowledgment() -> (

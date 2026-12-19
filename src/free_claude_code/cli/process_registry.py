@@ -23,7 +23,7 @@ def ensure_atexit_registered() -> None:
     with _lock:
         if _atexit_registered:
             return
-        atexit.register(kill_all_best_effort)
+        _ = atexit.register(kill_all_best_effort)
         _atexit_registered = True
 
 

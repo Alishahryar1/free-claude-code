@@ -12,7 +12,7 @@ def emit(value: JsonValue) -> None:
     encoded = (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8")
     # Exercise framing across both large messages and UTF-8 boundaries.
     for start in range(0, len(encoded), 32767):
-        sys.stdout.buffer.write(encoded[start : start + 32767])
+        _ = sys.stdout.buffer.write(encoded[start : start + 32767])
         sys.stdout.buffer.flush()
 
 
@@ -200,10 +200,10 @@ for line in sys.stdin.buffer:
     elif method == "test/eof":
         break
     elif method == "test/malformed":
-        sys.stdout.buffer.write(b"invalid-json\n")
+        _ = sys.stdout.buffer.write(b"invalid-json\n")
         sys.stdout.buffer.flush()
     elif method == "test/malformed-flood":
-        sys.stdout.buffer.write(b"invalid-json\n" + b"x" * 500_000 + b"\n")
+        _ = sys.stdout.buffer.write(b"invalid-json\n" + b"x" * 500_000 + b"\n")
         sys.stdout.buffer.flush()
     else:
         emit({"id": request_id, "result": {}})

@@ -46,14 +46,14 @@ def installed_desktop(
     output = ROOT / "test-results/native"
     output.mkdir(parents=True, exist_ok=True)
     dist = output / "dist"
-    subprocess.run(
+    _ = subprocess.run(
         ["uv", "build", "--out-dir", str(dist)],
         cwd=ROOT,
         env=env | {"SETUPTOOLS_SCM_PRETEND_VERSION": "0.0.0"},
         check=True,
         timeout=120,
     )
-    subprocess.run(
+    _ = subprocess.run(
         [
             sys.executable,
             str(ROOT / "scripts/validate_release.py"),
@@ -66,7 +66,7 @@ def installed_desktop(
         timeout=30,
     )
     requirements = root / "requirements.txt"
-    subprocess.run(
+    _ = subprocess.run(
         [
             "uv",
             "export",
@@ -86,21 +86,21 @@ def installed_desktop(
     version = string_payload(project["requires-python"]).removeprefix("==")
 
     def create_venv(venv: Path) -> None:
-        subprocess.run(
+        _ = subprocess.run(
             ["uv", "venv", "--managed-python", "--python", f"{version}+gil", str(venv)],
             env=env,
             check=True,
             timeout=60,
         )
         python = venv / "bin/python"
-        subprocess.run(
+        _ = subprocess.run(
             ["uv", "pip", "sync", "--python", str(python), str(requirements)],
             env=env,
             check=True,
             timeout=180,
         )
         wheel = next(dist.glob("*.whl"))
-        subprocess.run(
+        _ = subprocess.run(
             ["uv", "pip", "install", "--no-deps", "--python", str(python), str(wheel)],
             env=env,
             check=True,
@@ -117,7 +117,7 @@ def installed_desktop(
             ("identity_probe.py", "fcc_identity_probe.py"),
             ("lifecycle_probe.py", "fcc_native_probe.py"),
         ):
-            shutil.copyfile(Path(__file__).with_name(source), packages / target)
+            _ = shutil.copyfile(Path(__file__).with_name(source), packages / target)
         _ = (packages / "zzz_fcc_native_probe.pth").write_text(
             "import fcc_native_probe; fcc_native_probe.install()\n"
         )
@@ -125,7 +125,7 @@ def installed_desktop(
     venv = root / "installed venv"
     python = venv / "bin/python"
     create_venv(venv)
-    subprocess.run(
+    _ = subprocess.run(
         [str(venv / "bin/fcc-desktop"), "--install-macos-app"],
         env=env,
         check=True,

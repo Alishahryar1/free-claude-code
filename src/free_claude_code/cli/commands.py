@@ -465,5 +465,5 @@ def open_admin_when_ready(
             return False
         except URLError, OSError:
             pass
-        stop.wait(0.15)
+        _ = stop.wait(0.15)
     return False

@@ -89,4 +89,4 @@ def test_encoder_execution_errors_are_not_hidden() -> None:
         patch.object(token_estimation, "_ENCODER", encoder),
         pytest.raises(RuntimeError, match="encode failed"),
     ):
-        token_estimation.estimate_text_tokens("hello")
+        _ = token_estimation.estimate_text_tokens("hello")

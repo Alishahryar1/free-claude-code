@@ -23,7 +23,7 @@ def tool(
 
 
 def make_request(model: str = "test-model", **overrides: object) -> MessagesRequest:
-    overrides.setdefault("stop_sequences", ["STOP"])
+    _ = overrides.setdefault("stop_sequences", ["STOP"])
     return make_messages_request(model, **overrides)
 
 

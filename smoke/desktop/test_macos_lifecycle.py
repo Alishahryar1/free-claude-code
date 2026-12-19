@@ -115,7 +115,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> 
             finally:
                 if second.poll() is None:
                     second.kill()
-                    second.wait()
+                    _ = second.wait()
         duplicate_report = decode_object(duplicate.read_text())
         assert duplicate_report["pid"] != report["pid"]
         assert duplicate_report["loop_finished"] is True
@@ -147,7 +147,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> 
         freed.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         freed.bind(("127.0.0.1", port))
     # Locks must be available to a fresh interpreter after Quit.
-    subprocess.run(
+    _ = subprocess.run(
         [
             str(installed["python"]),
             "-c",
@@ -162,7 +162,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> 
 
     updated = installed["root"] / "updated venv"
     installed["create_venv"](updated)
-    subprocess.run(
+    _ = subprocess.run(
         [str(updated / "bin/fcc-desktop"), "--install-macos-app"],
         env=installed["env"],
         check=True,

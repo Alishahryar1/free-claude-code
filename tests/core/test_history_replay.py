@@ -164,9 +164,9 @@ def test_native_replay_connection_is_scoped_but_model_name_is_not_a_rule() -> No
 
 def test_codec_rejects_malformed_and_nonfinite_payloads() -> None:
     with pytest.raises(HistoryReplayError):
-        decode_replay("fcc:history:v1:broken")
+        _ = decode_replay("fcc:history:v1:broken")
     with pytest.raises(HistoryReplayError):
-        encode_replay(
+        _ = encode_replay(
             ReplayRecord(_origin(), {"type": "reasoning", "extension": float("nan")})
         )
 
@@ -343,7 +343,7 @@ def test_conflicting_replay_associations_are_rejected(case: str) -> None:
     else:
         blocks[1] = {"type": "thinking", "thinking": "plan", "signature": final["data"]}
     with pytest.raises(HistoryReplayError):
-        resolve_messages_replay(blocks)
+        _ = resolve_messages_replay(blocks)
 
 
 def test_unrelated_native_and_older_replay_blocks_are_unchanged() -> None:

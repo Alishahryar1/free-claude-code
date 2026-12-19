@@ -81,7 +81,7 @@ def test_fetch_proxy_models_rejects_non_object_json() -> None:
         ),
         pytest.raises(ValueError, match="JSON object"),
     ):
-        fetch_proxy_model_catalog("http://127.0.0.1:9191", "proxy-token")
+        _ = fetch_proxy_model_catalog("http://127.0.0.1:9191", "proxy-token")
 
 
 @pytest.mark.parametrize("harness", ["codex", "opencode", "aider"])

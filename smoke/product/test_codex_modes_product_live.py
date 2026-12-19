@@ -149,7 +149,7 @@ def _canned_provider(
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            _ = self.wfile.write(body)
 
         def do_POST(self) -> None:
             request = decode_object(
@@ -255,8 +255,8 @@ def _canned_provider(
                             {"index": 0, "delta": payload, "finish_reason": finish}
                         ],
                     }
-                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
-                self.wfile.write(b"data: [DONE]\n\n")
+                    _ = self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+                _ = self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
             except Exception as exc:
                 state["error"] = repr(exc)
@@ -578,7 +578,7 @@ def test_codex_child_review_local_e2e(
     with (tmp_path / "codex-home" / "config.toml").open(
         "a", encoding="utf-8"
     ) as config:
-        config.write("[features]\nmulti_agent = true\nmulti_agent_v2 = true\n")
+        _ = config.write("[features]\nmulti_agent = true\nmulti_agent_v2 = true\n")
     release, finished = threading.Event(), threading.Event()
     marker = tmp_path / "child-marker.txt"
     with _canned_provider(release, finished) as (url, state):

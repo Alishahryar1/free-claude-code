@@ -202,7 +202,7 @@ def test_missing_installation_never_creates_config(
     config, _, _ = files
     assert not jb.refresh_connected(config, "http://localhost:8082", "token")
     with pytest.raises(jb.SetupError):
-        jb.configure(config, "http://localhost:8082", "token", True)
+        _ = jb.configure(config, "http://localhost:8082", "token", True)
     assert not config.exists()
 
 
@@ -223,7 +223,7 @@ def test_invalid_or_unowned_configuration_is_never_overwritten(
     _ = config.write_text(source)
     for action in [None, True, False]:
         with pytest.raises(ValueError):
-            jb.configure(config, "http://localhost:8082", "token", action)
+            _ = jb.configure(config, "http://localhost:8082", "token", action)
         assert config.read_text() == source
 
 
@@ -274,7 +274,7 @@ def test_unusable_installation_preserves_connected_entry(
         monkeypatch.setattr(jb.subprocess, "run", run_probe)
     write(package, metadata)
     with pytest.raises(jb.SetupError):
-        jb.refresh_connected(config, "http://localhost:8082", "new")
+        _ = jb.refresh_connected(config, "http://localhost:8082", "new")
     assert config.read_bytes() == before
     assert jb.configure(config, "http://localhost:8082", "new")["connected"] is True
 
@@ -350,7 +350,7 @@ def test_timed_out_node_leaves_config_unchanged(
 
     monkeypatch.setattr(jb.subprocess, "run", timeout)
     with pytest.raises(jb.SetupError):
-        jb.configure(config, "http://localhost:8082", "token", True)
+        _ = jb.configure(config, "http://localhost:8082", "token", True)
     assert config.read_bytes() == before
 
 
@@ -369,5 +369,5 @@ def test_failed_atomic_replace_preserves_existing_config(
 
     monkeypatch.setattr(config_file.os, "replace", fail)
     with pytest.raises(PermissionError):
-        jb.configure(config, "http://localhost:8082", "token", True)
+        _ = jb.configure(config, "http://localhost:8082", "token", True)
     assert config.read_bytes() == before

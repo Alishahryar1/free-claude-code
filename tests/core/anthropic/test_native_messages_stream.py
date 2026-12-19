@@ -177,7 +177,7 @@ def test_invalid_lifecycles_are_not_reported_as_success(event: JsonObject) -> No
     relay = NativeMessagesRelay(public_model="public")
     relay.feed("message_start", _START)
     with pytest.raises(NativeMessagesError):
-        relay.feed(cast(str, event["type"]), event)
+        _ = relay.feed(cast(str, event["type"]), event)
     assert not relay.completed
 
 
@@ -192,13 +192,13 @@ def test_reused_block_indexes_and_events_after_terminal_are_rejected() -> None:
     relay.feed("content_block_start", start)
     relay.feed("content_block_stop", {"type": "content_block_stop", "index": 0})
     with pytest.raises(NativeMessagesError, match="Duplicate"):
-        relay.feed("content_block_start", start)
+        _ = relay.feed("content_block_start", start)
     relay.feed(
         "message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}
     )
     relay.feed("message_stop", {"type": "message_stop"})
     with pytest.raises(NativeMessagesError, match="after message_stop"):
-        relay.feed("message_stop", {"type": "message_stop"})
+        _ = relay.feed("message_stop", {"type": "message_stop"})
 
 
 @pytest.mark.parametrize("partial", ['{"x":', "[]", '{"x":NaN}'])

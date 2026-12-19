@@ -376,7 +376,7 @@ def test_approval_can_only_select_exact_native_offered_decisions() -> None:
     assert prompt.answer({"choice": "1"}) == {"decision": amendment}
     assert prompt.answer({"choice": "2"}) == {"decision": "decline"}
     with pytest.raises(CodeValidationError):
-        prompt.answer({"choice": "acceptForSession"})
+        _ = prompt.answer({"choice": "acceptForSession"})
 
 
 def test_questions_preserve_ids_and_free_text_and_need_an_answer() -> None:
@@ -404,7 +404,7 @@ def test_questions_preserve_ids_and_free_text_and_need_an_answer() -> None:
         "answers": {"choice": {"answers": ["Elsewhere"]}}
     }
     with pytest.raises(CodeValidationError):
-        prompt.answer({"answers": {"unknown": ["x"]}})
+        _ = prompt.answer({"answers": {"unknown": ["x"]}})
 
 
 def test_permission_grant_is_selected_subset_and_keeps_denies() -> None:
@@ -439,7 +439,7 @@ def test_permission_grant_is_selected_subset_and_keeps_denies() -> None:
         },
     }
     with pytest.raises(CodeValidationError):
-        prompt.answer({"selected": ["unoffered"], "scope": "session"})
+        _ = prompt.answer({"selected": ["unoffered"], "scope": "session"})
 
 
 def test_mcp_form_answers_use_schema_types_and_reject_invalid_values() -> None:
@@ -466,7 +466,7 @@ def test_mcp_form_answers_use_schema_types_and_reject_invalid_values() -> None:
         "content": {"limit": 2},
     }
     with pytest.raises(CodeValidationError):
-        prompt.answer({"action": "accept", "values": {"limit": 7}})
+        _ = prompt.answer({"action": "accept", "values": {"limit": 7}})
     assert prompt.answer({"action": "decline"}) == {
         "action": "decline",
         "content": None,
@@ -489,7 +489,7 @@ def test_native_form_rejects_invalid_documented_string_format() -> None:
         },
     )
     with pytest.raises(CodeValidationError):
-        prompt.answer({"action": "accept", "values": {"email": "invalid"}})
+        _ = prompt.answer({"action": "accept", "values": {"email": "invalid"}})
     assert (
         prompt.answer({"action": "accept", "values": {"email": "user@example.com"}})[
             "action"
@@ -532,7 +532,7 @@ def test_multiselect_projection_matches_the_negotiated_string_contract(
         ] == {"selection": choices}
     else:
         with pytest.raises(CodeValidationError, match="not supported"):
-            prompt.answer({"action": "accept", "values": {"selection": choices}})
+            _ = prompt.answer({"action": "accept", "values": {"selection": choices}})
     for action in ("decline", "cancel"):
         assert prompt.answer({"action": action}) == {"action": action, "content": None}
 

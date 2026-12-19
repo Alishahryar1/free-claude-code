@@ -174,7 +174,7 @@ def test_messages_strict_tool_guarantee_is_rejected_for_gemini() -> None:
         tools=[{"name": "read", "input_schema": {"type": "object"}, "strict": True}],
     )
     with pytest.raises(ValueError, match="strict"):
-        messages_to_gemini(request)
+        _ = messages_to_gemini(request)
 
 
 def test_messages_noop_context_management_keeps_claude_code_compatible() -> None:
@@ -216,4 +216,4 @@ def test_responses_openai_request_hints_are_omitted() -> None:
         }
     )
     with pytest.raises(GeminiConversionError, match="unsupported_future_field"):
-        responses_to_gemini(bad_request)
+        _ = responses_to_gemini(bad_request)

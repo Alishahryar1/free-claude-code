@@ -135,7 +135,7 @@ def test_super_migration_does_not_hide_preexisting_fallback_duplicates(
     refs: list[str],
 ) -> None:
     with pytest.raises(ValidationError, match="duplicate model/key pairs"):
-        compose_settings_snapshot({"MODEL_FALLBACKS": json.dumps(refs)}, {})
+        _ = compose_settings_snapshot({"MODEL_FALLBACKS": json.dumps(refs)}, {})
 
 
 @pytest.mark.parametrize(
@@ -149,7 +149,7 @@ def test_super_migration_does_not_hide_preexisting_fallback_duplicates(
 )
 def test_super_migration_keeps_invalid_settings_invalid(fallbacks: str) -> None:
     with pytest.raises(ValidationError):
-        compose_settings_snapshot(
+        _ = compose_settings_snapshot(
             {"MODEL": _SUPER_REF, "MODEL_FALLBACKS": fallbacks}, {}
         )
 
@@ -290,12 +290,12 @@ def test_retirement_does_not_hide_invalid_configuration(
     values: Mapping[str, str],
 ) -> None:
     with pytest.raises(ValidationError):
-        compose_settings_snapshot(values, {})
+        _ = compose_settings_snapshot(values, {})
 
 
 def test_direct_settings_still_reject_retired_provider() -> None:
     with pytest.raises(ValidationError):
-        Settings(MODEL="github_models/openai/old")
+        _ = Settings(MODEL="github_models/openai/old")
 
 
 @pytest.mark.parametrize("value", ["0.01", "0", "invalid"])
@@ -405,7 +405,7 @@ def test_optional_blank_process_values_normalize_to_none(key: str) -> None:
 
 def test_blank_required_process_value_is_rejected() -> None:
     with pytest.raises(ValidationError, match="MODEL"):
-        compose_settings_snapshot({}, {"MODEL": " "})
+        _ = compose_settings_snapshot({}, {"MODEL": " "})
 
 
 @pytest.mark.parametrize("process_token", ["", "  ", "terminal-token"])
@@ -546,7 +546,7 @@ def test_repair_propagates_atomic_write_failure_without_changing_source() -> Non
         ),
         pytest.raises(OSError, match="disk full"),
     ):
-        ManagedConfigStore().repair_invalid_provider_proxies({})
+        _ = ManagedConfigStore().repair_invalid_provider_proxies({})
 
     assert managed.read_bytes() == baseline
 
@@ -576,7 +576,7 @@ def test_repair_propagates_malformed_managed_config() -> None:
     baseline = managed.read_bytes()
 
     with pytest.raises(ValueError, match="Could not parse configuration file"):
-        ManagedConfigStore().repair_invalid_provider_proxies({})
+        _ = ManagedConfigStore().repair_invalid_provider_proxies({})
 
     assert managed.read_bytes() == baseline
 
@@ -601,7 +601,7 @@ def test_repair_propagates_config_lock_timeout(
     monkeypatch.setattr(loader, "InterprocessFileLock", UnavailableLock)
 
     with pytest.raises(TimeoutError, match="Could not acquire managed-config lock"):
-        ManagedConfigStore().repair_invalid_provider_proxies({})
+        _ = ManagedConfigStore().repair_invalid_provider_proxies({})
 
     assert managed.read_bytes() == baseline
 
@@ -655,7 +655,7 @@ def test_model_fallbacks_preserve_order_and_trim_members(value: object) -> None:
 )
 def test_model_fallbacks_reject_blank_and_duplicate_members(value: str) -> None:
     with pytest.raises(ValidationError):
-        Settings.model_validate({"MODEL_FALLBACKS": value})
+        _ = Settings.model_validate({"MODEL_FALLBACKS": value})
 
 
 @pytest.mark.parametrize(
@@ -664,7 +664,7 @@ def test_model_fallbacks_reject_blank_and_duplicate_members(value: str) -> None:
 )
 def test_required_strings_reject_blank(field: str) -> None:
     with pytest.raises(ValidationError):
-        Settings.model_validate({field: "   "})
+        _ = Settings.model_validate({field: "   "})
 
 
 def test_model_validation_and_routing() -> None:
@@ -679,7 +679,7 @@ def test_model_validation_and_routing() -> None:
     )
     assert router.resolve("unknown").primary.provider_model_ref == "deepseek/fallback"
     with pytest.raises(ValidationError, match="Invalid provider"):
-        Settings(model="unknown/model")
+        _ = Settings(model="unknown/model")
 
 
 @pytest.mark.parametrize(
@@ -688,7 +688,7 @@ def test_model_validation_and_routing() -> None:
 )
 def test_model_settings_reject_empty_model_suffix(field: str) -> None:
     with pytest.raises(ValidationError, match="model suffix"):
-        Settings.model_validate({field: "open_router/"})
+        _ = Settings.model_validate({field: "open_router/"})
 
 
 def test_configured_chat_model_refs_are_unique() -> None:
@@ -779,7 +779,7 @@ def test_settings_validated_replacement_preserves_original(
     assert replacement.providers == original.providers
     assert replacement.model_fallbacks == original.model_fallbacks
     with pytest.raises(ValidationError):
-        Settings.model_validate(original.model_dump() | {"model": "unknown/model"})
+        _ = Settings.model_validate(original.model_dump() | {"model": "unknown/model"})
 
 
 def test_settings_defaults_do_not_contain_empty_enum_strings() -> None:

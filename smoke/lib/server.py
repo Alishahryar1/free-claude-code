@@ -124,7 +124,7 @@ def _stop_process(process: subprocess.Popen[bytes]) -> None:
     else:
         process.terminate()
     try:
-        process.wait(timeout=8)
+        _ = process.wait(timeout=8)
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait(timeout=5)
+        _ = process.wait(timeout=5)

@@ -133,7 +133,7 @@ async def test_update_arriving_during_write_is_not_lost(
         nonlocal calls
         calls += 1
         if calls == 1:
-            loop.call_soon_threadsafe(entered.set)
+            _ = loop.call_soon_threadsafe(entered.set)
             assert release.wait(5)
         return original(
             path, proxy_root_url, auth_token, models, only_existing=only_existing

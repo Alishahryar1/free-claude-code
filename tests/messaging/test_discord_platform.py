@@ -59,7 +59,7 @@ class TestGetDiscord:
             patch.object(discord_mod, "_discord_module", None),
             pytest.raises(ImportError, match=r"discord\.py is required"),
         ):
-            _get_discord()
+            _ = _get_discord()
 
 
 class TestParseAllowedChannels:

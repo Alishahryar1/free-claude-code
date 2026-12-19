@@ -345,7 +345,7 @@ def test_failure_retains_partial_text_without_completing_partial_tool_arguments(
     assert object_array(object_array(output)[0]["content"])[0]["text"] == "partial text"
     assert object_array(output)[1]["arguments"] == ""
     with pytest.raises(NativeMessagesError, match="terminal"):
-        _feed(stream, "message_stop")
+        _ = _feed(stream, "message_stop")
 
 
 @pytest.mark.parametrize(
@@ -369,7 +369,7 @@ def test_malformed_custom_tool_wrapper_cannot_become_completed_output(
         delta={"type": "input_json_delta", "partial_json": arguments},
     )
     with pytest.raises(NativeMessagesError, match="exactly one text"):
-        _feed(stream, "content_block_stop", index=0)
+        _ = _feed(stream, "content_block_stop", index=0)
     failure = ExecutionFailure(FailureKind.UPSTREAM, 502, "invalid tool", False)
     failed = stream.failure_payload(failure)
     output = object_payload(failed["response"])["output"]

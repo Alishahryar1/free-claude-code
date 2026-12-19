@@ -53,7 +53,7 @@ def test_listeners_remain_exclusive_until_owner_closes() -> None:
         address: tuple[str, int] = owner.sockets[0].getsockname()
         port = address[1]
         with pytest.raises(OSError):
-            ServerSockets.reserve("127.0.0.1", port)
+            _ = ServerSockets.reserve("127.0.0.1", port)
     with ServerSockets.reserve("127.0.0.1", port) as replacement:
         assert replacement.sockets[0].getsockname()[1] == port
 
@@ -82,7 +82,7 @@ def test_partial_address_failure_closes_every_reserved_socket(
         server_socket.socket, "socket", MagicMock(side_effect=listeners)
     )
     with pytest.raises(OSError):
-        ServerSockets.reserve("localhost", 12345)
+        _ = ServerSockets.reserve("localhost", 12345)
     close_first.assert_called_once()
     close_second.assert_called_once()
     listen.assert_called_once()
@@ -503,7 +503,7 @@ def _run_browser_shutdown_probe(
 
             def acquire(instance: InterprocessFileLock) -> bool:
                 print("probe: acquiring desktop lock", flush=True)
-                threading.Event().wait(float(setup_delay))
+                _ = threading.Event().wait(float(setup_delay))
                 return original_acquire(instance)
 
             patcher.setattr(InterprocessFileLock, "acquire", acquire)
@@ -513,7 +513,7 @@ def _run_browser_shutdown_probe(
                 desktop.launch_desktop(Tray)
                 assert cleaned == []
                 with pytest.raises(OSError):
-                    ServerSockets.reserve(settings.host, settings.port)
+                    _ = ServerSockets.reserve(settings.host, settings.port)
             finally:
                 lock.release()
     patcher.undo()

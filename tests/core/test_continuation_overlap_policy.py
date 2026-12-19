@@ -229,7 +229,7 @@ def test_late_snapshot_cannot_rewrite_a_decided_prefix(change: str) -> None:
         object_payload(extra)["id"] = "msg_late"
         items.insert(0, extra)
     with pytest.raises(ExecutionFailure, match=r"observed .* prefix"):
-        overlap.feed(terminal)
+        _ = overlap.feed(terminal)
 
 
 def test_terminal_cannot_omit_pending_source_text() -> None:
@@ -239,7 +239,7 @@ def test_terminal_cannot_omit_pending_source_text() -> None:
         overlap.feed(event)
     object_payload(source[-1]["response"])["output"] = []
     with pytest.raises(ExecutionFailure, match=r"observed .* prefix"):
-        overlap.feed(source[-1])
+        _ = overlap.feed(source[-1])
 
 
 def test_unresolved_frames_are_bounded_and_discarded_on_failure(
@@ -254,7 +254,7 @@ def test_unresolved_frames_are_bounded_and_discarded_on_failure(
         overlap.feed(event)
     with pytest.raises(ExecutionFailure, match="retained-data limit"):
         for _ in range(30):
-            overlap.feed({"type": "ping", "padding": "x" * 60})
+            _ = overlap.feed({"type": "ping", "padding": "x" * 60})
     failure: JsonObject = {"type": "response.failed", "response": {"output": []}}
     assert overlap.feed(failure) == [failure]
 

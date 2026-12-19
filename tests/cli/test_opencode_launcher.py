@@ -174,7 +174,7 @@ def test_opencode_context_reserves_fit_small_models(
 
 def test_opencode_config_rejects_empty_model_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
-        build_opencode_config(
+        _ = build_opencode_config(
             (),
             default_model_id="nvidia_nim/vendor/model",
             proxy_root_url="http://127.0.0.1:9191",

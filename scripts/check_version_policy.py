@@ -129,10 +129,10 @@ class _Arguments(argparse.Namespace):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base")
-    parser.add_argument("--head", required=True)
-    parser.add_argument("--title")
-    parser.add_argument("--pr-json", type=Path)
+    _ = parser.add_argument("--base")
+    _ = parser.add_argument("--head", required=True)
+    _ = parser.add_argument("--title")
+    _ = parser.add_argument("--pr-json", type=Path)
     args = parser.parse_args(namespace=_Arguments())
     try:
         if args.pr_json is not None:

@@ -64,7 +64,7 @@ class IntegrationPaths:
 def _path_exists(path: Path) -> bool:
     """Treat missing paths as absent, but let access failures stop uninstall."""
     try:
-        path.stat()
+        _ = path.stat()
     except FileNotFoundError:
         return False
     return True

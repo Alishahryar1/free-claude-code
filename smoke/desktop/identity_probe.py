@@ -79,7 +79,7 @@ def process_report() -> JsonObject:
         "tiktoken._tiktoken",
     ]
     for extension in extensions:
-        import_module(extension)
+        _ = import_module(extension)
     from free_claude_code.cli.launchers.common import server_command
 
     return {

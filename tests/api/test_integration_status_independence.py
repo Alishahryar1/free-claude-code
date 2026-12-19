@@ -19,7 +19,7 @@ async def test_integration_endpoints_finish_while_one_worker_is_held(
     loop = asyncio.get_running_loop()
 
     def held(path: object) -> JsonObject:
-        loop.call_soon_threadsafe(entered.set)
+        _ = loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
         return {"connected": False, "paths": {}}
 

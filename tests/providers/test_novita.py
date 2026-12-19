@@ -105,7 +105,7 @@ def test_build_request_body_rejects_reserved_reasoning_extra_body_keys(
     )
 
     with pytest.raises(InvalidRequestError, match="extra_body must not override"):
-        messages_chat_body(novita_provider, request)
+        _ = messages_chat_body(novita_provider, request)
 
 
 def test_build_request_body_disables_thinking_when_reasoning_off(

@@ -157,7 +157,7 @@ def test_native_chat_replay_rejects_invalid_recognized_fields(
     native: JsonObject,
 ) -> None:
     with pytest.raises(HistoryReplayError):
-        encode_replay(ReplayRecord(ORIGIN, native))
+        _ = encode_replay(ReplayRecord(ORIGIN, native))
 
 
 @pytest.mark.parametrize("digest", [None, "bad", 17, "g" * 64])
@@ -172,7 +172,7 @@ def test_bundle_rejects_invalid_echo_digest(digest: int | str | None) -> None:
     data["thought_echo_sha256"] = digest
     invalid = base64.b64encode(prefix + b":v1:" + json.dumps(data).encode()).decode()
     with pytest.raises(GeminiConversionError):
-        decode_bundle(invalid)
+        _ = decode_bundle(invalid)
 
 
 def test_native_aggregate_alias_does_not_duplicate_structured_full_text() -> None:
@@ -272,4 +272,4 @@ def test_foreign_native_gemini_signature_fails_explicitly(
     with pytest.raises(
         GeminiConversionError, match=r"native.*signature|signature.*native"
     ):
-        build(request(contents=contents), protocol)
+        _ = build(request(contents=contents), protocol)

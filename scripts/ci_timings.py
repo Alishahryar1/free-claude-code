@@ -428,7 +428,7 @@ def merge(
 
 def output(name: str, value: str | int) -> None:
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as file:
-        file.write(f"{name}={value}\n")
+        _ = file.write(f"{name}={value}\n")
 
 
 class _Arguments(argparse.Namespace):
@@ -437,7 +437,7 @@ class _Arguments(argparse.Namespace):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "start", "record", "merge"))
+    _ = parser.add_argument("command", choices=("prepare", "start", "record", "merge"))
     args = parser.parse_args(namespace=_Arguments())
     run = Run(
         int(os.environ["GITHUB_RUN_ID"]),

@@ -268,7 +268,7 @@ def test_concurrent_cleanups_leave_no_history() -> None:
     ready = threading.Barrier(4)
 
     def cleanup(_: int) -> None:
-        ready.wait(timeout=5)
+        _ = ready.wait(timeout=5)
         remove_retired_chat_history()
 
     with ThreadPoolExecutor(max_workers=4) as workers:

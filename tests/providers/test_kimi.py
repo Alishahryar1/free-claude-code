@@ -80,7 +80,7 @@ def test_build_request_body_rejects_caller_extra_body(
     )
 
     with pytest.raises(InvalidRequestError, match="Kimi Chat Completions"):
-        messages_chat_body(kimi_provider, request)
+        _ = messages_chat_body(kimi_provider, request)
 
 
 def test_build_request_body_disables_kimi_thinking(

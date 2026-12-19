@@ -81,7 +81,7 @@ def test_missing_public_prefix_prevents_draft_publication() -> None:
         }
     }
     with pytest.raises(HistoryReplayError):
-        finalize_replay(
+        _ = finalize_replay(
             object_payload(payload), DeliveredResponse("messages").snapshot, {}
         )
 

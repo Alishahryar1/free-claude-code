@@ -18,7 +18,7 @@ VALIDATOR = Path(__file__).resolve().parents[2] / "scripts/validate_release.py"
 def release(tmp_path: Path) -> tuple[Path, dict[str, str], dict[str, str]]:
     repo = tmp_path / "project"
     repo.mkdir()
-    git(repo, "init")
+    _ = git(repo, "init")
     files = {
         "pyproject.toml": '[project]\nname="free-claude-code"\ndynamic=["version"]\n[project.scripts]\nfcc-server="free_claude_code.cli:serve"\n[project.gui-scripts]\nfcc-desktop="free_claude_code.desktop:launch"\n',
         "README.md": "readme",
@@ -35,7 +35,7 @@ def release(tmp_path: Path) -> tuple[Path, dict[str, str], dict[str, str]]:
     }
     for name, content in files.items():
         write(repo, name, content)
-    git(repo, "add", ".")
+    _ = git(repo, "add", ".")
     # Generated templates are deliberately absent from git ls-files.
     for architecture in ("arm64", "x86_64"):
         files[f"src/free_claude_code/assets/macos/fcc-desktop-{architecture}"] = (

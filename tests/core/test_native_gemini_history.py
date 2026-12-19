@@ -116,7 +116,7 @@ def test_restore_native_content_from_messages_echo_and_reject_edits() -> None:
     ]
     body["contents"][0]["parts"][0]["text"] = "edited"
     with pytest.raises(HistoryReplayError, match="edited"):
-        prepare_history(body, ORIGIN)
+        _ = prepare_history(body, ORIGIN)
 
 
 def test_native_record_does_not_cross_credentials() -> None:
@@ -130,7 +130,7 @@ def test_native_record_does_not_cross_credentials() -> None:
         "gemini", "gemini", ORIGIN.endpoint, "different-key", ORIGIN.model
     )
     with pytest.raises(HistoryReplayError, match="connection"):
-        prepare_history(
+        _ = prepare_history(
             {
                 "contents": [
                     {
@@ -181,7 +181,7 @@ def test_native_gemini_protected_state_is_not_degraded_on_foreign_egress(
         }
     destination = ReplayOrigin("different", protocol, "different", "different", "model")
     with pytest.raises(HistoryReplayError, match="native Gemini"):
-        prepare_history(body, destination)
+        _ = prepare_history(body, destination)
 
 
 @pytest.mark.parametrize("added", [False, True])
@@ -246,6 +246,6 @@ def test_native_signed_call_accepts_only_declared_default_additions(
     del body["tools"]
     if added:
         with pytest.raises(HistoryReplayError, match="edited"):
-            prepare_history(body, ORIGIN)
+            _ = prepare_history(body, ORIGIN)
     else:
         assert object_array(prepare_history(body, ORIGIN)["contents"])[0] == native

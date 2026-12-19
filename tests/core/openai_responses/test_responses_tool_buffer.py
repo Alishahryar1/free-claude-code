@@ -155,7 +155,7 @@ def test_explicit_index_cannot_change_for_known_item(
         else {"output_index": 1, "item_id": "fc_0", "delta": "{}"}
     )
     with pytest.raises(ExecutionFailure):
-        buffer.feed(kind, object_payload(payload))
+        _ = buffer.feed(kind, object_payload(payload))
 
 
 @pytest.mark.parametrize(
@@ -232,7 +232,7 @@ def test_completion_cannot_change_an_observed_execution_identity(
         {"output_index": 0, "item": item(0, "in_progress", "")},
     )
     with pytest.raises(ExecutionFailure):
-        buffer.feed(
+        _ = buffer.feed(
             "response.output_item.done",
             {"output_index": 0, "item": {**item(0), field: value}},
         )
@@ -242,7 +242,7 @@ def test_distinct_response_items_cannot_share_an_execution_call_id() -> None:
     buffer = ResponsesToolCallBuffer()
     buffer.feed("response.output_item.done", {"output_index": 0, "item": item(0)})
     with pytest.raises(ExecutionFailure):
-        buffer.feed(
+        _ = buffer.feed(
             "response.output_item.done",
             {"output_index": 1, "item": {**item(1), "call_id": "call_0"}},
         )
@@ -275,7 +275,7 @@ def test_every_snapshot_preserves_accepted_call_execution_fields(
     buffer.feed("response.output_item.done", {"output_index": 0, "item": original})
     changed = {**original, "status": status, field: value}
     with pytest.raises(ExecutionFailure, match="changed an already completed"):
-        buffer.feed(
+        _ = buffer.feed(
             kind, {"response": {"status": kind.split(".")[-1], "output": [changed]}}
         )
 
@@ -307,7 +307,7 @@ def test_repeated_item_done_cannot_change_a_call_into_a_non_call() -> None:
     buffer = ResponsesToolCallBuffer()
     buffer.feed("response.output_item.done", {"output_index": 0, "item": item(0)})
     with pytest.raises(ExecutionFailure, match="changed an already completed"):
-        buffer.feed(
+        _ = buffer.feed(
             "response.output_item.done",
             {"output_index": 0, "item": {**item(0), "type": "message"}},
         )

@@ -183,7 +183,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                         scenario.hold_started.set()
                         scenario.hold_release.wait(30)
                     self.chunk({}, "stop")
-                self.wfile.write(b"data: [DONE]\n\n")
+                _ = self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
             except BrokenPipeError, ConnectionResetError, ConnectionAbortedError:
                 # DSH can cancel title work while closing a one-shot runtime.
@@ -269,7 +269,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                 {"type": "response.completed", "response": response},
             ]
             for sequence, event in enumerate(events):
-                self.wfile.write(
+                _ = self.wfile.write(
                     f"event: {event['type']}\ndata: {json.dumps(event | {'sequence_number': sequence})}\n\n".encode()
                 )
                 self.wfile.flush()
@@ -282,7 +282,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                 "model": scenario.model,
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
             }
-            self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
+            _ = self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
             self.wfile.flush()
 
         def json_response(self, status: int, value: object) -> None:
@@ -292,7 +292,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
             self.send_header("content-length", str(len(body)))
             self.send_header("connection", "close")
             self.end_headers()
-            self.wfile.write(body)
+            _ = self.wfile.write(body)
             self.close_connection = True
 
         @override

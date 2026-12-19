@@ -33,6 +33,6 @@ async def test_strict_window_async_context_manager() -> None:
 
 def test_strict_window_rejects_invalid_config() -> None:
     with pytest.raises(ValueError):
-        StrictSlidingWindowLimiter(rate_limit=0, rate_window=1.0)
+        _ = StrictSlidingWindowLimiter(rate_limit=0, rate_window=1.0)
     with pytest.raises(ValueError):
-        StrictSlidingWindowLimiter(rate_limit=1, rate_window=0.0)
+        _ = StrictSlidingWindowLimiter(rate_limit=1, rate_window=0.0)

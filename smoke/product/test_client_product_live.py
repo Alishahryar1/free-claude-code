@@ -201,7 +201,7 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
         path.mkdir()
     isolated_fcc = isolated_home / ".fcc"
     isolated_fcc.mkdir(mode=0o700)
-    shutil.copyfile(managed_env_path(), isolated_fcc / ".env")
+    _ = shutil.copyfile(managed_env_path(), isolated_fcc / ".env")
     isolated_env = {
         "HOME": str(isolated_home),
         "USERPROFILE": str(isolated_home),
@@ -1660,7 +1660,7 @@ def _deliberately_failing_openai_provider() -> Generator[tuple[str, list[str]]]:
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            _ = self.wfile.write(body)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1717,7 +1717,7 @@ def _successful_openai_provider(
             self.end_headers()
             self._write_chunk(content=marker, finish_reason=None)
             self._write_chunk(content=None, finish_reason="stop")
-            self.wfile.write(b"data: [DONE]\n\n")
+            _ = self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
 
         @override
@@ -1731,7 +1731,7 @@ def _successful_openai_provider(
             self.send_header("content-length", str(len(body)))
             self.send_header("connection", "close")
             self.end_headers()
-            self.wfile.write(body)
+            _ = self.wfile.write(body)
             self.close_connection = True
 
         def _write_chunk(
@@ -1753,7 +1753,7 @@ def _successful_openai_provider(
                     }
                 ],
             }
-            self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
+            _ = self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
             self.wfile.flush()
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

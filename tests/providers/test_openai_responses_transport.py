@@ -1496,7 +1496,7 @@ async def test_startup_rejects_fields_responses_cannot_represent() -> None:
 
     try:
         with pytest.raises(InvalidRequestError, match="stop_sequences"):
-            transport.stream_messages(
+            _ = transport.stream_messages(
                 request,
                 provider_call(
                     request.model,

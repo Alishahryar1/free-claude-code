@@ -133,7 +133,7 @@ def _translate_pattern(pattern: str) -> str:
     parts.append(pattern[offset:])
     translated = "".join(parts)
     try:
-        re.compile(translated)
+        _ = re.compile(translated)
     except re.error, OverflowError, RecursionError:
         return pattern
     return translated

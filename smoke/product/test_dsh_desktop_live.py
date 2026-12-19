@@ -344,9 +344,9 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
                 else:
                     completed |= event.get("completed") is True
                     continue
-                process.stdin.write("{}\n")
+                _ = process.stdin.write("{}\n")
                 process.stdin.flush()
-            process.wait(timeout=15)
+            _ = process.wait(timeout=15)
             assert process.returncode == 0 and completed, "".join(transcript)
         finally:
             _stop_attached_process(process)

@@ -143,7 +143,7 @@ def prepare_provider(
 
     # The SDK lazily imports these on first client resource access. Keep that
     # work in this loader, before constructing clients on their owner loop.
-    importlib.import_module("openai.resources")
+    _ = importlib.import_module("openai.resources")
     if custom_definition is not None:
         from free_claude_code.providers.custom import CustomProvider
 

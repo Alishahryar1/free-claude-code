@@ -33,7 +33,7 @@ def test_failed_acquisition_closes_handle_and_allows_retry(
             patch.setattr(interprocess_lock, "_try_lock", try_lock)
             patch.setattr(interprocess_lock.time, "sleep", sleep)
             with pytest.raises(error_type) as caught:
-                lock.acquire(wait=stage == "wait")
+                _ = lock.acquire(wait=stage == "wait")
             assert caught.value is failure
             assert opened[0].closed
         assert lock.acquire()

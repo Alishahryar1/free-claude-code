@@ -230,7 +230,7 @@ def test_catalog_writer_cleans_temporary_file_after_replace_failure(
     monkeypatch.setattr(Path, "replace", fail_replace)
 
     with pytest.raises(PermissionError, match="locked"):
-        write_codex_model_catalog(
+        _ = write_codex_model_catalog(
             catalog_path,
             build_codex_model_catalog(
                 catalog_models_from_response(models_payload("nvidia_nim/replacement"))

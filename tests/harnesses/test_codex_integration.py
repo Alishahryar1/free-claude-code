@@ -211,7 +211,7 @@ def test_invalid_documents_are_not_rewritten(tmp_path: Path, content: str) -> No
     _ = path.write_text(content)
     for action in (None, True, False):
         with pytest.raises(ValueError):
-            operate(path, action)
+            _ = operate(path, action)
         assert path.read_text() == content
 
 
@@ -226,7 +226,7 @@ def test_atomic_failure_preserves_file_and_cleans_temp(
 
     monkeypatch.setattr(Path, "replace", fail)
     with pytest.raises(OSError):
-        operate(path, True)
+        _ = operate(path, True)
     assert path.read_text() == 'model = "keep"'
     assert list(tmp_path.iterdir()) == [path]
 

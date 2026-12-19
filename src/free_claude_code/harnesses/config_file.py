@@ -32,7 +32,7 @@ def decode_json(source: str) -> JsonValue:
         )
     except json.JSONDecodeError:
         document = json5.loads(source, allow_duplicate_keys=False)
-    json.dumps(document, allow_nan=False)
+    _ = json.dumps(document, allow_nan=False)
     return document
 
 
@@ -56,14 +56,14 @@ def atomic_write_text(path: Path, content: str, *, private: bool = False) -> Non
             delete=False,
         ) as output:
             temporary = Path(output.name)
-            output.write(content)
+            _ = output.write(content)
             output.flush()
             os.fsync(output.fileno())
         if private and os.name != "nt":
             ensure_private_permissions(temporary)
         elif path.exists():
             temporary.chmod(stat.S_IMODE(path.stat().st_mode))
-        temporary.replace(path)
+        _ = temporary.replace(path)
     finally:
         if temporary is not None and temporary.exists():
             # Windows cannot delete a temporary file after copying a read-only mode.

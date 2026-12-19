@@ -44,7 +44,7 @@ async def _wait_for_no_tasks(manager: TreeQueueManager) -> None:
         if manager.task_count() == 0:
             return
         checkpoint = asyncio.Event()
-        loop.call_soon(checkpoint.set)
+        _ = loop.call_soon(checkpoint.set)
         await checkpoint.wait()
     assert manager.task_count() == 0
 

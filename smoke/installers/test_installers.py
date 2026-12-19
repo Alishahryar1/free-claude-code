@@ -2476,7 +2476,7 @@ def _create_windows_shortcut(
         "FCC_TEST_SHORTCUT": str(shortcut_path),
         "FCC_TEST_TARGET": str(target_path),
     }
-    subprocess.run(
+    _ = subprocess.run(
         [
             powershell,
             "-NoProfile",
@@ -5764,9 +5764,9 @@ def _assert_opencode_linked_rtk_parent_is_preserved(
     _ = plugin.write_bytes(contents)
     linked = home / parent
     shared = harness.root / "shared-config"
-    linked.rename(shared)
+    _ = linked.rename(shared)
     if isinstance(harness, PowerShellHarness):
-        subprocess.run(
+        _ = subprocess.run(
             [
                 harness.powershell,
                 "-NoProfile",
@@ -6017,7 +6017,7 @@ def test_install_sh_opencode_ignores_version_pin_only_for_upstream_installer(
     posix_harness.env["VERSION"] = version_pin
     next_installer = posix_harness.fixtures / "hermes-installer.sh"
     with next_installer.open("a", encoding="utf-8") as script:
-        script.write(
+        _ = script.write(
             '\nprintf "version-after-opencode:%s\\n" "${VERSION:-unset}" >> "$CALL_LOG"\n'
         )
     result = posix_harness.run()
@@ -6075,7 +6075,7 @@ def _assert_opencode_link_requires_manual_migration(
 ) -> None:
     native = _prepare_native_opencode_v1(harness)
     target = native.with_name("user-managed" + native.suffix)
-    native.rename(target)
+    _ = native.rename(target)
     original = target.read_bytes()
     try:
         native.symlink_to(target)

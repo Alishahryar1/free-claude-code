@@ -86,7 +86,7 @@ def test_super_migration_atomic_write_failure_preserves_managed_file(
 
     monkeypatch.setattr(env_migrations.os, "replace", fail_replace)
     with pytest.raises(OSError, match="injected"):
-        consolidate_managed_config({})
+        _ = consolidate_managed_config({})
     assert managed.read_bytes() == original
     assert list(managed.parent.glob("*.tmp")) == []
 
@@ -151,7 +151,7 @@ def test_retirement_atomic_write_failure_preserves_managed_file(
 
     monkeypatch.setattr(env_migrations.os, "replace", fail_replace)
     with pytest.raises(OSError, match="injected"):
-        consolidate_managed_config({})
+        _ = consolidate_managed_config({})
     assert managed.read_bytes() == original
     assert list(managed.parent.glob("*.tmp")) == []
 
@@ -311,7 +311,7 @@ def test_pre_schema_invalid_explicit_path_fails_without_writing(
     managed, _legacy = _paths(monkeypatch, tmp_path)
 
     with pytest.raises(FileNotFoundError, match=r"missing\.env"):
-        consolidate_managed_config({"FCC_ENV_FILE": str(tmp_path / "missing.env")})
+        _ = consolidate_managed_config({"FCC_ENV_FILE": str(tmp_path / "missing.env")})
 
     assert not managed.exists()
 
@@ -325,7 +325,7 @@ def test_pre_schema_malformed_explicit_file_fails_without_writing(
     _ = explicit.write_text(original, encoding="utf-8")
 
     with pytest.raises(ValueError, match=r"malformed\.env.*line 1"):
-        consolidate_managed_config({"FCC_ENV_FILE": str(explicit)})
+        _ = consolidate_managed_config({"FCC_ENV_FILE": str(explicit)})
 
     assert not managed.exists()
     assert explicit.read_text(encoding="utf-8") == original
@@ -507,7 +507,7 @@ def test_atomic_replace_failure_preserves_original(
 
     monkeypatch.setattr(os, "replace", fail_replace)
     with pytest.raises(OSError, match="replace failed"):
-        consolidate_managed_config({})
+        _ = consolidate_managed_config({})
 
     assert managed.read_text(encoding="utf-8") == original
     assert list(managed.parent.glob("*.tmp")) == []
@@ -521,4 +521,4 @@ def test_newer_managed_schema_fails_closed(
     _ = managed.write_text("FCC_CONFIG_SCHEMA=3\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="unsupported schema"):
-        consolidate_managed_config({})
+        _ = consolidate_managed_config({})

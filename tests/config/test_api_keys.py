@@ -69,7 +69,7 @@ def test_array_keeps_order_and_selects_only_first_at_provider_boundary() -> None
 )
 def test_invalid_array_is_rejected_without_disclosing_inputs(value: str) -> None:
     with pytest.raises(ValidationError) as error:
-        settings_from_env({"OPENAI_API_KEY": value})
+        _ = settings_from_env({"OPENAI_API_KEY": value})
     assert "first" not in str(error.value)
 
 
@@ -96,7 +96,7 @@ def test_shared_providers_use_one_ordered_owner(providers: tuple[str, ...]) -> N
     data = settings.model_dump()
     data["providers"][second.provider_id]["api_keys"] = ["extra", "primary"]
     with pytest.raises(ValidationError, match=first.credential_env):
-        Settings.model_validate(data)
+        _ = Settings.model_validate(data)
 
 
 @pytest.mark.parametrize(
@@ -199,7 +199,7 @@ def test_upgrade_preserves_shadowed_invalid_credential_list(
     store.initialize(process)
     assert (store.path.read_bytes(), store.path.stat().st_mtime_ns) == before
     with pytest.raises(InvalidConfigurationError):
-        store.read({})
+        _ = store.read({})
 
 
 @pytest.mark.parametrize(
@@ -224,7 +224,7 @@ def test_upgrade_converts_custom_credentials_before_effective_definition_validat
     assert json.loads(snapshot.managed["FCC_CUSTOM_PROVIDERS"]) == converted
     assert snapshot.managed["FCC_CONFIG_SCHEMA"] == "2"
     with pytest.raises(InvalidConfigurationError):
-        store.read({})
+        _ = store.read({})
 
 
 def test_upgrade_preserves_custom_noncredential_members() -> None:
@@ -267,7 +267,7 @@ def test_upgrade_preserves_conflicting_custom_credential_forms_for_validation() 
     assert json.loads(snapshot.managed["FCC_CUSTOM_PROVIDERS"]) == saved
     assert snapshot.settings.custom_providers == ()
     with pytest.raises(InvalidConfigurationError):
-        store.read({})
+        _ = store.read({})
 
 
 @pytest.mark.parametrize(
@@ -289,7 +289,7 @@ def test_upgrade_preserves_unconvertible_custom_owner_when_shadowed(
     assert snapshot.managed["FCC_CUSTOM_PROVIDERS"] == stored
     assert snapshot.settings.custom_providers == ()
     with pytest.raises(InvalidConfigurationError):
-        store.read({})
+        _ = store.read({})
 
 
 @pytest.mark.parametrize(

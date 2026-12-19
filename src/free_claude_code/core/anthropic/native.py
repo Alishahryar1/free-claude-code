@@ -74,7 +74,7 @@ def validate_messages_json(body: Mapping[str, object]) -> None:
     """Reject values the HTTP JSON encoder cannot send before opening an attempt."""
 
     try:
-        json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        _ = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (TypeError, ValueError, RecursionError) as exc:
         raise NativeMessagesError(
             "Messages request must be finite JSON encodable as UTF-8."

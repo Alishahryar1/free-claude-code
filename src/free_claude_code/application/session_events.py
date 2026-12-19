@@ -85,7 +85,7 @@ class EventSubscription:
     def signal(self, item: _Closed | _Overflow) -> None:
         while True:
             try:
-                self._queue.get_nowait()
+                _ = self._queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
         self._queue.put_nowait(item)

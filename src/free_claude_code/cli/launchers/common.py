@@ -161,8 +161,8 @@ def _startup_diagnostics(detail: str, path: Path | None) -> str:
         return f"{detail}\nStartup output was not captured for this attempt."
     try:
         with path.open("rb") as output:
-            output.seek(0, os.SEEK_END)
-            output.seek(max(0, output.tell() - 2048))
+            size = output.seek(0, os.SEEK_END)
+            _ = output.seek(max(0, size - 2048))
             tail = output.read().decode("utf-8", errors="replace").strip()
     except OSError as exc:
         return f"{detail}\nCould not read startup output: {exc}"
@@ -206,11 +206,11 @@ def _stop_owned_process(process: subprocess.Popen[bytes]) -> None:
         return
     try:
         process.terminate()
-        process.wait(timeout=2)
+        _ = process.wait(timeout=2)
     except subprocess.TimeoutExpired:
         try:
             process.kill()
-            process.wait(timeout=2)
+            _ = process.wait(timeout=2)
         except OSError, subprocess.TimeoutExpired:
             pass
     except OSError:
@@ -403,7 +403,7 @@ def run_client_process(
     except KeyboardInterrupt:
         if process is not None and process.pid:
             kill_pid_tree_best_effort(process.pid)
-            process.wait()
+            _ = process.wait()
         raise
     finally:
         if process is not None and process.pid:

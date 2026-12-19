@@ -36,16 +36,16 @@ def write(repo: Path, path: str, content: str) -> None:
 
 
 def commit(repo: Path, title: str = "test change") -> str:
-    git(repo, "add", ".")
-    git(repo, "commit", "--no-gpg-sign", "-m", title)
+    _ = git(repo, "add", ".")
+    _ = git(repo, "commit", "--no-gpg-sign", "-m", title)
     return git(repo, "rev-parse", "HEAD")
 
 
 @pytest.fixture(scope="session")
 def history_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
     tmp_path = tmp_path_factory.mktemp("version-policy-template")
-    git(tmp_path, "init", "--template=", "-b", "main")
-    git(tmp_path, "config", "core.autocrlf", "false")
+    _ = git(tmp_path, "init", "--template=", "-b", "main")
+    _ = git(tmp_path, "config", "core.autocrlf", "false")
     write(
         tmp_path,
         "pyproject.toml",
@@ -65,7 +65,7 @@ def history(tmp_path: Path, history_template: tuple[Path, str]) -> tuple[Path, s
     source, base = history_template
     # Copy the immutable seed, including Git objects and refs. Every test can
     # change its worktree, index, and history without affecting another test.
-    shutil.copytree(source, tmp_path, dirs_exist_ok=True)
+    _ = shutil.copytree(source, tmp_path, dirs_exist_ok=True)
     return tmp_path, base
 
 
@@ -160,7 +160,7 @@ def test_delete_or_move_out_counts_as_release(
 ) -> None:
     repo, base = history
     if move:
-        (repo / "src/file.py").rename(repo / "outside.py")
+        _ = (repo / "src/file.py").rename(repo / "outside.py")
     else:
         (repo / "src/file.py").unlink()
     commit(repo)
@@ -174,7 +174,7 @@ def test_unrelated_main_and_dirty_files_do_not_change_pr_classification(
     repo, original = history
     write(repo, "src/main.py", "main")
     base = commit(repo)
-    git(repo, "checkout", "-b", "docs", original)
+    _ = git(repo, "checkout", "-b", "docs", original)
     write(repo, "README.md", "docs")
     commit(repo)
     write(repo, "src/file.py", "uncommitted")

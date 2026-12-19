@@ -112,7 +112,9 @@ class ProviderRuntime:
         if self._creations.get(key) is task:
             del self._creations[key]
         if not task.cancelled():
-            task.exception()  # Observe failures even when every caller stopped waiting.
+            _ = (
+                task.exception()
+            )  # Observe failures even when every caller stopped waiting.
 
     async def _construct(self, key: ProviderClientKey) -> BaseProvider:
         provider_id, api_key_number = key

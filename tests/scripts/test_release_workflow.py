@@ -153,20 +153,20 @@ def test_ci_tag_fetch_uses_only_canonical_tags(
 ) -> None:
     upstream = tmp_path / "upstream.git"
     upstream.mkdir()
-    git(upstream, "init", "-b", "main")
+    _ = git(upstream, "init", "-b", "main")
     write(upstream, "file", "release")
     released = commit(upstream)
-    git(upstream, "tag", "-a", "v1.2.3", "-m", "release")
+    _ = git(upstream, "tag", "-a", "v1.2.3", "-m", "release")
     checkout = tmp_path / "fork"
-    git(tmp_path, "clone", str(upstream), str(checkout))
+    _ = git(tmp_path, "clone", str(upstream), str(checkout))
     write(checkout, "file", "pull request")
     head = commit(checkout)
-    git(checkout, "tag", "v99.0.0")
+    _ = git(checkout, "tag", "v99.0.0")
     if conflicting_tag:
-        git(checkout, "tag", "-f", "v1.2.3")
+        _ = git(checkout, "tag", "-f", "v1.2.3")
     write(upstream, "file", "new release")
     latest = commit(upstream)
-    git(upstream, "tag", "v1.2.4")
+    _ = git(upstream, "tag", "v1.2.4")
 
     setup = read_action(ROOT / ".github/actions/ci-environment/action.yml")
     fetch = setup["runs"]["steps"][0]
@@ -178,7 +178,7 @@ def test_ci_tag_fetch_uses_only_canonical_tags(
     ]
     assert command[0] == "git"
     for _ in range(2):
-        git(checkout, *command[1:])
+        _ = git(checkout, *command[1:])
         assert git(checkout, "tag", "--list").splitlines() == ["v1.2.3", "v1.2.4"]
         assert git(checkout, "rev-parse", "v1.2.3^{}") == released
         assert git(checkout, "rev-parse", "v1.2.4") == latest

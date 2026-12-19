@@ -811,7 +811,7 @@ def test_azure_openai_provider_config_reports_missing_resource_url() -> None:
         ApplicationUnavailableError,
         match="AZURE_OPENAI_BASE_URL is not set",
     ):
-        build_provider_config(
+        _ = build_provider_config(
             descriptor,
             _make_settings(
                 AZURE_OPENAI_API_KEY="azure-token",
@@ -1718,6 +1718,6 @@ async def test_xkiro_provider_config_uses_key_base_and_proxy() -> None:
 
 def test_xkiro_requires_key_despite_public_catalog() -> None:
     with pytest.raises(ApplicationUnavailableError, match="XKIRO_API_KEY is not set"):
-        build_provider_config(
+        _ = build_provider_config(
             PROVIDER_CATALOG["xkiro"], _make_settings(XKIRO_API_KEY=None)
         )

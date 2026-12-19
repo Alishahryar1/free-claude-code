@@ -25,7 +25,7 @@ def test_telegram_platform_init_raises_when_dependency_missing() -> None:
         ),
         pytest.raises(ImportError),
     ):
-        telegram_runtime(bot_token="x")
+        _ = telegram_runtime(bot_token="x")
 
 
 @pytest.mark.asyncio

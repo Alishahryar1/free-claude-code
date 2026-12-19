@@ -135,7 +135,7 @@ def test_build_request_body_rejects_reserved_extra_body_keys(
     )
 
     with pytest.raises(InvalidRequestError, match="extra_body must not override"):
-        messages_chat_body(fireworks_provider, request)
+        _ = messages_chat_body(fireworks_provider, request)
 
 
 @pytest.mark.asyncio

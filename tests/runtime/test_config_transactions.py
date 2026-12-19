@@ -273,7 +273,7 @@ async def test_cancellation_at_finalization_handoff_prevents_persistence(
     ) -> tuple[CredentialCheck, ...]:
         if cancel_during_apply:
             # Queue cancellation before finalization, with the caller's wakeup after it.
-            asyncio.get_running_loop().call_soon(apply.cancel)
+            _ = asyncio.get_running_loop().call_soon(apply.cancel)
         return ()
 
     with (

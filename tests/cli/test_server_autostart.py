@@ -355,7 +355,7 @@ def test_cancelled_start_stops_only_new_child(monkeypatch: pytest.MonkeyPatch) -
     )
 
     with pytest.raises(KeyboardInterrupt):
-        common.ensure_proxy_available(URL, env={})
+        _ = common.ensure_proxy_available(URL, env={})
 
     assert child.terminated
     lock = InterprocessFileLock(server_startup_lock_path())
@@ -369,7 +369,7 @@ def test_cancelled_wait_preserves_existing_owner(
     monkeypatch.setattr(common, "_desktop_owner_running", lambda: True)
     _responses(monkeypatch, _refused(), _refused(), KeyboardInterrupt())
     with pytest.raises(KeyboardInterrupt):
-        common.ensure_proxy_available(URL, env={})
+        _ = common.ensure_proxy_available(URL, env={})
     assert spawned == []
     lock = InterprocessFileLock(server_startup_lock_path())
     assert lock.acquire()
@@ -774,7 +774,7 @@ def test_missing_installed_owner_does_not_fallback_to_python(
         SimpleNamespace(executable=str(executable), platform=sys.platform),
     )
     with pytest.raises(OSError, match="fcc-"):
-        common.server_command()
+        _ = common.server_command()
 
 
 @pytest.mark.parametrize("name", ["claude", "aider"])

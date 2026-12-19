@@ -93,4 +93,4 @@ def test_invalid_native_values_remain_errors(
     path = tmp_path / "native.json"
     _ = path.write_text(source_for(source, array))
     with pytest.raises(ValueError):
-        read(path)
+        _ = read(path)

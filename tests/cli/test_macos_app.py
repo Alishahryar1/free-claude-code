@@ -61,7 +61,7 @@ def test_runtime_keeps_symlinked_venv_identity(
 ) -> None:
     executable, library, _variables = runtime
     base_executable = library.parent / "python"
-    executable.rename(base_executable)
+    _ = executable.rename(base_executable)
     executable.symlink_to(base_executable)
     settings, _architecture = macos_app.runtime_settings()
     assert settings["PythonExecutable"] == str(executable)
@@ -73,7 +73,7 @@ def test_unsupported_interpreter_architecture_is_rejected(
 ) -> None:
     monkeypatch.setattr(macos_app.platform, "machine", lambda: "armv7l")
     with pytest.raises(ValueError, match="architecture"):
-        macos_app.runtime_settings()
+        _ = macos_app.runtime_settings()
 
 
 @pytest.mark.parametrize("variable", ["Py_GIL_DISABLED", "Py_DEBUG"])
@@ -82,7 +82,7 @@ def test_unsupported_runtime_build_is_rejected(
 ) -> None:
     runtime[2][variable] = 1
     with pytest.raises(ValueError, match="release"):
-        macos_app.runtime_settings()
+        _ = macos_app.runtime_settings()
 
 
 def test_missing_runtime_library_is_rejected(
@@ -90,7 +90,7 @@ def test_missing_runtime_library_is_rejected(
 ) -> None:
     runtime[1].unlink()
     with pytest.raises(ValueError, match="library"):
-        macos_app.runtime_settings()
+        _ = macos_app.runtime_settings()
 
 
 def test_wrong_python_version_is_rejected(
@@ -98,7 +98,7 @@ def test_wrong_python_version_is_rejected(
 ) -> None:
     monkeypatch.setattr(macos_app.platform, "python_version", lambda: "3.15.0")
     with pytest.raises(ValueError, match="version"):
-        macos_app.runtime_settings()
+        _ = macos_app.runtime_settings()
 
 
 @pytest.fixture
@@ -210,7 +210,7 @@ def test_failure_preserves_existing_app(
     else:
         (resources / "assets/macos/fcc-desktop-x86_64").unlink()
     with pytest.raises((OSError, subprocess.CalledProcessError)):
-        macos_app.install()
+        _ = macos_app.install()
     assert (app / "old").read_text() == "preserve on failure"
     assert list(app.parent.iterdir()) == [app]
 
@@ -222,7 +222,7 @@ def test_unowned_app_is_preserved(
     app = home / "Applications/Free Claude Code.app"
     app.mkdir(parents=True)
     with pytest.raises(ValueError, match="not managed"):
-        macos_app.install()
+        _ = macos_app.install()
     assert app.is_dir() and calls == []
 
 
@@ -240,7 +240,7 @@ def test_failed_restore_keeps_backup_for_recovery(
 
     monkeypatch.setattr(Path, "rename", fail)
     with pytest.raises(OSError):
-        macos_app.install()
+        _ = macos_app.install()
     backups = list(app.parent.glob(".fcc-app-*/previous.app/old"))
     assert len(backups) == 1
     assert backups[0].read_text() == "preserve on failure"
@@ -252,10 +252,10 @@ def test_app_symlink_is_not_treated_as_owned(
     home, _resources, _calls = installer
     app = owned_app(home)
     real = app.with_name("Other.app")
-    app.rename(real)
+    _ = app.rename(real)
     app.symlink_to(real, target_is_directory=True)
     with pytest.raises(ValueError, match="not managed"):
-        macos_app.install()
+        _ = macos_app.install()
     assert (real / "old").read_text() == "preserve on failure"
 
 

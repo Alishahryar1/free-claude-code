@@ -14,7 +14,7 @@ def check(directory: Path) -> None:
     source = next(directory.glob("*.tar.gz"))
     original = next(directory.glob("*.whl"))
     with tempfile.TemporaryDirectory(prefix="fcc-sdist-rebuild-") as temporary:
-        subprocess.run(
+        _ = subprocess.run(
             ["uv", "build", "--wheel", str(source), "--out-dir", temporary],
             check=True,
         )
@@ -39,6 +39,6 @@ class _BuildArgs(argparse.Namespace):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
+    _ = parser.add_argument("directory", type=Path)
     arguments = parser.parse_args(namespace=_BuildArgs())
     check(arguments.directory)

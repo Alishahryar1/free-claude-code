@@ -266,7 +266,7 @@ def test_interleaved_thinking_still_rejects_rewritten_prefix(
     else:
         output.insert(0, {**deepcopy(item), "id": "earlier"})
     with pytest.raises(ExecutionFailure, match="already observed output prefix"):
-        overlap.feed({"type": "response.completed", "response": {"output": output}})
+        _ = overlap.feed({"type": "response.completed", "response": {"output": output}})
 
 
 @pytest.mark.parametrize("field", ["content", "summary"])
@@ -308,7 +308,7 @@ def test_new_thinking_part_cannot_precede_a_later_matched_item(
         "item_id": "rs_0",
     }
     with pytest.raises(ExecutionFailure, match="already observed output prefix"):
-        overlap.feed(terminal if snapshot else delta)
+        _ = overlap.feed(terminal if snapshot else delta)
 
 
 @pytest.mark.parametrize("summary", [False, True])

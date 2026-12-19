@@ -479,7 +479,7 @@ def _endpoint(endpoint: ProviderEndpoint, model_id: str) -> CopilotEndpoint:
         ):
             raise CopilotUnavailable("Copilot returned an invalid endpoint credential.")
         try:
-            endpoint.api_key.encode("ascii")
+            _ = endpoint.api_key.encode("ascii")
         except UnicodeError:
             raise CopilotUnavailable(
                 "Copilot returned an invalid endpoint credential."

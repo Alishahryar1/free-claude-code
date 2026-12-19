@@ -36,7 +36,7 @@ def observed_launches(installed_desktop: InstalledDesktop) -> LaunchReports:
         finally:
             if process.poll() is None:
                 process.kill()
-                process.wait()
+                _ = process.wait()
     # Preserve the pre-fix exec wrapper as the regression control.
     legacy = installed["home"] / "Legacy FCC.app"
     contents = legacy / "Contents"

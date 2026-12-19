@@ -72,7 +72,7 @@ def test_native_selection_preserves_paths_and_normal_cancel(
 )
 def test_linux_display_failure_is_not_user_cancellation(diagnostic: str) -> None:
     with pytest.raises(RuntimeError, match=diagnostic):
-        native.decode_result(b"", diagnostic.encode(), 1, platform="linux")
+        _ = native.decode_result(b"", diagnostic.encode(), 1, platform="linux")
 
 
 def test_linux_uses_installed_tool_arguments_and_environment(
@@ -152,7 +152,7 @@ def test_helper_setup_failure_cannot_be_mistaken_for_cancel(
     captured = capsys.readouterr()
     assert captured.err != ""
     with pytest.raises(RuntimeError):
-        native.decode_result(
+        _ = native.decode_result(
             captured.out.encode(), captured.err.encode(), 2, platform="linux"
         )
 

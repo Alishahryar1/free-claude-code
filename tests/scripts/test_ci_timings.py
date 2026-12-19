@@ -197,28 +197,30 @@ def test_rerun_rejects_unusable_existing_input(
         blobs={} if problem == "download" else {42: archive(manifest)},
     )
     with pytest.raises(ValueError, match="fresh CI run"):
-        timing.prepare(timing.Run(100, 2, run.sha, run.matrices), tmp_path, github)
+        _ = timing.prepare(timing.Run(100, 2, run.sha, run.matrices), tmp_path, github)
     assert not github.queried_history
 
 
 @pytest.mark.parametrize("value", [-1, True, "1", float("nan"), float("inf"), 10**400])
 def test_rejects_invalid_durations(value: bool | float | int | str) -> None:
     with pytest.raises(ValueError):
-        timing.durations({"test.py::test_one": value})
+        _ = timing.durations({"test.py::test_one": value})
 
 
 def test_json_and_archive_validation(
     run: timing.Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with pytest.raises(ValueError, match="Duplicate"):
-        timing.load_json('{"test": 1, "test": 2}')
+        _ = timing.load_json('{"test": 1, "test": 2}')
     with pytest.raises(ValueError):
-        timing.read_archive(b"bad")
+        _ = timing.read_archive(b"bad")
     with pytest.raises(ValueError):
-        timing.read_archive(archive(run.manifest("complete"), {"../escape.json": {}}))
+        _ = timing.read_archive(
+            archive(run.manifest("complete"), {"../escape.json": {}})
+        )
     monkeypatch.setattr(timing, "MAX_BYTES", 10)
     with pytest.raises(ValueError, match="size"):
-        timing.read_archive(archive(run.manifest("complete")))
+        _ = timing.read_archive(archive(run.manifest("complete")))
 
 
 def records(run: timing.Run, baseline: int = 42) -> Iterator[dict[str, object]]:
@@ -278,7 +280,7 @@ def test_merge_rejects_mixed_or_ambiguous_measurements(
     else:
         values[0]["os"] = "other"
     with pytest.raises(ValueError):
-        timing.merge(run, 42, values)
+        _ = timing.merge(run, 42, values)
 
 
 @pytest.mark.parametrize(
@@ -286,7 +288,7 @@ def test_merge_rejects_mixed_or_ambiguous_measurements(
 )
 def test_malformed_manifests_are_rejected(manifest: JsonValue) -> None:
     with pytest.raises(ValueError):
-        timing.read_archive(archive(manifest))
+        _ = timing.read_archive(archive(manifest))
 
 
 def test_newest_run_wins_over_rerun_of_an_older_run_and_prior_counts_may_differ(

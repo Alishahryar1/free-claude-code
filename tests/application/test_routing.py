@@ -572,7 +572,7 @@ def test_model_router_preserves_typed_error_for_unknown_mapped_provider(
     settings = settings.model_copy(update={"model": "unknown/model"})
 
     with pytest.raises(UnknownProviderError) as exc_info:
-        ModelRouter(settings).resolve("claude-2.1")
+        _ = ModelRouter(settings).resolve("claude-2.1")
 
     supported = "', '".join(PROVIDER_CATALOG)
     assert str(exc_info.value) == (

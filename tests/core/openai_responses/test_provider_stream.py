@@ -309,7 +309,7 @@ def test_responses_provider_stream_surfaces_failed_event() -> None:
     )
 
     with pytest.raises(ResponsesStreamFailure, match="capacity") as exc_info:
-        stream.feed(
+        _ = stream.feed(
             "response.failed",
             {
                 "response": {

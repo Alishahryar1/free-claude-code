@@ -102,7 +102,7 @@ class FakeOpenAIUpstream:
         handler.send_header("Content-Type", "application/json")
         handler.send_header("Content-Length", str(len(payload)))
         handler.end_headers()
-        handler.wfile.write(payload)
+        _ = handler.wfile.write(payload)
 
     def _send_chat(self, handler: BaseHTTPRequestHandler) -> None:
         length = int(handler.headers.get("content-length", "0"))
@@ -136,7 +136,7 @@ class FakeOpenAIUpstream:
                 finish_reason=None,
             )
             self._write_chunk(handler, content=None, finish_reason="stop")
-            handler.wfile.write(b"data: [DONE]\n\n")
+            _ = handler.wfile.write(b"data: [DONE]\n\n")
             handler.wfile.flush()
         except OSError:
             return
@@ -164,7 +164,7 @@ class FakeOpenAIUpstream:
                 }
             ],
         }
-        handler.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
+        _ = handler.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
         handler.wfile.flush()
 
 

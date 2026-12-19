@@ -84,7 +84,7 @@ def test_invalid_vscode_settings_do_not_update_onboarding(tmp_path: Path) -> Non
     _ = path.write_text('{"claudeCode.environmentVariables":{}}')
     _ = state_path.write_text('{"hasCompletedOnboarding":false}')
     with pytest.raises(ValueError):
-        operate(path, True)
+        _ = operate(path, True)
     assert state_path.read_text() == '{"hasCompletedOnboarding":false}'
 
 
@@ -342,7 +342,7 @@ def test_invalid_settings_are_never_overwritten(tmp_path: Path, source: str) -> 
     _ = path.write_text(source)
     for action in (None, True, False):
         with pytest.raises(ValueError):
-            operate(path, action)
+            _ = operate(path, action)
         assert path.read_text() == source
 
 
@@ -363,7 +363,7 @@ def test_failed_replace_preserves_original_and_removes_tempfile(
     monkeypatch.setattr(Path, "replace", fail_replace)
     try:
         with pytest.raises(OSError):
-            operate(path, True)
+            _ = operate(path, True)
         assert path.read_text() == '{"keep": true}'
         assert set(tmp_path.iterdir()) == {path, state_path}
     finally:

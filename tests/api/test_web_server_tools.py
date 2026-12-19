@@ -382,11 +382,11 @@ def test_automatic_web_search_rejects_unrepresentable_client_tool_constraints(
     request.tools.append(tool)
     field = next(iter(options))
     with pytest.raises(InvalidRequestError, match=field):
-        plan_automatic_web_search(request, web_tools_enabled=True)
+        _ = plan_automatic_web_search(request, web_tools_enabled=True)
 
     request.tools = [tool]
     with pytest.raises(ResponsesConversionError, match=field):
-        build_responses_provider_request(request, reasoning=ReasoningPolicy.off())
+        _ = build_responses_provider_request(request, reasoning=ReasoningPolicy.off())
 
 
 @pytest.mark.parametrize(
@@ -427,7 +427,7 @@ def test_rejects_malformed_automatic_web_search_definition(
     tool: Tool, message: str
 ) -> None:
     with pytest.raises(InvalidRequestError, match=message):
-        plan_automatic_web_search(
+        _ = plan_automatic_web_search(
             automatic_search_request(tool=tool), web_tools_enabled=True
         )
 
@@ -450,7 +450,7 @@ def test_rejects_automatic_web_search_with_server_tool_history() -> None:
     )
 
     with pytest.raises(InvalidRequestError, match="prior Anthropic server-tool"):
-        plan_automatic_web_search(request, web_tools_enabled=True)
+        _ = plan_automatic_web_search(request, web_tools_enabled=True)
 
 
 def test_automatic_web_search_rejects_malformed_history_replay_as_client_error() -> (
@@ -481,7 +481,7 @@ def test_automatic_web_search_rejects_malformed_history_replay_as_client_error()
     )
 
     with pytest.raises(InvalidRequestError):
-        plan_automatic_web_search(request, web_tools_enabled=True)
+        _ = plan_automatic_web_search(request, web_tools_enabled=True)
 
 
 @pytest.mark.parametrize(
@@ -498,7 +498,7 @@ def test_rejects_web_search_domain_wildcards_and_url_parts(domain: str) -> None:
     )
 
     with pytest.raises(InvalidRequestError, match="literal hostname"):
-        plan_automatic_web_search(request, web_tools_enabled=True)
+        _ = plan_automatic_web_search(request, web_tools_enabled=True)
 
 
 @pytest.mark.asyncio
@@ -1755,7 +1755,7 @@ async def test_automatic_web_search_cancellation_closes_provider_stream() -> Non
 )
 def test_web_fetch_egress_blocks_internal_or_disallowed(url: str) -> None:
     with pytest.raises(WebFetchEgressViolation):
-        get_validated_stream_addrinfos_for_egress(url, _STRICT_EGRESS)
+        _ = get_validated_stream_addrinfos_for_egress(url, _STRICT_EGRESS)
 
 
 def test_web_fetch_egress_allows_global_literal_ip() -> None:

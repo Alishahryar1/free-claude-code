@@ -192,7 +192,7 @@ def test_desktop_model_view_preserves_labels_and_query_precedence() -> None:
 )
 def test_invalid_desktop_model_never_routes_to_default(model: str) -> None:
     with pytest.raises(InvalidRequestError):
-        ModelRouter(Settings()).resolve(model)
+        _ = ModelRouter(Settings()).resolve(model)
 
 
 @pytest.mark.parametrize("no_thinking", [False, True])

@@ -359,7 +359,7 @@ def test_native_relay_rejects_events_after_one_terminal() -> None:
     )
 
     with pytest.raises(ValueError, match="after terminal"):
-        relay.feed(
+        _ = relay.feed(
             "response.completed",
             {
                 "type": "response.completed",

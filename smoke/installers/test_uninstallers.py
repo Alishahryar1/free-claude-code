@@ -54,7 +54,7 @@ def _create_windows_shortcut(
         "FCC_TEST_TARGET": str(target_path),
         "PSMODULEPATH": module_path,
     }
-    subprocess.run(
+    _ = subprocess.run(
         [
             powershell,
             "-NoProfile",
@@ -282,7 +282,7 @@ def test_uninstall_sh_removes_and_verifies_only_fcc(
     if marker_directory != "Contents":
         destination = app / marker_directory / ".free-claude-code-owner"
         destination.parent.mkdir()
-        (app / "Contents/.free-claude-code-owner").rename(destination)
+        _ = (app / "Contents/.free-claude-code-owner").rename(destination)
     result = posix_uninstall_harness.run()
 
     assert result.returncode == 0, result.stderr

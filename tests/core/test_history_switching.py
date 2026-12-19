@@ -434,7 +434,7 @@ def test_malformed_carrier_fails_startup_before_inference(wire: str) -> None:
     )
     with pytest.raises(InvalidRequestError, match="replay"):
         if wire == "messages":
-            provider.stream_messages(
+            _ = provider.stream_messages(
                 MessagesRequest.model_validate(
                     {
                         "model": "m",
@@ -454,7 +454,7 @@ def test_malformed_carrier_fails_startup_before_inference(wire: str) -> None:
                 provider_call("m"),
             )
         else:
-            provider.stream_responses(
+            _ = provider.stream_responses(
                 OpenAIResponsesRequest(
                     model="m",
                     input=[

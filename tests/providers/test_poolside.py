@@ -90,7 +90,7 @@ def test_rejects_caller_reasoning_override(
     request = _request(extra_body={field: "caller-owned"})
 
     with pytest.raises(InvalidRequestError, match="must not override reasoning"):
-        messages_chat_body(poolside_provider, request, reasoning=REASONING_ON)
+        _ = messages_chat_body(poolside_provider, request, reasoning=REASONING_ON)
 
 
 def test_replays_reasoning_content_with_tool_history(

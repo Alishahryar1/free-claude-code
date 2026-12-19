@@ -28,7 +28,7 @@ async def test_slow_integration_writer_does_not_block_another(
     loop = asyncio.get_running_loop()
 
     def held(*_args: object, **_kwargs: object) -> dict[str, bool]:
-        loop.call_soon_threadsafe(entered.set)
+        _ = loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
         return {"connected": True}
 
@@ -86,7 +86,7 @@ async def test_slow_status_does_not_block_other_integration(
     loop = asyncio.get_running_loop()
 
     def held(path: object) -> JsonObject:
-        loop.call_soon_threadsafe(entered.set)
+        _ = loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
         return {"connected": False, "paths": {}}
 
@@ -120,7 +120,7 @@ async def test_cancelled_reader_drains_before_writer_enters(
 
     def held(path: Path) -> JsonObject:
         if not entered.is_set():
-            loop.call_soon_threadsafe(entered.set)
+            _ = loop.call_soon_threadsafe(entered.set)
             assert release.wait(5)
         return status(path)
 
@@ -132,7 +132,7 @@ async def test_cancelled_reader_drains_before_writer_enters(
         *,
         only_existing: bool = False,
     ) -> bool:
-        loop.call_soon_threadsafe(writer_entered.set)
+        _ = loop.call_soon_threadsafe(writer_entered.set)
         return configure(
             path, proxy_root_url, auth_token, models, only_existing=only_existing
         )
@@ -178,7 +178,7 @@ async def test_status_cannot_observe_partial_multifile_write(
     def held(path: Path, content: str) -> None:
         atomic(path, content)
         if path == claude_onboarding.state_path():
-            loop.call_soon_threadsafe(entered.set)
+            _ = loop.call_soon_threadsafe(entered.set)
             assert release.wait(5)
 
     monkeypatch.setattr(claude_onboarding, "atomic_write_text", held)
@@ -220,7 +220,7 @@ async def test_connect_and_onboarding_share_write_ownership(
         nonlocal calls
         calls += 1
         if calls == 1:
-            loop.call_soon_threadsafe(entered.set)
+            _ = loop.call_soon_threadsafe(entered.set)
             assert release.wait(5)
         return complete(path)
 
@@ -271,7 +271,7 @@ async def test_cancelled_onboarding_write_is_drained_before_shutdown(
     complete = claude_onboarding.complete
 
     def held(path: Path) -> JsonObject:
-        loop.call_soon_threadsafe(entered.set)
+        _ = loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
         return complete(path)
 
@@ -312,7 +312,7 @@ async def test_continuously_changed_generation_has_bounded_retry(
     def held(
         path: object, url: object, token: str, connected: object = None
     ) -> JsonObject:
-        loop.call_soon_threadsafe(entered.put_nowait, token)
+        _ = loop.call_soon_threadsafe(entered.put_nowait, token)
         assert release.acquire(timeout=5)
         return {"connected": False, "paths": {}}
 
@@ -346,7 +346,7 @@ async def test_availability_is_rechecked_after_status_worker(
     loop = asyncio.get_running_loop()
 
     def held(path: object) -> JsonObject:
-        loop.call_soon_threadsafe(entered.set)
+        _ = loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
         return {"connected": False, "paths": {}}
 
@@ -381,7 +381,7 @@ async def test_startup_finishing_during_skipped_status_repeats_inspection(
         nonlocal reads
         reads += 1
         if reads == 1:
-            loop.call_soon_threadsafe(update.complete)
+            _ = loop.call_soon_threadsafe(update.complete)
         return path
 
     monkeypatch.setattr(claude, "settings_path", resolve_path)
@@ -413,7 +413,7 @@ async def test_same_integration_status_readers_overlap(
         with count_lock:
             count += 1
             if count == 2:
-                loop.call_soon_threadsafe(both_entered.set)
+                _ = loop.call_soon_threadsafe(both_entered.set)
         assert release.wait(5)
         return {"connected": False, "paths": {}}
 
@@ -445,7 +445,7 @@ async def test_generation_change_discards_old_status_outcome(
     ) -> JsonObject:
         tokens.append(token)
         if len(tokens) == 1:
-            loop.call_soon_threadsafe(entered.set)
+            _ = loop.call_soon_threadsafe(entered.set)
             assert release.wait(5)
             if first_failure:
                 raise ValueError("Old configuration read failed")

@@ -287,7 +287,7 @@ async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succ
     assert controller._episodes == {}
     await manager.close()
     with pytest.raises(RuntimeError, match="closed"):
-        manager._admission_registry.get("nvidia_nim")
+        _ = manager._admission_registry.get("nvidia_nim")
 
 
 @pytest.mark.asyncio

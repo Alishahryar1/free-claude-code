@@ -49,7 +49,7 @@ def release_server(
                     )
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            self.wfile.write(payload)
+            _ = self.wfile.write(payload)
 
         @override
         def log_message(self, format: object, *args: object) -> None:

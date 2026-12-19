@@ -77,7 +77,7 @@ def test_invalid_document_is_never_overwritten(tmp_path: Path, source: str) -> N
         lambda: vscode.configure(path, URL, "secret", (MODEL,)),
     ):
         with pytest.raises(ValueError):
-            operation()
+            _ = operation()
         assert path.read_text() == source
 
 
@@ -86,7 +86,7 @@ def test_conflict_does_not_claim_an_unmarked_group(tmp_path: Path) -> None:
     source = '[{"name":"Free Claude Code","vendor":"customendpoint"}]'
     _ = path.write_text(source)
     with pytest.raises(ValueError):
-        vscode.configure(path, URL, "secret", (MODEL,))
+        _ = vscode.configure(path, URL, "secret", (MODEL,))
     assert path.read_text() == source
     assert vscode.status(path)["connected"] is False
 
@@ -103,7 +103,7 @@ def test_duplicate_markers_fail_but_disconnect_recovers_name_collision(
     other = {"vendor": "customendpoint", "name": object_payload(owned)["name"]}
     _ = path.write_text(json.dumps([owned, other]))
     with pytest.raises(ValueError):
-        vscode.configure(path, URL, "secret", (MODEL,))
+        _ = vscode.configure(path, URL, "secret", (MODEL,))
     assert vscode.status(path)["connected"] is True
     vscode.disconnect(path)
     assert load_json_value(path.read_text()) == [other]
@@ -314,5 +314,5 @@ def test_unchanged_permission_repair_failure_is_not_reported_as_success(
 
     monkeypatch.setattr(vscode, "ensure_private_permissions", fail)
     with pytest.raises(PermissionError, match="permission repair"):
-        vscode.configure(path, URL, "secret", (MODEL,))
+        _ = vscode.configure(path, URL, "secret", (MODEL,))
     assert path.read_bytes() == before

@@ -101,7 +101,7 @@ def test_translated_chat_rejects_invalid_tool_call_metadata(
         model="model", messages=[{"role": "assistant", "tool_calls": [call]}]
     )
     with pytest.raises(ChatConversionError, match="Unsupported tool call metadata"):
-        chat_messages_body(request)
+        _ = chat_messages_body(request)
 
 
 @pytest.mark.parametrize("destination", [chat_messages_body, chat_responses_body])
@@ -109,7 +109,7 @@ def test_translated_chat_rejects_unrepresentable_options(
     destination: Callable[[ChatRequest], JsonObject],
 ) -> None:
     with pytest.raises(ChatConversionError, match="logprobs"):
-        destination(
+        _ = destination(
             ChatRequest(
                 model="model",
                 messages=[{"role": "user", "content": "hi"}],
@@ -153,7 +153,7 @@ def test_cross_protocol_stream_options_cannot_be_silently_discarded(
         stream_options={"include_obfuscation": False},
     )
     with pytest.raises(ChatConversionError, match="stream_options"):
-        destination(request)
+        _ = destination(request)
 
 
 @pytest.mark.parametrize("destination", [chat_messages_body, chat_responses_body])
@@ -195,7 +195,7 @@ def test_allowed_tools_rejects_unsupported_translation_clearly(
         },
     )
     with pytest.raises(ChatConversionError, match="tool_choice"):
-        destination(request)
+        _ = destination(request)
 
 
 _OPENAI_HINTS: JsonObject = {

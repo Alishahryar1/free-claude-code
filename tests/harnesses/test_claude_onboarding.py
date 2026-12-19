@@ -51,7 +51,7 @@ def test_invalid_state_is_never_overwritten(tmp_path: Path, source: str) -> None
     _ = path.write_text(source)
     for operation in (claude_onboarding.status, claude_onboarding.complete):
         with pytest.raises(ValueError):
-            operation(path)
+            _ = operation(path)
         assert path.read_text() == source
 
 
@@ -66,7 +66,7 @@ def test_failed_write_preserves_original_and_removes_temporary(
 
     monkeypatch.setattr(Path, "replace", fail)
     with pytest.raises(PermissionError):
-        claude_onboarding.complete(path)
+        _ = claude_onboarding.complete(path)
     assert path.read_text() == '{"theme":"dark"}'
     assert list(tmp_path.iterdir()) == [path]
 

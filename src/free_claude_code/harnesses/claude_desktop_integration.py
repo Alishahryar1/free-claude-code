@@ -61,7 +61,7 @@ def _check_pending_migration(root: Path) -> None:
     if sys.platform != "win32":
         return
     try:
-        root.stat()
+        _ = root.stat()
     except FileNotFoundError:
         pass
     else:
@@ -69,7 +69,7 @@ def _check_pending_migration(root: Path) -> None:
     legacy = legacy_windows_root()
     if legacy is not None:
         try:
-            legacy.stat()
+            _ = legacy.stat()
         except FileNotFoundError:
             return
         raise PendingMigrationError

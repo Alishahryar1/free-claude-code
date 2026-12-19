@@ -58,7 +58,7 @@ async def _finish_transition[T](awaitable: Coroutine[object, None, T]) -> T:
                 return task.result()
             if current is not None:
                 while current.cancelling() != 0:
-                    current.uncancel()
+                    _ = current.uncancel()
 
 
 async def _drain_cancelled_tasks(tasks: list[asyncio.Task[None]]) -> None:

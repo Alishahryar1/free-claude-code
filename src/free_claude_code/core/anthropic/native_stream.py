@@ -53,7 +53,7 @@ class NativeMessagesStreamState:
         if self.completed:
             raise NativeMessagesError("Messages event arrived after message_stop.")
         try:
-            json.dumps(dict(payload), ensure_ascii=False, allow_nan=False).encode(
+            _ = json.dumps(dict(payload), ensure_ascii=False, allow_nan=False).encode(
                 "utf-8"
             )
         except (ValueError, RecursionError) as exc:

@@ -237,7 +237,7 @@ def test_openrouter_extra_body_rejects_overriding_reserved_fields(
     open_router_provider: OpenRouterProvider,
 ) -> None:
     with pytest.raises(InvalidRequestError, match="model"):
-        messages_chat_body(
+        _ = messages_chat_body(
             open_router_provider,
             make_request(extra_body={"model": "hijack"}),
             reasoning=DEFAULT_REASONING_POLICY,

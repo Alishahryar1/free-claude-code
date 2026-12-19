@@ -261,7 +261,7 @@ def test_count_tokens_unexpected_error_default_logs_exclude_exception_text() -> 
         patch.object(request_errors.logger, "error") as log_err,
         pytest.raises(HTTPException),
     ):
-        service.count(req)
+        _ = service.count(req)
 
     blob = _flatten_log_calls(log_err)
     assert secret not in blob

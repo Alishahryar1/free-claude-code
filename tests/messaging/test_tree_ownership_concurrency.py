@@ -43,7 +43,7 @@ async def _wait_for_no_tasks(manager: TreeQueueManager) -> None:
         if manager.task_count() == 0:
             return
         checkpoint = asyncio.Event()
-        loop.call_soon(checkpoint.set)
+        _ = loop.call_soon(checkpoint.set)
         await checkpoint.wait()
     assert manager.task_count() == 0
 
@@ -405,7 +405,7 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
     manager = TreeQueueManager(process, store=AsyncMock())
     await manager.admit(_incoming("root"), "status-root")
     checkpoint = asyncio.Event()
-    asyncio.get_running_loop().call_soon(checkpoint.set)
+    _ = asyncio.get_running_loop().call_soon(checkpoint.set)
     await checkpoint.wait()
 
     clear_task = asyncio.create_task(
@@ -416,7 +416,7 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
     try:
         cancel_pending(clear_task)
         cancellation_checkpoint = asyncio.Event()
-        asyncio.get_running_loop().call_soon(cancellation_checkpoint.set)
+        _ = asyncio.get_running_loop().call_soon(cancellation_checkpoint.set)
         await cancellation_checkpoint.wait()
 
         assert not clear_task.done()

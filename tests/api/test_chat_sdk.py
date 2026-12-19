@@ -179,7 +179,7 @@ def test_raw_reasoning_fragments_replay_only_if_unchanged(protocol: str) -> None
         assert object_array(history).count(native_reasoning(protocol)) == 1
         details[1]["text" if protocol == "messages" else "summary"] = "edited"
         with pytest.raises(BadRequestError, match="Readable reasoning changed"):
-            answer(client, assistant, followup)
+            _ = answer(client, assistant, followup)
         assert len(sent) == 2
 
 

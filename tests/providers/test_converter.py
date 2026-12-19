@@ -1255,7 +1255,7 @@ def test_convert_image_tool_result_rejects_unportable_source_safely(
     ]
 
     with pytest.raises(OpenAIConversionError) as exc_info:
-        AnthropicToOpenAIConverter.convert_messages(messages)
+        _ = AnthropicToOpenAIConverter.convert_messages(messages)
 
     assert "SECRET_BAD" not in str(exc_info.value)
 
@@ -1361,7 +1361,7 @@ def test_convert_user_message_rejects_unconvertible_image_sources(
     messages = [MockMessage("user", [MockBlock(type="image", source=source)])]
 
     with pytest.raises(OpenAIConversionError, match=error):
-        AnthropicToOpenAIConverter.convert_messages(messages)
+        _ = AnthropicToOpenAIConverter.convert_messages(messages)
 
 
 def test_convert_assistant_text_after_tool_use_requires_matching_tool_result() -> None:
@@ -1372,7 +1372,7 @@ def test_convert_assistant_text_after_tool_use_requires_matching_tool_result() -
     ]
     messages = [MockMessage("assistant", content)]
     with pytest.raises(OpenAIConversionError, match="missing tool_result"):
-        AnthropicToOpenAIConverter.convert_messages(messages)
+        _ = AnthropicToOpenAIConverter.convert_messages(messages)
 
 
 def test_convert_assistant_text_after_tool_use_inserts_after_tool_results() -> None:
@@ -1857,7 +1857,7 @@ def test_openai_build_rejects_unknown_top_level_extras() -> None:
         }
     )
     with pytest.raises(OpenAIConversionError, match="top-level request fields"):
-        build_base_request_body(req)
+        _ = build_base_request_body(req)
 
 
 @pytest.mark.parametrize(
@@ -1881,7 +1881,7 @@ def test_convert_hosted_tool_history_preserves_results_and_rejects_active_calls(
     assert isinstance(content, list)
     if content[0].get("type") == "server_tool_use":
         with pytest.raises(OpenAIConversionError, match="active server tool"):
-            AnthropicToOpenAIConverter.convert_messages(messages)
+            _ = AnthropicToOpenAIConverter.convert_messages(messages)
     else:
         result = AnthropicToOpenAIConverter.convert_messages(messages)
         assert "[Earlier tool record]" in string_payload(result[0]["content"])

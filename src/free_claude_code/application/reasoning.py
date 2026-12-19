@@ -94,7 +94,7 @@ def prepare_fallback_request[
                 ThinkingConfig.model_validate(thinking) if len(thinking) > 0 else None
             )
         if request.output_config is not None:
-            request.output_config.pop("effort", None)
+            _ = request.output_config.pop("effort", None)
     elif isinstance(request, GeminiRequest):
         thinking = request.generation_config.thinking_config
         thinking.thinking_budget = None

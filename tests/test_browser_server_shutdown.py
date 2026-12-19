@@ -71,7 +71,7 @@ def test_slow_server_finishes_after_diagnostic_threshold(
     finally:
         if thread.is_alive():
             assert control.loop is not None and gate is not None
-            control.loop.call_soon_threadsafe(gate.set)
+            _ = control.loop.call_soon_threadsafe(gate.set)
         thread.join(5)
 
 

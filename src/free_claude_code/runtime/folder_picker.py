@@ -68,7 +68,7 @@ class NativeFolderPicker:
                 self._stop.set()
         if cancellation is not None:
             if not task.cancelled():
-                task.exception()
+                _ = task.exception()
             raise cancellation
         return task.result()
 
@@ -106,8 +106,8 @@ class NativeFolderPicker:
                     if stop.is_set():
                         return None
                     returncode = exited.result()
-                    stdout.seek(0)
-                    stderr.seek(0)
+                    _ = stdout.seek(0)
+                    _ = stderr.seek(0)
                     path = decode_result(
                         stdout.read(), stderr.read(), returncode, platform=sys.platform
                     )

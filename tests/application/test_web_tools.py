@@ -83,7 +83,7 @@ def test_disabled_tool_fails_during_preparation() -> None:
     service = _service(settings, StubWebToolsClient())
     routed = ModelRouter(settings).resolve_messages_request(_request("web_fetch"))
     with pytest.raises(InvalidRequestError, match="disabled"):
-        service.try_stream_messages(routed, request_id="req_disabled")
+        _ = service.try_stream_messages(routed, request_id="req_disabled")
 
 
 @pytest.mark.asyncio

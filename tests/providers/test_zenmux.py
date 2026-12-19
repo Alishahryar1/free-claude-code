@@ -233,7 +233,7 @@ def test_build_request_body_rejects_caller_canonical_override(
     request = _request(extra_body={field: "caller-owned"})
 
     with pytest.raises(InvalidRequestError, match="must not override canonical"):
-        messages_chat_body(zenmux_provider, request, reasoning=ReasoningPolicy.on())
+        _ = messages_chat_body(zenmux_provider, request, reasoning=ReasoningPolicy.on())
 
 
 def test_build_request_body_replays_reasoning_and_signed_details_unchanged(

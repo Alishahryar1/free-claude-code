@@ -220,7 +220,7 @@ class CodeService:
     def _command_done(self, task: asyncio.Task[object]) -> None:
         self._commands.discard(task)
         if not task.cancelled():
-            task.exception()
+            _ = task.exception()
 
     def _job(self, work: Coroutine[object, object, None]) -> asyncio.Task[None]:
         task = asyncio.create_task(work)

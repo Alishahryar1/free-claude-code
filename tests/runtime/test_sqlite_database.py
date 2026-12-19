@@ -274,7 +274,7 @@ async def test_checkout_timeout_uses_sqlite_error_contract(
 async def test_startup_failure_disposes_connections_before_releasing_owner(
     tmp_path: Path, cancel: bool, initialized_database: Path
 ) -> None:
-    shutil.copyfile(initialized_database, tmp_path / "fcc.db")
+    _ = shutil.copyfile(initialized_database, tmp_path / "fcc.db")
     entered, release = threading.Event(), threading.Event()
     observed: list[sqlite3.Connection] = []
 
@@ -366,7 +366,7 @@ def test_connection_setup_failure_closes_raw_connection(
 
     monkeypatch.setattr(sqlite_database.sqlite3, "connect", create)
     with pytest.raises(sqlite3.OperationalError, match="configuration"):
-        sqlite_database._connect(tmp_path / "fcc.db")
+        _ = sqlite_database._connect(tmp_path / "fcc.db")
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         observed[0].execute("SELECT 1").close()
 
@@ -612,7 +612,7 @@ def test_unrecognized_schema_is_not_blessed_or_moved(
 def test_committed_wal_survives_unclean_exit_and_relocation(tmp_path: Path) -> None:
     old, target = tmp_path / "code/code.db", tmp_path / "fcc.db"
     historical_database(old, 3)
-    subprocess.run(
+    _ = subprocess.run(
         [
             sys.executable,
             "-c",

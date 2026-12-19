@@ -97,7 +97,7 @@ def test_legacy_fallbacks_are_inherit_records(
 )
 def test_invalid_fallback_records_are_rejected(value: JsonValue) -> None:
     with pytest.raises(ValidationError):
-        Settings.model_validate({"MODEL_FALLBACKS": value})
+        _ = Settings.model_validate({"MODEL_FALLBACKS": value})
 
 
 def test_fallback_records_retain_primary_overlap_and_discovery_identity() -> None:

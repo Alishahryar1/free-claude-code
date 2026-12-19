@@ -169,7 +169,7 @@ def _relocate(source: Path, destination: Path) -> None:
         raise sqlite3.DatabaseError(
             "FCC has both legacy and current databases. Resolve the file conflict before starting Code."
         )
-    source.rename(destination)
+    _ = source.rename(destination)
 
 
 def initialize_database(path: Path, legacy_path: Path | None = None) -> None:

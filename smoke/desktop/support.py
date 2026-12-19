@@ -136,7 +136,7 @@ def launched(
                         if sys.platform == "darwin":
                             os.kill(pid, signal.SIGKILL)
                 try:
-                    process.wait(timeout=10)
+                    _ = process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.wait()
+                    _ = process.wait()

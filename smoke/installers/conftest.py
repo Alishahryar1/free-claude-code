@@ -34,7 +34,7 @@ def powershell_module_paths(tmp_path_factory: pytest.TempPathFactory) -> dict[st
         # A private path avoids Windows PowerShell adding machine-wide module
         # directories back when it recognizes its default system module path.
         # Junctions keep the bundled modules intact without copying their DLLs.
-        subprocess.run(
+        _ = subprocess.run(
             [
                 shell,
                 "-NoProfile",

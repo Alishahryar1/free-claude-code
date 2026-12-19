@@ -37,7 +37,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for suite in ("pytest", "playwright"):
         for os_name in RUNNERS:
-            parser.add_argument(
+            _ = parser.add_argument(
                 f"--{suite}-{os_name.lower()}-shards", required=True, type=shard_count
             )
     args = parser.parse_args()

@@ -576,7 +576,7 @@ async def test_provider_validation_rejects_unrepresentable_client_controls(
     }
 
     with pytest.raises(InvalidRequestError, match=error_path):
-        provider.stream_messages(
+        _ = provider.stream_messages(
             MessagesRequest.model_validate(payload), provider_call("gpt-test")
         )
 

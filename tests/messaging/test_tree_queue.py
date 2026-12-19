@@ -129,7 +129,7 @@ def test_snapshot_rejects_runnable_node_without_status() -> None:
     snapshot.nodes["root"]["status_message_id"] = None
 
     with pytest.raises(ValueError, match="requires a status"):
-        MessageTreeGraph.from_snapshot(snapshot)
+        _ = MessageTreeGraph.from_snapshot(snapshot)
 
 
 def test_graph_rejects_duplicate_node_and_status_identity() -> None:
@@ -137,11 +137,11 @@ def test_graph_rejects_duplicate_node_and_status_identity() -> None:
     _add(graph, "child", "status-child", "root")
 
     with pytest.raises(ValueError, match="already exists"):
-        _add(graph, "child", "status-other", "root")
+        _ = _add(graph, "child", "status-other", "root")
     with pytest.raises(ValueError, match="already exists"):
-        _add(graph, "other", "status-child", "root")
+        _ = _add(graph, "other", "status-child", "root")
     with pytest.raises(ValueError, match="must be distinct"):
-        _add(graph, "same", "same", "root")
+        _ = _add(graph, "same", "same", "root")
 
 
 def test_graph_reference_subtree_can_remove_exact_nodes_and_status_lookups() -> None:

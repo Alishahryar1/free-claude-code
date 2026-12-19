@@ -101,7 +101,7 @@ def test_missing_account_id_raises_authentication_error(
     cloudflare_config: ProviderConfig,
 ) -> None:
     with pytest.raises(ApplicationUnavailableError, match="CLOUDFLARE_ACCOUNT_ID"):
-        CloudflareProvider(
+        _ = CloudflareProvider(
             cloudflare_config, account_id=" ", admission=immediate_admission()
         )
 
@@ -471,7 +471,7 @@ def test_cloudflare_rejects_non_text_non_numeric_content(
 ) -> None:
     chunk = sdk_chat_chunk({"choices": [{"delta": {"content": value}}]})
     with pytest.raises(ExecutionFailure) as caught:
-        cloudflare_provider._behavior.normalize_chunk(chunk)
+        _ = cloudflare_provider._behavior.normalize_chunk(chunk)
     assert caught.value.status_code == 502
     assert not caught.value.retryable
 

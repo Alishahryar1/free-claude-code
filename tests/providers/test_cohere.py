@@ -203,7 +203,7 @@ def test_build_request_body_rejects_unsupported_extra_body(
     req = make_request(extra_body={"documents": [{"text": "x"}]})
 
     with pytest.raises(InvalidRequestError, match="Unsupported"):
-        messages_chat_body(cohere_provider, req)
+        _ = messages_chat_body(cohere_provider, req)
 
 
 @pytest.mark.asyncio

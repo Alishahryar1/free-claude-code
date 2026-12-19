@@ -131,7 +131,7 @@ def test_malformed_protected_ranges_are_rejected(
         )
     )
     with pytest.raises(GeminiConversionError, match="Malformed"):
-        decode_bundle(signature)
+        _ = decode_bundle(signature)
 
 
 def test_protected_ranges_cannot_exceed_verified_visible_text() -> None:
@@ -163,7 +163,7 @@ def test_protected_ranges_cannot_exceed_verified_visible_text() -> None:
         ]
     )
     with pytest.raises(GeminiConversionError, match="exceeds thought text"):
-        build(incoming, "chat")
+        _ = build(incoming, "chat")
 
 
 def test_protected_pending_metadata_is_bounded_at_capture(

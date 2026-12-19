@@ -271,7 +271,7 @@ def test_invalid_yaml_does_not_modify_files_or_expose_secrets(home: Path) -> Non
     _ = patch.write_text("secret: [private-token")
     before = patch.read_bytes()
     with pytest.raises(desktop.DshConfigError, match="Invalid YAML") as error:
-        connect(home)
+        _ = connect(home)
     assert "private-token" not in str(error.value)
     assert patch.read_bytes() == before
     assert not (home / ".credentials.yaml").exists()
@@ -289,7 +289,7 @@ def test_connect_honors_native_profile_lock(
 
     monkeypatch.setattr(dsh_files, "file_lock", replace_file_lock)
     with pytest.raises(TimeoutError):
-        connect(home)
+        _ = connect(home)
     assert lock.read_text() == "native writer"
     assert not (home / ".credentials.yaml").exists()
 

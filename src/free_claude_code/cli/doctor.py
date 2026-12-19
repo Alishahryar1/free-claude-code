@@ -19,7 +19,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         prog="fcc-doctor",
         description="Print and copy FCC diagnostics for a bug report.",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--disconnect-integrations",
         action="store_true",
         help="Disconnect recognized FCC editor/app integrations before uninstalling.",
@@ -39,7 +39,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         print("Disconnected recognized FCC editor/app integrations.")
         return
     text = json.dumps(collect_report(), indent=2, ensure_ascii=False) + "\n"
-    sys.stdout.write(text)
+    _ = sys.stdout.write(text)
     try:
         copy_text(text)
     except ClipboardUnavailable:

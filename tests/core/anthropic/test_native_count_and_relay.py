@@ -25,7 +25,7 @@ from free_claude_code.core.json_types import JsonObject
 def test_suppressed_leading_ping_still_validates_envelope(block: JsonObject) -> None:
     relay = NativeMessagesPassthrough("alias")
     with pytest.raises(NativeMessagesError):
-        relay.feed("ping", block)
+        _ = relay.feed("ping", block)
     assert not relay.started
 
 

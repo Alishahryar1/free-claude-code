@@ -117,7 +117,7 @@ class BrowserAuthorization:
                     close_window=True,
                 )
 
-            app.router.add_get("/auth/callback", callback)
+            _ = app.router.add_get("/auth/callback", callback)
             candidate_runner = web.AppRunner(app, access_log=None)
             await candidate_runner.setup()
             try:

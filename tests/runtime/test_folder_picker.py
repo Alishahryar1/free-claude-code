@@ -227,7 +227,7 @@ async def test_selection_and_cancellation_return_after_child_exit(
     )
     for capture in child.captures:
         with pytest.raises(OSError):
-            os.fstat(capture)
+            _ = os.fstat(capture)
     # Completion makes the next independent click available.
     assert await picker.pick_folder(None) == path
     await picker.close()
@@ -257,7 +257,7 @@ async def test_spawn_and_result_failures_close_captures_before_unregister(
         assert child.process.returncode is not None
         for capture in captures:
             with pytest.raises(OSError):
-                os.fstat(capture)
+                _ = os.fstat(capture)
         registrations.remove(pid)
 
     monkeypatch.setattr(picker, "_spawn", spawn)
@@ -268,7 +268,7 @@ async def test_spawn_and_result_failures_close_captures_before_unregister(
     assert registrations == []
     for capture in captures:
         with pytest.raises(OSError):
-            os.fstat(capture)
+            _ = os.fstat(capture)
     assert picker._active is None
     await picker.close()
 

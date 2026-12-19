@@ -158,7 +158,7 @@ def test_extra_body_cannot_override_canonical_request_fields(
     )
 
     with pytest.raises(InvalidRequestError, match=field):
-        messages_chat_body(kilo_provider, request)
+        _ = messages_chat_body(kilo_provider, request)
 
 
 def test_build_request_body_sends_reasoning_object(kilo_provider: KiloProvider) -> None:

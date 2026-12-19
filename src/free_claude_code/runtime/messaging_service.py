@@ -132,8 +132,8 @@ class MessagingService:
 
             def load_modules() -> None:
                 for name in ("cli.managed", "messaging.workflow"):
-                    importlib.import_module(f"free_claude_code.{name}")
-                importlib.import_module(
+                    _ = importlib.import_module(f"free_claude_code.{name}")
+                _ = importlib.import_module(
                     f"free_claude_code.messaging.platforms.{self.settings.messaging_platform}"
                 )
 

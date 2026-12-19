@@ -344,7 +344,7 @@ def test_build_responses_chat_request_rejects_unportable_direct_image(
     image: dict[str, object],
 ) -> None:
     with pytest.raises(ResponsesConversionError, match="input_image"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(input=[image]),
             reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         )
@@ -619,7 +619,7 @@ def test_build_responses_chat_request_rejects_unportable_computer_screenshot(
     output: dict[str, object],
 ) -> None:
     with pytest.raises(ResponsesConversionError, match="computer_call_output"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(
                 input=[
                     {
@@ -656,7 +656,7 @@ def test_build_responses_chat_request_skips_unsupported_optional_items_and_choic
 
 def test_build_responses_chat_request_rejects_no_usable_input() -> None:
     with pytest.raises(ResponsesConversionError, match="usable input"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(input=[{"type": "computer_screenshot", "image_url": "x"}]),
             reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         )
@@ -664,7 +664,7 @@ def test_build_responses_chat_request_rejects_no_usable_input() -> None:
 
 def test_build_responses_chat_request_rejects_message_with_only_file_id_image() -> None:
     with pytest.raises(ResponsesConversionError, match="input_image"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(
                 input=[
                     {
@@ -685,7 +685,7 @@ def test_build_responses_chat_request_rejects_message_with_only_file_id_image() 
 
 def test_build_responses_chat_request_rejects_colliding_tool_wire_names() -> None:
     with pytest.raises(ResponsesConversionError, match="collide"):
-        build_responses_chat_request(
+        _ = build_responses_chat_request(
             _request(
                 tools=[
                     {

@@ -154,14 +154,14 @@ def test_choice_completion_identities_remain_bounded_after_output_drains(
     buffer = ChatToolCallBuffer(native=native, budget=RetentionBudget(max_records=4))
     with pytest.raises(ToolBufferLimitError):
         for choice in range(10):
-            buffer.feed(event(finish="stop", choice=choice))
+            _ = buffer.feed(event(finish="stop", choice=choice))
 
 
 def test_native_choice_cannot_change_after_termination() -> None:
     buffer = ChatToolCallBuffer(native=True)
     buffer.feed(event(finish="stop"))
     with pytest.raises(ExecutionFailure):
-        buffer.feed(event(content="late"))
+        _ = buffer.feed(event(content="late"))
 
 
 def test_native_standard_mixed_chunk_streams_text_before_its_pending_call() -> None:

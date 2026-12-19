@@ -395,7 +395,7 @@ def test_endpoint_rejects_unsupported_or_unsafe_metadata(
         field: value,
     }
     with pytest.raises(CopilotUnavailable, match=r"unsupported|invalid"):
-        sdk._endpoint(ProviderEndpoint.from_dict(data), "model")
+        _ = sdk._endpoint(ProviderEndpoint.from_dict(data), "model")
 
 
 @pytest.mark.asyncio
@@ -676,7 +676,7 @@ def test_endpoint_rejects_invalid_rotating_session_token(token: dict[str, str]) 
         }
     )
     with pytest.raises(CopilotUnavailable, match="session"):
-        sdk._endpoint(endpoint, "model")
+        _ = sdk._endpoint(endpoint, "model")
 
 
 @pytest.mark.parametrize(
@@ -696,7 +696,7 @@ def test_endpoint_rejects_malformed_urls_as_safe_adapter_errors(url: str) -> Non
         {"type": "openai", "baseUrl": url, "headers": {}}
     )
     with pytest.raises(CopilotUnavailable, match="invalid HTTPS endpoint"):
-        sdk._endpoint(endpoint, "model")
+        _ = sdk._endpoint(endpoint, "model")
 
 
 @pytest.mark.parametrize("value", ["snowman-\u2603", "surrogate-\ud800"])
@@ -710,7 +710,7 @@ def test_endpoint_rejects_non_ascii_credentials_before_transport(value: str) -> 
         }
     )
     with pytest.raises(CopilotUnavailable, match="credential"):
-        sdk._endpoint(endpoint, "model")
+        _ = sdk._endpoint(endpoint, "model")
 
 
 @pytest.mark.asyncio

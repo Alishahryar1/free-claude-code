@@ -263,7 +263,7 @@ async def test_transcription_service_returns_no_speech_placeholder(
 
 def test_transcription_service_rejects_non_local_device() -> None:
     with pytest.raises(ValueError, match="must be 'cpu' or 'cuda'"):
-        TranscriptionService(model="base", device="nvidia_nim")
+        _ = TranscriptionService(model="base", device="nvidia_nim")
 
 
 @pytest.mark.asyncio

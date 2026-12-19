@@ -24,13 +24,13 @@ def test_one_increment(kind: str, expected: str) -> None:
 @pytest.fixture(scope="session")
 def releases_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tmp_path = tmp_path_factory.mktemp("publish-release-template")
-    git(tmp_path, "init", "--template=", "-b", "main")
+    _ = git(tmp_path, "init", "--template=", "-b", "main")
     write(tmp_path, "src/file.py", "base")
     write(tmp_path, "scripts/build_macos_launcher.py", "# target builder")
     write(tmp_path, "scripts/validate_release.py", "# target validator")
     base = commit(tmp_path)
-    git(tmp_path, "tag", "v1.2.3")
-    git(tmp_path, "update-ref", "refs/remotes/origin/main", base)
+    _ = git(tmp_path, "tag", "v1.2.3")
+    _ = git(tmp_path, "update-ref", "refs/remotes/origin/main", base)
     return tmp_path
 
 
@@ -38,7 +38,7 @@ def releases_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def releases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, releases_template: Path
 ) -> tuple[Path, FakeRemote]:
-    shutil.copytree(releases_template, tmp_path, dirs_exist_ok=True)
+    _ = shutil.copytree(releases_template, tmp_path, dirs_exist_ok=True)
     monkeypatch.chdir(tmp_path)
     state = FakeRemote(tmp_path)
     monkeypatch.setattr(publishing, "command", state.command)
@@ -181,7 +181,7 @@ class FakeRemote:
     def advance(self, title: str = "patch: Change", path: str = "src/file.py") -> str:
         write(self.repo, path, title)
         head = commit(self.repo, title)
-        git(self.repo, "update-ref", "refs/remotes/origin/main", head)
+        _ = git(self.repo, "update-ref", "refs/remotes/origin/main", head)
         return head
 
     def publisher(self) -> publishing.Publisher:
@@ -217,7 +217,7 @@ def test_historical_release_without_native_builder_can_resume(
     releases: tuple[Path, FakeRemote],
 ) -> None:
     repo, remote = releases
-    git(repo, "rm", "scripts/build_macos_launcher.py")
+    _ = git(repo, "rm", "scripts/build_macos_launcher.py")
     head = remote.advance()
     remote.fail = "publish"
     with pytest.raises(RuntimeError, match="interrupted publication"):
@@ -312,7 +312,7 @@ def test_publish_after_withdrawn_draft_and_reject_its_retry(
 ) -> None:
     repo, remote = releases
     withdrawn = remote.advance("patch: Withdrawn change")
-    git(repo, "tag", "v1.2.4", withdrawn)
+    _ = git(repo, "tag", "v1.2.4", withdrawn)
     withdrawn_release: Release = {
         "id": 2,
         "tag_name": "v1.2.4",
@@ -340,18 +340,18 @@ def test_tag_collision_and_extra_target_tag_are_rejected(
 ) -> None:
     repo, remote = releases
     head = remote.advance()
-    git(repo, "tag", "v1.2.4", "v1.2.3")
+    _ = git(repo, "tag", "v1.2.4", "v1.2.3")
     with pytest.raises(ValueError):
         remote.publisher().publish(head)
-    git(repo, "tag", "-d", "v1.2.4")
-    git(repo, "tag", "v9.0.0", head)
+    _ = git(repo, "tag", "-d", "v1.2.4")
+    _ = git(repo, "tag", "v9.0.0", head)
     with pytest.raises(ValueError, match="another version"):
         remote.publisher().publish(head)
 
 
 def test_target_must_be_main_ancestor(releases: tuple[Path, FakeRemote]) -> None:
     repo, remote = releases
-    git(repo, "checkout", "-b", "other")
+    _ = git(repo, "checkout", "-b", "other")
     write(repo, "src/other.py", "other")
     head = commit(repo, "patch: Other")
     with pytest.raises(ValueError, match="main"):
@@ -372,7 +372,7 @@ def test_reserved_tag_and_missing_draft_can_resume(
 ) -> None:
     repo, remote = releases
     head = remote.advance()
-    git(repo, "tag", "v1.2.4", head)
+    _ = git(repo, "tag", "v1.2.4", head)
     remote.publisher().publish(head)
     assert remote.builds == 1
     assert not remote.releases["v1.2.4"]["draft"]

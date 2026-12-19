@@ -46,7 +46,7 @@ def test_connect_preserves_pending_windows_migration(
     )
     assert not desktop.refresh_connected(root, URL, TOKEN, disconnect_path=record)
     with pytest.raises(desktop.PendingMigrationError):
-        desktop.configure(root, URL, TOKEN, True, disconnect_path=record)
+        _ = desktop.configure(root, URL, TOKEN, True, disconnect_path=record)
     assert not root.exists()
     assert not record.exists()
     assert {
@@ -54,7 +54,7 @@ def test_connect_preserves_pending_windows_migration(
     } == before
     # Simulate Desktop completing its own native migration, then retry Connect.
     root.parent.mkdir(parents=True)
-    legacy.rename(root)
+    _ = legacy.rename(root)
     assert (
         desktop.configure(root, URL, TOKEN, True, disconnect_path=record)["connected"]
         is True
@@ -464,7 +464,7 @@ def test_disconnect_recovers_every_failure_boundary(
         patch.setattr(desktop, "atomic_write_text", fail_write)
         patch.setattr(Path, "unlink", fail_unlink)
         with pytest.raises(PermissionError):
-            desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)
+            _ = desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)
         selected = read(meta(tmp_path))["appliedId"]
         assert (tmp_path / "configLibrary" / f"{selected}.json").exists()
         status = desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)
@@ -478,7 +478,9 @@ def test_disconnect_recovers_every_failure_boundary(
         assert {p: p.read_bytes() for p in tmp_path.rglob("*.json")} == before
         if record.exists():
             with pytest.raises(desktop.PendingDisconnectError):
-                desktop.configure(tmp_path, URL, TOKEN, True, disconnect_path=record)
+                _ = desktop.configure(
+                    tmp_path, URL, TOKEN, True, disconnect_path=record
+                )
     result = desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)
     assert result["connected"] is False
     assert result["disconnect_pending"] is False
@@ -567,7 +569,7 @@ def test_connect_partial_write_is_retryable(
 
     monkeypatch.setattr(desktop, "atomic_write_text", fail)
     with pytest.raises(PermissionError):
-        desktop.configure(
+        _ = desktop.configure(
             tmp_path, URL, TOKEN, True, disconnect_path=claude_desktop_disconnect_path()
         )
     assert not mode(tmp_path).exists()
@@ -600,7 +602,7 @@ def test_disconnect_recovers_orphan_after_delete_failure(
 
     monkeypatch.setattr(Path, "unlink", fail)
     with pytest.raises(PermissionError):
-        desktop.configure(
+        _ = desktop.configure(
             tmp_path,
             URL,
             TOKEN,
@@ -660,7 +662,7 @@ def test_invalid_metadata_is_never_overwritten(
     write(meta(tmp_path), metadata)
     before = meta(tmp_path).read_bytes()
     with pytest.raises(ValueError):
-        desktop.configure(
+        _ = desktop.configure(
             tmp_path, URL, TOKEN, True, disconnect_path=claude_desktop_disconnect_path()
         )
     assert meta(tmp_path).read_bytes() == before
@@ -670,7 +672,7 @@ def test_invalid_metadata_is_never_overwritten(
 def test_reserved_profile_collision_is_not_overwritten(tmp_path: Path) -> None:
     write(profile(tmp_path), {"inferenceProvider": "bedrock"})
     with pytest.raises(ValueError):
-        desktop.configure(
+        _ = desktop.configure(
             tmp_path, URL, TOKEN, True, disconnect_path=claude_desktop_disconnect_path()
         )
     assert read(profile(tmp_path)) == {"inferenceProvider": "bedrock"}
@@ -679,7 +681,7 @@ def test_reserved_profile_collision_is_not_overwritten(tmp_path: Path) -> None:
 @pytest.mark.parametrize("url,token", [("http://192.0.2.1:8000", TOKEN), (URL, "")])
 def test_invalid_gateway_does_not_write(tmp_path: Path, url: str, token: str) -> None:
     with pytest.raises(ValueError):
-        desktop.configure(
+        _ = desktop.configure(
             tmp_path, url, token, True, disconnect_path=claude_desktop_disconnect_path()
         )
     assert list(tmp_path.rglob("*.json")) == []
@@ -726,7 +728,7 @@ def test_unlink_failure_remains_retryable_after_status_reload(
 
     monkeypatch.setattr(Path, "unlink", fail)
     with pytest.raises(PermissionError):
-        desktop.configure(
+        _ = desktop.configure(
             tmp_path,
             URL,
             TOKEN,
@@ -759,7 +761,7 @@ def test_retry_preserves_a_later_external_choice(
     with monkeypatch.context() as patch:
         patch.setattr(desktop, "atomic_write_text", fail_mode)
         with pytest.raises(PermissionError):
-            desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)
+            _ = desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)
     metadata = read(meta(tmp_path))
     if change == "selection":
         other = "11111111-1111-4111-8111-111111111111"
@@ -876,7 +878,7 @@ def test_failed_fingerprint_write_never_vouches_for_a_rotated_key(
     with monkeypatch.context() as patch:
         patch.setattr(desktop, "atomic_write_text", fail_fingerprint)
         with pytest.raises(PermissionError):
-            desktop.refresh_connected(
+            _ = desktop.refresh_connected(
                 tmp_path, URL, "new-token", disconnect_path=record
             )
     assert read(profile(tmp_path))["inferenceGatewayApiKey"] == "new-token"
@@ -927,9 +929,11 @@ def test_invalid_disconnect_record_never_mutates_native_files(
     before = {p: p.read_bytes() for p in tmp_path.rglob("*.json")}
     for operation in (None, False, True):
         with pytest.raises(ValueError):
-            desktop.configure(tmp_path, URL, TOKEN, operation, disconnect_path=record)
+            _ = desktop.configure(
+                tmp_path, URL, TOKEN, operation, disconnect_path=record
+            )
     with pytest.raises(ValueError):
-        desktop.refresh_connected(tmp_path, URL, TOKEN, disconnect_path=record)
+        _ = desktop.refresh_connected(tmp_path, URL, TOKEN, disconnect_path=record)
     assert {p: p.read_bytes() for p in tmp_path.rglob("*.json")} == before
 
 
@@ -943,7 +947,7 @@ def test_default_collision_fails_before_record_or_native_mutation(
     )
     before = {p: p.read_bytes() for p in tmp_path.rglob("*.json")}
     with pytest.raises(ValueError):
-        desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)
+        _ = desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)
     assert not record.exists()
     assert {p: p.read_bytes() for p in tmp_path.rglob("*.json")} == before
 

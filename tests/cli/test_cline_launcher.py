@@ -130,7 +130,7 @@ def test_cline_config_uses_responses_and_only_known_metadata() -> None:
 
 def test_cline_config_rejects_empty_model_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
-        build_cline_config(
+        _ = build_cline_config(
             (),
             default_model_id="nvidia_nim/vendor/model",
             proxy_root_url="http://127.0.0.1:9191",

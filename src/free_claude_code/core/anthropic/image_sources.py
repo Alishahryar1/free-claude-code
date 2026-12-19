@@ -65,7 +65,7 @@ def portable_anthropic_image_url(source: object) -> str:
     if not canonical_payload:
         raise AnthropicImageSourceError("Base64 image data must be non-empty")
     try:
-        base64.b64decode(canonical_payload, validate=True)
+        _ = base64.b64decode(canonical_payload, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise AnthropicImageSourceError("Image data is not valid base64") from exc
 

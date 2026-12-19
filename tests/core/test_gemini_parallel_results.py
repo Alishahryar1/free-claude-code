@@ -193,7 +193,7 @@ def test_invalid_result_batches_are_rejected(invalid: str) -> None:
             ]
         )
     with pytest.raises(GeminiConversionError):
-        messages_to_gemini(MessagesRequest(model="models/test", messages=messages))
+        _ = messages_to_gemini(MessagesRequest(model="models/test", messages=messages))
 
 
 def test_pending_call_projection_retains_partial_results() -> None:

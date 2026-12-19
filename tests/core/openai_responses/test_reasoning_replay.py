@@ -60,7 +60,7 @@ def test_replay_round_trip_preserves_exact_native_block(block: JsonObject) -> No
 )
 def test_malformed_or_foreign_replay_rejected(carrier: str) -> None:
     with pytest.raises(HistoryReplayError):
-        decode_replay(carrier)
+        _ = decode_replay(carrier)
 
 
 def test_missing_signature_is_not_accepted_as_signed_history() -> None:
@@ -75,7 +75,7 @@ def test_missing_signature_is_not_accepted_as_signed_history() -> None:
         + base64.urlsafe_b64encode(json.dumps(data).encode()).decode()
     )
     with pytest.raises(HistoryReplayError, match="signed"):
-        decode_replay(carrier)
+        _ = decode_replay(carrier)
 
 
 def test_completed_reasoning_keeps_both_display_and_opaque_replay() -> None:
@@ -133,7 +133,7 @@ def test_singleton_reasoning_item_cannot_bypass_egress_guard() -> None:
 @pytest.mark.parametrize("value", [True, False])
 def test_responses_wire_limit_rejects_boolean_json(value: object) -> None:
     with pytest.raises(ValueError, match="boolean"):
-        OpenAIResponsesRequest.model_validate(
+        _ = OpenAIResponsesRequest.model_validate(
             {
                 "model": "m",
                 "input": "hi",
@@ -160,12 +160,12 @@ def test_carrier_cannot_hide_non_json_numbers_or_excessive_nesting(
         "fcc:anthropic-reasoning:v1:" + base64.urlsafe_b64encode(raw.encode()).decode()
     )
     with pytest.raises(HistoryReplayError):
-        decode_replay(carrier)
+        _ = decode_replay(carrier)
 
 
 def test_encoder_rejects_non_finite_extension_values() -> None:
     with pytest.raises(HistoryReplayError, match="finite"):
-        encode_replay(
+        _ = encode_replay(
             ReplayRecord(
                 _ORIGIN,
                 {
@@ -189,4 +189,4 @@ def test_decoder_rejects_unpaired_surrogate_before_http_serialization() -> None:
         "fcc:anthropic-reasoning:v1:" + base64.urlsafe_b64encode(raw.encode()).decode()
     )
     with pytest.raises(HistoryReplayError):
-        decode_replay(carrier)
+        _ = decode_replay(carrier)

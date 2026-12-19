@@ -97,7 +97,7 @@ def test_build_request_body_rejects_caller_extra_body(
     )
 
     with pytest.raises(InvalidRequestError, match=r"Z\.ai Chat Completions"):
-        messages_chat_body(zai_provider, request)
+        _ = messages_chat_body(zai_provider, request)
 
 
 def test_build_request_body_disables_zai_thinking(

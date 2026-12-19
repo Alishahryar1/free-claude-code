@@ -81,7 +81,7 @@ class _Connection:
 
 def _connection(state: Path, path: Path) -> _Connection | None:
     try:
-        state.stat()
+        _ = state.stat()
     except FileNotFoundError:
         return None
     record = _read(state)
@@ -165,7 +165,7 @@ def cleanup_previous_connection(path: Path, state: Path) -> bool:
     """Remove recognized FCC models and restore only the still-selected FCC mode."""
     path, state = path.resolve(), state.resolve()
     try:
-        state.stat()
+        _ = state.stat()
     except FileNotFoundError:
         return False
     with _locked(state):
