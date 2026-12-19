@@ -41,7 +41,9 @@ def _anthropic(reply: Reply) -> AnthropicProvider:
     async def native_reply(request: httpx.Request) -> httpx.Response:
         return await mock_response(reply(request), httpx.Response)
 
-    return test_anthropic_provider.provider(native_reply, max_attempts=3)
+    return test_anthropic_provider.provider(
+        native_reply, admission=immediate_admission(max_attempts=3)
+    )
 
 
 def _gemini(reply: Reply) -> GeminiProvider:

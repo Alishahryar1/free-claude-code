@@ -73,13 +73,13 @@ async def test_native_fallback_tries_other_model_during_primary_cooldown(
             },
         )
 
-    upstream = provider(handle)
-    upstream._admission = ProviderAdmissionController(
+    controller = ProviderAdmissionController(
         provider_name="native-recovery-test",
         rate_limit=1_000_000,
         max_attempts=max_attempts,
         jitter=0,
     )
+    upstream = provider(handle, admission=controller)
     app = create_test_app(
         Settings(
             MODEL="anthropic/primary",
@@ -184,8 +184,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
             200, headers={"content-type": "text/event-stream"}, stream=wire
         )
 
-    p = provider(handle)
-    p._admission = ProviderAdmissionController(
+    controller = ProviderAdmissionController(
         provider_name="native-recovery-test",
         rate_limit=1_000_000,
         rate_window=1.0,
@@ -195,6 +194,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
         max_delay=0.0,
         jitter=0.0,
     )
+    p = provider(handle, admission=controller)
     app = create_test_app(
         Settings(
             MODEL="anthropic/primary",
@@ -241,7 +241,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
         assert manager.active_leases_by_generation() == {}
         # With concurrency one, a new operation can finish only if the old permit was released.
         with bind_stream_delivery(StreamDeliveryState()):
-            execution = p._admission.start_execution()
+            execution = controller.start_execution()
 
         async def next_call() -> str:
             return "released"

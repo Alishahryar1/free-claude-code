@@ -19,7 +19,11 @@ from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
 from tests.providers.history_support import events_for, history_harness, saved_reply
 from tests.providers.messages_support import Wire, messages_sse
-from tests.providers.support import assistant_history_text, without_empty_reasoning
+from tests.providers.support import (
+    assistant_history_text,
+    immediate_admission,
+    without_empty_reasoning,
+)
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.wire_payload import array_payload, decode_object, object_array
 
@@ -270,7 +274,7 @@ async def test_native_messages_repeated_continuation_replaces_only_private_tail(
             stream=wires[len(bodies) - 1],
         )
 
-    p = provider(reply, max_attempts=3)
+    p = provider(reply, admission=immediate_admission(max_attempts=3))
     initial = native_body(True)
     try:
         result = await delivered(

@@ -837,7 +837,7 @@ async def test_raw_native_retry_uses_winning_initial_usage_and_final_overrides(
             stream=Wire([messages_sse(*(first if len(bodies) < 3 else winner))]),
         )
 
-    p = provider(reply, max_attempts=3)
+    p = provider(reply, admission=immediate_admission(max_attempts=3))
     try:
         result = await delivered(
             p.stream_native_messages(

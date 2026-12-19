@@ -21,7 +21,7 @@ from tests.api.test_midstream_model_fallback import delivered_candidates
 from tests.api.tool_streams import read_tools
 from tests.providers.history_support import history_harness
 from tests.providers.messages_support import Wire, messages_sse
-from tests.providers.support import without_empty_reasoning
+from tests.providers.support import immediate_admission, without_empty_reasoning
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
@@ -68,7 +68,9 @@ def test_native_fallback_closes_source_preserves_options_and_filters_candidates(
                 ModelFallback(model="anthropic/backup"),
             ],
         ),
-        providers={"anthropic": provider(reply, max_attempts=1)},
+        providers={
+            "anthropic": provider(reply, admission=immediate_admission(max_attempts=1))
+        },
     )
     request = native_body(True)
     with TestClient(app) as client:

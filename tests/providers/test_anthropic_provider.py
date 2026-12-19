@@ -9,6 +9,7 @@ from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.stream_delivery import current_stream_delivery
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.anthropic import AnthropicProvider
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from tests.provider_calls import provider_call
@@ -28,12 +29,14 @@ def provider(
     handler: Callable[[httpx.Request], httpx.Response]
     | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
     *,
-    max_attempts: int = 2,
+    admission: ProviderAdmission | None = None,
 ) -> AnthropicProvider:
     return AnthropicProvider(
         make_provider_config(ANTHROPIC_ENDPOINT.api_key, ANTHROPIC_ENDPOINT.base_url),
         workspace_id="wrkspc_test",
-        admission=immediate_admission(max_attempts=max_attempts),
+        admission=admission
+        if admission is not None
+        else immediate_admission(max_attempts=2),
         transport=httpx.MockTransport(handler),
     )
 

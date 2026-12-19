@@ -18,6 +18,7 @@ from free_claude_code.providers.runtime.config import build_custom_provider_conf
 from tests.api.support import create_test_app
 from tests.api.test_four_protocol_matrix import ingress_request
 from tests.api.test_retry_after_cooldown import cooldown_clock as cooldown_clock
+from tests.providers.support import immediate_admission
 from tests.providers.test_anthropic_provider import native_body
 from tests.providers.test_anthropic_provider import provider as anthropic_provider
 from tests.providers.test_custom_provider import definition
@@ -84,7 +85,11 @@ async def test_active_request_keeps_failure_through_response_close(
 
     app = create_test_app(
         Settings(MODEL="anthropic/primary"),
-        providers={"anthropic": anthropic_provider(upstream, max_attempts=10)},
+        providers={
+            "anthropic": anthropic_provider(
+                upstream, admission=immediate_admission(max_attempts=10)
+            )
+        },
     )
     async with (
         httpx.AsyncClient(
@@ -169,8 +174,7 @@ async def test_cooldown_during_retry_cleanup_reaches_wire(
     else:
         provider_id = "anthropic"
         settings = Settings(MODEL="anthropic/primary")
-        instance = anthropic_provider(upstream)
-        instance._admission = controller
+        instance = anthropic_provider(upstream, admission=controller)
         path, payload = "/v1/messages", native_body(False)
     app = create_test_app(settings, providers={provider_id: instance})
     async with (
@@ -302,9 +306,11 @@ async def test_ordinary_terminal_failure_survives_cooldown_promotion(
             json={"error": {"message": "ordinary recovery exhausted"}},
         )
 
-    instance = anthropic_provider(upstream)
-    instance._admission = ProviderAdmissionController(
-        provider_name="TEST", max_attempts=2, base_delay=0, jitter=0
+    instance = anthropic_provider(
+        upstream,
+        admission=ProviderAdmissionController(
+            provider_name="TEST", max_attempts=2, base_delay=0, jitter=0
+        ),
     )
     app = create_test_app(
         Settings(MODEL="anthropic/primary"), providers={"anthropic": instance}
