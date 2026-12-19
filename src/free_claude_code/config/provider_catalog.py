@@ -759,10 +759,10 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
     "atlascloud": ProviderDescriptor(
         provider_id="atlascloud",
         display_name="Atlas Cloud",
-        website_url="https://www.atlascloud.ai/",
+        website_url="https://www.atlascloud.ai/?utm_source=github&utm_medium=link&utm_campaign=free-claude-code",
         logo_filename="atlascloud.svg",
         credential_env="ATLASCLOUD_API_KEY",
-        credential_url="https://console.atlascloud.ai/api-keys",
+        credential_url="https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=free-claude-code",
         default_base_url=ATLASCLOUD_DEFAULT_BASE,
         proxy_env="ATLASCLOUD_PROXY",
     ),
