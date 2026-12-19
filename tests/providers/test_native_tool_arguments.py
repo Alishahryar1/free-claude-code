@@ -1,6 +1,7 @@
 """Ordinary tool arguments and harness error feedback survive protocol translation."""
 
 import json
+from collections.abc import AsyncIterator
 
 import pytest
 
@@ -254,7 +255,7 @@ async def test_nonstream_messages_requires_an_object_and_preserves_upstream_erro
 ) -> None:
     error = {"type": "overloaded_error", "message": "Try again"}
 
-    async def stream():
+    async def stream() -> AsyncIterator[str]:
         for event in tool_events("messages", arguments):
             yield "data: " + json.dumps(event) + "\n\n"
         if upstream_error:

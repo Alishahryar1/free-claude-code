@@ -34,7 +34,9 @@ pytestmark = [pytest.mark.live, pytest.mark.smoke_target("clients")]
 _MARKER = "FCC_ANTIGRAVITY_OK"
 
 
-def _reply(wire: str, calls: list[Path], reasoning: bool):
+def _reply(
+    wire: str, calls: list[Path], reasoning: bool
+) -> httpx.Response | httpx2.Response:
     if wire == "openai_chat":
         deltas: list[JsonObject] = (
             [{"reasoning_content": "FCC_NATIVE_THOUGHT"}] if reasoning else []
@@ -217,7 +219,9 @@ def test_native_launcher_session_tools_and_resume(
     ingress: list[str] = []
     issued = False
 
-    def upstream(request: httpx.Request | httpx2.Request):
+    def upstream(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         nonlocal issued
         body = decode_object(request.content)
         sent.append(body)
@@ -306,7 +310,7 @@ def test_native_launcher_session_tools_and_resume(
     for key in ("LOCALAPPDATA", "APPDATA", "TEMP"):
         Path(env[key]).mkdir(parents=True, exist_ok=True)
 
-    def run(phase: str, *args: str):
+    def run(phase: str, *args: str) -> str:
         process = subprocess.Popen(
             [str(launcher), *args],
             cwd=workspace,

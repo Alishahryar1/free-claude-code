@@ -37,7 +37,9 @@ from tests.wire_payload import (
 )
 
 
-def history_request(wire: str, *, model: str = "model", replay: bool = False):
+def history_request(
+    wire: str, *, model: str = "model", replay: bool = False
+) -> GeminiRequest | MessagesRequest | OpenAIResponsesRequest:
     if wire == "gemini":
         contents: list[JsonObject] = [{"role": "user", "parts": [{"text": "hello"}]}]
         if replay:

@@ -66,7 +66,7 @@ def source_events(tools: bool) -> list[JsonObject]:
 
 def destination_stream(
     wire: WireProtocol, send: HistorySend, provider: OpenRouterProvider
-):
+) -> AsyncIterator[StreamOutput]:
     schema = {"type": "object", "properties": {"path": {"type": "string"}}}
     if wire == "chat":
         return provider.stream_chat(
@@ -147,7 +147,7 @@ async def test_accounting_retains_usage_and_exactly_once_completion(
     ):
         stream = destination_stream(wire, send, provider)
 
-        async def observe():
+        async def observe() -> AsyncIterator[StreamOutput]:
             try:
                 async for packet in stream:
                     completed.extend(packet.completed_calls)

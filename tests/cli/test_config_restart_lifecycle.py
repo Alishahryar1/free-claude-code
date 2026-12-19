@@ -18,6 +18,7 @@ from free_claude_code.application.code_sessions import CodeService
 from free_claude_code.cli import commands, desktop
 from free_claude_code.cli.desktop import DesktopController
 from free_claude_code.cli.launchers import common
+from free_claude_code.cli.launchers.common import ProxyProbe
 from free_claude_code.config import paths
 from free_claude_code.config.loader import ManagedConfigSnapshot, ManagedConfigStore
 from free_claude_code.config.settings import Settings
@@ -118,7 +119,7 @@ def test_harness_waits_through_owner_apply_restart(
         *,
         open_admin_browser: bool,
         restart_generation: int,
-    ):
+    ) -> bool:
         if runtimes:
             restart_entered.set()
             assert release_restart.wait(10)
@@ -134,7 +135,7 @@ def test_harness_waits_through_owner_apply_restart(
 
     def release_when_waiting(
         proxy_root_url: str, process: subprocess.Popen[bytes] | None, *, deadline: float
-    ):
+    ) -> ProxyProbe | str:
         release_restart.set()
         return wait_for_server(proxy_root_url, process, deadline=deadline)
 

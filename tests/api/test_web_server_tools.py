@@ -172,7 +172,7 @@ def _local_tool_body(
     body = service.try_stream_messages(routed, request_id="req_local_tool")
     assert isinstance(body, AsyncGenerator)
 
-    async def frames():
+    async def frames() -> AsyncGenerator[str]:
         try:
             async for packet in body:
                 for frame in packet.frames:
@@ -399,7 +399,7 @@ def _automatic_search_service(
 ) -> MessagesHandler:
     effective_settings = settings or Settings()
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> ScriptedSelectionProvider:
         return provider
 
     return MessagesHandler(
@@ -2070,7 +2070,7 @@ async def test_web_fetch_pins_validated_addresses_for_every_redirect(
     client_cm, _ = _aiohttp_client_session_patch(redirect, final)
     connectors = []
 
-    def connector(**kwargs: object):
+    def connector(**kwargs: object) -> MagicMock:
         value = MagicMock()
         value.close = AsyncMock()
         connectors.append((kwargs["resolver"], value))
@@ -2646,7 +2646,7 @@ async def test_streams_web_fetch_error_summary_verbose_includes_exception_class(
 async def test_read_response_body_capped_truncates_single_oversized_chunk() -> None:
     cap = 500
 
-    async def aiter_bytes(chunk_size: object = None):
+    async def aiter_bytes(chunk_size: object = None) -> AsyncIterator[bytes]:
         yield b"z" * (cap * 20)
 
     response = MagicMock()
@@ -2664,7 +2664,7 @@ async def test_read_response_body_capped_stops_after_first_chunk_when_oversized(
     cap = 300
     chunk_calls = {"n": 0}
 
-    async def aiter_bytes(chunk_size: object = None):
+    async def aiter_bytes(chunk_size: object = None) -> AsyncIterator[bytes]:
         chunk_calls["n"] += 1
         yield b"y" * (cap * 10)
 

@@ -81,7 +81,7 @@ async def test_named_effort_reaches_nim_without_numeric_budget(
 async def test_unsupported_named_effort_is_not_silently_remapped(
     wire: Literal["messages", "responses"], policy: ReasoningPolicy
 ) -> None:
-    def responder(bodies: object):
+    def responder(bodies: object) -> tuple[int, dict[str, str]]:
         return 400, {
             "message": "reasoning_effort must be one of low, medium, high",
             "param": "reasoning_effort",

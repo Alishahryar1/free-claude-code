@@ -1401,7 +1401,7 @@ def test_convert_assistant_text_after_tool_use_inserts_after_tool_results() -> N
     assert result[2] == {"role": "assistant", "content": "Post-tool commentary"}
 
 
-def _completed_single_tool_turn(*, user_text: str | None = None):
+def _completed_single_tool_turn(*, user_text: str | None = None) -> list[MockMessage]:
     result_blocks = [
         MockBlock(
             type="tool_result",

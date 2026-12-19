@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Never, override
 from unittest.mock import MagicMock, patch
 
@@ -138,7 +138,7 @@ mock_provider.stream_messages = _mock_stream_messages
 
 
 @pytest.fixture
-def client(app: FastAPI):
+def client(app: FastAPI) -> Iterator[TestClient]:
     """HTTP client with provider resolution stubbed; patch only for this file."""
     with (
         patch(

@@ -8,7 +8,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.lmstudio import tokens
 
 
-def estimate(body: JsonObject):
+def estimate(body: JsonObject) -> int:
     return tokens.estimate_prepared_input_tokens(body, budget=10**9)
 
 
@@ -39,7 +39,7 @@ def test_large_tails_are_counted_with_bounded_tokenizer_and_json_work(
 ) -> None:
     visited = []
 
-    def count(text: str):
+    def count(text: str) -> int:
         assert len(text) <= 16384
         visited.append(text)
         return len(text)
@@ -47,7 +47,7 @@ def test_large_tails_are_counted_with_bounded_tokenizer_and_json_work(
     monkeypatch.setattr(tokens, "estimate_text_tokens", count)
     dumps = tokens.json.dumps
 
-    def bounded_dumps(value: JsonValue, *, ensure_ascii: bool = True):
+    def bounded_dumps(value: JsonValue, *, ensure_ascii: bool = True) -> str:
         assert not isinstance(value, (dict, list))
         if isinstance(value, str):
             assert len(value) <= 16384

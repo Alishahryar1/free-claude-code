@@ -245,7 +245,7 @@ class FakeConnection:
         self.requests: dict[str | int, PromptRequest] = {}
         self.closed = False
 
-    def supports(self, selection: HarnessSelection):
+    def supports(self, selection: HarnessSelection) -> bool:
         return (
             not self.closed
             and self.catalog.get(selection.model) == selection.configuration_key

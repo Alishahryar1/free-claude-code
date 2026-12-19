@@ -30,7 +30,7 @@ def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     variables = {"LDLIBRARY": library.name, "Py_GIL_DISABLED": 0, "Py_DEBUG": 0}
     monkeypatch.setattr(macos_app.sysconfig, "get_config_var", variables.get)
 
-    def replace_metadata(name: object):
+    def replace_metadata(name: object) -> dict[str, str]:
         return {"Requires-Python": "==3.14.7"}
 
     monkeypatch.setattr(macos_app, "metadata", replace_metadata)
@@ -96,7 +96,9 @@ def test_wrong_python_version_is_rejected(
 
 
 @pytest.fixture
-def installer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: object):
+def installer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: object
+) -> tuple[Path, Path, list[list[str]]]:
     home = tmp_path / "home's 日本語"
     home.mkdir()
     resources = tmp_path / "package"
@@ -105,7 +107,7 @@ def installer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: object):
     (templates / "fcc-desktop-x86_64").write_bytes(b"intel template")
     (templates / "fcc-desktop-arm64").write_bytes(b"arm template")
 
-    def replace_files(package: object):
+    def replace_files(package: object) -> Path:
         return resources
 
     monkeypatch.setattr(macos_app, "files", replace_files)
@@ -148,7 +150,7 @@ def test_complete_bundle_is_signed_before_publication(
         assert (contents / "MacOS/fcc-desktop").stat().st_mode & 0o111 == 0o111
 
 
-def owned_app(home: Path):
+def owned_app(home: Path) -> Path:
     app = home / "Applications/Free Claude Code.app"
     (app / "Contents").mkdir(parents=True)
     (app / "Contents/.free-claude-code-owner").write_text(macos_app.BUNDLE_ID)
@@ -192,7 +194,7 @@ def test_failure_preserves_existing_app(
     elif failure == "publish":
         rename = Path.rename
 
-        def fail(path: Path, destination: Path):
+        def fail(path: Path, destination: Path) -> Path:
             if path.name == "Free Claude Code.app" and path != app:
                 raise OSError("publication failed")
             return rename(path, destination)
@@ -224,7 +226,7 @@ def test_failed_restore_keeps_backup_for_recovery(
     app = owned_app(home)
     rename = Path.rename
 
-    def fail(path: Path, destination: Path):
+    def fail(path: Path, destination: Path) -> Path:
         if destination == app:
             raise OSError("destination unavailable")
         return rename(path, destination)

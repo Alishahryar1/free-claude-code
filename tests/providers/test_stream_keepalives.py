@@ -20,6 +20,7 @@ from free_claude_code.api.response_streams import (
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
@@ -155,7 +156,7 @@ async def upstream(
             http, admission, HistoryModeCache(), read_timeout=timeout
         )
 
-    def stream():
+    def stream() -> AsyncIterator[StreamOutput]:
         if egress == "native_messages":
             assert isinstance(transport, AnthropicMessagesTransport)
             return transport.forward_messages(
@@ -245,7 +246,7 @@ async def test_keepalive_only_upstream_times_out_and_releases_capacity(
 async def test_keepalive_timeout_uses_existing_attempt_budget(egress: str) -> None:
     wires = []
 
-    def body():
+    def body() -> Heartbeats:
         assert all(wire.closed for wire in wires)
         wire = Heartbeats(b": keep-alive\n\n")
         wires.append(wire)
@@ -282,7 +283,7 @@ async def test_cancellation_during_heartbeats_closes_and_releases(egress: str) -
             await asyncio.gather(task, return_exceptions=True)
 
 
-def successful_frames(egress: str):
+def successful_frames(egress: str) -> list[bytes]:
     if egress == "chat":
         return [
             _chat_chunk("hello"),
@@ -410,7 +411,7 @@ async def test_stopped_generation_is_not_retried_when_tail_keeps_sending_pings(
     wire = Heartbeats(b": keep-alive\n\n", prefix=prefix)
     requests = 0
 
-    def body():
+    def body() -> Heartbeats:
         nonlocal requests
         requests += 1
         return wire

@@ -81,7 +81,7 @@ async def test_changed_endpoint_cannot_inherit_catalog_but_rename_can() -> None:
         settings: Settings,
         admission_registry: ProviderAdmissionRegistry,
         history_cache: object = None,
-    ):
+    ) -> FakeRuntime:
         runtime = factory(settings, admission_registry)
         assert isinstance(runtime, FakeRuntime)
         runtime.provider.list_model_infos.side_effect = wait

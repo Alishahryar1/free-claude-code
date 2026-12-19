@@ -78,7 +78,9 @@ def test_live_codex_smoke_exports_first_key_as_subprocess_text(
 
     monkeypatch.setattr(codex_smoke.shutil, "which", replace_which)
 
-    def replace_run_captured_text(*args: object, **kwargs: object):
+    def replace_run_captured_text(
+        *args: object, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(
             ["codex", "--version"], 0, stdout="codex synthetic\n", stderr=""
         )
@@ -101,7 +103,7 @@ def test_live_codex_smoke_exports_first_key_as_subprocess_text(
         },
     )
 
-    def replace_get(*args: object, **kwargs: object):
+    def replace_get(*args: object, **kwargs: object) -> httpx.Response:
         return response
 
     monkeypatch.setattr(codex_smoke.httpx, "get", replace_get)

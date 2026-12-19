@@ -369,7 +369,7 @@ async def test_fallback_receives_its_own_cached_capability_in_stream(
         resolved.add(name)
         return providers[name]
 
-    def lookup(provider_id: str, model_id: str):
+    def lookup(provider_id: str, model_id: str) -> ProviderModelInfo | None:
         assert provider_id in resolved
         return {
             "provider/provider-model": primary_info,
@@ -423,7 +423,7 @@ def _executor_stream(
     *,
     request_id: str,
 ) -> AsyncIterator[StreamOutput]:
-    def resolve_provider(_provider_id: str, _api_key_number: int):
+    def resolve_provider(_provider_id: str, _api_key_number: int) -> FakeProvider:
         return provider
 
     executor = ProviderExecutor(
@@ -443,7 +443,9 @@ async def test_executor_routes_native_responses_without_messages_conversion() ->
     routed = _routed_responses_request()
     request = routed.request
 
-    def resolve_provider(_provider_id: str, _api_key_number: int):
+    def resolve_provider(
+        _provider_id: str, _api_key_number: int
+    ) -> ResponsesFakeProvider:
         return provider
 
     executor = ProviderExecutor(
@@ -481,7 +483,7 @@ async def test_executor_uses_structural_provider_port_and_defers_stream_startup(
     routed = _routed_request()
     request = routed.request
 
-    def resolve_provider(_provider_id: str, _api_key_number: int):
+    def resolve_provider(_provider_id: str, _api_key_number: int) -> FakeProvider:
         return provider
 
     executor = ProviderExecutor(
@@ -638,7 +640,7 @@ async def test_fallback_chain_preserves_exact_last_failure() -> None:
         "second": ControlledProvider([second]),
     }
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(provider_id: str, _api_key_number: int) -> ControlledProvider:
         return providers[provider_id]
 
     executor = ProviderExecutor(
@@ -962,7 +964,7 @@ async def test_closing_executor_stream_closes_provider_stream_once() -> None:
     provider = FakeProvider()
     routed = _routed_request()
 
-    def resolve_provider(_provider_id: str, _api_key_number: int):
+    def resolve_provider(_provider_id: str, _api_key_number: int) -> FakeProvider:
         return provider
 
     executor = ProviderExecutor(
@@ -1014,7 +1016,9 @@ async def test_executor_validation_is_deferred_until_iteration() -> None:
     provider = FailingValidationProvider()
     token_counter = MagicMock(return_value=17)
 
-    def resolve_provider(_provider_id: str, _api_key_number: int):
+    def resolve_provider(
+        _provider_id: str, _api_key_number: int
+    ) -> FailingValidationProvider:
         return provider
 
     executor = ProviderExecutor(

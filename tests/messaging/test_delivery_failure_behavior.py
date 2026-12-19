@@ -31,7 +31,7 @@ OK = object()
 
 
 @pytest.fixture
-def sleeps(monkeypatch: pytest.MonkeyPatch):
+def sleeps(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     sleep = AsyncMock()
     monkeypatch.setattr(telegram_io.asyncio, "sleep", sleep)
     return sleep

@@ -40,7 +40,9 @@ from tests.providers.test_lmstudio import (
 from tests.wire_payload import decode_object, object_array, object_payload
 
 
-def replay_request(wire: str, record: ReplayRecord):
+def replay_request(
+    wire: str, record: ReplayRecord
+) -> GeminiRequest | MessagesRequest | OpenAIResponsesRequest:
     carrier = encode_replay(record)
     if wire == "gemini":
         return gemini_request(
@@ -283,7 +285,7 @@ async def test_direct_and_tool_result_images_are_counted_once(
     sent: list[httpx2.Request] = []
     original_cost = tokens.estimate_image_tokens
 
-    def image_cost(size: int):
+    def image_cost(size: int) -> int:
         sizes.append(size)
         return original_cost(size)
 

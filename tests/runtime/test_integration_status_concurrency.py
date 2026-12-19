@@ -26,7 +26,7 @@ async def test_slow_integration_writer_does_not_block_another(
     entered, release = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
 
-    def held(*_args, **_kwargs):
+    def held(*_args, **_kwargs) -> dict[str, bool]:
         loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
         return {"connected": True}
@@ -130,7 +130,7 @@ async def test_cancelled_reader_drains_before_writer_enters(
         models: Sequence[CatalogModel],
         *,
         only_existing: bool = False,
-    ):
+    ) -> bool:
         loop.call_soon_threadsafe(writer_entered.set)
         return configure(
             path, proxy_root_url, auth_token, models, only_existing=only_existing
@@ -376,7 +376,7 @@ async def test_startup_finishing_during_skipped_status_repeats_inspection(
     path = claude.settings_path()
     reads = 0
 
-    def resolve_path():
+    def resolve_path() -> Path:
         nonlocal reads
         reads += 1
         if reads == 1:

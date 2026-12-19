@@ -1,7 +1,7 @@
 """Tests for the xKiro OpenAI-chat gateway profile and catalog."""
 
 import json
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -45,7 +45,7 @@ _MODEL = "qwen/qwen3.7-flash:free"
 
 
 @pytest_asyncio.fixture
-async def xkiro_provider():
+async def xkiro_provider() -> AsyncIterator[OpenAIChatProvider]:
     provider = profiled_provider(
         "xkiro",
         make_provider_config(api_key="test-xkiro-key", base_url=XKIRO_DEFAULT_BASE),
@@ -58,7 +58,9 @@ async def xkiro_provider():
 
 
 @asynccontextmanager
-async def _wire_provider(handler: Callable[[httpx2.Request], httpx2.Response]):
+async def _wire_provider(
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> AsyncGenerator[OpenAIChatProvider]:
     async with AsyncOpenAI(
         api_key="wire-xkiro-key",
         base_url=XKIRO_DEFAULT_BASE,

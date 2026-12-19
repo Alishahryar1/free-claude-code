@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import traceback
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import closing
 from pathlib import Path
 from typing import Literal, override
@@ -14,6 +15,7 @@ import pytest_asyncio
 from free_claude_code.application.code_sessions.models import (
     CodeConflictError,
     CodeItem,
+    CodeItemPage,
     CodePrompt,
     CodeRun,
     CodeSession,
@@ -206,7 +208,9 @@ async def _admit(
 
 
 @pytest_asyncio.fixture
-async def store(database_factory: DatabaseFactory, tmp_path: Path):
+async def store(
+    database_factory: DatabaseFactory, tmp_path: Path
+) -> AsyncIterator[SQLiteCodeStore]:
     result = SQLiteCodeStore(
         database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
@@ -237,7 +241,7 @@ async def test_code_read_uses_explicit_connection_policy(
     session = await _session(store)
     read_session = code_store_module._session
 
-    def observe(connection: sqlite3.Connection, session_id: str):
+    def observe(connection: sqlite3.Connection, session_id: str) -> CodeSession:
         assert connection.autocommit is True
         assert connection.in_transaction
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
@@ -424,7 +428,7 @@ async def test_history_snapshot_decodes_only_selected_records_and_chunks_include
     decoded: list[type[Record]] = []
     record = code_store_module._record
 
-    def observe[T: Record](model: type[T], row: sqlite3.Row):
+    def observe[T: Record](model: type[T], row: sqlite3.Row) -> T:
         decoded.append(model)
         return record(model, row)
 
@@ -457,7 +461,7 @@ async def test_history_component_reads_share_one_sqlite_snapshot(
         session_id: str,
         before: tuple[int, int] | None,
         limit: int,
-    ):
+    ) -> CodeItemPage:
         result = page(connection, session_id, before, limit)
         with closing(sqlite3.connect(store.database.path)) as writer, writer:
             writer.execute(

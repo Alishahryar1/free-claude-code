@@ -42,7 +42,7 @@ def commit(repo: Path, title: str = "test change") -> str:
 
 
 @pytest.fixture(scope="session")
-def history_template(tmp_path_factory: pytest.TempPathFactory):
+def history_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
     tmp_path = tmp_path_factory.mktemp("version-policy-template")
     git(tmp_path, "init", "--template=", "-b", "main")
     git(tmp_path, "config", "core.autocrlf", "false")
@@ -61,7 +61,7 @@ def history_template(tmp_path_factory: pytest.TempPathFactory):
 
 
 @pytest.fixture
-def history(tmp_path: Path, history_template: tuple[Path, str]):
+def history(tmp_path: Path, history_template: tuple[Path, str]) -> tuple[Path, str]:
     source, base = history_template
     # Copy the immutable seed, including Git objects and refs. Every test can
     # change its worktree, index, and history without affecting another test.

@@ -83,7 +83,7 @@ def runtime() -> ApplicationRuntime:
     )
 
 
-def old_connections():
+def old_connections() -> tuple[Path, Path]:
     claude, codex = claude_integration.settings_path(), codex_integration.config_path()
     claude.parent.mkdir(parents=True)
     codex.parent.mkdir(parents=True)
@@ -336,7 +336,7 @@ async def test_shutdown_drains_integration_writer(
     entered, release = threading.Event(), threading.Event()
     write = claude_integration.refresh_connected
 
-    def held(path: Path, proxy_root_url: str, auth_token: str):
+    def held(path: Path, proxy_root_url: str, auth_token: str) -> bool:
         entered.set()
         assert release.wait(5)
         return write(path, proxy_root_url, auth_token)

@@ -243,7 +243,7 @@ def _associated(
     *,
     group_id: str = "group-a",
     origin: ReplayOrigin | None = None,
-):
+) -> str:
     return encode_replay(
         AssociatedReplayRecord(
             origin or _origin(protocol="chat"),

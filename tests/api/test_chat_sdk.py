@@ -1,7 +1,7 @@
 """The Chat SDK must be able to send its own streamed answer back to FCC."""
 
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Generator, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
 
@@ -43,7 +43,9 @@ READ: ChatCompletionToolParam = {
 
 
 @contextmanager
-def chat_client(protocol: str, *turns: Sequence[JsonObject]):
+def chat_client(
+    protocol: str, *turns: Sequence[JsonObject]
+) -> Generator[tuple[OpenAI, list[JsonObject]]]:
     sent: list[JsonObject] = []
 
     def reply(

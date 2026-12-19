@@ -81,7 +81,7 @@ async def _messages_path(
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
         transport = messages_transport(client, admission)
 
-        def source():
+        def source() -> AsyncIterator[StreamOutput]:
             if route == "native":
                 return transport.forward_messages(
                     {

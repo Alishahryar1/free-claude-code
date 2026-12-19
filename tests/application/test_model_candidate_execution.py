@@ -27,7 +27,7 @@ from free_claude_code.core.stream_recovery import (
 from tests.assertions import require_present
 
 
-def _candidates(count: int = 1):
+def _candidates(count: int = 1) -> tuple[ProviderModelCandidate, ...]:
     return tuple(
         ProviderModelCandidate(
             ProviderModelTarget("provider", f"m{i}", f"provider/m{i}")
@@ -47,7 +47,7 @@ async def test_delivery_and_opening_are_deferred_and_packets_preserved() -> None
     seen = []
     closed = []
 
-    async def body():
+    async def body() -> AsyncIterator[StreamOutput]:
         try:
             for packet in packets:
                 yield packet

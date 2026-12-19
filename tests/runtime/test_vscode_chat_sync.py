@@ -1,7 +1,7 @@
 import asyncio
 import json
 import threading
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -27,7 +27,7 @@ from tests.wire_payload import array_payload, object_array, object_payload
 
 
 @pytest_asyncio.fixture
-async def runtime(request: pytest.FixtureRequest):
+async def runtime(request: pytest.FixtureRequest) -> AsyncIterator[ApplicationRuntime]:
     settings = settings_from_env(
         {
             "MODEL": "nvidia_nim/one",
@@ -120,7 +120,7 @@ async def test_update_arriving_during_write_is_not_lost(
         models: Sequence[CatalogModel],
         *,
         only_existing: bool = False,
-    ):
+    ) -> bool:
         nonlocal calls
         calls += 1
         if calls == 1:

@@ -38,5 +38,5 @@ def failure_artifacts_recorder(
     _artifacts_recorder: ArtifactsRecorder,
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> ArtifactsRecorder:
     return discard_passed_artifacts(_artifacts_recorder, request, monkeypatch)

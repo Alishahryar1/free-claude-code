@@ -1,6 +1,7 @@
 import pytest
 
 from free_claude_code.application.code_sessions import CodeValidationError
+from free_claude_code.application.code_sessions.models import HarnessEvent
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.runtime.codex_protocol import CodexProtocol, NativePrompt
 from tests.assertions import require_present
@@ -212,7 +213,9 @@ def test_native_guardian_warning_is_a_notice_without_a_turn_id() -> None:
     assert event.message == "Review is unavailable"
 
 
-def notification(protocol: CodexProtocol, method: str, **extra: JsonValue):
+def notification(
+    protocol: CodexProtocol, method: str, **extra: JsonValue
+) -> HarnessEvent | None:
     return protocol.notification(
         method, {"threadId": "thread", "turnId": "turn", "itemId": "item", **extra}
     )

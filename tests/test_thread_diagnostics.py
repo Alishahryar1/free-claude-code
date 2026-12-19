@@ -74,7 +74,7 @@ def _diagnostic_probe() -> None:
     # printed after its generator suspends, which cuts the stack short.
     in_body = threading.Event()
 
-    def traced_frames():
+    def traced_frames() -> dict[int, FrameType]:
         assert in_body.wait(5)
         print("diagnostic: acquiring frames", flush=True)
         frames = current_frames()

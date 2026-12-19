@@ -31,7 +31,9 @@ pytestmark = pytest.mark.asyncio
 async def test_custom_requests_use_first_key_in_each_protocol(api_format: str) -> None:
     requests = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         requests.append(request)
         response = (
             httpx.Response if api_format == "anthropic_messages" else httpx2.Response
@@ -359,7 +361,7 @@ def event(name: str, data: JsonObject) -> str:
     return f"event: {name}\ndata: {json.dumps(data)}\n\n"
 
 
-def completion(api_format: str):
+def completion(api_format: str) -> str:
     if api_format == "openai_chat":
         data = {
             "id": "chat",
@@ -489,7 +491,9 @@ async def test_six_paths_use_exact_endpoint_and_credentials(
     monkeypatch.setenv("OPENAI_PROJECT_ID", "unrelated-project")
     requests = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         requests.append(request)
         cls = httpx.Response if api_format == "anthropic_messages" else httpx2.Response
         return cls(
@@ -572,7 +576,9 @@ async def test_discovery_is_bound_and_manual_inventory_needs_no_network(
     monkeypatch.setenv("OPENAI_API_KEY", "do-not-send")
     requests = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         requests.append(request)
         cls = httpx.Response if api_format == "anthropic_messages" else httpx2.Response
         return cls(200, json={"data": [{"id": "org/model"}], "has_more": False})
@@ -637,7 +643,9 @@ async def test_reasoning_presets_encode_controls_on_the_wire(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         bodies.append(decode_object(request.content))
         cls = httpx.Response if api_format == "anthropic_messages" else httpx2.Response
         return cls(
@@ -680,7 +688,9 @@ async def test_tool_continuation_keeps_tool_results_and_images(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         bodies.append(decode_object(request.content))
         cls = httpx.Response if api_format == "anthropic_messages" else httpx2.Response
         return cls(

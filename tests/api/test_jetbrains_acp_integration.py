@@ -1,7 +1,7 @@
 import json
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -17,7 +17,7 @@ ROOT = "/admin/api/integrations/jetbrains-acp"
 
 
 @pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(jb, "config_path", lambda: tmp_path / "acp.json")
     monkeypatch.setattr(jb, "registry_path", lambda: tmp_path / "installed.json")
     monkeypatch.setattr(jb, "system_root", lambda: tmp_path / "systems")

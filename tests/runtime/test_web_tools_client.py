@@ -1,12 +1,14 @@
 """Outbound request, parsing, and resource ownership with no network access."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Mapping
+from types import SimpleNamespace
 from typing import override
 from urllib.parse import quote
 
 import httpx
 import pytest
+from aiohttp import TCPConnector
 from aiohttp.abc import AbstractResolver
 
 from free_claude_code.core.web_tools import WebSearchResult
@@ -17,13 +19,13 @@ def _httpx_clients(
     monkeypatch: pytest.MonkeyPatch,
     handler: Callable[[httpx.Request], httpx.Response]
     | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
-):
+) -> list[httpx.AsyncClient]:
     original_client = httpx.AsyncClient
     clients = []
 
     def construct(
         *, timeout: float, follow_redirects: bool, headers: Mapping[str, str]
-    ):
+    ) -> httpx.AsyncClient:
         client = original_client(
             timeout=timeout,
             follow_redirects=follow_redirects,
@@ -154,7 +156,7 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
     connectors = []
     original_connector = web_client.TCPConnector
 
-    def connector(*, resolver: AbstractResolver, force_close: bool):
+    def connector(*, resolver: AbstractResolver, force_close: bool) -> TCPConnector:
         value = original_connector(resolver=resolver, force_close=force_close)
         connectors.append(value)
         return value
@@ -165,7 +167,9 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
         yield b""
 
     @asynccontextmanager
-    async def response(url: str, *, allow_redirects: bool):
+    async def response(
+        url: str, *, allow_redirects: bool
+    ) -> AsyncGenerator[SimpleNamespace]:
         assert url == "https://8.8.8.8/"
         assert allow_redirects is False
         try:
@@ -181,7 +185,7 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             response_closed.append(True)
 
     @asynccontextmanager
-    async def session(**kwargs: object):
+    async def session(**kwargs: object) -> AsyncGenerator[SimpleNamespace]:
         assert kwargs["connector"] is connectors[-1]
         try:
             yield SimpleNamespace(get=response)
@@ -335,16 +339,18 @@ async def test_fetch_charset_and_content_type_handling(
 
     from free_claude_code.application.web_tools.ports import WebFetchEgressPolicy
 
-    async def chunks(_size):
+    async def chunks(_size) -> AsyncIterator[bytes]:
         yield body
 
-    def raise_for_unread_encoding():
+    def raise_for_unread_encoding() -> str:
         if charset:
             return charset
         raise RuntimeError("Cannot compute fallback encoding of a not yet read body")
 
     @asynccontextmanager
-    async def response(url: str, *, allow_redirects: bool):
+    async def response(
+        url: str, *, allow_redirects: bool
+    ) -> AsyncGenerator[SimpleNamespace]:
         assert url == "https://8.8.8.8/"
         assert allow_redirects is False
         yield SimpleNamespace(
@@ -358,7 +364,7 @@ async def test_fetch_charset_and_content_type_handling(
         )
 
     @asynccontextmanager
-    async def session(**kwargs: object):
+    async def session(**kwargs: object) -> AsyncGenerator[SimpleNamespace]:
         yield SimpleNamespace(get=response)
 
     monkeypatch.setattr(web_client, "ClientSession", session)

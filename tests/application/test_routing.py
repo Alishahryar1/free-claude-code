@@ -140,7 +140,7 @@ def test_retired_direct_ids_route_to_default_before_family_aliases(
 
 
 @pytest.fixture
-def settings():
+def settings() -> Settings:
     settings = Settings(
         model="nvidia_nim/fallback-model",
         model_fable=None,

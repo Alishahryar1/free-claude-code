@@ -512,7 +512,7 @@ async def test_import_outer_failure_rolls_back_released_units(
             arg2: object,
             database_name: object,
             trigger: object,
-        ):
+        ) -> int:
             if action == sqlite3.SQLITE_INSERT:
                 inserted.append(arg1)
                 if failure_stage == "receipt" and arg1 == "messaging_legacy_import":

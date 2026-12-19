@@ -18,11 +18,13 @@ def mock_http(
     monkeypatch: pytest.MonkeyPatch,
     respond: Callable[[httpx.Request], httpx.Response]
     | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
-):
+) -> list[httpx.AsyncClient]:
     original = httpx.AsyncClient
     clients = []
 
-    def create(*, proxy: str | None, timeout: float, follow_redirects: bool):
+    def create(
+        *, proxy: str | None, timeout: float, follow_redirects: bool
+    ) -> httpx.AsyncClient:
         client = original(
             proxy=proxy,
             timeout=timeout,

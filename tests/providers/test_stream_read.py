@@ -11,7 +11,7 @@ from free_claude_code.providers.stream_read import read_stream_event
 pytestmark = pytest.mark.asyncio
 
 
-def is_keepalive(event: Mapping[str, JsonValue]):
+def is_keepalive(event: Mapping[str, JsonValue]) -> bool:
     return event.get("type") == "ping"
 
 
@@ -82,7 +82,7 @@ async def test_each_real_event_gets_new_allowance_and_consumer_time_is_excluded(
     [{}, {"choices": []}, {"usage": None}, {"type": "error"}, {"type": "completed"}],
 )
 async def test_non_heartbeat_events_are_not_reinterpreted(event: JsonObject) -> None:
-    async def source():
+    async def source() -> AsyncGenerator[JsonObject]:
         yield event
 
     iterator = source()

@@ -6,6 +6,7 @@ vocabulary is pinned the same way in ``test_groq_reasoning``.
 """
 
 import json
+from collections.abc import Callable
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -46,7 +47,9 @@ async def test_output_cap_is_learned_even_when_no_attempt_remains() -> None:
     assert _sent_caps(create) == [64000, 40960]
 
 
-def _chat(cache: HistoryModeCache, max_attempts: int):
+def _chat(
+    cache: HistoryModeCache, max_attempts: int
+) -> Callable[[], OpenRouterProvider]:
     return lambda: OpenRouterProvider(
         make_provider_config(api_key="a", base_url="https://provider.invalid/v1"),
         admission=immediate_admission(max_attempts=max_attempts),

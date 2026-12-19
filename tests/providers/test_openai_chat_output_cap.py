@@ -8,6 +8,7 @@ and learns the cap so later requests clamp proactively.
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import GROQ_DEFAULT_BASE
 from free_claude_code.core.failures import ExecutionFailure
@@ -20,6 +21,7 @@ from free_claude_code.providers.openai_chat.output_cap import (
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
+    SDKStreamDouble,
     completed_chat_stream,
     immediate_admission,
     make_provider_config,
@@ -260,7 +262,7 @@ def _sent_caps(create: AsyncMock) -> list[int]:
     return [call.kwargs["max_completion_tokens"] for call in create.await_args_list]
 
 
-def _ok():
+def _ok() -> SDKStreamDouble[ChatCompletionChunk]:
     return completed_chat_stream()
 
 

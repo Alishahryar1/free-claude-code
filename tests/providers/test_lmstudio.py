@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from typing import Never, override
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -77,7 +77,7 @@ def lmstudio_admission() -> ProviderAdmissionController:
 @pytest.fixture
 def lmstudio_provider(
     lmstudio_config: ProviderConfig, lmstudio_admission: ProviderAdmissionController
-):
+) -> Iterator[LMStudioProvider]:
     provider = LMStudioProvider(lmstudio_config, admission=lmstudio_admission)
     with patch.object(
         provider._client,
@@ -108,7 +108,7 @@ async def provider_with_http(
     *,
     base_url: str = LMSTUDIO_DEFAULT_BASE,
     admission: ProviderAdmissionController | None = None,
-):
+) -> AsyncGenerator[LMStudioProvider]:
     config = make_provider_config(api_key="lm-studio", base_url=base_url)
     client = AsyncOpenAI(
         api_key=config.api_key,
@@ -156,7 +156,9 @@ class GatedBody(httpx2.AsyncByteStream):
         self.close_count += 1
 
 
-def input_request(wire: str):
+def input_request(
+    wire: str,
+) -> GeminiRequest | MessagesRequest | OpenAIResponsesRequest:
     if wire == "gemini":
         return GeminiRequest.model_validate(
             {"model": "model", "contents": [{"parts": [{"text": "hello"}]}]}
@@ -215,7 +217,9 @@ def execute_stream(
     )
 
 
-def completion_chunk(*, finish_reason: str | None = "stop", content: str = "hello"):
+def completion_chunk(
+    *, finish_reason: str | None = "stop", content: str = "hello"
+) -> bytes:
     chunk = {
         "id": "chat_test",
         "object": "chat.completion.chunk",
@@ -265,7 +269,7 @@ async def test_context_metadata_wait_keeps_event_loop_responsive(
         json={"data": [{"state": "loaded", "loaded_context_length": 1}]},
     )
 
-    def synchronous_lookup(*args: object, **kwargs: object):
+    def synchronous_lookup(*args: object, **kwargs: object) -> httpx.Response:
         loop.call_soon_threadsafe(events.append, "peer ran")
         time.sleep(0.02)
         events.append("metadata returned")
@@ -1072,7 +1076,7 @@ async def test_context_cache_belongs_to_each_provider_instance() -> None:
     def callback(request: object) -> httpx2.Response:
         return metadata_response(4096)
 
-    def callback_2(request: object):
+    def callback_2(request: object) -> httpx2.Response:
         return metadata_response(8192)
 
     async with (

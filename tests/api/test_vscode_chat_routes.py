@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ ROOT = "/admin/api/integrations/vscode-chat"
 
 
 @pytest.fixture
-def integration():
+def integration() -> Iterator[tuple[TestClient, Path, ApplicationRuntime]]:
     app = create_test_app(
         Settings(host="0.0.0.0", port=4321, proxy_auth_token="integration-secret")
     )

@@ -67,7 +67,9 @@ async def test_delayed_prompt_is_invalidated_only_by_committed_control(
     before = await storage.load_conversation_snapshot()
     execute = storage.database.execute
 
-    def reject[T](operation: Callable[[sqlite3.Connection], T], *, write: bool = True):
+    def reject[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         if write:
             raise sqlite3.OperationalError("test disk failure")
         return execute(operation, write=False)
@@ -126,7 +128,9 @@ async def test_failed_clear_preserves_delayed_startup_notice(
     await started.wait()
     execute = storage.database.execute
 
-    def reject[T](operation: Callable[[sqlite3.Connection], T], *, write: bool = True):
+    def reject[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         if write:
             raise sqlite3.OperationalError("test disk failure")
         return execute(operation, write=False)
@@ -285,7 +289,9 @@ async def test_failed_control_during_cleanup_preserves_other_workers_and_gate(
     before = await storage.load_conversation_snapshot()
     execute = storage.database.execute
 
-    def reject[T](operation: Callable[[sqlite3.Connection], T], *, write: bool = True):
+    def reject[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         if write:
             raise sqlite3.OperationalError("test disk failure")
         return execute(operation, write=False)

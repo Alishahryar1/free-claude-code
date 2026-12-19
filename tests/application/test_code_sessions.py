@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Never, Unpack, override
@@ -22,6 +22,7 @@ from free_claude_code.application.code_sessions.models import (
     ItemUpdate,
     PromptRequest,
 )
+from free_claude_code.application.session_events import PublishedEvent
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
 from free_claude_code.runtime.codex_app_server import CodexAppServer
@@ -42,7 +43,9 @@ def new_id() -> str:
 
 
 @pytest_asyncio.fixture
-async def code(database_factory: DatabaseFactory, tmp_path: Path):
+async def code(
+    database_factory: DatabaseFactory, tmp_path: Path
+) -> AsyncIterator[tuple[CodeService, FakeHarness, Path]]:
     harness = FakeHarness()
     store = SQLiteCodeStore(
         database_factory(tmp_path / "code.db", tmp_path / "code.lock")
@@ -312,7 +315,9 @@ async def test_catalog_wait_releases_session_lock_and_revalidates_before_admissi
 
 
 @pytest.fixture
-def flush_timer(monkeypatch: pytest.MonkeyPatch):
+def flush_timer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[tuple[asyncio.Event, asyncio.Event]]:
     sleeping, release = asyncio.Event(), asyncio.Event()
 
     async def sleep(delay: float) -> None:
@@ -2448,7 +2453,7 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
             raise CodeUnavailableError("Terminal commit failed")
         await save(session, revision, **values)
 
-    def observe(event: str, data: JsonObject):
+    def observe(event: str, data: JsonObject) -> PublishedEvent:
         published.append((event, data))
         return publish(event, data)
 
@@ -2529,7 +2534,7 @@ async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_v
             raise CodeUnavailableError("Review flush failed")
         await save(session, revision, **values)
 
-    def observe(event: str, data: JsonObject):
+    def observe(event: str, data: JsonObject) -> PublishedEvent:
         published.append((event, data))
         return publish(event, data)
 

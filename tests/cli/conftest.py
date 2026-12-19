@@ -123,7 +123,7 @@ def launch_capture(monkeypatch: pytest.MonkeyPatch) -> LaunchCapture:
     ):
         monkeypatch.delenv(key, raising=False)
 
-    def replace_which(name: str):
+    def replace_which(name: str) -> str:
         return name
 
     monkeypatch.setattr(common.shutil, "which", replace_which)

@@ -1,6 +1,6 @@
 import json
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import nullcontext
 from pathlib import Path
 from typing import override
@@ -290,7 +290,7 @@ def test_provider_responses_smoke_sends_conversation_identity(
 
     class ResponsesStream(_FakeStreamResponse):
         @override
-        def iter_lines(self):
+        def iter_lines(self) -> Iterator[str]:
             return iter(
                 (
                     "event: response.created",
@@ -309,7 +309,7 @@ def test_provider_responses_smoke_sends_conversation_identity(
         captured.append(httpx.Headers(headers))
         return ResponsesStream()
 
-    def replace_server_for_provider(*args: object):
+    def replace_server_for_provider(*args: object) -> nullcontext[RunningServer]:
         return nullcontext(_running_server(tmp_path))
 
     monkeypatch.setattr(
@@ -338,7 +338,7 @@ def test_disconnect_smoke_reuses_identity_for_followup(
         captured.append(httpx.Headers(headers))
         return _FakeStreamResponse()
 
-    def replace_server_for_provider(*args: object):
+    def replace_server_for_provider(*args: object) -> nullcontext[RunningServer]:
         return nullcontext(_running_server(tmp_path))
 
     monkeypatch.setattr(
@@ -424,7 +424,7 @@ class _FakeStreamResponse:
     def __exit__(self, *_args: object) -> None:
         return
 
-    def iter_lines(self):
+    def iter_lines(self) -> Iterator[str]:
         return iter(
             (
                 "event: message_start",

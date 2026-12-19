@@ -29,7 +29,7 @@ class _Clock:
 
 
 @pytest.fixture
-def cooldown_clock(monkeypatch: pytest.MonkeyPatch):
+def cooldown_clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     clock = _Clock(100.0)
     monotonic_time = SimpleNamespace(monotonic=lambda: clock.now)
     monkeypatch.setattr(admission, "time", monotonic_time)
@@ -54,7 +54,9 @@ async def test_cooldown_reports_remaining_time_for_initial_and_later_requests(
 ) -> None:
     calls = []
 
-    def rate_limit(request: httpx.Request | httpx2.Request):
+    def rate_limit(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         calls.append(request)
         response = (
             httpx.Response if protocol in {"messages", "gemini"} else httpx2.Response

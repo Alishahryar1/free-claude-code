@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Never
 
@@ -27,7 +28,9 @@ from tests.wire_payload import (
 
 
 @pytest_asyncio.fixture
-async def code_api(database_factory: DatabaseFactory, tmp_path: Path):
+async def code_api(
+    database_factory: DatabaseFactory, tmp_path: Path
+) -> AsyncIterator[tuple[httpx.AsyncClient, CodeService, FakeHarness, Path, FastAPI]]:
     harness = FakeHarness()
     code = CodeService(
         SQLiteCodeStore(database_factory(tmp_path / "code.db", tmp_path / "code.lock")),

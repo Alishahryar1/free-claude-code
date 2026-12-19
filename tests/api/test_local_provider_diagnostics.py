@@ -31,12 +31,12 @@ def local_probe(monkeypatch: pytest.MonkeyPatch):
     def probe(
         handler: Callable[[httpx.Request], httpx.Response],
         provider_id: str = "lmstudio",
-    ):
-        def reply(request: httpx.Request):
+    ) -> tuple[httpx.Response, list[httpx.Request]]:
+        def reply(request: httpx.Request) -> httpx.Response:
             requests.append(request)
             return handler(request)
 
-        def client(*, timeout: float):
+        def client(*, timeout: float) -> httpx.AsyncClient:
             return async_client(timeout=timeout, transport=httpx.MockTransport(reply))
 
         monkeypatch.setattr(admin_routes.httpx, "AsyncClient", client)

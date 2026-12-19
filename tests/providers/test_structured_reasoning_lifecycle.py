@@ -200,7 +200,7 @@ async def test_legacy_associated_messages_replay_into_every_transport(
         assert "firstsecond" not in body
 
 
-def _messages_writer():
+def _messages_writer() -> tuple[AnthropicChatStreamOutput, StructuredReasoningStream]:
     output = AnthropicChatStreamOutput(
         message_id="msg_test", model="public", input_tokens=1
     )
@@ -246,7 +246,7 @@ def _readable(
     output: AnthropicChatStreamOutput,
     text: str = "Plan.",
     data: str = "first",
-):
+) -> list[str]:
     return list(
         reasoning.events(
             {

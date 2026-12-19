@@ -16,7 +16,7 @@ from free_claude_code.config.loader import (
 from free_claude_code.config.model_refs import configured_chat_model_refs
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue
 
 
 def _snapshot(
@@ -29,7 +29,7 @@ def _snapshot(
     )
 
 
-def _fallback_field(state: ManagedConfigSnapshot):
+def _fallback_field(state: ManagedConfigSnapshot) -> JsonObject:
     fields = load_config_response(state, revision_key=b"test-revision-key")["fields"]
     assert isinstance(fields, list)
     for field in fields:

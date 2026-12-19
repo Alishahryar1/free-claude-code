@@ -6,6 +6,7 @@ from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from discord import HTTPException
 
 from free_claude_code.messaging.models import IncomingMessage
 from free_claude_code.messaging.platforms.discord import (
@@ -17,7 +18,10 @@ from free_claude_code.messaging.platforms.discord_inbound import (
     discord_text_message_from_event,
     parse_allowed_channels,
 )
-from free_claude_code.messaging.platforms.discord_io import truncate_discord_message
+from free_claude_code.messaging.platforms.discord_io import (
+    DiscordMessenger,
+    truncate_discord_message,
+)
 from free_claude_code.messaging.voice import Transcriber
 
 
@@ -629,13 +633,13 @@ class TestDiscordRuntime:
 
 
 @pytest.fixture
-def discord_sleeps(monkeypatch: pytest.MonkeyPatch):
+def discord_sleeps(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     sleep = AsyncMock()
     monkeypatch.setattr(asyncio, "sleep", sleep)
     return sleep
 
 
-def _messenger(channel: MagicMock):
+def _messenger(channel: MagicMock) -> DiscordMessenger:
     import discord as discord_pkg
 
     from free_claude_code.messaging.platforms.discord_io import DiscordMessenger
@@ -649,7 +653,7 @@ def _messenger(channel: MagicMock):
     )
 
 
-def _http_exception(status: int):
+def _http_exception(status: int) -> HTTPException:
     import discord as discord_pkg
 
     response = MagicMock()

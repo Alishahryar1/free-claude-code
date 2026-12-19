@@ -28,7 +28,7 @@ def make_request(model: str = "llama3.1-8b", **overrides: object) -> MessagesReq
     return make_messages_request(model, **overrides)
 
 
-def make_reasoning_tool_history_request():
+def make_reasoning_tool_history_request() -> MessagesRequest:
     return make_request(
         "zai-glm-4.7",
         messages=[

@@ -15,7 +15,7 @@ VALIDATOR = Path(__file__).resolve().parents[2] / "scripts/validate_release.py"
 
 
 @pytest.fixture
-def release(tmp_path: Path):
+def release(tmp_path: Path) -> tuple[Path, dict[str, str], dict[str, str]]:
     repo = tmp_path / "project"
     repo.mkdir()
     git(repo, "init")
@@ -61,7 +61,9 @@ def release(tmp_path: Path):
     return repo, wheel, sdist
 
 
-def validate(release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path):
+def validate(
+    release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path
+) -> subprocess.CompletedProcess[str]:
     repo, wheel, sdist = release
     dist = tmp_path / "built"
     dist.mkdir()

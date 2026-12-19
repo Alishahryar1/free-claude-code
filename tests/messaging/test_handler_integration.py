@@ -23,7 +23,7 @@ def handler_integration(
     return MessagingWorkflow(mock_platform, mock_cli_manager, mock_session_store)
 
 
-async def _events(events: Sequence[JsonObject]):
+async def _events(events: Sequence[JsonObject]) -> AsyncIterator[JsonObject]:
     for event in events:
         yield event
 

@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from aiohttp.web import AppRunner
+from aiohttp.web import AppRunner, TCPSite
 
 from free_claude_code.application.connected_accounts import (
     ConnectedAccountLoginMode,
@@ -316,7 +316,7 @@ async def test_browser_authorization_validates_state_and_returns_pkce_grant(
     callback_hosts: list[str] = []
     tcp_site = openai_login.web.TCPSite
 
-    def recording_site(runner: AppRunner, host: str, port: int):
+    def recording_site(runner: AppRunner, host: str, port: int) -> TCPSite:
         callback_hosts.append(host)
         return tcp_site(runner, host, port)
 

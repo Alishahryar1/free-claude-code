@@ -1,4 +1,5 @@
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Never
 
@@ -15,7 +16,9 @@ ROOT = "/admin/api/integrations/codex"
 
 
 @pytest.fixture
-def integration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def integration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TestClient, Path, ApplicationRuntime]]:
     path = tmp_path / "config.toml"
     monkeypatch.setattr(codex_integration, "config_path", lambda: path)
     app = create_test_app(

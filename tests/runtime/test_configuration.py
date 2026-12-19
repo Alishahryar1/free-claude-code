@@ -12,7 +12,7 @@ from free_claude_code.config import loader
 from free_claude_code.config.admin.persistence import prepare_admin_update
 from free_claude_code.config.env_files import FCC_CONFIG_SCHEMA_ENV
 from free_claude_code.config.env_migrations import CONFIG_SCHEMA_VERSION
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigSnapshot, ManagedConfigStore
 from free_claude_code.config.paths import config_lock_path
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from free_claude_code.runtime.configuration import ConfigurationService
@@ -98,7 +98,7 @@ def test_cooperative_commits_are_serialized_and_leave_complete_files() -> None:
         *,
         path: Path | None = None,
         mask_secrets: bool = False,
-    ):
+    ) -> str:
         probe = InterprocessFileLock(config_lock_path())
         try:
             assert not probe.acquire(), "commit does not hold the shared write lock"
@@ -152,7 +152,7 @@ def test_atomic_commit_waits_for_an_open_snapshot_reader(
                 raise TimeoutError("snapshot reader was not released")
         return handle
 
-    def read_snapshot():
+    def read_snapshot() -> ManagedConfigSnapshot:
         nonlocal reader_thread
         reader_thread = threading.current_thread()
         return store.read({})

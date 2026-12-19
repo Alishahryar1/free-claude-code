@@ -23,7 +23,7 @@ def test_provider_smoke_isolates_tiers_and_reasoning(
     monkeypatch.setenv("REASONING_POLICY", "off")
     captured = {}
 
-    def run(driver: SmokeServerDriver):
+    def run(driver: SmokeServerDriver) -> nullcontext[None]:
         captured.update(require_present(driver.env_overrides))
         return nullcontext()
 

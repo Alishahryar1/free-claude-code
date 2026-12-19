@@ -62,7 +62,7 @@ def _stream(*chunks: bytes) -> httpx.Response:
 async def test_client_protocol_headers_reach_upstream(streaming: bool) -> None:
     received: list[httpx.Request] = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         received.append(request)
         if streaming:
             return _stream(messages_sse(*messages_events()))

@@ -115,7 +115,7 @@ CASES: list[tuple[str, str, JsonValue, int | None]] = [
 ]
 
 
-def _settings(provider_id: str):
+def _settings(provider_id: str) -> Settings:
     descriptor = PROVIDER_CATALOG[provider_id]
     assert descriptor.credential_env is not None
     return settings_from_env({descriptor.credential_env: "secret-not-a-known-format"})
@@ -134,11 +134,13 @@ def _mock_http(
     monkeypatch: pytest.MonkeyPatch,
     handler: Callable[[httpx.Request], httpx.Response]
     | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
-):
+) -> list[httpx.AsyncClient]:
     clients = []
     real_client = httpx.AsyncClient
 
-    def factory(*, proxy: str | None, timeout: float, follow_redirects: bool):
+    def factory(
+        *, proxy: str | None, timeout: float, follow_redirects: bool
+    ) -> httpx.AsyncClient:
         client = real_client(
             proxy=proxy,
             timeout=timeout,

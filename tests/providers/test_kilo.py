@@ -1,7 +1,7 @@
 """Tests for the Kilo.ai OpenAI-chat provider."""
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -55,7 +55,7 @@ class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
         self.closed = False
         super().__init__(self._iter(), close=self.aclose)
 
-    async def _iter(self):
+    async def _iter(self) -> AsyncIterator[ChatCompletionChunk]:
         for chunk in self._chunks:
             yield chunk
 

@@ -27,7 +27,7 @@ from tests.runtime.catalog_support import finish_discovery
 from tests.web_tools_support import StubWebToolsClient
 
 
-def _settings():
+def _settings() -> Settings:
     return settings_from_env(
         {
             "MODEL": "nvidia_nim/one",
@@ -318,7 +318,7 @@ async def test_late_retired_discovery_cannot_replace_current_metadata() -> None:
         settings: Settings,
         admission_registry: ProviderAdmissionRegistry,
         history_cache: object = None,
-    ):
+    ) -> ProviderRuntime:
         provider = MagicMock(spec=BaseProvider)
         providers.append(provider)
         ordinal = len(providers)
@@ -434,7 +434,7 @@ async def test_catalog_wait_follows_replacement(
         settings: Settings,
         admission_registry: ProviderAdmissionRegistry,
         history_cache: object = None,
-    ):
+    ) -> ProviderRuntime:
         nonlocal count
         count += 1
         old = count == 1

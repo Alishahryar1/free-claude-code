@@ -1,5 +1,6 @@
 """Groq request-local recovery from exact TPM-size rejections."""
 
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -143,7 +144,7 @@ def _chunk(
     )
 
 
-async def _successful_stream():
+async def _successful_stream() -> AsyncIterator[ChatCompletionChunk]:
     yield _chunk(content="working")
     yield _chunk(finish_reason="stop")
 

@@ -18,7 +18,7 @@ from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 
 
 @pytest.fixture
-def telegram_platform():
+def telegram_platform() -> tuple[TelegramRuntime, MagicMock]:
     transcriber = MagicMock()
     transcriber.transcribe = AsyncMock(return_value="Hello from voice")
     transcriber.close = AsyncMock()

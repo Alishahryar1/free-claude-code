@@ -54,7 +54,7 @@ def test_empty_file_locked_by_another_handle_is_normal_contention(
         opened = []
         try_lock = interprocess_lock._try_lock
 
-        def capture(handle: BinaryIO):
+        def capture(handle: BinaryIO) -> bool:
             opened.append(handle)
             return try_lock(handle)
 

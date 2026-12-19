@@ -36,7 +36,7 @@ LOCAL_IDS = ("lmstudio", "llamacpp", "ollama")
 
 def provider(
     *ids: str, error: Exception | Callable[[], Awaitable[object]] | None = None
-):
+) -> MagicMock:
     value = MagicMock(spec=BaseProvider)
     value.list_model_infos = AsyncMock(
         return_value=frozenset(ProviderModelInfo(model) for model in ids),
@@ -51,7 +51,7 @@ def manager_for(
     providers: dict[str, MagicMock] | None = None,
     *,
     model_catalog_publisher: ModelCatalogPublisher | None = None,
-):
+) -> ProviderRuntimeManager:
     settings = settings or Settings()
     providers = providers or {name: provider(name + "-model") for name in LOCAL_IDS}
     all_providers = {

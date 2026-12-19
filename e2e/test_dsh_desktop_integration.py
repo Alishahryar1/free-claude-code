@@ -15,7 +15,7 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.runtime.integration_service import IntegrationService
 
 
-def install(tmp_path: Path):
+def install(tmp_path: Path) -> Path:
     home = tmp_path / ".dsh"
     profile = home / "profiles/desktop"
     profile.mkdir(parents=True, exist_ok=True)

@@ -8,7 +8,7 @@ from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 
 
 @pytest.fixture
-def telegram_platform():
+def telegram_platform() -> TelegramRuntime:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):

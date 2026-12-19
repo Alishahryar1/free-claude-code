@@ -4,7 +4,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import BrowserContext, Page, Route, expect
+from playwright.sync_api import BrowserContext, Locator, Page, Route, expect
 
 from e2e.code_support import CodeControl
 from e2e.form_support import assert_autofill_opt_out
@@ -649,7 +649,7 @@ def test_child_review_liveness_ignores_an_older_detail_snapshot(
     expect(summary).to_have_text(title)
 
 
-def create_session(page: Page, base_url: str, directory: Path):
+def create_session(page: Page, base_url: str, directory: Path) -> str:
     page.goto(f"{base_url}/admin/code")
     page.get_by_role("button", name="New code session", exact=True).click()
     page.get_by_role("textbox", name="Folder", exact=True).fill(str(directory))
@@ -668,7 +668,7 @@ def send(page: Page, text: str) -> None:
     expect(page.get_by_role("button", name="Stop", exact=True)).to_be_visible()
 
 
-def open_creation(page: Page, base_url: str):
+def open_creation(page: Page, base_url: str) -> Locator:
     page.goto(f"{base_url}/admin/code")
     page.get_by_role("button", name="New code session", exact=True).click()
     return page.get_by_role("dialog", name="New code session", exact=True)

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import threading
+from collections.abc import Generator
 from pathlib import Path
 from typing import Protocol, override
 
@@ -19,7 +20,7 @@ RAW = "https://raw.githubusercontent.com/Alishahryar1/free-claude-code"
 @contextlib.contextmanager
 def release_server(
     body: str, target: str = "v2.0.0", status: int = 200, metadata: str = ""
-):
+) -> Generator[tuple[str, list[str]]]:
     requests = []
 
     class Handler(http.server.BaseHTTPRequestHandler):

@@ -42,7 +42,9 @@ async def test_partial_closure_with_delayed_source_frames(
             await asyncio.sleep(0.8)
             yield rest
 
-    def transport(handler: Callable[[httpx2.Request], httpx2.Response]):
+    def transport(
+        handler: Callable[[httpx2.Request], httpx2.Response],
+    ) -> httpx2.MockTransport:
         async def handle(request: httpx2.Request) -> httpx2.Response:
             response = handler(request)
             raw = await response.aread()

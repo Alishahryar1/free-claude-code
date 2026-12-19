@@ -62,7 +62,7 @@ def _text_chunk(text: str = "Hello back!") -> ChatCompletionChunk:
     return sdk_chat_chunk(chunk)
 
 
-async def _single_chunk_stream():
+async def _single_chunk_stream() -> AsyncIterator[ChatCompletionChunk]:
     yield _text_chunk()
 
 

@@ -17,7 +17,7 @@ from tests.wire_payload import decode_object, object_payload
 
 
 @pytest.fixture
-def native_files(tmp_path: Path):
+def native_files(tmp_path: Path) -> tuple[Path, Path]:
     path, state = (
         tmp_path / "native/settings.json",
         tmp_path / "fcc/antigravity-integration.json",
@@ -219,7 +219,7 @@ def test_two_first_launches_safely_share_cleanup(
     original = write_previous_connection(path, state)
     gate = Barrier(2)
 
-    def cleanup():
+    def cleanup() -> bool:
         gate.wait(timeout=5)
         return antigravity.cleanup_previous_connection(path, state)
 

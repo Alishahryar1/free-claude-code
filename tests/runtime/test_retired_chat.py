@@ -1,7 +1,7 @@
 import asyncio
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -33,7 +33,7 @@ def _offline_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def cleanup_logs():
+def cleanup_logs() -> Iterator[list[str]]:
     messages = []
     sink = logger.add(lambda message: messages.append(str(message)))
     try:
@@ -65,7 +65,7 @@ async def _start_and_close(runtime: ApplicationRuntime | None = None) -> None:
         assert await runtime.close()
 
 
-def _history():
+def _history() -> tuple[Path, list[Path]]:
     directory = paths.config_dir_path() / "chat"
     directory.mkdir(parents=True)
     database = directory / "chat.db"

@@ -209,7 +209,7 @@ async def test_late_packet_projection_failure_releases_no_call(
 
     def fail_on_call_delta(
         self: PacketPublication, frame: str, *, transition_pending: bool
-    ):
+    ) -> str:
         if (
             "input_json_delta" in frame
             or "response.function_call_arguments.delta" in frame

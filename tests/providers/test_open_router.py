@@ -1,7 +1,7 @@
 """Tests for the OpenRouter OpenAI-chat provider."""
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -43,7 +43,7 @@ def image_routing_error_body():
     }
 
 
-def routing_error(body: JsonValue, status: int = 404):
+def routing_error(body: JsonValue, status: int = 404) -> openai.APIStatusError:
     return openai.APIStatusError(
         "OpenRouter routing failed",
         response=httpx2.Response(
@@ -144,7 +144,7 @@ class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
         self.closed = False
         super().__init__(self._iter(), close=self.aclose)
 
-    async def _iter(self):
+    async def _iter(self) -> AsyncIterator[ChatCompletionChunk]:
         for chunk in self._chunks:
             yield chunk
 

@@ -1,5 +1,6 @@
 """Tests for the MiniMax OpenAI-chat provider."""
 
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -32,7 +33,7 @@ class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
         self.closed = False
         super().__init__(self._iter(), close=self.aclose)
 
-    async def _iter(self):
+    async def _iter(self) -> AsyncIterator[ChatCompletionChunk]:
         for chunk in self._chunks:
             yield chunk
 

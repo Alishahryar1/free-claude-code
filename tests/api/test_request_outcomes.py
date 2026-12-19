@@ -48,11 +48,15 @@ class OutcomeProvider:
         self.result = result
         self.started = asyncio.Event()
 
-    async def stream_messages(self, request: object, call: object):
+    async def stream_messages(
+        self, request: object, call: object
+    ) -> AsyncIterator[StreamOutput]:
         async for chunk in self._stream("messages"):
             yield chunk
 
-    async def stream_responses(self, request: object, call: object):
+    async def stream_responses(
+        self, request: object, call: object
+    ) -> AsyncIterator[StreamOutput]:
         async for chunk in self._stream("responses"):
             yield chunk
 
@@ -166,7 +170,9 @@ def test_fallback_records_selected_provider_without_logging_failed_attempt(
         "open_router": OutcomeProvider("success"),
     }
 
-    def resolve_provider_2(name: str, _api_key_number: int, **kwargs: object):
+    def resolve_provider_2(
+        name: str, _api_key_number: int, **kwargs: object
+    ) -> OutcomeProvider:
         return providers[name]
 
     with (

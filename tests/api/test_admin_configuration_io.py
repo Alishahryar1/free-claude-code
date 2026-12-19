@@ -7,7 +7,7 @@ import httpx
 import pytest
 from anyio import to_thread
 
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigSnapshot, ManagedConfigStore
 from tests.api.support import create_test_app
 
 
@@ -22,7 +22,9 @@ async def test_admin_storage_wait_allows_health_and_authenticated_requests(
     worker_limiter = to_thread.current_default_thread_limiter()
     original_tokens = worker_limiter.total_tokens
 
-    def blocked_read(store: ManagedConfigStore, env: Mapping[str, str] | None = None):
+    def blocked_read(
+        store: ManagedConfigStore, env: Mapping[str, str] | None = None
+    ) -> ManagedConfigSnapshot:
         entered.set()
         assert release.wait(5), "Admin blocked the event loop"
         return read(store, env)

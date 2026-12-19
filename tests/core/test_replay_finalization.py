@@ -1,5 +1,6 @@
 """Only actual replay fields are sealed against the published response."""
 
+from collections.abc import AsyncIterator
 from typing import Never
 from weakref import ref
 
@@ -94,7 +95,7 @@ async def test_disconnected_public_stream_releases_replay_state(
 
     closed = []
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         try:
             yield 'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"prefix suffix"}]}}]}\n\n'
             yield (

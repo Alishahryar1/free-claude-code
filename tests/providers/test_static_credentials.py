@@ -35,7 +35,9 @@ REQUEST = MessagesRequest(
 ERROR = {"type": "error", "error": {"type": "authentication_error", "message": "no"}}
 
 
-def _anthropic(reply: Callable[[httpx.Request | httpx2.Request], MockResponse]):
+def _anthropic(
+    reply: Callable[[httpx.Request | httpx2.Request], MockResponse],
+) -> AnthropicProvider:
     async def native_reply(request: httpx.Request) -> httpx.Response:
         return await mock_response(reply(request), httpx.Response)
 
@@ -60,7 +62,7 @@ def _custom(api_format: str):
         reply: Callable[
             [httpx.Request | httpx2.Request], httpx.Response | httpx2.Response
         ],
-    ):
+    ) -> CustomProvider:
         sdk = api_format != "anthropic_messages"
         return test_custom_provider.provider(
             test_custom_provider.definition(api_format=api_format, api_key="key"),

@@ -16,6 +16,7 @@ from free_claude_code.core.request_outcomes import (
 )
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
+    ProviderExecution,
     ProviderExecutionState,
 )
 from tests.api.test_delivered_stream_recovery import (
@@ -103,7 +104,7 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
         request_id: str | None = None,
         model: str | None = None,
         api_key_number: int = 1,
-    ):
+    ) -> ProviderExecution:
         execution = original(
             self, request_id=request_id, model=model, api_key_number=api_key_number
         )

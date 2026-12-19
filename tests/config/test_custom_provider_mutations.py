@@ -6,7 +6,10 @@ from typing import Literal
 import pytest
 
 from free_claude_code.config.admin.custom_providers import CustomProviderMutation
-from free_claude_code.config.admin.persistence import prepare_admin_update
+from free_claude_code.config.admin.persistence import (
+    PreparedAdminUpdate,
+    prepare_admin_update,
+)
 from free_claude_code.config.admin.values import load_config_response
 from free_claude_code.config.custom_providers import CUSTOM_PROVIDERS_ENV
 from free_claude_code.config.loader import (
@@ -35,7 +38,7 @@ def mutate(
     provider_id: str | None = None,
     values: JsonObject | None = None,
     routes: dict[str, str | None] | None = None,
-):
+) -> PreparedAdminUpdate:
     values = dict(values or {})
     if "api_key" in values:
         public = load_config_response(state, revision_key=b"test-revision-key")
@@ -66,7 +69,7 @@ def mutate(
     )
 
 
-def created():
+def created() -> tuple[ManagedConfigSnapshot, str]:
     original = snapshot()
     result = mutate(
         original,

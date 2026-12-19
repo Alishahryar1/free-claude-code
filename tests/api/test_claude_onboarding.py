@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Never
 from unittest.mock import AsyncMock
@@ -15,7 +16,7 @@ VSCODE = "/admin/api/integrations/claude-vscode"
 
 
 @pytest.fixture
-def onboarding():
+def onboarding() -> Iterator[tuple[TestClient, ApplicationRuntime, Path]]:
     app = create_test_app()
     with TestClient(
         app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)

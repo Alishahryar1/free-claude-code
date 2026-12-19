@@ -14,6 +14,7 @@ import httpx
 import pytest
 from anyio import to_thread
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+from sqlalchemy.pool import QueuePool
 
 from free_claude_code.application.code_sessions.models import CodeUnavailableError
 from free_claude_code.runtime import sqlite_database
@@ -35,7 +36,7 @@ async def test_transactions_reuse_connections_until_database_closes(
     await database.start()
     observed: list[sqlite3.Connection] = []
 
-    def observe(connection: sqlite3.Connection):
+    def observe(connection: sqlite3.Connection) -> int:
         observed.append(connection)
         assert connection.in_transaction
         assert connection.autocommit is True
@@ -74,7 +75,7 @@ async def test_queued_writers_leave_workers_available_and_drain_on_close(
     previous_limit = limiter.total_tokens
     limiter.total_tokens = 2
 
-    def write(connection: sqlite3.Connection, value: str):
+    def write(connection: sqlite3.Connection, value: str) -> str:
         if value == "0":
             entered.set()
             assert release.wait(10)
@@ -142,7 +143,7 @@ async def test_reader_leases_are_bounded_and_can_move_between_threads(
     observed: list[sqlite3.Connection] = []
     guard = threading.Lock()
 
-    def read(connection: sqlite3.Connection):
+    def read(connection: sqlite3.Connection) -> int:
         with guard:
             observed.append(connection)
             if len(observed) == 4:
@@ -206,7 +207,7 @@ async def test_failed_transactions_discard_the_connection(
 
     def authorize(
         action: int, arg1: str | None, arg2: object, name: object, trigger: object
-    ):
+    ) -> int:
         denied = {"begin": "BEGIN", "commit": "COMMIT", "rollback": "ROLLBACK"}
         if action == sqlite3.SQLITE_TRANSACTION and arg1 == denied.get(failure):
             return sqlite3.SQLITE_DENY
@@ -317,7 +318,7 @@ async def test_startup_failure_disposes_connections_before_releasing_owner(
 
 
 @pytest.fixture(scope="module")
-def initialized_database(tmp_path_factory: pytest.TempPathFactory):
+def initialized_database(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build the schema once, outside the ownership test's synchronization window."""
     path = tmp_path_factory.mktemp("initialized-database") / "fcc.db"
     initialize_database(path)
@@ -339,7 +340,7 @@ def test_connection_setup_failure_closes_raw_connection(
         @override
         def execute(
             self, sql: str, parameters: ParameterSequence | Mapping[str, object] = (), /
-        ):
+        ) -> sqlite3.Cursor:
             if sql.startswith("PRAGMA foreign_keys"):
                 raise sqlite3.OperationalError("injected configuration failure")
             return super().execute(sql, parameters)
@@ -380,7 +381,7 @@ async def test_partial_pool_creation_cleans_up_writer(
     create_pool = database._pool
     observed: list[sqlite3.Connection] = []
 
-    def partial(size: int):
+    def partial(size: int) -> QueuePool:
         if size == 4:
             raise RuntimeError("reader pool creation failed")
         pool = create_pool(size)
@@ -775,7 +776,9 @@ def test_busy_wal_is_not_renamed_and_retries_after_reader_closes(
     historical_database(old, 3)
     connect = sqlite_database._connect
 
-    def no_wait(path: Path, *, existing: bool = False, check_same_thread: bool = True):
+    def no_wait(
+        path: Path, *, existing: bool = False, check_same_thread: bool = True
+    ) -> sqlite3.Connection:
         connection = connect(
             path, existing=existing, check_same_thread=check_same_thread
         )

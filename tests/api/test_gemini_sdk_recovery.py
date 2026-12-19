@@ -156,7 +156,7 @@ def test_sdk_recovers_and_replays_native_generation(
     app = matrix_app("gemini", native_reply=upstream)
     with TestClient(app) as fcc:
 
-        def bridge(request: httpx.Request):
+        def bridge(request: httpx.Request) -> httpx.Response:
             return fcc.request(
                 request.method,
                 str(request.url),
@@ -338,7 +338,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
     app = matrix_app("gemini", native_reply=upstream)
     with TestClient(app) as fcc:
 
-        def bridge(request: httpx.Request):
+        def bridge(request: httpx.Request) -> httpx.Response:
             return fcc.request(
                 request.method,
                 str(request.url),

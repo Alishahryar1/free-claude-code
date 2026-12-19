@@ -8,7 +8,9 @@ from free_claude_code.core.openai_responses.tool_calls import ResponsesToolCallB
 from tests.wire_payload import object_payload
 
 
-def item(index: int, status: str = "completed", arguments: str = "{}"):
+def item(
+    index: int, status: str = "completed", arguments: str = "{}"
+) -> dict[str, str]:
     return {
         "type": "function_call",
         "id": f"fc_{index}",

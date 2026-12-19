@@ -427,7 +427,7 @@ def test_background_update_spinner_failure_retry_and_completion(
 
 
 @pytest.fixture
-def admin_client_files(request: pytest.FixtureRequest, tmp_path: Path):
+def admin_client_files(request: pytest.FixtureRequest, tmp_path: Path) -> Path | None:
     if not getattr(request, "param", False):
         return None
     path = tmp_path / "vscode/settings.json"

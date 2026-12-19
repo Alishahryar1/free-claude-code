@@ -8,6 +8,7 @@ from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
+from free_claude_code.core.history_replay import ReplayOrigin
 from free_claude_code.providers.google_openai import (
     GOOGLE_SKIP_THOUGHT_SIGNATURE_VALIDATOR,
     GoogleOpenAIProvider,
@@ -89,7 +90,7 @@ def test_build_request_body_preserves_tool_call_extra_content(
     }
 
 
-def cache_origin(provider: GoogleOpenAIProvider):
+def cache_origin(provider: GoogleOpenAIProvider) -> ReplayOrigin:
     return replay_origin(
         "VERTEX", "chat", make_request().model, client=provider._client
     )

@@ -58,7 +58,7 @@ class ProcessOptions(TypedDict, total=False, closed=True):
 
 
 @pytest.fixture
-def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FactoryPeer:
     peer = FactoryPeer()
     spawn = asyncio.create_subprocess_exec
 
@@ -90,7 +90,7 @@ def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture
-def factory_runtime():
+def factory_runtime() -> MagicMock:
     runtime = MagicMock(spec=RequestRuntimePort)
     runtime.current_settings.return_value = Settings(
         model="nvidia_nim/default", port=8182, proxy_auth_token="factory-token"

@@ -24,7 +24,7 @@ async def test_workspace_replacement_retires_http_and_capabilities_with_lease() 
         settings: Settings,
         registry: ProviderAdmissionRegistry,
         history_cache: object = None,
-    ):
+    ) -> ProviderRuntime:
         def handle(request: httpx.Request) -> httpx.Response:
             requests.append(request)
             if settings.providers["anthropic"].options["workspace_id"] == "new":

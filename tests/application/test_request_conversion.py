@@ -1,5 +1,6 @@
 """Request startup retains the conversion it validates before generation."""
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
@@ -13,6 +14,7 @@ from free_claude_code.application.routing import (
     RoutedResponsesRequest,
 )
 from free_claude_code.core.anthropic import ReasoningReplayMode
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.openai_chat import (
     NO_REASONING,
     OpenAIChatProfile,
@@ -38,7 +40,7 @@ def _stream(
     executor: ProviderExecutor,
     routed: RoutedMessagesRequest | RoutedResponsesRequest,
     request_id: str,
-):
+) -> AsyncIterator[StreamOutput]:
     if isinstance(routed, RoutedMessagesRequest):
         return executor.stream_messages(
             routed, raw_log_payload=dict, request_id=request_id

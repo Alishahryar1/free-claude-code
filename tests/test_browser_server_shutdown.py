@@ -48,7 +48,7 @@ def test_slow_server_finishes_after_diagnostic_threshold(
 
     snapshot = server_shutdown._task_snapshot
 
-    def release_after_snapshot(control: CodeControl):
+    def release_after_snapshot(control: CodeControl) -> str:
         result = snapshot(control)
         assert gate is not None
         gate.set()

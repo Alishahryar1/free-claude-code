@@ -69,7 +69,7 @@ def capture(output: Path) -> None:
     )
 
 
-def process_paths():
+def process_paths() -> dict[int, str]:
     rows = subprocess.check_output(["/bin/ps", "-axo", "pid=,comm="], text=True)
     result = {}
     for row in rows.splitlines():
@@ -78,7 +78,7 @@ def process_paths():
     return result
 
 
-def bundle_pids(app: Path):
+def bundle_pids(app: Path) -> set[int]:
     return {
         pid
         for pid, executable in process_paths().items()

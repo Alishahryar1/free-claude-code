@@ -62,7 +62,7 @@ def test_cleanup_on_process_start_failure(
 def test_cleanup_after_partial_configuration(launch_capture: LaunchCapture) -> None:
     original = resources.LaunchResources.write_json
 
-    def fail_second(self: LaunchResources, filename: str, payload: JsonValue):
+    def fail_second(self: LaunchResources, filename: str, payload: JsonValue) -> Path:
         if filename == "settings/models.json":
             raise PermissionError("failed second write")
         return original(self, filename, payload)

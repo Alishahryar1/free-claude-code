@@ -5,7 +5,7 @@ import socket
 import subprocess
 import sys
 import threading
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager
 from email.message import Message
 from pathlib import Path
@@ -28,7 +28,9 @@ from tests.assertions import record_extra
 
 
 @pytest.fixture
-def browser_workers(monkeypatch: pytest.MonkeyPatch):
+def browser_workers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[list[threading.Thread]]:
     workers = []
     start = threading.Thread.start
 
@@ -359,7 +361,7 @@ def test_browser_thread_start_failure_does_not_fail_fcc(
             }
         ).encode()
 
-        def replace_open_local_request(*a: object, **kw: object):
+        def replace_open_local_request(*a: object, **kw: object) -> MagicMock:
             return response
 
         monkeypatch.setattr(commands, "open_local_request", replace_open_local_request)
@@ -393,7 +395,7 @@ def _run_browser_shutdown_probe(
     patcher.setattr(desktop, "config_dir_path", lambda: Path(directory))
     patcher.setattr(paths, "config_dir_path", lambda: Path(directory))
 
-    def browser(url: str):
+    def browser(url: str) -> bool:
         assert url == "http://127.0.0.1:0/admin"
         print("probe: browser entered", flush=True)
         entered.set()
@@ -477,7 +479,7 @@ def _run_browser_shutdown_probe(
                 settings.model_dump() | {"port": owner.sockets[0].getsockname()[1]}
             )
 
-            def reuse_browser(url: str):
+            def reuse_browser(url: str) -> bool:
                 assert url == f"http://127.0.0.1:{settings.port}/admin"
                 return browser("http://127.0.0.1:0/admin")
 
@@ -494,7 +496,7 @@ def _run_browser_shutdown_probe(
                 }
             ).encode()
 
-            def replace_open_local_request(*a: object, **kw: object):
+            def replace_open_local_request(*a: object, **kw: object) -> MagicMock:
                 return response
 
             patcher.setattr(commands, "open_local_request", replace_open_local_request)
@@ -517,7 +519,7 @@ def _run_browser_shutdown_probe(
             lock = InterprocessFileLock(Path(directory) / "desktop.lock")
             original_acquire = InterprocessFileLock.acquire
 
-            def acquire(instance: InterprocessFileLock):
+            def acquire(instance: InterprocessFileLock) -> bool:
                 print("probe: acquiring desktop lock", flush=True)
                 threading.Event().wait(float(setup_delay))
                 return original_acquire(instance)

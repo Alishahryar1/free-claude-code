@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import override
 from unittest.mock import MagicMock, patch
 
@@ -122,7 +122,7 @@ class PreStartFailingProvider(FakeProvider):
 
 
 @pytest.fixture
-def responses_client():
+def responses_client() -> Iterator[tuple[TestClient, FakeProvider]]:
     provider = FakeProvider(_responses_text_stream("Hello from provider"))
     app = create_test_app(Settings())
     with (

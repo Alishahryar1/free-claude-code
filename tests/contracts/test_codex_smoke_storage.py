@@ -37,7 +37,7 @@ def test_child_review_smoke_reads_canonical_database_without_creating_files(
 
     monkeypatch.setattr(smoke, "_environment", replace_environment)
 
-    def replace_canned_provider(*_: object):
+    def replace_canned_provider(*_: object) -> nullcontext[tuple[str, dict[str, int]]]:
         return nullcontext(("http://provider.invalid", {"reviews": 1}))
 
     monkeypatch.setattr(

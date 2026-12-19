@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -57,7 +58,7 @@ async def settle(runtime: ApplicationRuntime) -> None:
 
 
 @pytest_asyncio.fixture
-async def connected(runtime: ApplicationRuntime):
+async def connected(runtime: ApplicationRuntime) -> AsyncIterator[ApplicationRuntime]:
     install()
     await runtime.start()
     try:
@@ -165,7 +166,9 @@ async def test_catalog_change_during_write_is_coalesced_without_loss(
     original = desktop.refresh_connected
     calls = 0
 
-    def held(home: Path, proxy_root_url: str, auth_token: str, catalog: ModelCatalog):
+    def held(
+        home: Path, proxy_root_url: str, auth_token: str, catalog: ModelCatalog
+    ) -> bool:
         nonlocal calls
         calls += 1
         if calls == 1:

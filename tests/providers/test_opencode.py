@@ -1185,7 +1185,7 @@ async def test_candidate_fallback_resolves_each_opencode_transport(
         reasoning_preference=ReasoningPreference.INHERIT,
     )
 
-    def resolve_provider(_provider_id: str, _api_key_number: int):
+    def resolve_provider(_provider_id: str, _api_key_number: int) -> OpenCodeProvider:
         return provider
 
     executor = ProviderExecutor(

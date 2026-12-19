@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
@@ -18,7 +19,7 @@ from smoke.installers.test_installers import powershell_harness as powershell_ha
 if os.name == "nt":
 
     @pytest.fixture
-    def agy_harness(powershell_harness: PowerShellHarness):
+    def agy_harness(powershell_harness: PowerShellHarness) -> PowerShellHarness:
         return powershell_harness
 else:
 
@@ -27,7 +28,7 @@ else:
         return posix_harness
 
 
-def _installed(harness: InstallerHarness, version: str):
+def _installed(harness: InstallerHarness, version: str) -> Path:
     version_file = harness.root / "agy-version.txt"
     version_file.write_text(version)
     harness.env["FAKE_AGY_VERSION_FILE"] = str(version_file)
@@ -61,7 +62,7 @@ fi
     return command
 
 
-def _ensure(harness: InstallerHarness, *, fail_step: str = ""):
+def _ensure(harness: InstallerHarness, *, fail_step: str = "") -> CompletedProcess[str]:
     if isinstance(harness, PowerShellHarness):
         return harness.run_functions(
             "Add-KnownBinDirectories\nEnsure-Agy", fail_step=fail_step

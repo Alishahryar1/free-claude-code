@@ -6,6 +6,7 @@ import pytest
 
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.config import loader
+from free_claude_code.config.env_migrations import ConfigMigrationResult
 from free_claude_code.config.loader import ManagedConfigStore
 from free_claude_code.config.paths import config_lock_path
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
@@ -31,7 +32,7 @@ async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool) -
     )
     consolidate = loader.consolidate_managed_config
 
-    def blocked_consolidation(env: dict[str, str]):
+    def blocked_consolidation(env: dict[str, str]) -> ConfigMigrationResult:
         entered.set()
         try:
             assert release.wait(5)

@@ -1,7 +1,7 @@
 """Mistral affinity reaches upstream requests through both public APIs."""
 
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import override
 from unittest.mock import patch
@@ -23,7 +23,7 @@ from tests.wire_payload import response_object
 @asynccontextmanager
 async def mistral_wire(
     handler: Callable[[httpx2.Request, int], Awaitable[httpx2.Response]] | None = None,
-):
+) -> AsyncGenerator[tuple[httpx.AsyncClient, list[httpx2.Request]]]:
     requests = []
 
     async def generation(request: httpx2.Request):

@@ -15,7 +15,7 @@ from free_claude_code.config.loader import (
 )
 from free_claude_code.config.model_refs import configured_chat_model_refs
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue
 
 KEYS = ["synthetic-first", "synthetic-second", "synthetic-third"]
 REVISION_KEY = b"test-fallback-revision"
@@ -32,7 +32,7 @@ def snapshot(
     )
 
 
-def admin_field(state: ManagedConfigSnapshot, key: str):
+def admin_field(state: ManagedConfigSnapshot, key: str) -> JsonObject:
     fields = load_config_response(state, revision_key=REVISION_KEY)["fields"]
     assert isinstance(fields, list)
     for field in fields:

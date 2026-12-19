@@ -1,7 +1,7 @@
 """Tests for streaming error handling in providers/nvidia_nim/client.py."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from types import SimpleNamespace
 from typing import Never, override
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -59,7 +59,7 @@ class AsyncStreamMock(SDKStreamDouble[ChatCompletionChunk]):
         self._error = error
         super().__init__(self._aiter())
 
-    async def _aiter(self):
+    async def _aiter(self) -> AsyncIterator[ChatCompletionChunk]:
         for chunk in self._chunks:
             yield chunk
         if self._error:
@@ -234,7 +234,7 @@ def _make_usage_chunk(
 
 def _make_tool_calls_chunk(
     *, name: str | None, arguments: str, tool_id: str | None, index: int = 0
-):
+) -> ChatCompletionChunk:
     """Single OpenAI-style tool_calls delta (starts a native streamed tool block)."""
     tc = MagicMock()
     tc.index = index
@@ -742,7 +742,7 @@ class TestStreamingExceptionHandling:
         ] + [_make_chunk(finish_reason="stop")]
         try:
 
-            def side_effect_2(**kwargs: object):
+            def side_effect_2(**kwargs: object) -> AsyncStreamMock:
                 return AsyncStreamMock(chunks)
 
             with patch.object(

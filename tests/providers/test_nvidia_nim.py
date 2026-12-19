@@ -261,7 +261,7 @@ async def test_argument_aliases_survive_shared_history_correction(
     early_sse: bool,
 ) -> None:
     # Test adapter exercises the shared history path; native NIM disables details.
-    def provider_factory():
+    def provider_factory() -> NvidiaNimProvider:
         with patch(
             "free_claude_code.providers.nvidia_nim.client._PROFILE",
             replace(NIM_PROFILE, structured_reasoning_details=True),
@@ -1120,7 +1120,7 @@ async def test_nim_normalization_preserves_reasoning_chunks(
         ),
     ]
 
-    async def source():
+    async def source() -> AsyncIterator[ChatCompletionChunk]:
         for chunk in chunks:
             yield chunk
 
@@ -1278,7 +1278,7 @@ async def test_stream_messages_buffers_chunked_aliased_tool_arguments(
         tool_id="call_chunked",
     )
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield first_chunk
         yield second_chunk
 

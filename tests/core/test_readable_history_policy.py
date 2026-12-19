@@ -22,7 +22,7 @@ def origin(protocol: HistoryProtocol = "chat") -> ReplayOrigin:
     )
 
 
-def history():
+def history() -> dict[str, list[dict[str, str]]]:
     return {
         "messages": [
             {"role": "user", "content": "First"},

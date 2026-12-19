@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import zipfile
+from collections.abc import Generator
 from pathlib import Path
 from typing import override
 
@@ -22,7 +23,9 @@ LATEST = {"current": INSTALLED, "newer-installed": "0.9.0"}
 
 
 @contextlib.contextmanager
-def installer_server(body: str, status: int, latest: str):
+def installer_server(
+    body: str, status: int, latest: str
+) -> Generator[tuple[str, list[str]]]:
     requests = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -69,7 +72,7 @@ def installer_server(body: str, status: int, latest: str):
         thread.join()
 
 
-def fixture_wheel(area: Path, url: str):
+def fixture_wheel(area: Path, url: str) -> Path:
     wheel = area / f"free_claude_code-{INSTALLED}-py3-none-any.whl"
     dist = f"free_claude_code-{INSTALLED}"
     with zipfile.ZipFile(wheel, "w") as archive:

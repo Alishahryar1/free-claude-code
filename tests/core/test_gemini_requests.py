@@ -16,6 +16,7 @@ from free_claude_code.core.gemini.replay import (
     encode_bundle,
 )
 from free_claude_code.core.gemini.request import (
+    GeminiPreparedRequest,
     build_gemini_chat_request,
     build_gemini_messages_request,
     build_gemini_responses_request,
@@ -36,7 +37,7 @@ def request(**extra: object) -> GeminiRequest:
     )
 
 
-def build(value: GeminiRequest, protocol: str):
+def build(value: GeminiRequest, protocol: str) -> GeminiPreparedRequest:
     if protocol == "chat":
         return build_gemini_chat_request(value)
     if protocol == "messages":

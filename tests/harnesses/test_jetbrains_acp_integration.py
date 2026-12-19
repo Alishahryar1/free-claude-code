@@ -23,7 +23,7 @@ def write(path: Path, value: JsonObject) -> None:
 
 def install(
     registry: Path, systems: Path, version: str = "0.79.0", ide: str = "IDE 2026.2"
-):
+) -> tuple[Path, Path]:
     write(
         registry,
         {
@@ -72,7 +72,7 @@ def install(
 
 
 @pytest.fixture
-def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
     config, registry, systems = (
         tmp_path / "acp.json",
         tmp_path / "installed.json",
@@ -230,8 +230,8 @@ def test_status_and_disconnect_do_not_discover_or_run_programs(
     jb.configure(config, "http://localhost:8082", "token", True)
     monkeypatch.setattr(jb, "registry_path", lambda: pytest.fail("registry access"))
 
-    def replace_run(*a: object, **k: object):
-        return pytest.fail("subprocess")
+    def replace_run(*a: object, **k: object) -> Never:
+        pytest.fail("subprocess")
 
     monkeypatch.setattr(jb.subprocess, "run", replace_run)
     assert jb.configure(config, "http://localhost:8082", "token")["connected"]

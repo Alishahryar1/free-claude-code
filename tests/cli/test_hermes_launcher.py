@@ -75,7 +75,7 @@ def test_hermes_failed_activation_cleans_configuration(
 ) -> None:
     original = launch_capture.probe
 
-    def probe(command: list[str], **kwargs: object):
+    def probe(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if "config" in command:
             return subprocess.CompletedProcess(command, 0, output, "")
         return original(command, **kwargs)
@@ -99,7 +99,7 @@ def test_hermes_activation_timeout_stops_and_cleans(
 ) -> None:
     original = launch_capture.probe
 
-    def probe(command: list[str], **kwargs: object):
+    def probe(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if "config" in command:
             assert kwargs["timeout"] == 15.0
             raise subprocess.TimeoutExpired(command, 15)

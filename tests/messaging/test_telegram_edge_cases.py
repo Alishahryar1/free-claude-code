@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from telegram.error import NetworkError, RetryAfter, TelegramError
 
+from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 from free_claude_code.messaging.voice import Transcriber
 from tests.messaging.test_telegram import _mock_application_builder
 
@@ -27,7 +28,7 @@ def _telegram_runtime(
     transcriber: Transcriber | None = None,
     log_raw_messaging_content: bool = False,
     log_api_error_tracebacks: bool = False,
-):
+) -> TelegramRuntime:
     from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 
     return TelegramRuntime(

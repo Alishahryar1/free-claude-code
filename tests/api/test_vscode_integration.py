@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Never
 
@@ -21,7 +22,9 @@ ROOT = "/admin/api/integrations/claude-vscode"
 
 
 @pytest.fixture
-def integration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def integration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TestClient, Path, ApplicationRuntime]]:
     path = tmp_path / "settings.json"
     monkeypatch.setattr(claude_integration, "settings_path", lambda: path)
     monkeypatch.setattr(
@@ -188,7 +191,7 @@ def test_connect_partial_write_is_retryable(
     path.write_text('{"keep":true}')
     original_replace = Path.replace
 
-    def fail(self: Path, target: Path):
+    def fail(self: Path, target: Path) -> Path:
         if target == (state if failed_file == "state" else path):
             raise PermissionError("denied")
         return original_replace(self, target)
@@ -225,7 +228,7 @@ def test_connection_status_does_not_resolve_global_state(
     state = claude_onboarding.state_path()
     resolve = Path.resolve
 
-    def fail_global(self: Path, *, strict: bool = False):
+    def fail_global(self: Path, *, strict: bool = False) -> Path:
         if self == state:
             raise OSError("global state is inaccessible")
         return resolve(self, strict=strict)

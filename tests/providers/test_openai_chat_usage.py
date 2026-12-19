@@ -1,5 +1,6 @@
 """OpenAI-chat streamed usage helper tests."""
 
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import override
 from unittest.mock import AsyncMock, patch
@@ -84,7 +85,9 @@ def _bad_request(message: str, body: object | None = None) -> openai.BadRequestE
     return openai.BadRequestError(message, response=response, body=body)
 
 
-async def _stream(chunks: list[ChatCompletionChunk]):
+async def _stream(
+    chunks: list[ChatCompletionChunk],
+) -> AsyncIterator[ChatCompletionChunk]:
     for chunk in chunks:
         yield chunk
 

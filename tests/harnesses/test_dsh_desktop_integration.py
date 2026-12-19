@@ -48,7 +48,7 @@ def config(rows: YamlValue, identity: str) -> YamlMapping:
 
 
 @pytest.fixture
-def home(tmp_path: Path):
+def home(tmp_path: Path) -> Path:
     root = tmp_path / "dsh"
     profile = root / "profiles/desktop"
     profile.mkdir(parents=True)
@@ -232,7 +232,7 @@ def test_partial_write_is_disconnected_and_connect_can_repair(
 
     def fail(
         path: Path, document: CommentedMap | CommentedSeq, *, private: bool = False
-    ):
+    ) -> bool:
         if path == home / ".credentials.yaml":
             raise PermissionError("test failure")
         return original(path, document, private=private)

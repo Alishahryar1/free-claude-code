@@ -16,7 +16,7 @@ from free_claude_code.config.env_migrations import (
     consolidate_managed_config,
     migrate_env_setting_in_text,
 )
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigSnapshot, ManagedConfigStore
 from free_claude_code.config.model_refs import ModelFallback, decode_model_fallbacks
 
 
@@ -468,7 +468,7 @@ def test_concurrent_loaders_produce_one_valid_managed_file(
     legacy.parent.mkdir(parents=True)
     legacy.write_text("MODEL=deepseek/concurrent\n", encoding="utf-8")
 
-    def initialize_and_read(_index):
+    def initialize_and_read(_index) -> ManagedConfigSnapshot:
         store = ManagedConfigStore()
         store.initialize({})
         return store.read({})

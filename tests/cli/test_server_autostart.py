@@ -18,6 +18,7 @@ from urllib.error import URLError
 import pytest
 
 from free_claude_code.cli.launchers import common
+from free_claude_code.cli.launchers.common import ProxyProbe
 from free_claude_code.config.paths import (
     server_owner_lock_path,
     server_startup_lock_path,
@@ -189,7 +190,7 @@ def test_timed_out_start_preserves_running_desktop(
     child = FakeServer()
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return child
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -207,7 +208,7 @@ def test_unhealthy_started_server_remains_available_for_inspection(
     child = FakeServer()
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return child
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -223,7 +224,7 @@ def test_ready_server_outlives_harness(monkeypatch: pytest.MonkeyPatch) -> None:
     child = FakeServer()
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return child
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -251,7 +252,7 @@ def test_short_lived_duplicate_desktop_yields_to_manual_owner(
     child = FakeServer(exit_code=0)
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return child
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -339,7 +340,7 @@ def test_cancelled_start_stops_only_new_child(monkeypatch: pytest.MonkeyPatch) -
     _responses(monkeypatch, _refused(), _refused())
     child = FakeServer()
 
-    def replace_spawn_server(_env: object):
+    def replace_spawn_server(_env: object) -> tuple[FakeServer, None]:
         return (child, None)
 
     monkeypatch.setattr(common, "_spawn_server", replace_spawn_server)
@@ -391,7 +392,7 @@ def test_manual_listener_wins_the_bind_race(monkeypatch: pytest.MonkeyPatch) -> 
             )
             child = FakeServer(exit_code=1)
 
-            def spawn(_env):
+            def spawn(_env) -> tuple[FakeServer, None]:
                 assert owner.acquire()
                 return child, None
 
@@ -414,7 +415,7 @@ def test_unowned_listener_winning_bind_race_does_not_hide_child_failure(
         )
         child = FakeServer(exit_code=1)
 
-        def replace_spawn_server(_env: object):
+        def replace_spawn_server(_env: object) -> tuple[FakeServer, None]:
             return (child, None)
 
         monkeypatch.setattr(common, "_spawn_server", replace_spawn_server)
@@ -696,14 +697,14 @@ def test_two_launchers_share_one_start_attempt(monkeypatch: pytest.MonkeyPatch) 
     starts = []
     child = FakeServer()
 
-    def probe(_url, *, deadline: object):
+    def probe(_url, *, deadline: object) -> ProxyProbe:
         if healthy.is_set():
             return common.ProxyProbe(common.ProxyState.HEALTHY)
         if starts and starts[0] != threading.get_ident():
             other_probed.set()
         return common.ProxyProbe(common.ProxyState.UNREACHABLE, "refused")
 
-    def spawn(_env):
+    def spawn(_env) -> tuple[FakeServer, None]:
         starts.append(threading.get_ident())
         spawning.set()
         assert release.wait(5)
@@ -740,7 +741,7 @@ def test_startup_budget_starts_after_the_lock_is_acquired(
 
     lock.acquire.side_effect = acquire
 
-    def lock_for_path(path: Path):
+    def lock_for_path(path: Path) -> InterprocessFileLock | MagicMock:
         return (
             lock if path == server_startup_lock_path() else InterprocessFileLock(path)
         )

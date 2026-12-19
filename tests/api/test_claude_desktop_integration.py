@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Never
 from unittest.mock import patch
@@ -68,7 +69,7 @@ def test_pending_disconnect_survives_runtime_restart(
 
 
 @pytest.fixture
-def client():
+def client() -> Iterator[TestClient]:
     app = create_test_app(
         Settings(host="0.0.0.0", port=4321, proxy_auth_token="desktop-secret")
     )

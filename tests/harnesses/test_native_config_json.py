@@ -36,7 +36,7 @@ def native_reader(request: pytest.FixtureRequest):
     return readers[harness], harness == "vscode"
 
 
-def source_for(source: str, array: bool):
+def source_for(source: str, array: bool) -> str:
     return f"[{source}]" if array else source
 
 

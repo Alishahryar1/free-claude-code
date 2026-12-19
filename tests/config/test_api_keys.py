@@ -147,7 +147,7 @@ def test_schema_one_upgrade_preserves_custom_order_and_unknown_values() -> None:
     assert (store.path.read_bytes(), store.path.stat().st_mtime_ns) == before
 
 
-def _old_store(values: dict[str, str], schema: str | None = "1"):
+def _old_store(values: dict[str, str], schema: str | None = "1") -> ManagedConfigStore:
     store = ManagedConfigStore()
     store.path.parent.mkdir(parents=True, exist_ok=True)
     lines = [f"FCC_CONFIG_SCHEMA={schema}"] if schema else []

@@ -541,7 +541,7 @@ async def test_delivered_content_recovers_publicly(
     frames: list[str],
     kinds: list[ProviderOperationKind],
 ) -> None:
-    def replace_public_recovery(*_: object, **__: object):
+    def replace_public_recovery(*_: object, **__: object) -> PublicRecovery:
         return recovered
 
     monkeypatch.setattr(loop_module, "public_recovery", replace_public_recovery)

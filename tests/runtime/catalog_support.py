@@ -20,7 +20,9 @@ async def finish_publication(manager: ProviderRuntimeManager) -> None:
         await task
 
 
-def pause_next_write(monkeypatch: pytest.MonkeyPatch, lock: AsyncReadWriteLock):
+def pause_next_write(
+    monkeypatch: pytest.MonkeyPatch, lock: AsyncReadWriteLock
+) -> tuple[asyncio.Event, asyncio.Event]:
     """Pause one operation before ownership, allowing a later action to overtake it."""
     entered, release = asyncio.Event(), asyncio.Event()
     original = lock.write

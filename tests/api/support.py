@@ -6,6 +6,7 @@ from typing import override
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from free_claude_code.api.app import create_app
 from free_claude_code.api.dependencies import app_services
@@ -30,7 +31,9 @@ from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import array_payload, object_payload, response_object
 
 
-def post_config(client: TestClient, path: str, *, json: Mapping[str, JsonValue]):
+def post_config(
+    client: TestClient, path: str, *, json: Mapping[str, JsonValue]
+) -> Response:
     values = object_payload(json.get("values", {}))
     credential_keys = {
         d.credential_env for d in PROVIDER_CATALOG.values() if d.credential_env
@@ -62,7 +65,7 @@ class ApiTestRuntime(ProviderRuntimeManager):
         provider_id: str,
         *,
         refresh: bool = False,
-    ):
+    ) -> asyncio.Task[ProviderModelRefreshResult]:
         if refresh:
             return super()._catalog_task(generation, provider_id, refresh=True)
         task = generation.catalog_tasks.get(provider_id)

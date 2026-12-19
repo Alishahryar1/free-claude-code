@@ -95,7 +95,7 @@ def test_linux_uses_installed_tool_arguments_and_environment(
     assert "--filename=/tmp/start/" in calls[0][1]
     assert "ZENITY_CANCEL" not in calls[0][2]
 
-    def replace_which_2(tool: str):
+    def replace_which_2(tool: str) -> str | None:
         return "/usr/bin/kdialog" if tool == "kdialog" else None
 
     monkeypatch.setattr(
@@ -135,7 +135,7 @@ def test_helper_setup_failure_cannot_be_mistaken_for_cancel(
 ) -> None:
     monkeypatch.setattr(native.sys, "platform", "linux")
 
-    def replace_which(_: object):
+    def replace_which(_: object) -> str | None:
         return None if failure == "missing_tool" else "/missing/zenity"
 
     monkeypatch.setattr(
@@ -173,11 +173,11 @@ def test_windows_destroys_hidden_parent_after_selection(
         destroy=lambda: calls.append("destroyed"),
     )
 
-    def create_parent():
+    def create_parent() -> SimpleNamespace:
         calls.append("created")
         return root
 
-    def callback_2(**_kwargs: object):
+    def callback_2(**_kwargs: object) -> str:
         return selection
 
     module = SimpleNamespace(

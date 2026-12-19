@@ -47,7 +47,7 @@ def test_routed_model_preserves_colons(
     assert calls[0][1].response_model == "groq/" + model.replace("%3A", ":")
 
 
-def fixture_provider():
+def fixture_provider() -> tuple[Mock, list[tuple[GeminiRequest, ProviderCall]]]:
     provider = Mock()
     provider.cleanup = AsyncMock()
     provider.list_model_infos = AsyncMock(return_value=frozenset())

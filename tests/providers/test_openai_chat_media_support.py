@@ -26,7 +26,9 @@ IMAGE: JsonObject = {
 }
 
 
-def _status_error(message: str, *, status: int = 400, body: object = None):
+def _status_error(
+    message: str, *, status: int = 400, body: object = None
+) -> openai.APIStatusError:
     response = httpx2.Response(status, request=_REQUEST)
     error_type = {400: openai.BadRequestError, 500: openai.InternalServerError}.get(
         status, openai.APIStatusError

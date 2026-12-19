@@ -322,7 +322,9 @@ async def test_private_web_search_masks_public_observer_during_read_and_close() 
 
     class ObservedSelection(ScriptedSelectionProvider):
         @override
-        async def stream_messages(self, request: MessagesRequest, call: ProviderCall):
+        async def stream_messages(
+            self, request: MessagesRequest, call: ProviderCall
+        ) -> AsyncIterator[StreamOutput]:
             seen.append(current_stream_delivery())
             try:
                 async for frame in super().stream_messages(request, call):

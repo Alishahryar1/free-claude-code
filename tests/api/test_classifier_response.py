@@ -1,6 +1,6 @@
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 
 import pytest
 
@@ -95,7 +95,7 @@ async def test_projection_preserves_text_extensions_and_sparse_interleaved_block
     raw = wire(payloads)
     closed = False
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         nonlocal closed
         try:
             for offset in range(0, len(raw), chunk_size):
@@ -130,7 +130,7 @@ async def test_reasoning_only_completion_stays_empty_with_original_termination()
         "usage": {"output_tokens": 64},
     }
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         yield wire(
             [
                 start,
@@ -159,7 +159,7 @@ async def test_cancellation_during_hidden_reasoning_closes_input() -> None:
     blocked = asyncio.Event()
     closed = asyncio.Event()
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         try:
             yield wire([{"type": "message_start", "message": {"content": []}}])
             yield wire(
@@ -198,7 +198,7 @@ async def test_only_normal_exhaustion_flushes_unterminated_event(fails: bool) ->
         {"type": "error", "error": {"message": "unchanged"}}
     )
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         yield raw
         if fails:
             raise failure

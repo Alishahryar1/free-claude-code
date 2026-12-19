@@ -14,10 +14,11 @@ import pytest
 from free_claude_code.core.json_types import JsonValue
 from scripts import ci_timings as timing
 from scripts.ci_shards import RUNNERS, matrix
+from scripts.ci_timings import Run
 
 
 @pytest.fixture
-def run():
+def run() -> Run:
     return timing.Run(
         100,
         1,
@@ -26,11 +27,13 @@ def run():
     )
 
 
-def maps():
+def maps() -> dict[str, dict[str, float]]:
     return {name: {"test_example.py::test_work": 0.5} for name in timing.MAP_NAMES}
 
 
-def archive(manifest: object, values: dict[str, dict[str, float]] | None = None):
+def archive(
+    manifest: object, values: dict[str, dict[str, float]] | None = None
+) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as output:
         output.writestr("manifest.json", json.dumps(manifest))
@@ -62,7 +65,7 @@ class FakeGitHub(timing.GitHub):
         return self.by_run.get(run_id, [])
 
     @override
-    def download(self, artifact_id: int):
+    def download(self, artifact_id: int) -> bytes:
         self.downloaded.append(artifact_id)
         return self.blobs[artifact_id]
 
@@ -332,7 +335,7 @@ def test_failed_or_running_sources_are_not_reused(
 def test_api_artifacts_are_paginated(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
 
-    def api(self: object, suffix: str, *args: str):
+    def api(self: object, suffix: str, *args: str) -> bytes:
         calls.append((suffix, args))
         return json.dumps(
             [{"artifacts": [{"id": 1}]}, {"artifacts": [{"id": 2}]}]

@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -31,7 +32,7 @@ from tests.wire_payload import array_payload, object_payload, response_object
 
 
 @pytest_asyncio.fixture
-async def catalog_runtime():
+async def catalog_runtime() -> AsyncIterator[tuple[ApplicationRuntime, asyncio.Event]]:
     entered, release = asyncio.Event(), asyncio.Event()
     settings = settings_from_env(
         {

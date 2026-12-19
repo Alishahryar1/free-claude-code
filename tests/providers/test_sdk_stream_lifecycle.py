@@ -758,7 +758,7 @@ async def test_normalizer_construction_failure_closes_response_before_retry() ->
 
         def fail_once(
             stream: OpenAIStreamAdapter[ChatCompletionChunk], body: Mapping[str, object]
-        ):
+        ) -> AsyncIterator[ChatCompletionChunk]:
             nonlocal calls
             calls += 1
             if calls == 1:

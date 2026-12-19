@@ -44,7 +44,7 @@ def paths_at(root: Path) -> IntegrationPaths:
 
 
 @pytest.fixture
-def paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> IntegrationPaths:
     paths = paths_at(tmp_path)
     paths.env.parent.mkdir()
     paths.env.write_text(f"PORT=8082\nANTHROPIC_AUTH_TOKEN={TOKEN}\nMODEL=invalid\n")
@@ -338,7 +338,7 @@ def test_cleanup_fails_when_path_access_cannot_be_confirmed(
         *,
         dir_fd: int | None = None,
         follow_symlinks: bool = True,
-    ):
+    ) -> os.stat_result:
         if isinstance(path, (str, Path)) and Path(path) == blocked:
             raise failure("private-filesystem-detail")
         return original_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)

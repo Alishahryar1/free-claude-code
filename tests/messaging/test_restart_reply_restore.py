@@ -49,7 +49,7 @@ async def _write_interrupted_root(store: MessagingStore) -> None:
     await store.commit_trees((await tree.snapshot(),))
 
 
-def _successful_session(session_id: str):
+def _successful_session(session_id: str) -> MagicMock:
     session = MagicMock()
 
     async def events(*_args, **_kwargs) -> AsyncIterator[JsonObject]:

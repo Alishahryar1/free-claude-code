@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, _Call, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
@@ -54,7 +55,7 @@ def image_payload(wire: str, stream: bool):
     return payload
 
 
-def sent_parts(call: _Call):
+def sent_parts(call: _Call) -> list[JsonValue]:
     messages: list[JsonObject] = call.kwargs["messages"]
     return [
         part
@@ -84,7 +85,7 @@ def post(
     create: AsyncMock,
     wire: str,
     payload: Mapping[str, JsonValue],
-):
+) -> Response:
     try:
         with (
             patch(

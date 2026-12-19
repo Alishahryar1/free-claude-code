@@ -480,7 +480,7 @@ async def test_claim_launch_uses_portable_event_loop_task_contract(
         *,
         name: str | None = None,
         context: Context | None = None,
-    ):
+    ) -> asyncio.Task[None]:
         return original_create_task(coro, name=name, context=context)
 
     monkeypatch.setattr(loop, "create_task", portable_create_task)

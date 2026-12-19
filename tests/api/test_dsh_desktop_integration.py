@@ -1,6 +1,7 @@
 """The DSH desktop card persists through the existing admin/service boundary."""
 
 import json
+from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +15,7 @@ ROOT = "/admin/api/integrations/dsh-desktop"
 
 
 @pytest.fixture
-def client():
+def client() -> Iterator[TestClient]:
     profile = desktop.config_home() / "profiles/desktop"
     profile.mkdir(parents=True)
     (profile / "package.json").write_text(

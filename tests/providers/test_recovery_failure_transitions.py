@@ -35,7 +35,7 @@ class _Clock:
 
 
 @pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch):
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     now = _Clock(100.0)
     monkeypatch.setattr(admission, "time", SimpleNamespace(monotonic=lambda: now.value))
     return now
@@ -363,7 +363,7 @@ async def test_cooldown_inside_an_exhausted_window_reports_that_window(
         jitter=10.0,
     )
 
-    def replace_uniform(low: object, high: float):
+    def replace_uniform(low: object, high: float) -> float:
         return high
 
     monkeypatch.setattr(admission.random, "uniform", replace_uniform)

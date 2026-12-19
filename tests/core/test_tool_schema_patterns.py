@@ -69,7 +69,7 @@ def test_claude_converters_preserve_artifact_rules_in_portable_pattern(
     assert request.model_dump() == original
 
 
-def translated_pattern(pattern: str):
+def translated_pattern(pattern: str) -> str:
     return string_payload(
         object_payload(translate_tool_schema_patterns({"pattern": pattern}))["pattern"]
     )

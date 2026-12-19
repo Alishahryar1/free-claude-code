@@ -195,7 +195,9 @@ async def test_custom_tail_edit_preserves_metadata_and_first_key_change_evicts_i
     async def held_models() -> None:
         await asyncio.Event().wait()
 
-    def factory(config: Settings, registry: object, history_cache: object = None):
+    def factory(
+        config: Settings, registry: object, history_cache: object = None
+    ) -> FakeRuntime:
         runtime = FakeRuntime(config)
         runtime.provider.list_model_infos = AsyncMock(side_effect=held_models)
         return runtime

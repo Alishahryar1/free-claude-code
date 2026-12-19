@@ -72,7 +72,7 @@ type InstallerHarness = PosixHarness | PowerShellHarness
 if os.name == "nt":
 
     @pytest.fixture
-    def release_harness(powershell_harness: PowerShellHarness):
+    def release_harness(powershell_harness: PowerShellHarness) -> PowerShellHarness:
         return powershell_harness
 else:
 
@@ -5354,7 +5354,9 @@ exit 0
     return binary
 
 
-def _run_opencode_scenario(harness: PosixHarness | PowerShellHarness):
+def _run_opencode_scenario(
+    harness: PosixHarness | PowerShellHarness,
+) -> subprocess.CompletedProcess[str]:
     if isinstance(harness, PowerShellHarness):
         return harness.run_functions(
             '$script:OriginalOpenCode = Get-ApplicationCommand "opencode"\nEnsure-OpenCode',
