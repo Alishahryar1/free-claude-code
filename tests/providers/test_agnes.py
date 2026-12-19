@@ -46,7 +46,7 @@ def test_init_uses_documented_endpoint(
     assert_chat_client(
         agnes_provider, api_key="test-agnes-key", base_url=AGNES_DEFAULT_BASE
     )
-    assert agnes_provider._provider_name == "AGNES"
+    assert agnes_provider.profile.provider_name == "AGNES"
 
 
 def test_build_request_body_preserves_common_chat_tools_and_images(

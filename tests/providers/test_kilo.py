@@ -100,7 +100,7 @@ def test_init_uses_specialized_openai_chat_provider(
     assert_chat_client(
         kilo_provider, api_key="test_kilo_key", base_url=KILO_DEFAULT_BASE
     )
-    assert kilo_provider._provider_name == "KILO"
+    assert kilo_provider.profile.provider_name == "KILO"
 
 
 def test_build_request_body_openai_shape(kilo_provider: KiloProvider) -> None:

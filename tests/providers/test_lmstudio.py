@@ -266,7 +266,7 @@ def test_init(lmstudio_config: ProviderConfig) -> None:
         assert_chat_client_created(
             provider, mock_openai, api_key="lm-studio", base_url=LMSTUDIO_DEFAULT_BASE
         )
-        assert provider._provider_name == "LMSTUDIO"
+        assert provider.profile.provider_name == "LMSTUDIO"
 
 
 def test_default_base_url_constant() -> None:

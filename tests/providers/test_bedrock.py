@@ -57,7 +57,7 @@ def test_init_uses_bearer_key_and_normalizes_regional_openai_base(
     ) as openai_client:
         provider = _provider(configured)
 
-    assert provider._provider_name == "BEDROCK"
+    assert provider.profile.provider_name == "BEDROCK"
     assert_chat_client_created(
         provider, openai_client, api_key="bedrock-key", base_url=expected
     )

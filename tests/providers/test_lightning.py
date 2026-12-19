@@ -82,7 +82,7 @@ def test_constructs_standard_openai_chat_provider(
     lightning_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(lightning_provider, OpenAIChatProvider)
-    assert lightning_provider._provider_name == "LIGHTNING"
+    assert lightning_provider.profile.provider_name == "LIGHTNING"
     assert_chat_client(
         lightning_provider,
         api_key="test-lightning-key",

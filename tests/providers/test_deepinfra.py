@@ -74,7 +74,7 @@ def test_init_uses_openai_chat_provider(
         api_key="test-deepinfra-key",
         base_url=DEEPINFRA_DEFAULT_BASE,
     )
-    assert deepinfra_provider._provider_name == "DEEPINFRA"
+    assert deepinfra_provider.profile.provider_name == "DEEPINFRA"
 
 
 def test_build_request_body_preserves_common_chat_tools_and_images(
@@ -211,7 +211,7 @@ def test_build_request_body_replays_documented_reasoning_content(
         "reasoning_content": "Work through it.",
     }
     assert (
-        deepinfra_provider._profile.native_reasoning_delta(
+        deepinfra_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"

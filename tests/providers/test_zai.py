@@ -47,7 +47,7 @@ def test_init_uses_surface_specific_openai_chat_endpoint(
     expected_base = {
         "ZAI": ZAI_CODING_DEFAULT_BASE,
         "ZAI_API": ZAI_API_DEFAULT_BASE,
-    }[zai_provider._provider_name]
+    }[zai_provider.profile.provider_name]
     assert_chat_client(zai_provider, api_key="test_zai_key", base_url=expected_base)
 
 

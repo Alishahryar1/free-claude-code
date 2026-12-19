@@ -148,7 +148,7 @@ def test_replays_reasoning_content_with_tool_history(
         "content": "print('hello')",
     }
     assert (
-        poolside_provider._profile.native_reasoning_delta(
+        poolside_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"

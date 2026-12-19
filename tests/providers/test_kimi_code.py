@@ -49,7 +49,7 @@ def test_init_uses_subscription_endpoint(
         api_key="test-subscription-key",
         base_url="https://api.kimi.com/coding/v1",
     )
-    assert kimi_code_provider._provider_name == "KIMI_CODE"
+    assert kimi_code_provider.profile.provider_name == "KIMI_CODE"
 
 
 def test_explicit_output_limit_uses_max_completion_tokens(

@@ -49,7 +49,7 @@ def test_init_uses_openai_chat_provider(xai_provider: OpenAIChatProvider) -> Non
     assert_chat_client(
         xai_provider, api_key="test-xai-key", base_url="https://api.x.ai/v1"
     )
-    assert xai_provider._provider_name == "XAI"
+    assert xai_provider.profile.provider_name == "XAI"
 
 
 def test_build_request_body_preserves_common_chat_tools_and_images(
@@ -159,7 +159,7 @@ def test_build_request_body_replays_prior_reasoning_content(
         "reasoning_content": "Work through it.",
     }
     assert (
-        xai_provider._profile.native_reasoning_delta(
+        xai_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"

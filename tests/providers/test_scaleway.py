@@ -43,7 +43,7 @@ def test_constructs_standard_openai_chat_provider(
     scaleway_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(scaleway_provider, OpenAIChatProvider)
-    assert scaleway_provider._provider_name == "SCALEWAY"
+    assert scaleway_provider.profile.provider_name == "SCALEWAY"
     assert_chat_client(
         scaleway_provider, api_key="test-scaleway-key", base_url=SCALEWAY_DEFAULT_BASE
     )

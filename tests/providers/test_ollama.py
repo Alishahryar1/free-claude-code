@@ -67,7 +67,7 @@ def test_init_normalizes_openai_base_url(configured: str, expected: str) -> None
     ) as openai_client:
         provider = _provider(configured)
 
-    assert provider._provider_name == "OLLAMA"
+    assert provider.profile.provider_name == "OLLAMA"
     assert_chat_client_created(
         provider, openai_client, api_key="ollama", base_url=expected
     )
@@ -79,7 +79,7 @@ def test_cloud_init_uses_fixed_openai_endpoint_and_api_key() -> None:
     ) as openai_client:
         provider = _cloud_provider()
 
-    assert provider._provider_name == "OLLAMA_CLOUD"
+    assert provider.profile.provider_name == "OLLAMA_CLOUD"
     assert_chat_client_created(
         provider,
         openai_client,

@@ -101,7 +101,7 @@ def test_constructs_standard_openai_chat_provider(
     xkiro_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(xkiro_provider, OpenAIChatProvider)
-    assert xkiro_provider._provider_name == "XKIRO"
+    assert xkiro_provider.profile.provider_name == "XKIRO"
     assert_chat_client(
         xkiro_provider, api_key="test-xkiro-key", base_url=XKIRO_DEFAULT_BASE
     )
@@ -197,7 +197,7 @@ def test_replays_reasoning_content_with_tool_history(
         "content": "print('hello')",
     }
     assert (
-        xkiro_provider._profile.native_reasoning_delta(
+        xkiro_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"

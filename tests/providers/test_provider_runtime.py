@@ -457,7 +457,7 @@ async def test_cline_pass_provider_config_uses_key_base_and_proxy() -> None:
     assert config.base_url == CLINE_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
     assert isinstance(provider, OpenAIChatProvider)
-    assert provider._provider_name == "CLINE_PASS"
+    assert provider.profile.provider_name == "CLINE_PASS"
 
 
 @pytest.mark.asyncio
@@ -895,7 +895,7 @@ async def test_zai_api_provider_config_uses_shared_key_general_base_and_own_prox
     assert config.base_url == ZAI_API_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
     assert isinstance(provider, OpenAIChatProvider)
-    assert provider._provider_name == "ZAI_API"
+    assert provider.profile.provider_name == "ZAI_API"
 
 
 def test_minimax_descriptor_uses_expected_endpoint_and_credential() -> None:

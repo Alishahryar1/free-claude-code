@@ -50,7 +50,7 @@ def test_init_uses_openai_chat_provider(
     assert_chat_client(
         together_provider, api_key="test-together-key", base_url=TOGETHER_DEFAULT_BASE
     )
-    assert together_provider._provider_name == "TOGETHER"
+    assert together_provider.profile.provider_name == "TOGETHER"
 
 
 def test_build_request_body_preserves_common_chat_tools_and_images(
@@ -160,7 +160,7 @@ def test_build_request_body_replays_documented_reasoning_field(
         "reasoning": "Work through it.",
     }
     assert (
-        together_provider._profile.native_reasoning_delta(
+        together_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning="next thought")
         )[1]
         == "next thought"

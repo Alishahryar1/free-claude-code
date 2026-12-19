@@ -507,7 +507,7 @@ async def test_close_retains_transcriber_ownership_when_close_fails() -> None:
     ]
     assert transcriber.close_calls == 1
     assert runtime._messaging._transcriber is transcriber
-    assert runtime._closed is False
+    assert runtime.is_closed is False
     await manager.close()
 
 
@@ -529,7 +529,7 @@ async def test_close_retries_runtime_before_closing_later_resources() -> None:
     assert events == ["messaging.quiesce", "messaging.close"]
     assert runtime._messaging._messaging_runtime is messaging
     assert runtime._messaging._transcriber is transcriber
-    assert runtime._closed is False
+    assert runtime.is_closed is False
 
     assert await runtime.close() is True
 
@@ -542,7 +542,7 @@ async def test_close_retries_runtime_before_closing_later_resources() -> None:
     ]
     assert runtime._messaging._messaging_runtime is None
     assert runtime._messaging._transcriber is None
-    assert runtime._closed
+    assert runtime.is_closed
 
 
 @pytest.mark.asyncio
@@ -646,7 +646,7 @@ async def test_close_retries_workflow_close_before_closing_delivery() -> None:
     assert events == ["messaging.quiesce"]
     assert runtime._messaging._messaging_runtime is messaging
     assert runtime._messaging._messaging_workflow is workflow
-    assert runtime._closed is False
+    assert runtime.is_closed is False
 
     assert await runtime.close() is True
 
@@ -656,7 +656,7 @@ async def test_close_retries_workflow_close_before_closing_delivery() -> None:
         "workflow.close",
         "messaging.close",
     ]
-    assert runtime._closed
+    assert runtime.is_closed
 
 
 @pytest.mark.asyncio
@@ -686,7 +686,7 @@ async def test_close_does_not_drain_workflow_until_ingress_is_quiescent() -> Non
         "workflow.close",
         "messaging.close",
     ]
-    assert runtime._closed is True
+    assert runtime.is_closed is True
 
 
 @pytest.mark.asyncio
@@ -725,7 +725,7 @@ async def test_close_retries_failed_persistence_before_closing_delivery() -> Non
         "workflow.close",
         "messaging.close",
     ]
-    assert runtime._closed is True
+    assert runtime.is_closed is True
 
 
 @pytest.mark.asyncio
@@ -761,14 +761,14 @@ async def test_cancelled_application_close_remains_retryable() -> None:
     with pytest.raises(asyncio.CancelledError):
         await runtime.close()
 
-    assert runtime._closed is False
+    assert runtime.is_closed is False
     assert runtime._messaging._transcriber is transcriber
 
     await runtime.close()
 
     assert transcriber.close_calls == 2
     assert runtime._messaging._transcriber is None
-    assert runtime._closed
+    assert runtime.is_closed
 
 
 @pytest.mark.asyncio
@@ -828,7 +828,7 @@ async def test_startup_cancellation_cleans_partial_messaging_and_reraises() -> N
         "messaging.close",
         "transcriber.close",
     ]
-    assert runtime._closed is True
+    assert runtime.is_closed is True
     assert runtime._messaging._messaging_runtime is None
     assert runtime._messaging._transcriber is None
 
@@ -1049,7 +1049,7 @@ async def test_composition_records_runtime_before_workspace_setup() -> None:
     await runtime.close()
 
     assert events == ["messaging.quiesce", "messaging.close"]
-    assert runtime._closed is True
+    assert runtime.is_closed is True
 
 
 @pytest.mark.asyncio

@@ -99,7 +99,7 @@ def test_init_uses_documented_endpoint(
     assert_chat_client(
         zenmux_provider, api_key="test-zenmux-key", base_url=ZENMUX_DEFAULT_BASE
     )
-    assert zenmux_provider._provider_name == "ZENMUX"
+    assert zenmux_provider.profile.provider_name == "ZENMUX"
 
 
 def test_build_request_body_uses_supported_output_field_tools_and_images(
@@ -289,7 +289,7 @@ def test_build_request_body_replays_reasoning_and_signed_details_unchanged(
 def test_reasoning_delta_prefers_reasoning_and_falls_back_to_reasoning_content(
     zenmux_provider: OpenAIChatProvider,
 ) -> None:
-    profile = zenmux_provider._profile
+    profile = zenmux_provider.profile
 
     assert (
         profile.native_reasoning_delta(

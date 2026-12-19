@@ -80,7 +80,7 @@ def test_init_uses_openai_chat_client() -> None:
             "llamacpp", config, admission=immediate_admission()
         )
 
-    assert provider._provider_name == "LLAMACPP"
+    assert provider.profile.provider_name == "LLAMACPP"
     assert_chat_client_created(
         provider, openai_client, api_key="llamacpp", base_url="http://localhost:8080/v1"
     )

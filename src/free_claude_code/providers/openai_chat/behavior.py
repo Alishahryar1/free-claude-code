@@ -33,7 +33,11 @@ class OpenAIChatBehavior:
     """Default Chat behavior; exceptional providers override only their quirks."""
 
     def __init__(self, profile: OpenAIChatProfile) -> None:
-        self.profile = profile
+        self._profile = profile
+
+    @property
+    def profile(self) -> OpenAIChatProfile:
+        return self._profile
 
     def build_messages_body(
         self,

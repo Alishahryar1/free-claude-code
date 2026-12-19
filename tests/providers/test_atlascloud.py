@@ -67,7 +67,7 @@ def test_constructs_standard_openai_chat_provider(
     atlascloud_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(atlascloud_provider, OpenAIChatProvider)
-    assert atlascloud_provider._provider_name == "ATLASCLOUD"
+    assert atlascloud_provider.profile.provider_name == "ATLASCLOUD"
     assert_chat_client(
         atlascloud_provider,
         api_key="test-atlascloud-key",
@@ -164,7 +164,7 @@ def test_replays_reasoning_content_with_tool_history(
         "content": "print('hello')",
     }
     assert (
-        atlascloud_provider._profile.native_reasoning_delta(
+        atlascloud_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"

@@ -50,7 +50,7 @@ def test_init_uses_openai_chat_provider(wafer_provider: OpenAIChatProvider) -> N
     assert_chat_client(
         wafer_provider, api_key="test-wafer-key", base_url=WAFER_DEFAULT_BASE
     )
-    assert wafer_provider._provider_name == "WAFER"
+    assert wafer_provider.profile.provider_name == "WAFER"
 
 
 def test_build_request_body_openai_shape_and_defaults(

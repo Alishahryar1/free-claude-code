@@ -214,8 +214,6 @@ class OpenAIChatTransport:
             history_cache if history_cache is not None else HistoryModeCache()
         )
         self._behavior = behavior
-        self._profile = behavior.profile
-        self._provider_name = self._profile.provider_name
         self._read_timeout_s = read_timeout_s
         self._log_raw_sse_events = log_raw_sse_events
         self._log_api_error_tracebacks = log_api_error_tracebacks
@@ -309,16 +307,16 @@ class OpenAIChatTransport:
         try:
             translated = build_responses_chat_request(
                 request,
-                reasoning_replay=self._profile.request_policy.reasoning_replay,
+                reasoning_replay=self._behavior.profile.request_policy.reasoning_replay,
                 structured_reasoning_details=(
-                    self._profile.structured_reasoning_details
+                    self._behavior.profile.structured_reasoning_details
                 ),
             )
         except ResponsesConversionError as exc:
             raise InvalidRequestError(str(exc)) from exc
         body = translated.body
-        apply_openai_chat_body_policy(body, self._profile.request_policy)
-        self._profile.apply_reasoning_to_body(body, reasoning)
+        apply_openai_chat_body_policy(body, self._behavior.profile.request_policy)
+        self._behavior.profile.apply_reasoning_to_body(body, reasoning)
         body = self._behavior.finalize_chat_body(body, reasoning=reasoning)
         encode_openai_chat_tool_names(body, translated.tool_names)
         return ResponsesChatRequest(
@@ -362,7 +360,7 @@ class OpenAIChatTransport:
         # Explicit routing overrides have priority. Otherwise native controls stay
         # exactly as supplied, including vendor extensions and explicit nulls.
         if reasoning != DEFAULT_REASONING_POLICY:
-            self._profile.apply_reasoning_to_body(body, reasoning)
+            self._behavior.profile.apply_reasoning_to_body(body, reasoning)
         validate_history(body)
         options = body.get("stream_options") or {}
         return self._run_stream(
@@ -399,7 +397,7 @@ class OpenAIChatTransport:
         correction = (
             ReasoningCorrection(
                 off_fields,
-                self._profile.request_policy.max_tokens_field,
+                self._behavior.profile.request_policy.max_tokens_field,
                 self._behavior.normal_max_tokens,
                 provider_rejection=self._behavior.reasoning_disable_rejected,
             )
@@ -441,16 +439,16 @@ class OpenAIChatTransport:
             raise InvalidRequestError(str(error)) from error
         body = prepared.body
         _ = body.pop("stream", None)
-        policy = self._profile.request_policy
+        policy = self._behavior.profile.request_policy
         for key in policy.unsupported_body_keys:
             if key in body:
                 raise InvalidRequestError(
-                    f"{self._provider_name} cannot represent Gemini control {key}"
+                    f"{self._behavior.profile.provider_name} cannot represent Gemini control {key}"
                 )
         if "max_tokens" not in body and policy.default_max_tokens is not None:
             body["max_tokens"] = policy.default_max_tokens
         apply_openai_chat_body_policy(body, policy)
-        self._profile.apply_reasoning_to_body(body, reasoning)
+        self._behavior.profile.apply_reasoning_to_body(body, reasoning)
         body = self._behavior.finalize_chat_body(body, reasoning=reasoning)
         response_id = f"fcc_{uuid.uuid4().hex}"
         return self._run_stream(
@@ -513,7 +511,7 @@ class OpenAIChatTransport:
     ) -> AsyncIterator[StreamOutput]:
         """Run one Chat request through the shared attempt loop."""
         native_chat = native_choices is not None
-        tag = self._provider_name
+        tag = self._behavior.profile.provider_name
         req_tag = f" request_id={call.request_id}" if call.request_id != "" else ""
         aliases = self._behavior.tool_argument_aliases(body)
         output_reasoning = call.reasoning.output_enabled
@@ -543,7 +541,7 @@ class OpenAIChatTransport:
 
             return ChatStreamPresenter(
                 output=output,
-                profile=self._profile,
+                profile=self._behavior.profile,
                 provider_name=tag,
                 output_reasoning=output_reasoning,
                 tool_names=tool_names,

@@ -66,7 +66,7 @@ def test_constructs_standard_openai_chat_provider(
     orcarouter_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(orcarouter_provider, OpenAIChatProvider)
-    assert orcarouter_provider._provider_name == "ORCAROUTER"
+    assert orcarouter_provider.profile.provider_name == "ORCAROUTER"
     assert_chat_client(
         orcarouter_provider,
         api_key="test-orcarouter-key",
@@ -163,7 +163,7 @@ def test_replays_reasoning_content_with_tool_history(
         "content": "print('hello')",
     }
     assert (
-        orcarouter_provider._profile.native_reasoning_delta(
+        orcarouter_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"

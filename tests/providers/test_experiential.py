@@ -61,7 +61,7 @@ def test_constructs_standard_openai_chat_provider(
     experiential_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(experiential_provider, OpenAIChatProvider)
-    assert experiential_provider._provider_name == "EXPERIENTIAL"
+    assert experiential_provider.profile.provider_name == "EXPERIENTIAL"
     assert_chat_client(
         experiential_provider,
         api_key="test-experiential-key",

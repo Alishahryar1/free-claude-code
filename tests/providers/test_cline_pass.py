@@ -124,8 +124,8 @@ def test_init_uses_documented_cline_api(
     assert_chat_client(
         cline_pass_provider, api_key="test-cline-key", base_url=CLINE_DEFAULT_BASE
     )
-    assert cline_pass_provider._provider_name == "CLINE_PASS"
-    assert cline_pass_provider._profile.user_agent is None
+    assert cline_pass_provider.profile.provider_name == "CLINE_PASS"
+    assert cline_pass_provider.profile.user_agent is None
 
 
 def test_build_request_body_preserves_nested_model_images_tools_and_results(
@@ -293,7 +293,7 @@ def test_build_request_body_preserves_readable_and_native_reasoning(
     assert object_payload(assistant)["reasoning"] == "Need a tool."
     assert "reasoning_content" not in object_payload(assistant)
     assert (
-        cline_pass_provider._profile.native_reasoning_delta(
+        cline_pass_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning="next thought", reasoning_content="ignored")
         )[1]
         == "next thought"

@@ -93,7 +93,7 @@ def test_constructs_standard_openai_chat_provider(
     llm7_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(llm7_provider, OpenAIChatProvider)
-    assert llm7_provider._provider_name == "LLM7"
+    assert llm7_provider.profile.provider_name == "LLM7"
     assert_chat_client(
         llm7_provider, api_key="test-llm7-key", base_url=LLM7_DEFAULT_BASE
     )

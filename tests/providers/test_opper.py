@@ -61,7 +61,7 @@ def test_constructs_standard_openai_chat_provider(
     opper_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(opper_provider, OpenAIChatProvider)
-    assert opper_provider._provider_name == "OPPER"
+    assert opper_provider.profile.provider_name == "OPPER"
     assert_chat_client(
         opper_provider, api_key="test-opper-key", base_url=OPPER_DEFAULT_BASE
     )

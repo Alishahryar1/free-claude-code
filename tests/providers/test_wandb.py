@@ -46,7 +46,7 @@ def test_init_uses_documented_endpoint(wandb_provider: OpenAIChatProvider) -> No
     assert_chat_client(
         wandb_provider, api_key="test-wandb-key", base_url=WANDB_INFERENCE_DEFAULT_BASE
     )
-    assert wandb_provider._provider_name == "WANDB"
+    assert wandb_provider.profile.provider_name == "WANDB"
 
 
 @pytest.mark.parametrize(
@@ -128,7 +128,7 @@ def test_build_request_body_uses_native_reasoning_field_and_keeps_tools(
         "content": "print('hello')",
     }
     assert (
-        wandb_provider._profile.native_reasoning_delta(
+        wandb_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning="new thought")
         )[1]
         == "new thought"

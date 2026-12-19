@@ -89,7 +89,7 @@ def test_init_uses_openai_chat_provider(minimax_provider: OpenAIChatProvider) ->
     assert_chat_client(
         minimax_provider, api_key="test-minimax-key", base_url=MINIMAX_DEFAULT_BASE
     )
-    assert minimax_provider._provider_name == "MINIMAX"
+    assert minimax_provider.profile.provider_name == "MINIMAX"
 
 
 def test_build_request_body_requests_split_output_and_max_completion_tokens(

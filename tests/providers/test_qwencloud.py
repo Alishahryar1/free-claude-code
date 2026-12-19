@@ -47,7 +47,7 @@ def test_init_uses_openai_chat_provider(
         api_key="test-qwencloud-key",
         base_url=QWENCLOUD_DEFAULT_BASE,
     )
-    assert qwencloud_provider._provider_name == "QWENCLOUD"
+    assert qwencloud_provider.profile.provider_name == "QWENCLOUD"
 
 
 def test_build_request_body_preserves_common_chat_tools_and_images(
@@ -162,7 +162,7 @@ def test_build_request_body_replays_prior_reasoning_content(
         "reasoning_content": "Work through it.",
     }
     assert (
-        qwencloud_provider._profile.native_reasoning_delta(
+        qwencloud_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"

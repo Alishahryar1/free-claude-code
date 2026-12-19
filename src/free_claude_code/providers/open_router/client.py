@@ -98,7 +98,7 @@ class OpenRouterProvider(OpenAIChatProvider):
         """Advertise OpenRouter tool models with reasoning capability metadata."""
         payload = await self._list_models_payload()
         return extract_tool_capable_model_infos(
-            payload, provider_name=self._provider_name
+            payload, provider_name=self.profile.provider_name
         )
 
 

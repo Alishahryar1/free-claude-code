@@ -126,7 +126,7 @@ def test_init_composes_account_scoped_openai_chat_base_url(
         provider, mock_openai, api_key="test-cloudflare-token", base_url=_BASE_URL
     )
     assert provider._model_search_url == _MODEL_SEARCH_URL
-    assert provider._provider_name == "CLOUDFLARE"
+    assert provider.profile.provider_name == "CLOUDFLARE"
     assert mock_httpx_client.called
 
 

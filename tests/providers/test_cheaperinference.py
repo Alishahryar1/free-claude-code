@@ -60,7 +60,7 @@ def test_constructs_standard_openai_chat_provider(
     cheaperinference_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(cheaperinference_provider, OpenAIChatProvider)
-    assert cheaperinference_provider._provider_name == "CHEAPERINFERENCE"
+    assert cheaperinference_provider.profile.provider_name == "CHEAPERINFERENCE"
     assert_chat_client(
         cheaperinference_provider,
         api_key="test-cheaperinference-key",
