@@ -36,6 +36,7 @@ from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from tests.api.test_response_streams import _json_error, _serve
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.responses_support import completed_event, responses_sse, text_delta
@@ -342,9 +343,7 @@ async def test_sdk_body_lifetime(
             if termination == "cancel":
                 task = asyncio.ensure_future(anext(stream))
                 await asyncio.wait_for(body.read_started.wait(), timeout=2)
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await task
+                await cancel_and_assert_cancelled(task)
             elif termination == "complete":
                 async with asyncio.timeout(2):
                     output = "".join(
@@ -397,9 +396,7 @@ async def test_cancelled_normalizer_construction_cleanup_releases_admission() ->
             try:
                 task = asyncio.create_task(consume())
                 await asyncio.wait_for(body.close_started.wait(), timeout=2)
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await task
+                await cancel_and_assert_cancelled(task)
                 await _assert_admission_available(admission)
                 assert not client.is_closed()
             finally:
@@ -448,9 +445,7 @@ async def test_cancelled_retry_cleanup_releases_recovery_ownership(
                 task = asyncio.create_task(consume())
                 await asyncio.wait_for(failed_body.close_started.wait(), 2)
                 assert admission._episodes["model"].leader is not None
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await task
+                await cancel_and_assert_cancelled(task)
             assert admission._episodes == {}
             assert admission._capacity._active_attempts == 0
             async with asyncio.timeout(2):

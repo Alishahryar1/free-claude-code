@@ -45,6 +45,7 @@ from tests.application.test_execution import (
     _routed_responses_request,
     _target,
 )
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
@@ -570,9 +571,7 @@ async def test_cancelling_primary_context_validation_closes_lookup(
         async with asyncio.timeout(2):
             task = asyncio.ensure_future(anext(stream))
             await body.started.wait()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            await cancel_and_assert_cancelled(task)
         assert body.started.is_set()
         assert body.close_count == 1
         assert fallback.stream_calls == []
@@ -965,9 +964,7 @@ async def test_cancelled_context_lookup_does_not_poison_other_requests(
         waiter = group.create_task(provider._loaded_context_length())
         await asyncio.sleep(0)
         cancelled = owner if cancel_owner else waiter
-        cancelled.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await cancelled
+        await cancel_and_assert_cancelled(cancelled)
         if cancel_owner:
             assert await asyncio.wait_for(waiter, 2) == 4096
             assert calls == 2
@@ -1003,9 +1000,7 @@ async def test_request_cancellation_while_waiting_for_cache_leaves_refresh_runni
             task = asyncio.ensure_future(anext(stream))
             await asyncio.sleep(0)
             assert not task.done()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            await cancel_and_assert_cancelled(task)
         assert not owner.done()
         assert body.close_count == 0
         body.release.set()

@@ -21,6 +21,7 @@ from free_claude_code.providers.github_copilot.types import (
     CopilotEgress,
     CopilotUnavailable,
 )
+from tests.assertions import cancel_and_assert_cancelled
 
 
 class MockCopilotClient:
@@ -571,9 +572,7 @@ async def test_cancelled_creation_retains_pending_record_until_runtime_close(
     await runtime.start()
     task = asyncio.create_task(runtime.session("model"))
     await creating.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await cancel_and_assert_cancelled(task)
     await runtime.close()
     client.delete_session.assert_awaited_once_with(client.session_id)
 

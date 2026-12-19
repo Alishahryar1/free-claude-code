@@ -29,6 +29,7 @@ from free_claude_code.runtime.codex_app_server import CodexHarnessFactory
 from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.assertions import cancel_and_assert_cancelled
 from tests.runtime.catalog_support import finish_discovery, finish_publication
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import array_payload, object_payload, response_object
@@ -442,9 +443,7 @@ async def test_file_waiter_exit_preserves_owned_publication(
     try:
         assert await asyncio.to_thread(entered.wait, 1)
         if cancel:
-            waiting.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await waiting
+            await cancel_and_assert_cancelled(waiting)
         else:
             from free_claude_code.application.errors import ApplicationUnavailableError
 

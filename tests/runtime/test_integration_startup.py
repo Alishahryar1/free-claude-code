@@ -36,7 +36,7 @@ from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.assertions import require_present
+from tests.assertions import cancel_and_assert_cancelled, require_present
 from tests.harnesses.test_integration_refresh import OLD_CLAUDE, OLD_CODEX, TOKEN
 from tests.harnesses.test_jetbrains_acp_integration import install, write
 from tests.web_tools_support import StubWebToolsClient
@@ -374,9 +374,7 @@ async def test_unbounded_initialization_wait_remains_owned_on_cancel() -> None:
     observer = asyncio.create_task(wait.wait(work))
     try:
         await asyncio.sleep(0)
-        observer.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await observer
+        await cancel_and_assert_cancelled(observer)
         assert not work.done()
         release.set()
         assert await wait.wait(work)

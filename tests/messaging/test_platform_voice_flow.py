@@ -18,6 +18,7 @@ from free_claude_code.messaging.trees import QueueDecision
 from free_claude_code.messaging.trees.runtime import MessageTree
 from free_claude_code.messaging.voice import PendingVoiceClaim, Transcriber
 from free_claude_code.messaging.workflow import MessagingWorkflow
+from tests.assertions import cancel_and_assert_cancelled
 from tests.fixture_types import IncomingMessageFactory
 from tests.messaging.doubles import MockCliManager, MockMessagingStore, MockPlatform
 
@@ -227,9 +228,7 @@ async def test_voice_flow_cancel_during_status_delivery_prevents_transcription()
     finally:
         release_status_send.set()
         if not handle_task.done():
-            handle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await handle_task
+            await cancel_and_assert_cancelled(handle_task)
 
     transcriber.run.assert_not_awaited()
     handler.assert_not_awaited()
@@ -269,9 +268,7 @@ async def test_voice_flow_cancel_during_status_delivery_suppresses_late_failure(
     finally:
         release_status_send.set()
         if not handle_task.done():
-            handle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await handle_task
+            await cancel_and_assert_cancelled(handle_task)
 
     transcriber.run.assert_not_awaited()
     handler.assert_not_awaited()
@@ -313,9 +310,7 @@ async def test_voice_flow_cancel_during_transcription_suppresses_late_failure() 
     finally:
         release_transcription.set()
         if not handle_task.done():
-            handle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await handle_task
+            await cancel_and_assert_cancelled(handle_task)
 
     handler.assert_not_awaited()
     reply_text.assert_not_awaited()
@@ -422,9 +417,7 @@ async def test_voice_flow_cancel_during_handoff_stops_and_drains_handler() -> No
     finally:
         release_handler.set()
         if not handle_task.done():
-            handle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await handle_task
+            await cancel_and_assert_cancelled(handle_task)
 
     queue_delete.assert_not_awaited()
 

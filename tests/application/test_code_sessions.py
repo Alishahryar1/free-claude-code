@@ -28,7 +28,12 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
 from free_claude_code.runtime.codex_app_server import CodexAppServer
 from free_claude_code.runtime.codex_protocol import CodexProtocol
-from tests.assertions import record_extra, require_exception_info, require_present
+from tests.assertions import (
+    cancel_and_assert_cancelled,
+    record_extra,
+    require_exception_info,
+    require_present,
+)
 from tests.code_sessions_support import (
     CodexPackets,
     FakeConnection,
@@ -235,9 +240,7 @@ async def test_cold_history_gate_serializes_owner_creation_without_blocking_othe
         other = await asyncio.wait_for(service.get_detail(sessions[1].id), 2)
         assert other.session.id == sessions[1].id
         assert not changing.done() and service._owners == {}
-        cancelled.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await cancelled
+        await cancel_and_assert_cancelled(cancelled)
         release.set()
         before = await reading
         await changing
@@ -2364,9 +2367,7 @@ async def test_cancelled_http_admission_still_commits_and_executes_once(
             )
         )
         await committed.wait()
-        http.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await http
+        await cancel_and_assert_cancelled(http)
         release.set()
         await harness.started.wait()
         repeat = await service.send(
@@ -2708,9 +2709,7 @@ async def test_cancelled_close_waiter_does_not_cancel_owned_shutdown(
     waiter = asyncio.create_task(service.close())
     try:
         await asyncio.wait_for(entered.wait(), 3)
-        waiter.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiter
+        await cancel_and_assert_cancelled(waiter)
         with pytest.raises(CodeUnavailableError):
             await service.send(
                 session.id,

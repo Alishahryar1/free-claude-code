@@ -32,6 +32,7 @@ from tests.api.test_response_streams import _serve
 from tests.api.test_tool_call_buffer import _response
 from tests.api.test_tool_call_buffer_transports import _tools
 from tests.application.test_execution import _routed_request
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.history_support import (
     events_for,
@@ -916,9 +917,7 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
 
             task = asyncio.create_task(read())
             await asyncio.wait_for(reading.wait(), 1)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            await cancel_and_assert_cancelled(task)
         await response.aclose()
         await response.aclose()
         assert len(calls) == 1 and wire.closes == 1 and releases == [True]

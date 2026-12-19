@@ -27,6 +27,7 @@ from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_hidden_stream_retries import delivered, partial_tool
 from tests.api.test_tool_call_buffer import _response
 from tests.api.test_tool_call_buffer_transports import _tools
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.history_support import events_for, history_harness
 from tests.providers.messages_support import Wire, messages_sse
@@ -736,9 +737,7 @@ async def test_cancellation_during_continuation_closes_both_attempts() -> None:
 
         task = asyncio.create_task(read())
         await asyncio.wait_for(entered.wait(), 2)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         await response.aclose()
         await response.aclose()
         assert len(calls) == 2

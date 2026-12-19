@@ -78,6 +78,7 @@ from free_claude_code.runtime.web_tools.client import (
 from free_claude_code.runtime.web_tools.egress import (
     get_validated_stream_addrinfos_for_egress,
 )
+from tests.assertions import cancel_and_assert_cancelled
 from tests.mock_calls import positional_arguments
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.web_tools_support import StubWebToolsClient
@@ -1647,9 +1648,7 @@ async def test_automatic_web_search_cancellation_stops_parallel_searches(
     drain = asyncio.create_task(_streaming_body_text(response))
     try:
         await asyncio.wait_for(both_started.wait(), 1)
-        drain.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await drain
+        await cancel_and_assert_cancelled(drain)
         assert cancelled == {"selected", "extra-0"}
         assert provider.close_count == 1
     finally:
@@ -2775,9 +2774,7 @@ async def test_local_tool_start_precedes_outbound_and_cancellation_closes_operat
             return
         pending = asyncio.create_task(anext(body))
         await asyncio.wait_for(entered.wait(), 1)
-        pending.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await pending
+        await cancel_and_assert_cancelled(pending)
         assert closed.is_set()
     finally:
         if pending is not None and not pending.done():

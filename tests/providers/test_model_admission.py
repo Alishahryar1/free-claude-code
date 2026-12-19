@@ -10,6 +10,7 @@ from free_claude_code.providers.admission import (
     ProviderOperationKind,
 )
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
+from tests.assertions import cancel_and_assert_cancelled
 from tests.providers.test_provider_admission import _controller, _open, _status_error
 
 
@@ -49,9 +50,7 @@ async def test_recovery_is_scoped_to_model(
         pending = asyncio.create_task(admit(same_model))
         await asyncio.sleep(0)
         assert not pending.done()
-        pending.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await pending
+        await cancel_and_assert_cancelled(pending)
 
 
 @pytest.mark.asyncio

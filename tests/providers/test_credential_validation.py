@@ -14,6 +14,7 @@ from free_claude_code.config.settings import Settings, env_api_keys
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers import credential_validation as validation
 from free_claude_code.providers.credential_validation import CredentialCheck
+from tests.assertions import cancel_and_assert_cancelled
 
 # Minimal published response shapes, independent of the implementation registry.
 CASES: list[tuple[str, str, JsonValue, int | None]] = [
@@ -369,9 +370,7 @@ async def test_external_cancellation_propagates_and_closes_clients(
     clients = _mock_http(monkeypatch, respond)
     task = asyncio.create_task(_check_credentials(_settings("groq"), ("GROQ_API_KEY",)))
     await started.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await cancel_and_assert_cancelled(task)
     assert all(client.is_closed for client in clients)
 
 

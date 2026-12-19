@@ -38,6 +38,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.messages_support import Endpoint, messages_events, messages_sse
 from tests.providers.request_factory import make_messages_request
@@ -271,9 +272,7 @@ async def test_cancellation_during_heartbeats_closes_and_releases(egress: str) -
         try:
             async with asyncio.timeout(1):
                 await wire.started.wait()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            await cancel_and_assert_cancelled(task)
             assert wire.closed
             async with asyncio.timeout(1):
                 attempt = await admission.start_execution().open_attempt(

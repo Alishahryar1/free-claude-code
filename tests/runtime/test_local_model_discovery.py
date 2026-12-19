@@ -27,7 +27,7 @@ from free_claude_code.runtime.provider_manager import (
     ModelCatalogPublisher,
     ProviderRuntimeManager,
 )
-from tests.assertions import require_present
+from tests.assertions import cancel_and_assert_cancelled, require_present
 from tests.runtime.catalog_support import (
     CatalogProvider,
     finish_discovery,
@@ -111,9 +111,7 @@ async def test_cancelled_local_waiter_preserves_probe_and_refresh_recovers_inven
     waiter = asyncio.create_task(manager.refresh_provider("ollama"))
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        waiter.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiter
+        await cancel_and_assert_cancelled(waiter)
         release.set()
         await finish_discovery(manager)
         assert local.list_calls == 1

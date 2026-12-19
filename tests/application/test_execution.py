@@ -31,7 +31,11 @@ from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningCapability, ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
-from tests.assertions import record_extra, require_exception_info
+from tests.assertions import (
+    cancel_and_assert_cancelled,
+    record_extra,
+    require_exception_info,
+)
 from tests.provider_calls import provider_call
 
 
@@ -1101,9 +1105,7 @@ async def test_cancelling_progress_wait_remains_cancellation() -> None:
     task = asyncio.ensure_future(anext(stream))
     await wait.started.wait()
 
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await cancel_and_assert_cancelled(task)
 
     assert provider.stream_close_calls == 1
     assert resolved_ids == ["provider"]
@@ -1137,9 +1139,7 @@ async def test_fallback_waits_for_provider_cleanup_and_obeys_cancellation(
             assert resolve.await_count == 1
             assert fallback.stream_calls == []
             if cancel:
-                reading.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await reading
+                await cancel_and_assert_cancelled(reading)
                 assert resolve.await_count == 1
             else:
                 close_wait.release.set()
@@ -1162,9 +1162,7 @@ async def test_empty_chunks_allow_caller_cancellation() -> None:
         await asyncio.sleep(0)
         assert not task.done()
         assert provider.stream_calls
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
     assert provider.stream_close_calls == 1
 
 

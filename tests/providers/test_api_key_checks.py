@@ -12,6 +12,7 @@ from free_claude_code.config.admin.credentials import CredentialSubmission
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.providers import credential_validation as validation
+from tests.assertions import cancel_and_assert_cancelled
 
 
 def mock_http(
@@ -144,8 +145,6 @@ async def test_cancelled_batch_closes_every_active_probe(
         )
     )
     await asyncio.wait_for(started.wait(), 1)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await cancel_and_assert_cancelled(task)
     assert clients and len(clients) <= validation.MAX_CONCURRENCY
     assert all(client.is_closed for client in clients)

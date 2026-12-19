@@ -8,6 +8,7 @@ from free_claude_code.api.handlers.classifier_response import classifier_respons
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from tests.assertions import cancel_and_assert_cancelled
 from tests.wire_payload import string_payload
 
 
@@ -184,9 +185,7 @@ async def test_cancellation_during_hidden_reasoning_closes_input() -> None:
 
     pending = asyncio.create_task(advance())
     await asyncio.wait_for(blocked.wait(), 1)
-    pending.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await pending
+    await cancel_and_assert_cancelled(pending)
     assert closed.is_set()
 
 

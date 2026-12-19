@@ -15,6 +15,7 @@ from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_tool_call_buffer import _frames, _response
+from tests.assertions import cancel_and_assert_cancelled
 from tests.providers.history_support import history_harness
 from tests.providers.support import assistant_history_text
 from tests.wire_payload import (
@@ -498,9 +499,7 @@ async def test_cancellation_drops_ambiguous_replay_and_closes_the_source() -> No
         await asyncio.wait_for(waiting.wait(), 1)
         assert states[0].prefix is not None
         assert states[0].prefix.text == "Hello "
-        reader.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await reader
+        await cancel_and_assert_cancelled(reader)
     finally:
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)

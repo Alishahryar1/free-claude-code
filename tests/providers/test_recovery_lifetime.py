@@ -19,6 +19,7 @@ from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
+from tests.assertions import cancel_and_assert_cancelled
 from tests.providers.test_provider_admission import _controller, _open, _status_error
 
 
@@ -93,9 +94,7 @@ async def test_cancel_between_resolved_attempts_releases_leader() -> None:
 
     task = asyncio.create_task(request())
     await asyncio.wait_for(entered.wait(), 1)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await cancel_and_assert_cancelled(task)
     next_attempt = await asyncio.wait_for(
         _open(controller.start_execution(model="a")), 1
     )
@@ -387,9 +386,7 @@ async def test_old_backoff_cancellation_cannot_detach_replacement_leader(
     leader.abandon()
     clock[0] += 1
     replacement = await _open(follower)
-    sleeping.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await sleeping
+    await cancel_and_assert_cancelled(sleeping)
     assert controller._episodes["a"].leader is follower
     assert controller._episodes["a"].probe_active
     await replacement.accept()

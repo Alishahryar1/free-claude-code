@@ -23,6 +23,7 @@ from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.assertions import cancel_and_assert_cancelled
 from tests.runtime.catalog_support import CatalogProvider, finish_discovery
 from tests.web_tools_support import StubWebToolsClient
 
@@ -128,9 +129,7 @@ async def test_independent_provider_and_cancelled_waiter_share_initialization() 
         await entered.wait()
         assert await leases[2].resolve_provider("nvidia_nim") is fast
         assert leases[2].model_info("nvidia_nim", "one") is not None
-        waiting[0].cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiting[0]
+        await cancel_and_assert_cancelled(waiting[0])
         assert not waiting[1].done()
         release.set()
         assert await waiting[1] is slow
@@ -259,9 +258,7 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
         waiting = asyncio.create_task(lease.resolve_provider("nvidia_nim"))
         await asyncio.wait_for(entered.wait(), 1)
         if cancel:
-            waiting.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await waiting
+            await cancel_and_assert_cancelled(waiting)
         else:
             with pytest.raises(ApplicationUnavailableError, match="still starting"):
                 await asyncio.wait_for(asyncio.shield(waiting), 1)
@@ -496,9 +493,7 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
     try:
         await entered.wait()
         if cancel:
-            waiting.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await waiting
+            await cancel_and_assert_cancelled(waiting)
         else:
             with pytest.raises(ApplicationUnavailableError, match="still starting"):
                 await waiting

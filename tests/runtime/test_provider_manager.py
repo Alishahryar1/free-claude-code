@@ -19,6 +19,7 @@ from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.assertions import cancel_and_assert_cancelled
 from tests.mock_calls import keyword_arguments, positional_arguments
 from tests.providers.support import bound_controller
 from tests.runtime.catalog_support import (
@@ -532,9 +533,7 @@ async def test_cancelled_replacement_does_not_cancel_owned_generation_cleanup() 
         await cleanup_started.wait()
         await refresh_started.wait()
 
-        replace_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await replace_task
+        await cancel_and_assert_cancelled(replace_task)
 
         retired = manager._retired[1]
         assert manager.current_generation_id == 2
@@ -817,9 +816,7 @@ async def test_cancelled_shutdown_retains_generation_for_retry() -> None:
     close_task = asyncio.create_task(manager.close())
     await asyncio.sleep(0)
 
-    close_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await close_task
+    await cancel_and_assert_cancelled(close_task)
 
     with pytest.raises(ApplicationUnavailableError, match="shutting down"):
         await manager.acquire()
@@ -855,9 +852,7 @@ async def test_cancelled_shutdown_reuses_the_same_owned_cleanup_task() -> None:
         close_task = asyncio.create_task(manager.close())
         await cleanup_started.wait()
 
-        close_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await close_task
+        await cancel_and_assert_cancelled(close_task)
 
         assert manager._closed is False
         assert manager._retired

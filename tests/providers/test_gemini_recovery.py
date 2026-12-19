@@ -32,6 +32,7 @@ from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
 from tests.api.test_response_streams import _serve
 from tests.api.test_unified_thinking_recovery import completed_thinking_and_text
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.gemini_support import (
     TOOLS,
@@ -669,9 +670,7 @@ async def test_gemini_cancel_closes_source_before_releasing_lease(phase: str) ->
 
     task = asyncio.create_task(consume())
     await asyncio.wait_for(entered.wait(), 2)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await cancel_and_assert_cancelled(task)
     assert closed.is_set()
     if phase != "prefetch":
         release.assert_awaited_once()

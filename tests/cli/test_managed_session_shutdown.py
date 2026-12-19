@@ -7,6 +7,7 @@ import pytest
 from free_claude_code.cli.managed.manager import ManagedClaudeSessionManager
 from free_claude_code.cli.managed.session import ManagedClaudeSession
 from free_claude_code.core.json_types import JsonObject
+from tests.assertions import cancel_and_assert_cancelled
 
 
 def _manager() -> ManagedClaudeSessionManager:
@@ -265,9 +266,7 @@ async def test_cancelled_stop_keeps_pid_registered_and_can_be_retried() -> None:
     ):
         stopping = asyncio.create_task(session.stop())
         await wait_entered.wait()
-        stopping.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await stopping
+        await cancel_and_assert_cancelled(stopping)
         unregister.assert_not_called()
 
         process.wait = AsyncMock(return_value=0)

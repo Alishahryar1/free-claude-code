@@ -32,7 +32,7 @@ from free_claude_code.runtime.codex_app_server import (
     CodexAppServer,
     CodexHarnessFactory,
 )
-from tests.assertions import require_present
+from tests.assertions import cancel_and_assert_cancelled, require_present
 from tests.code_sessions_support import FakeHarness, FakeSelection
 from tests.fixture_types import DatabaseFactory, ProgressChanges
 from tests.wire_payload import array_payload, decode_object, object_payload
@@ -624,9 +624,7 @@ async def test_cancelled_creation_waiter_retains_late_native_identity(
     try:
         creation = asyncio.create_task(native.create_thread())
         await native.rpc("test/barrier", {})
-        creation.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await creation
+        await cancel_and_assert_cancelled(creation)
         await native.rpc("test/release-create", {})
         assert native.thread_id == "native-1"
     finally:

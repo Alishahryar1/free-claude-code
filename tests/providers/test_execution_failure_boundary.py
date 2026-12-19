@@ -16,6 +16,7 @@ from free_claude_code.providers.http import (
     close_provider_stream,
 )
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
@@ -304,9 +305,7 @@ async def test_caller_cancellation_during_stream_close_propagates() -> None:
             )
         )
         await asyncio.wait_for(stream.started.wait(), timeout=1)
-        close_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await close_task
+        await cancel_and_assert_cancelled(close_task)
 
     assert stream.close_calls == 1
     trace_event.assert_not_called()

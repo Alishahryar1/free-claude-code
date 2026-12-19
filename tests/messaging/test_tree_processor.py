@@ -21,6 +21,7 @@ from free_claude_code.messaging.trees import processor as processor_module
 from free_claude_code.messaging.trees.node import MessageNode
 from free_claude_code.messaging.trees.processor import TreeQueueProcessor
 from free_claude_code.messaging.trees.runtime import MessageTree
+from tests.assertions import cancel_and_assert_cancelled
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
@@ -252,9 +253,7 @@ async def test_wait_idle_spans_successor_publication_and_completion() -> None:
         release_root.set()
         release_child.set()
         if not idle_task.done():
-            idle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await idle_task
+            await cancel_and_assert_cancelled(idle_task)
 
 
 @pytest.mark.asyncio
@@ -304,9 +303,7 @@ async def test_wait_idle_spans_pre_run_cancellation_recovery() -> None:
     finally:
         release_finish.set()
         if not idle_task.done():
-            idle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await idle_task
+            await cancel_and_assert_cancelled(idle_task)
 
 
 @pytest.mark.asyncio

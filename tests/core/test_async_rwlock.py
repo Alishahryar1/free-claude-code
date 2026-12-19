@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from free_claude_code.core.async_rwlock import AsyncReadWriteLock
+from tests.assertions import cancel_and_assert_cancelled
 
 
 @pytest.mark.asyncio
@@ -62,9 +63,7 @@ async def test_queued_writer_precedes_later_reader(cancel_writer: bool) -> None:
         await asyncio.sleep(0)
         assert order == []
         if cancel_writer:
-            writer_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await writer_task
+            await cancel_and_assert_cancelled(writer_task)
             await asyncio.wait_for(reader_task, 5)
             assert order == ["reader"]
     if not cancel_writer:
@@ -100,9 +99,7 @@ async def test_cancelled_queued_access_does_not_strand_waiters(mode: str) -> Non
     async with lock.write():
         task = asyncio.create_task(operation())
         await queued.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
     async with lock.write():
         pass
 

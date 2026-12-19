@@ -13,6 +13,7 @@ from aiohttp.abc import AbstractResolver
 
 from free_claude_code.core.web_tools import WebSearchResult
 from free_claude_code.runtime.web_tools import client as web_client
+from tests.assertions import cancel_and_assert_cancelled
 
 
 def _httpx_clients(
@@ -130,9 +131,7 @@ async def test_search_cancellation_closes_client_and_open_response(
     task = asyncio.create_task(web_client.HTTPWebToolsClient().search("held"))
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         assert len(clients) == 1 and clients[0].is_closed
         assert body.closed is cancel_during_body
     finally:
@@ -202,9 +201,7 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
     )
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         assert response_closed == [True]
         assert session_closed == [True]
         assert len(connectors) == 1 and connectors[0].closed

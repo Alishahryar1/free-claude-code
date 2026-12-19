@@ -15,6 +15,7 @@ from free_claude_code.providers.github_copilot.types import (
     CopilotUnavailable,
 )
 from free_claude_code.providers.history_replay import replay_origin
+from tests.assertions import cancel_and_assert_cancelled
 from tests.providers.copilot_support import FakeRuntime, model
 
 
@@ -28,9 +29,7 @@ async def test_cold_discovery_coalesces_and_cancelled_waiter_does_not_cancel_own
     first = asyncio.create_task(broker.snapshot())
     await runtime.model_entered.wait()
     second = asyncio.create_task(broker.snapshot())
-    first.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await first
+    await cancel_and_assert_cancelled(first)
     runtime.model_gate.set()
     assert list(await second) == ["model"]
     assert runtime.start_calls == runtime.model_calls == 1
@@ -156,9 +155,7 @@ async def test_cancelled_session_creation_is_drained_before_runtime_closes() -> 
 
     request_task = asyncio.create_task(request())
     await runtime.session_entered.wait()
-    request_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await request_task
+    await cancel_and_assert_cancelled(request_task)
     close = asyncio.create_task(broker.close())
     await asyncio.sleep(0)
     assert runtime.close_calls == 0

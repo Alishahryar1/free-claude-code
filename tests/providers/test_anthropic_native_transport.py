@@ -20,6 +20,7 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.providers.anthropic.provider import AnthropicProvider
 from free_claude_code.providers.history_replay import replay_origin
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.messages_support import Wire, messages_events, messages_sse
 from tests.providers.test_anthropic_provider import native_body, provider
@@ -441,9 +442,7 @@ async def test_cancelled_read_closes_response_without_retry(streaming: bool) -> 
     task = asyncio.create_task(collect(p, native_body(streaming)))
     try:
         await asyncio.wait_for(reading.wait(), 1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         assert closed.is_set()
         assert len(calls) == 1
     finally:

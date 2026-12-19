@@ -81,6 +81,7 @@ from free_claude_code.providers.runtime import (
     create_provider,
 )
 from free_claude_code.providers.vertex import VertexProvider
+from tests.assertions import cancel_and_assert_cancelled
 from tests.providers.support import bound_controller
 
 _BASE_ENV: dict[str, object] = {
@@ -1396,9 +1397,7 @@ async def test_cancelled_acquisition_keeps_construction_available_to_next_caller
     second = None
     try:
         await entered.wait()
-        first.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await first
+        await cancel_and_assert_cancelled(first)
         second = asyncio.create_task(runtime.resolve_provider("nvidia_nim"))
         await asyncio.sleep(0)
         release.set()
@@ -1443,9 +1442,7 @@ async def test_abandoned_creation_failure_has_no_unretrieved_exception() -> None
     loop.set_exception_handler(lambda _loop, context: errors.append(context))
     try:
         await entered.wait()
-        waiting.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiting
+        await cancel_and_assert_cancelled(waiting)
         del waiting
         release.set()
         await failed.wait()
@@ -1642,9 +1639,7 @@ async def test_cancelled_cleanup_retains_current_and_unvisited_providers() -> No
     cleanup_task = asyncio.create_task(runtime.cleanup())
     await second_started.wait()
 
-    cleanup_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await cleanup_task
+    await cancel_and_assert_cancelled(cleanup_task)
 
     assert runtime.is_cached("first") is False
     assert runtime.is_cached("second") is True

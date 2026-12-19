@@ -9,6 +9,7 @@ import pytest_asyncio
 
 from free_claude_code.messaging.delivery_failures import PlatformRateLimited
 from free_claude_code.messaging.limiter import MessagingRateLimiter
+from tests.assertions import cancel_and_assert_cancelled
 
 
 class _Limiters:
@@ -394,9 +395,7 @@ class TestMessagingRateLimiter:
         await asyncio.sleep(0)
         assert limiter._closed is True
 
-        shutdown_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await shutdown_task
+        await cancel_and_assert_cancelled(shutdown_task)
         limiter._condition.release()
 
         await limiter.shutdown(timeout=0.1)

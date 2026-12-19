@@ -48,6 +48,7 @@ from free_claude_code.providers.openai_chat import (
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_response_streams import _json_error, _serve
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.history_support import events_for
 from tests.providers.messages_support import messages_events, messages_transport
@@ -597,9 +598,7 @@ async def test_cancelled_forced_resolution_closes_attempt_and_releases_admission
         try:
             await asyncio.wait_for(entered.wait(), timeout=3)
         finally:
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            await cancel_and_assert_cancelled(task)
         assert len(bodies) == 1 and endpoint.calls == [False, True]
         execution = admission.start_execution()
         attempt = await asyncio.wait_for(

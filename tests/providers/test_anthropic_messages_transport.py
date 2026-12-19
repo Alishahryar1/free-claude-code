@@ -24,6 +24,7 @@ from free_claude_code.providers.anthropic_messages.request_policy import (
     MessagesModelCapabilities,
 )
 from free_claude_code.providers.http import maybe_await_aclose
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.messages_support import (
     Endpoint,
@@ -532,9 +533,7 @@ async def test_task_cancellation_closes_live_http_response() -> None:
 
         task = asyncio.create_task(consume())
         await entered.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         assert wire.closed
 
 

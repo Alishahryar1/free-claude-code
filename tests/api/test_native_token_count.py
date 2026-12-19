@@ -21,6 +21,7 @@ from free_claude_code.core.anthropic.tokens import (
 )
 from free_claude_code.core.json_types import JsonObject
 from tests.api.support import create_test_app, provider_manager_for_app
+from tests.assertions import cancel_and_assert_cancelled
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -261,9 +262,7 @@ async def test_native_count_retains_generation_while_waiting_for_encoder(
                 await manager.replace(Settings(MODEL="nvidia_nim/other"), commit=commit)
                 assert old_generation.active_leases == 1
                 if cancel:
-                    task.cancel()
-                    with pytest.raises(asyncio.CancelledError):
-                        await task
+                    await cancel_and_assert_cancelled(task)
                 else:
                     proceed.set()
                     response = await asyncio.wait_for(task, 2)

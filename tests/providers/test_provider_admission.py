@@ -29,6 +29,7 @@ from free_claude_code.providers.admission import (
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from free_claude_code.providers.stream_recovery import TruncatedProviderStreamError
+from tests.assertions import cancel_and_assert_cancelled
 from tests.mock_calls import keyword_arguments
 from tests.wire_payload import string_payload
 
@@ -290,9 +291,7 @@ async def test_attempt_cancellation_releases_concurrency() -> None:
         )
     )
     await entered.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await cancel_and_assert_cancelled(task)
 
     assert (
         await asyncio.wait_for(
@@ -674,9 +673,7 @@ async def test_cancelled_follower_leaves_recovery_episode() -> None:
     assert episode is not None
     assert follower_execution in episode.waiters
 
-    follower_wait.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await follower_wait
+    await cancel_and_assert_cancelled(follower_wait)
 
     assert follower_execution not in episode.waiters
 
@@ -700,9 +697,7 @@ async def test_cancelled_backoff_leader_transfers_to_a_waiter(
     follower_task = asyncio.create_task(_open(follower_execution))
     await asyncio.sleep(0)
 
-    leader_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await leader_task
+    await cancel_and_assert_cancelled(leader_task)
 
     await asyncio.sleep(0)
     assert not follower_task.done()
@@ -775,9 +770,7 @@ async def test_cancelled_probe_capacity_wait_remains_abandonable() -> None:
     queued = asyncio.create_task(_open(leader_execution))
     await asyncio.sleep(0)
     assert controller._episodes[None].probe_active
-    queued.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await queued
+    await cancel_and_assert_cancelled(queued)
     await blocker.aclose()
 
     replacement = await asyncio.wait_for(_open(controller.start_execution()), 1)
@@ -806,9 +799,7 @@ async def test_cancelled_probe_close_releases_slot_and_transfers_leadership() ->
     follower = asyncio.create_task(_open(controller.start_execution()))
     close = asyncio.create_task(scope.aclose(active_error=None))
     await asyncio.wait_for(closing.wait(), 1)
-    close.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await close
+    await cancel_and_assert_cancelled(close)
     await probe.aclose()
     replacement = await asyncio.wait_for(follower, 1)
     await replacement.accept()

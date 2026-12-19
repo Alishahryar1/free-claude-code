@@ -23,6 +23,7 @@ from free_claude_code.messaging.platforms.discord_io import (
     truncate_discord_message,
 )
 from free_claude_code.messaging.voice import Transcriber
+from tests.assertions import cancel_and_assert_cancelled
 from tests.messaging.doubles import run_immediately
 
 
@@ -620,9 +621,7 @@ class TestDiscordRuntime:
         ):
             quiesce_task = asyncio.create_task(platform.quiesce())
             await entered.wait()
-            quiesce_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await quiesce_task
+            await cancel_and_assert_cancelled(quiesce_task)
 
         await platform.close()
 

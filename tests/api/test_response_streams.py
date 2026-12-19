@@ -24,7 +24,11 @@ from free_claude_code.core.anthropic import (
 )
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from tests.assertions import record_extra, require_exception_info
+from tests.assertions import (
+    cancel_and_assert_cancelled,
+    record_extra,
+    require_exception_info,
+)
 from tests.stream_packets import packets
 from tests.wire_payload import decode_object, object_payload
 
@@ -334,9 +338,7 @@ async def test_streaming_response_releases_when_consumer_is_cancelled() -> None:
     drain_task = asyncio.create_task(_serve(response))
     await entered.wait()
 
-    drain_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await drain_task
+    await cancel_and_assert_cancelled(drain_task)
 
     assert source_closed.is_set()
     release.assert_awaited_once()
