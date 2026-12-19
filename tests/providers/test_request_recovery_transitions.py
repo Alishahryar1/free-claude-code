@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from typing import override
@@ -29,6 +29,8 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
@@ -40,34 +42,33 @@ from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.openai_chat import (
     NamedEffortReasoning,
     OpenAIChatProfile,
-    OpenAIChatProvider,
     OpenAIChatRequestPolicy,
     OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.api.asgi_support import json_error, serve_response
 from tests.api.test_hidden_stream_retries import delivered
-from tests.api.test_response_streams import _json_error, _serve
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
-from tests.providers.support import make_provider_config
-from tests.providers.test_anthropic_messages_transport import _events
-from tests.providers.test_anthropic_messages_transport import (
-    _transport as messages_transport,
-)
-from tests.providers.test_history_transports import _events_for
+from tests.providers.admission_support import trace_events
+from tests.providers.chat_support import make_chat_transport
+from tests.providers.history_support import events_for
+from tests.providers.messages_support import messages_events, messages_transport
 from tests.wire_payload import (
     array_payload,
     decode_object,
     object_array,
     object_payload,
+    string_payload,
 )
 
 
 class Endpoint:
-    def __init__(self):
-        self.calls = []
+    def __init__(self) -> None:
+        self.calls: list[bool] = []
         self.token = "original"
 
-    async def endpoint(self, *, force_refresh: bool = False):
+    async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
         self.calls.append(force_refresh)
         if force_refresh:
             self.token = "fresh"
@@ -75,16 +76,16 @@ class Endpoint:
 
 
 class Wire(httpx.AsyncByteStream, httpx2.AsyncByteStream):
-    def __init__(self, content: bytes):
+    def __init__(self, content: bytes) -> None:
         self.content = content
         self.close_calls = 0
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         yield self.content
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_calls += 1
 
 
@@ -94,10 +95,18 @@ async def _transport(
     responder: Callable[[int], tuple[int, JsonValue]],
     *,
     endpoint: Endpoint | None = None,
-):
+) -> AsyncGenerator[
+    tuple[
+        AnthropicMessagesTransport | OpenAIChatTransport | OpenAIResponsesTransport,
+        Endpoint,
+        list[JsonObject],
+        list[Wire],
+        ProviderAdmissionController,
+    ]
+]:
     endpoint = endpoint if endpoint is not None else Endpoint()
     bodies: list[JsonObject] = []
-    wires = []
+    wires: list[Wire] = []
     admission = ProviderAdmissionController(
         provider_name="TEST",
         rate_limit=1_000_000,
@@ -109,7 +118,7 @@ async def _transport(
         jitter=0,
     )
 
-    def scripted_reply(request_content: bytes):
+    def scripted_reply(request_content: bytes) -> tuple[int, dict[str, str], Wire]:
         bodies.append(decode_object(request_content))
         status, payload = responder(len(bodies))
         if status == 200:
@@ -138,7 +147,6 @@ async def _transport(
         status, headers, wire = scripted_reply(request.content)
         return httpx2.Response(status, headers=headers, stream=wire)
 
-    chat_provider: OpenAIChatProvider | None = None
     if protocol == "messages":
         client = httpx.AsyncClient(transport=httpx.MockTransport(messages_reply))
         provider = messages_transport(client, admission)
@@ -159,8 +167,7 @@ async def _transport(
                 endpoint_transport=pool,
             )
         else:
-            chat_provider = OpenAIChatProvider(
-                make_provider_config(None, "https://provider.invalid/v1/"),
+            provider = make_chat_transport(
                 profile=OpenAIChatProfile(
                     OpenAIChatRequestPolicy(
                         "TEST", ReasoningReplayMode.REASONING_CONTENT
@@ -172,19 +179,16 @@ async def _transport(
                 client=client,
                 endpoint_transport=pool,
             )
-            provider = chat_provider._chat
     try:
         yield provider, endpoint, bodies, wires, admission
     finally:
-        if chat_provider is not None:
-            await chat_provider.cleanup()
         if isinstance(client, httpx.AsyncClient):
             await client.aclose()
         else:
             await client.close()
 
 
-def _request(protocol: str):
+def _request(protocol: str) -> MessagesRequest:
     block = (
         {"type": "thinking", "thinking": "previous", "signature": "opaque-original"}
         if protocol == "messages"
@@ -211,7 +215,7 @@ def _stream(
     | OpenAIResponsesTransport,
     endpoint: Endpoint,
     request: MessagesRequest,
-):
+) -> AsyncIterator[StreamOutput]:
     if isinstance(provider, OpenAIResponsesTransport):
         return provider.stream_messages(
             request,
@@ -234,7 +238,7 @@ def _stream(
     )
 
 
-def _history_error(protocol: str):
+def _history_error(protocol: str) -> JsonObject:
     return {
         "type": "invalid_request_error",
         "code": "invalid_signature"
@@ -244,19 +248,19 @@ def _history_error(protocol: str):
     }
 
 
-def _reasoning_error():
+def _reasoning_error() -> JsonObject:
     return {
         "type": "invalid_request_error",
         "message": "Reasoning is mandatory and cannot be disabled.",
     }
 
 
-def _partial(protocol: str, text: str = ""):
+def _partial(protocol: str, text: str = "") -> list[JsonObject]:
     if protocol == "messages":
-        return _events(text)[:3] if text else _events()[:1]
+        return messages_events(text)[:3] if text != "" else messages_events()[:1]
     if protocol == "responses":
-        events = _events_for(protocol)[:1]
-        if text:
+        events = events_for(protocol)[:1]
+        if text != "":
             events.append(
                 {
                     "type": "response.output_text.delta",
@@ -269,10 +273,10 @@ def _partial(protocol: str, text: str = ""):
                 }
             )
         return events
-    chunk = deepcopy(_events_for("chat")[-1])
+    chunk = deepcopy(events_for("chat")[-1])
     array_payload(chunk["choices"])[0] = {
         "index": 0,
-        "delta": {"content": text} if text else {"role": "assistant"},
+        "delta": {"content": text} if text != "" else {"role": "assistant"},
         "finish_reason": None,
     }
     return [chunk]
@@ -291,7 +295,12 @@ def _partial(protocol: str, text: str = ""):
 )
 @pytest.mark.parametrize("stopped,public", [(True, True), (False, True), (True, False)])
 async def test_hidden_normal_stop_prevents_request_corrections(
-    protocol: str, wire: WireProtocol, failure_kind: str, stopped: bool, public: bool
+    protocol: str,
+    wire: WireProtocol,
+    failure_kind: str,
+    stopped: bool,
+    public: bool,
+    traces: list[TraceFields],
 ) -> None:
     error = (
         {
@@ -316,17 +325,17 @@ async def test_hidden_normal_stop_prevents_request_corrections(
             )
         else:
             terminal = deepcopy(events[0])
-            terminal["choices"][0].update(delta={}, finish_reason="stop")
+            object_array(terminal["choices"])[0].update(delta={}, finish_reason="stop")
             events.append(terminal)
     events.append({"type": "error", "error": error})
 
-    def callback(ordinal: int):
-        return (200, events if ordinal == 1 else _events_for(protocol))
+    def callback(ordinal: int) -> tuple[int, JsonValue]:
+        return (200, events if ordinal == 1 else events_for(protocol))
 
     async with _transport(
         protocol,
         callback,
-    ) as (provider, endpoint, bodies, wires, admission):
+    ) as (provider, endpoint, bodies, wires, _):
         if wire == "messages":
             source = _stream(provider, endpoint, _request(protocol))
         else:
@@ -339,10 +348,10 @@ async def test_hidden_normal_stop_prevents_request_corrections(
                 endpoint_context=endpoint,
             )
         if public:
-            options = {"pre_start_error_response": _json_error, "request_id": "stopped"}
+            options = {"pre_start_error_response": json_error, "request_id": "stopped"}
             response = await (
                 anthropic_sse_streaming_response(
-                    source, pre_start_error_response=_json_error, request_id="stopped"
+                    source, pre_start_error_response=json_error, request_id="stopped"
                 )
                 if wire == "messages"
                 else openai_responses_sse_streaming_response(
@@ -350,19 +359,19 @@ async def test_hidden_normal_stop_prevents_request_corrections(
                 )
             )
             if isinstance(response, StreamingResponse):
-                sent = await _serve(response)
+                sent = await serve_response(response)
                 if stopped:
                     result = b"".join(
                         message.get("body", b"") for message in sent
                     ).decode()
-                    assert error["message"] in result
+                    assert string_payload(error["message"]) in result
                     assert parse_sse_text(result)[-1].event in {
                         "error",
                         "response.failed",
                     }
             elif stopped:
                 assert response.status_code >= 400
-                assert error["message"] in bytes(response.body).decode()
+                assert string_payload(error["message"]) in bytes(response.body).decode()
             else:
                 assert isinstance(response, StreamingResponse)
         else:
@@ -377,7 +386,7 @@ async def test_hidden_normal_stop_prevents_request_corrections(
         calls = 1 if stopped else 2
         assert len(bodies) == calls
         assert all(item.close_calls == 1 for item in wires)
-        assert not admission._episodes
+        assert trace_events(traces, "provider.recovery.opened") == []
         assert endpoint.calls == (
             [False, True]
             if calls == 2 and failure_kind == "authentication"
@@ -401,7 +410,7 @@ async def test_hidden_normal_stop_prevents_request_corrections(
 async def test_mixed_recovery_keeps_one_budget_and_correction_history(
     protocol: str, exhausted: bool
 ) -> None:
-    def respond(ordinal: int):
+    def respond(ordinal: int) -> tuple[int, JsonValue]:
         if ordinal == 1:
             return 401, {"type": "authentication_error", "message": "expired"}
         if ordinal == 2:
@@ -412,7 +421,7 @@ async def test_mixed_recovery_keeps_one_budget_and_correction_history(
             return 200, _partial(protocol)
         if exhausted:
             return 503, {"type": "overloaded_error", "message": "unavailable"}
-        return 200, _events_for(protocol)
+        return 200, events_for(protocol)
 
     request = _request(protocol)
     original = deepcopy(request.model_dump())
@@ -457,7 +466,7 @@ async def test_mixed_recovery_keeps_one_budget_and_correction_history(
 async def test_refresh_allowance_survives_an_intervening_correction(
     protocol: str,
 ) -> None:
-    def respond(ordinal: int):
+    def respond(ordinal: int) -> tuple[int, JsonValue]:
         if ordinal == 2:
             return 400, _history_error(protocol)
         return 401, {"type": "authentication_error", "message": "expired"}
@@ -482,17 +491,17 @@ async def test_credential_resolution_preserves_admission_order(
         failed = False
 
         @override
-        async def endpoint(self, *, force_refresh: bool = False):
+        async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
             if force_refresh == refresh and not self.failed:
                 self.failed = True
                 self.calls.append(force_refresh)
                 raise httpx.ReadError("credential service unavailable")
             return await super().endpoint(force_refresh=force_refresh)
 
-    def respond(ordinal: int):
+    def respond(ordinal: int) -> tuple[int, JsonValue]:
         if refresh and ordinal == 1:
             return 401, {"type": "authentication_error", "message": "expired"}
-        return 200, _events_for(protocol)
+        return 200, events_for(protocol)
 
     async with _transport(protocol, respond, endpoint=FailingEndpoint()) as (
         provider,
@@ -530,7 +539,7 @@ async def test_committed_output_prevents_generation_corrections(
     events = _partial(protocol, "already visible " * 5000)
     events.append({"type": "error", "error": error})
 
-    def callback(_: object):
+    def callback(_: object) -> tuple[int, JsonValue]:
         return (200, events)
 
     async with _transport(protocol, callback) as (
@@ -559,10 +568,10 @@ async def test_cancelled_forced_resolution_closes_attempt_and_releases_admission
 
     class BlockingEndpoint(Endpoint):
         @override
-        async def endpoint(self, *, force_refresh: bool = False):
+        async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
             if force_refresh:
                 self.calls.append(force_refresh)
-                assert wires and all(wire.close_calls == 1 for wire in wires)
+                assert len(wires) > 0 and all(wire.close_calls == 1 for wire in wires)
                 entered.set()
                 await asyncio.Event().wait()
             return await super().endpoint(force_refresh=force_refresh)
@@ -572,12 +581,12 @@ async def test_cancelled_forced_resolution_closes_attempt_and_releases_admission
         | OpenAIChatTransport
         | OpenAIResponsesTransport,
         endpoint: Endpoint,
-    ):
+    ) -> list[StreamOutput]:
         return [
             event async for event in _stream(provider, endpoint, _request(protocol))
         ]
 
-    def callback(_: object):
+    def callback(_: object) -> tuple[int, JsonValue]:
         return (401, {"type": "authentication_error", "message": "expired"})
 
     async with _transport(
@@ -590,9 +599,7 @@ async def test_cancelled_forced_resolution_closes_attempt_and_releases_admission
         try:
             await asyncio.wait_for(entered.wait(), timeout=3)
         finally:
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            await cancel_and_assert_cancelled(task)
         assert len(bodies) == 1 and endpoint.calls == [False, True]
         execution = admission.start_execution()
         attempt = await asyncio.wait_for(
@@ -607,7 +614,7 @@ async def test_cancelled_forced_resolution_closes_attempt_and_releases_admission
 async def test_committed_chat_continuation_has_separate_body_correction_scope(
     failure_kind: str,
 ) -> None:
-    def respond(ordinal: int):
+    def respond(ordinal: int) -> tuple[int, JsonValue]:
         if ordinal == 1:
             return 200, _partial("chat", "already visible " * 5000)
         if ordinal == 2:
@@ -618,7 +625,7 @@ async def test_committed_chat_continuation_has_separate_body_correction_scope(
                 "message": "stream_options is unsupported",
             }
         completed = _partial("chat", "completed")
-        completed[-1]["choices"][0]["finish_reason"] = "stop"
+        object_array(completed[-1]["choices"])[0]["finish_reason"] = "stop"
         return 200, completed
 
     async with _transport("chat", respond) as (provider, endpoint, bodies, wires, _):

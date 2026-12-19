@@ -75,7 +75,7 @@ def test_local_provider_not_running_is_missing_env_skip(
     monkeypatch.setattr("smoke.lib.local_providers.httpx.get", fake_get)
 
     with pytest.raises(pytest.skip.Exception) as excinfo:
-        first_local_provider_model_id(
+        _ = first_local_provider_model_id(
             "llamacpp",
             "http://127.0.0.1:8080/v1",
             timeout_s=45,
@@ -93,7 +93,7 @@ def test_local_provider_empty_model_list_is_missing_env_skip(
     monkeypatch.setattr("smoke.lib.local_providers.httpx.get", fake_get)
 
     with pytest.raises(pytest.skip.Exception) as excinfo:
-        first_local_provider_model_id(
+        _ = first_local_provider_model_id(
             "lmstudio",
             "http://127.0.0.1:1234/v1",
             timeout_s=45,
@@ -116,6 +116,6 @@ def test_rapid_mlx_auth_failure_skips_smoke(
         fake_get,
     )
     with pytest.raises(pytest.skip.Exception, match=f"HTTP {status}"):
-        first_local_provider_model_id(
+        _ = first_local_provider_model_id(
             "rapid_mlx", "http://localhost:8000/v1", timeout_s=45
         )

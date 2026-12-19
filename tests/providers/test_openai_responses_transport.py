@@ -1,15 +1,13 @@
 """Contracts for the standard API-key OpenAI Responses transport."""
 
 import asyncio
-import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator
 from copy import deepcopy
-from typing import Any, override
+from typing import override
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.response_collection import collect_response
@@ -25,18 +23,27 @@ from free_claude_code.core.openai_responses import (
     ResponsesToolPolicy,
     build_responses_chat_request,
 )
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.openai_chat.stream_output import (
     ChatStreamUsage,
     CompletedToolCall,
     ResponsesChatStreamOutput,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
-from tests.core.openai_responses.test_client_tool_discovery import AGENTS, SEARCH
+from tests.assertions import cancel_pending
+from tests.core.openai_responses.discovery_tools import AGENTS, SEARCH
 from tests.provider_calls import provider_call
+from tests.providers.responses_support import (
+    collect_native,
+    completed_event,
+    completed_response,
+    responses_client,
+    responses_sse,
+    responses_transport,
+    text_delta,
+)
 from tests.providers.support import (
     REASONING_ON,
-    immediate_admission,
     without_empty_reasoning,
 )
 from tests.public_stream import delivered
@@ -76,7 +83,7 @@ async def test_tolerant_classifier_corrects_required_reasoning(
 ) -> None:
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         bodies.append(body)
         if object_payload(body.get("reasoning", {})).get("effort") == "none":
@@ -84,20 +91,22 @@ async def test_tolerant_classifier_corrects_required_reasoning(
                 return httpx2.Response(
                     200,
                     headers={"content-type": "text/event-stream"},
-                    text=_sse({"type": "error", **error, "sequence_number": 0}),
+                    text=responses_sse(
+                        {"type": "error", **error, "sequence_number": 0}
+                    ),
                 )
             return httpx2.Response(400, json={"error": error})
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_text_delta("<severity>0</severity>"), _completed_event()),
+            text=responses_sse(text_delta("<severity>0</severity>"), completed_event()),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
         output = [
             frame
-            async for event in _transport(client).stream_messages(
+            async for event in responses_transport(client).stream_messages(
                 _request(max_tokens=64, thinking={"type": "disabled"}),
                 provider_call(
                     "public",
@@ -128,110 +137,6 @@ def _request(**overrides: object) -> MessagesRequest:
     return MessagesRequest.model_validate(payload)
 
 
-def _completed_response(
-    *,
-    model: str = "upstream-model",
-    input_tokens: int = 8,
-    cached_tokens: int = 3,
-    output_tokens: int = 2,
-) -> JsonObject:
-    return {
-        "id": "resp_test",
-        "created_at": 0,
-        "error": None,
-        "incomplete_details": None,
-        "instructions": None,
-        "metadata": None,
-        "model": model,
-        "object": "response",
-        "output": [],
-        "parallel_tool_calls": True,
-        "temperature": None,
-        "tool_choice": "auto",
-        "tools": [],
-        "top_p": None,
-        "background": False,
-        "conversation": None,
-        "max_output_tokens": None,
-        "max_tool_calls": None,
-        "previous_response_id": None,
-        "prompt": None,
-        "prompt_cache_key": None,
-        "reasoning": None,
-        "safety_identifier": None,
-        "service_tier": "default",
-        "status": "completed",
-        "text": {"format": {"type": "text"}, "verbosity": "medium"},
-        "top_logprobs": 0,
-        "truncation": "disabled",
-        "usage": {
-            "input_tokens": input_tokens,
-            "input_tokens_details": {"cached_tokens": cached_tokens},
-            "output_tokens": output_tokens,
-            "output_tokens_details": {"reasoning_tokens": 0},
-            "total_tokens": input_tokens + output_tokens,
-        },
-        "user": None,
-        "store": False,
-    }
-
-
-def _text_delta(text: str, *, sequence: int = 0) -> dict[str, object]:
-    return {
-        "type": "response.output_text.delta",
-        "sequence_number": sequence,
-        "item_id": "item_text",
-        "output_index": 0,
-        "content_index": 0,
-        "delta": text,
-        "logprobs": [],
-    }
-
-
-def _completed_event(*, sequence: int = 1) -> dict[str, object]:
-    return {
-        "type": "response.completed",
-        "sequence_number": sequence,
-        "response": _completed_response(),
-    }
-
-
-def _sse(*events: Mapping[str, object]) -> str:
-    return "".join(f"data: {json.dumps(event)}\n\n" for event in events)
-
-
-def _client(
-    handler: Callable[[httpx2.Request], httpx2.Response],
-    *,
-    api_key: str = "test-key",
-) -> AsyncOpenAI:
-    return AsyncOpenAI(
-        api_key=api_key,
-        base_url="https://provider.invalid/v1",
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
-    )
-
-
-def _transport(
-    client: AsyncOpenAI,
-    *,
-    max_attempts: int = 5,
-    tool_policy: ResponsesToolPolicy = ResponsesToolPolicy(),
-):
-    return OpenAIResponsesTransport(
-        client=client,
-        admission=immediate_admission(
-            provider_name="TEST_RESPONSES",
-            max_attempts=max_attempts,
-        ),
-        provider_name="TEST_RESPONSES",
-        read_timeout_s=120.0,
-        log_raw_sse_events=False,
-        tool_policy=tool_policy,
-    )
-
-
 async def _collect(
     transport: OpenAIResponsesTransport,
     request: MessagesRequest | None = None,
@@ -239,7 +144,7 @@ async def _collect(
     public: bool = False,
 ) -> list[str]:
     stream = transport.stream_messages(
-        request or _request(),
+        request if request is not None else _request(),
         provider_call(
             "public-model",
             request_id="req_responses",
@@ -250,27 +155,6 @@ async def _collect(
     if public:
         return [await delivered(stream, "messages")]
     return list(await collect_response(stream, protocol="messages"))
-
-
-async def _collect_native(
-    transport: OpenAIResponsesTransport,
-    request: OpenAIResponsesRequest,
-    *,
-    reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-    public: bool = False,
-) -> list[str]:
-    stream = transport.stream_responses(
-        request,
-        provider_call(
-            "public-model",
-            request_id="req_native_responses",
-            reasoning=reasoning,
-            input_tokens=11,
-        ),
-    )
-    if public:
-        return [await delivered(stream, "responses")]
-    return list(await collect_response(stream, protocol="responses"))
 
 
 @pytest.mark.asyncio
@@ -298,13 +182,13 @@ async def test_default_transport_keeps_native_tool_capabilities() -> None:
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_completed_event()),
+            text=responses_sse(completed_event()),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        await _collect_native(
-            _transport(client),
+        await collect_native(
+            responses_transport(client),
             OpenAIResponsesRequest(model="example", tools=tools, input=history),
         )
     finally:
@@ -323,27 +207,27 @@ async def test_tool_adaptation_retries_start_with_fresh_event_state() -> None:
         created = {
             "type": "response.created",
             "sequence_number": 100 if attempts == 1 else 0,
-            "response": {**_completed_response(), "status": "in_progress"},
+            "response": {**completed_response(), "status": "in_progress"},
         }
         text = (
-            _sse(created)
+            responses_sse(created)
             if attempts == 1
-            else _sse(
-                created, _text_delta("hello", sequence=1), _completed_event(sequence=2)
+            else responses_sse(
+                created, text_delta("hello", sequence=1), completed_event(sequence=2)
             )
         )
         return httpx2.Response(
             200, headers={"content-type": "text/event-stream"}, text=text
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        transport = _transport(
+        transport = responses_transport(
             client,
             max_attempts=2,
             tool_policy=ResponsesToolPolicy(custom_tools_as_functions=True),
         )
-        chunks = await _collect_native(
+        chunks = await collect_native(
             transport,
             OpenAIResponsesRequest(
                 model="example",
@@ -368,7 +252,7 @@ async def test_concurrent_requests_do_not_share_tool_identities() -> None:
             self.content = content
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             await asyncio.wait_for(both_started.wait(), timeout=5)
             yield self.content.encode()
 
@@ -387,11 +271,11 @@ async def test_concurrent_requests_do_not_share_tool_identities() -> None:
             "status": "completed",
         }
         response = {
-            **_completed_response(),
+            **completed_response(),
             "output": [call],
             "metadata": {"owner": body["input"]},
         }
-        events = _sse(
+        events = responses_sse(
             {
                 "type": "response.output_item.added",
                 "sequence_number": 0,
@@ -426,14 +310,14 @@ async def test_concurrent_requests_do_not_share_tool_identities() -> None:
             stream=ResponseStream(events),
         )
 
-    client = _client(handler)
-    transport = _transport(
+    client = responses_client(handler)
+    transport = responses_transport(
         client, tool_policy=ResponsesToolPolicy(custom_tools_as_functions=True)
     )
     try:
         chunks = await asyncio.gather(
             *[
-                _collect_native(
+                collect_native(
                     transport,
                     OpenAIResponsesRequest(
                         model="example",
@@ -554,13 +438,13 @@ async def test_chat_custom_history_replays_with_native_wire_compatible_ids(
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_completed_event()),
+            text=responses_sse(completed_event()),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        await _collect_native(
-            _transport(
+        await collect_native(
+            responses_transport(
                 client,
                 tool_policy=ResponsesToolPolicy(custom_tools_as_functions=adapt_custom),
             ),
@@ -597,8 +481,8 @@ async def test_chat_custom_history_replays_with_native_wire_compatible_ids(
 @pytest.mark.asyncio
 async def test_native_responses_preserves_request_and_upstream_event_identity() -> None:
     captured: list[JsonObject] = []
-    created_response = {
-        **_completed_response(model="upstream-model"),
+    created_response: JsonObject = {
+        **completed_response(model="upstream-model"),
         "created_at": 1788587503,
         "status": "in_progress",
         "output": [],
@@ -609,11 +493,11 @@ async def test_native_responses_preserves_request_and_upstream_event_identity() 
         "sequence_number": 0,
         "response": created_response,
     }
-    delta = _text_delta("hello", sequence=1)
+    delta = text_delta("hello", sequence=1)
     completed = {
-        **_completed_event(sequence=2),
+        **completed_event(sequence=2),
         "response": {
-            **_completed_response(),
+            **completed_response(),
             "created_at": 1788587503,
             "completed_at": 1788587504,
         },
@@ -626,7 +510,7 @@ async def test_native_responses_preserves_request_and_upstream_event_identity() 
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(created, delta, completed),
+            text=responses_sse(created, delta, completed),
         )
 
     request = OpenAIResponsesRequest.model_validate(
@@ -639,9 +523,9 @@ async def test_native_responses_preserves_request_and_upstream_event_identity() 
             "future_option": {"enabled": True},
         }
     )
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        chunks = await _collect_native(_transport(client), request)
+        chunks = await collect_native(responses_transport(client), request)
     finally:
         await client.close()
 
@@ -683,7 +567,7 @@ async def test_native_responses_applies_resolved_reasoning_override() -> None:
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_completed_event()),
+            text=responses_sse(completed_event()),
         )
 
     request = OpenAIResponsesRequest.model_validate(
@@ -693,10 +577,10 @@ async def test_native_responses_applies_resolved_reasoning_override() -> None:
             "reasoning": {"effort": "high", "summary": "detailed"},
         }
     )
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        await _collect_native(
-            _transport(client),
+        await collect_native(
+            responses_transport(client),
             request,
             reasoning=ReasoningPolicy.off(),
         )
@@ -713,8 +597,8 @@ async def test_native_response_failed_retries_before_public_commitment() -> None
     def handler(_request: httpx2.Request) -> httpx2.Response:
         nonlocal attempts
         attempts += 1
-        created_response = {
-            **_completed_response(),
+        created_response: JsonObject = {
+            **completed_response(),
             "id": f"resp_attempt_{attempts}",
             "status": "in_progress",
             "output": [],
@@ -742,9 +626,9 @@ async def test_native_response_failed_retries_before_public_commitment() -> None
             events = (created, failed)
         else:
             completed = {
-                **_completed_event(sequence=1),
+                **completed_event(sequence=1),
                 "response": {
-                    **_completed_response(),
+                    **completed_response(),
                     "id": "resp_attempt_2",
                 },
             }
@@ -752,13 +636,15 @@ async def test_native_response_failed_retries_before_public_commitment() -> None
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(*events),
+            text=responses_sse(*events),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     request = OpenAIResponsesRequest(model="upstream-model", input="hello")
     try:
-        chunks = await _collect_native(_transport(client, max_attempts=2), request)
+        chunks = await collect_native(
+            responses_transport(client, max_attempts=2), request
+        )
     finally:
         await client.close()
 
@@ -783,7 +669,7 @@ async def test_context_failure_event_is_canonical_and_not_retried(
         "type": "response.failed",
         "sequence_number": 0,
         "response": {
-            **_completed_response(),
+            **completed_response(),
             "status": "failed",
             "error": {
                 "message": "maximum context reached",
@@ -799,17 +685,17 @@ async def test_context_failure_event_is_canonical_and_not_retried(
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(failed),
+            text=responses_sse(failed),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
         with pytest.raises(ExecutionFailure) as exc_info:
             if wire_api == "messages":
-                await _collect(_transport(client, max_attempts=2))
+                await _collect(responses_transport(client, max_attempts=2))
             else:
-                await _collect_native(
-                    _transport(client, max_attempts=2),
+                await collect_native(
+                    responses_transport(client, max_attempts=2),
                     OpenAIResponsesRequest(model="upstream-model", input="hello"),
                 )
     finally:
@@ -840,17 +726,17 @@ async def test_top_level_context_error_is_canonical_and_not_retried(
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(failed),
+            text=responses_sse(failed),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
         with pytest.raises(ExecutionFailure) as exc_info:
             if wire_api == "messages":
-                await _collect(_transport(client, max_attempts=2))
+                await _collect(responses_transport(client, max_attempts=2))
             else:
-                await _collect_native(
-                    _transport(client, max_attempts=2),
+                await collect_native(
+                    responses_transport(client, max_attempts=2),
                     OpenAIResponsesRequest(model="upstream-model", input="hello"),
                 )
     finally:
@@ -869,7 +755,7 @@ async def test_native_committed_truncation_emits_one_failed_terminal() -> None:
         "type": "response.created",
         "sequence_number": 0,
         "response": {
-            **_completed_response(),
+            **completed_response(),
             "status": "in_progress",
             "output": [],
             "usage": None,
@@ -882,14 +768,14 @@ async def test_native_committed_truncation_emits_one_failed_terminal() -> None:
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(created, _text_delta(committed, sequence=1)),
+            text=responses_sse(created, text_delta(committed, sequence=1)),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     request = OpenAIResponsesRequest(model="upstream-model", input="hello")
     try:
-        chunks = await _collect_native(
-            _transport(client, max_attempts=2), request, public=True
+        chunks = await collect_native(
+            responses_transport(client, max_attempts=2), request, public=True
         )
     finally:
         await client.close()
@@ -905,7 +791,7 @@ async def test_native_committed_truncation_emits_one_failed_terminal() -> None:
 
 @pytest.mark.asyncio
 async def test_interrupted_discovery_can_continue_through_native_transport() -> None:
-    bodies: list[dict[str, Any]] = []
+    bodies: list[JsonObject] = []
     saved_text = "Saved work" * 7_000
     user: JsonObject = {"role": "user", "content": "Find an agent"}
     retry: JsonObject = {"role": "user", "content": "Continue"}
@@ -925,7 +811,7 @@ async def test_interrupted_discovery_can_continue_through_native_transport() -> 
             "type": "response.created",
             "sequence_number": 0,
             "response": {
-                **_completed_response(),
+                **completed_response(),
                 "status": "in_progress",
                 "usage": None,
             },
@@ -942,7 +828,7 @@ async def test_interrupted_discovery_can_continue_through_native_transport() -> 
             events = [
                 created,
                 # Release text through the public boundary before the source fails.
-                _text_delta(saved_text, sequence=1),
+                text_delta(saved_text, sequence=1),
                 {
                     "type": "response.output_item.done",
                     "sequence_number": 2,
@@ -959,7 +845,7 @@ async def test_interrupted_discovery_can_continue_through_native_transport() -> 
                     "type": "response.failed",
                     "sequence_number": 4,
                     "response": {
-                        **_completed_response(),
+                        **completed_response(),
                         "status": "failed",
                         "error": error,
                         "output": [sibling, call],
@@ -991,7 +877,7 @@ async def test_interrupted_discovery_can_continue_through_native_transport() -> 
                 {
                     "type": "response.completed",
                     "sequence_number": 3,
-                    "response": {**_completed_response(), "output": [complete]},
+                    "response": {**completed_response(), "output": [complete]},
                 },
             ]
         else:
@@ -1010,13 +896,15 @@ async def test_interrupted_discovery_can_continue_through_native_transport() -> 
             assert "agents__spawn_agent" in [
                 object_payload(tool)["name"] for tool in array_payload(body["tools"])
             ]
-            events = [created, _completed_event()]
+            events = [created, completed_event()]
         return httpx2.Response(
-            200, headers={"content-type": "text/event-stream"}, text=_sse(*events)
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=responses_sse(*events),
         )
 
-    client = _client(handler)
-    transport = _transport(
+    client = responses_client(handler)
+    transport = responses_transport(
         client,
         max_attempts=2,
         tool_policy=ResponsesToolPolicy(
@@ -1028,7 +916,7 @@ async def test_interrupted_discovery_can_continue_through_native_transport() -> 
         first = OpenAIResponsesRequest(model="example", input=history, tools=[SEARCH])
         original = first.model_dump()
         events = parse_sse_text(
-            "".join(await _collect_native(transport, first, public=True))
+            "".join(await collect_native(transport, first, public=True))
         )
         assert first.model_dump() == original
         failed = events[-1].data["response"]
@@ -1040,7 +928,7 @@ async def test_interrupted_discovery_can_continue_through_native_transport() -> 
         history.extend([*object_array(object_payload(failed)["output"]), retry])
         second = OpenAIResponsesRequest(model="example", input=history, tools=[SEARCH])
         original = deepcopy(history)
-        events = parse_sse_text("".join(await _collect_native(transport, second)))
+        events = parse_sse_text("".join(await collect_native(transport, second)))
         assert history == original
         assert events[-1].event == "response.completed"
         complete = object_array(object_payload(events[-1].data["response"])["output"])[
@@ -1061,7 +949,7 @@ async def test_interrupted_discovery_can_continue_through_native_transport() -> 
         )
         events = parse_sse_text(
             "".join(
-                await _collect_native(
+                await collect_native(
                     transport,
                     OpenAIResponsesRequest(
                         model="example", input=history, tools=[SEARCH]
@@ -1071,7 +959,7 @@ async def test_interrupted_discovery_can_continue_through_native_transport() -> 
         )
         assert events[-1].event == "response.completed"
         with pytest.raises(InvalidRequestError, match="usable input"):
-            await _collect_native(
+            await collect_native(
                 transport,
                 OpenAIResponsesRequest(
                     model="example",
@@ -1099,21 +987,21 @@ async def test_native_response_incomplete_is_a_normal_terminal() -> None:
         "type": "response.incomplete",
         "sequence_number": 1,
         "response": {
-            **_completed_response(),
+            **completed_response(),
             "status": "incomplete",
             "incomplete_details": {"reason": "max_output_tokens"},
         },
     }
-    client = _client(
+    client = responses_client(
         lambda _request: httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(incomplete),
+            text=responses_sse(incomplete),
         )
     )
     request = OpenAIResponsesRequest(model="upstream-model", input="hello")
     try:
-        chunks = await _collect_native(_transport(client), request)
+        chunks = await collect_native(responses_transport(client), request)
     finally:
         await client.close()
 
@@ -1129,7 +1017,7 @@ async def test_context_incomplete_reason_is_canonical_failure(wire_api: str) -> 
         "type": "response.incomplete",
         "sequence_number": 0,
         "response": {
-            **_completed_response(),
+            **completed_response(),
             "status": "incomplete",
             "incomplete_details": {"reason": "model_context_window_exceeded"},
         },
@@ -1141,17 +1029,17 @@ async def test_context_incomplete_reason_is_canonical_failure(wire_api: str) -> 
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(incomplete),
+            text=responses_sse(incomplete),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
         with pytest.raises(ExecutionFailure) as exc_info:
             if wire_api == "messages":
-                await _collect(_transport(client, max_attempts=2))
+                await _collect(responses_transport(client, max_attempts=2))
             else:
-                await _collect_native(
-                    _transport(client, max_attempts=2),
+                await collect_native(
+                    responses_transport(client, max_attempts=2),
                     OpenAIResponsesRequest(model="upstream-model", input="hello"),
                 )
     finally:
@@ -1164,16 +1052,16 @@ async def test_context_incomplete_reason_is_canonical_failure(wire_api: str) -> 
 
 @pytest.mark.asyncio
 async def test_native_response_stops_at_terminal_before_trailing_ping() -> None:
-    client = _client(
+    client = responses_client(
         lambda _request: httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_completed_event(), {"type": "ping"}),
+            text=responses_sse(completed_event(), {"type": "ping"}),
         )
     )
     request = OpenAIResponsesRequest(model="upstream-model", input="hello")
     try:
-        chunks = await _collect_native(_transport(client), request)
+        chunks = await collect_native(responses_transport(client), request)
     finally:
         await client.close()
 
@@ -1192,12 +1080,12 @@ async def test_standard_responses_preserves_public_fields_and_usage() -> None:
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_text_delta("hello"), _completed_event()),
+            text=responses_sse(text_delta("hello"), completed_event()),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        chunks = await _collect(_transport(client))
+        chunks = await _collect(responses_transport(client))
     finally:
         await client.close()
 
@@ -1231,15 +1119,15 @@ async def test_standard_responses_preserves_public_fields_and_usage() -> None:
 async def test_standard_responses_maps_reasoning_and_tool_calls(
     incomplete_reason: str | None, stop_reason: str
 ) -> None:
-    terminal = _completed_event(sequence=4)
+    terminal = completed_event(sequence=4)
     if incomplete_reason is not None:
         terminal["type"] = "response.incomplete"
         terminal["response"] = {
-            **_completed_response(),
+            **completed_response(),
             "status": "incomplete",
             "incomplete_details": {"reason": incomplete_reason},
         }
-    events: tuple[dict[str, object], ...] = (
+    events: tuple[JsonObject, ...] = (
         {
             "type": "response.reasoning_summary_text.delta",
             "sequence_number": 0,
@@ -1284,15 +1172,15 @@ async def test_standard_responses_maps_reasoning_and_tool_calls(
         terminal,
     )
 
-    client = _client(
+    client = responses_client(
         lambda _request: httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(*events),
+            text=responses_sse(*events),
         )
     )
     try:
-        chunks = await _collect(_transport(client))
+        chunks = await _collect(responses_transport(client))
     finally:
         await client.close()
 
@@ -1358,27 +1246,27 @@ async def test_standard_responses_preserves_refusal_text_and_terminal(
         )
     events.append(
         {
-            **_completed_event(sequence=2),
-            "response": {**_completed_response(), "output": [item]},
+            **completed_event(sequence=2),
+            "response": {**completed_response(), "output": [item]},
         }
     )
     if incomplete:
         events[-1]["type"] = "response.incomplete"
         events[-1]["response"] = {
-            **_completed_response(),
+            **completed_response(),
             "status": "incomplete",
             "incomplete_details": {"reason": "max_output_tokens"},
             "output": [item],
         }
-    client = _client(
+    client = responses_client(
         lambda _request: httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(*events),
+            text=responses_sse(*events),
         )
     )
     try:
-        chunks = await _collect(_transport(client))
+        chunks = await _collect(responses_transport(client))
     finally:
         await client.close()
 
@@ -1405,12 +1293,12 @@ async def test_retryable_open_failure_retries_inside_one_transport() -> None:
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_text_delta("recovered"), _completed_event()),
+            text=responses_sse(text_delta("recovered"), completed_event()),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        chunks = await _collect(_transport(client))
+        chunks = await _collect(responses_transport(client))
     finally:
         await client.close()
 
@@ -1428,9 +1316,9 @@ async def test_early_truncated_retry_has_one_visible_lifecycle() -> None:
         nonlocal attempts
         attempts += 1
         body = (
-            _sse(_text_delta("discarded"))
+            responses_sse(text_delta("discarded"))
             if attempts == 1
-            else _sse(_text_delta("kept"), _completed_event())
+            else responses_sse(text_delta("kept"), completed_event())
         )
         return httpx2.Response(
             200,
@@ -1438,9 +1326,9 @@ async def test_early_truncated_retry_has_one_visible_lifecycle() -> None:
             text=body,
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        chunks = await _collect(_transport(client))
+        chunks = await _collect(responses_transport(client))
     finally:
         await client.close()
 
@@ -1466,13 +1354,13 @@ async def test_sdk_stream_interruptions_retry_before_commit(
 ) -> None:
     class InterruptedBody(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             if buffered:
-                yield _sse(
+                yield responses_sse(
                     {
                         "type": "response.created",
                         "sequence_number": 0,
-                        "response": {**_completed_response(), "status": "in_progress"},
+                        "response": {**completed_response(), "status": "in_progress"},
                     }
                 ).encode()
             raise error_type("connection interrupted")
@@ -1491,16 +1379,16 @@ async def test_sdk_stream_interruptions_retry_before_commit(
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_text_delta("recovered"), _completed_event()),
+            text=responses_sse(text_delta("recovered"), completed_event()),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        transport = _transport(client, max_attempts=2)
+        transport = responses_transport(client, max_attempts=2)
         chunks = (
             await _collect(transport)
             if wire_api == "messages"
-            else await _collect_native(
+            else await collect_native(
                 transport, OpenAIResponsesRequest(model="upstream-model", input="hello")
             )
         )
@@ -1524,10 +1412,10 @@ async def test_exhausted_5xx_uses_exact_attempt_budget() -> None:
             json={"error": {"message": "busy", "type": "server_error"}},
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
         with pytest.raises(ExecutionFailure) as exc_info:
-            await _collect(_transport(client))
+            await _collect(responses_transport(client))
     finally:
         await client.close()
 
@@ -1546,12 +1434,14 @@ async def test_post_commit_truncation_is_not_replayed() -> None:
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_text_delta(committed)),
+            text=responses_sse(text_delta(committed)),
         )
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        chunks = await _collect(_transport(client, max_attempts=1), public=True)
+        chunks = await _collect(
+            responses_transport(client, max_attempts=1), public=True
+        )
     finally:
         await client.close()
     assert parse_sse_text("".join(chunks))[-1].event == "error"
@@ -1567,7 +1457,7 @@ class _BlockingBody(httpx2.AsyncByteStream):
         self.closed = asyncio.Event()
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         self.entered.set()
         await asyncio.Event().wait()
         yield b""
@@ -1580,16 +1470,16 @@ class _BlockingBody(httpx2.AsyncByteStream):
 @pytest.mark.asyncio
 async def test_cancellation_closes_the_sdk_stream() -> None:
     body = _BlockingBody()
-    client = _client(
+    client = responses_client(
         lambda _request: httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
             stream=body,
         )
     )
-    task = asyncio.create_task(_collect(_transport(client)))
+    task = asyncio.create_task(_collect(responses_transport(client)))
     await asyncio.wait_for(body.entered.wait(), timeout=5)
-    task.cancel()
+    cancel_pending(task)
     try:
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -1600,13 +1490,13 @@ async def test_cancellation_closes_the_sdk_stream() -> None:
 
 @pytest.mark.asyncio
 async def test_startup_rejects_fields_responses_cannot_represent() -> None:
-    client = _client(lambda _request: httpx2.Response(500))
-    transport = _transport(client)
+    client = responses_client(lambda _request: httpx2.Response(500))
+    transport = responses_transport(client)
     request = _request(stop_sequences=["done"])
 
     try:
         with pytest.raises(InvalidRequestError, match="stop_sequences"):
-            transport.stream_messages(
+            _ = transport.stream_messages(
                 request,
                 provider_call(
                     request.model,
@@ -1622,13 +1512,13 @@ async def test_startup_rejects_fields_responses_cannot_represent() -> None:
 async def test_claude_artifact_pattern_is_portable_on_the_sdk_wire() -> None:
     captured = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         captured.append(body)
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_text_delta("ok"), _completed_event()),
+            text=responses_sse(text_delta("ok"), completed_event()),
         )
 
     pattern = r"^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,200}$"
@@ -1647,9 +1537,9 @@ async def test_claude_artifact_pattern_is_portable_on_the_sdk_wire() -> None:
             }
         ]
     )
-    client = _client(handler)
+    client = responses_client(handler)
     try:
-        await _collect(_transport(client), request)
+        await _collect(responses_transport(client), request)
     finally:
         await client.close()
     assert len(captured) == 1
@@ -1660,8 +1550,8 @@ async def test_claude_artifact_pattern_is_portable_on_the_sdk_wire() -> None:
     regex = re.compile(
         string_payload(object_payload(object_payload(properties)["name"])["pattern"])
     )
-    assert regex.fullmatch("demo")
-    assert not regex.fullmatch("bad\U000e0001name")
+    assert regex.fullmatch("demo") is not None
+    assert regex.fullmatch("bad\U000e0001name") is None
     assert request.tools is not None
     assert request.tools[0].input_schema is not None
     assert request.tools[0].input_schema["properties"]["name"]["pattern"] == pattern
@@ -1677,10 +1567,10 @@ async def test_stream_sends_headers_as_they_were_when_created(entry: str) -> Non
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_sse(_completed_event()),
+            text=responses_sse(completed_event()),
         )
 
-    transport = _transport(_client(handler))
+    transport = responses_transport(responses_client(handler))
     call = provider_call("public-model")
     headers = {"x-session": "request-a"}
     if entry == "messages":

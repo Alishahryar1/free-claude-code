@@ -1,9 +1,7 @@
 """Outbound HTTP for web_search / web_fetch with operation-scoped resources."""
 
 import asyncio
-import codecs
 import socket
-from collections.abc import AsyncIterator
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
@@ -15,6 +13,7 @@ from free_claude_code.application.web_tools.ports import (
     WebFetchEgressPolicy,
     WebFetchEgressViolation,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.web_tools import WebFetchResult, WebSearchResult
 
 from . import constants
@@ -30,33 +29,25 @@ from .egress import (
     StreamAddress,
     get_validated_stream_addrinfos_for_egress,
 )
-from .parsers import HTMLTextParser, MetaCharsetParser, SearchResultParser
-
-
-async def _iter_response_body_under_cap(
-    response: httpx.Response, max_bytes: int
-) -> AsyncIterator[bytes]:
-    if max_bytes <= 0:
-        return
-    received = 0
-    async for chunk in response.aiter_bytes(chunk_size=65_536):
-        if received >= max_bytes:
-            break
-        remaining = max_bytes - received
-        if len(chunk) <= remaining:
-            received += len(chunk)
-            yield chunk
-            if received >= max_bytes:
-                break
-        else:
-            yield chunk[:remaining]
-            break
+from .parsers import (
+    HTMLTextParser,
+    SearchResultParser,
+    declared_html_charset,
+    text_encoding,
+)
 
 
 async def _read_response_body_capped(response: httpx.Response, max_bytes: int) -> bytes:
-    return b"".join(
-        [piece async for piece in _iter_response_body_under_cap(response, max_bytes)]
-    )
+    if max_bytes <= 0:
+        return b""
+    remaining = max_bytes
+    parts: list[bytes] = []
+    async for chunk in response.aiter_bytes(chunk_size=65_536):
+        parts.append(chunk[:remaining])
+        remaining -= len(chunk)
+        if remaining <= 0:
+            break
+    return b"".join(parts)
 
 
 _NUMERIC_RESOLVE_FLAGS = socket.AI_NUMERICHOST | socket.AI_NUMERICSERV
@@ -72,7 +63,7 @@ def getaddrinfo_rows_to_resolve_results(
         if family == socket.AF_INET6:
             if len(sockaddr) != 4:
                 continue
-            if sockaddr[3]:
+            if sockaddr[3] != 0:
                 resolved_host, port = socket.getnameinfo(sockaddr, _NAME_RESOLVE_FLAGS)
             else:
                 resolved_host, port = sockaddr[:2]
@@ -139,59 +130,6 @@ async def _drain_aiohttp_body_capped(
             break
 
 
-def _text_encoding(charset: str | None) -> str:
-    """Return a usable text codec name from a charset label, defaulting to utf-8."""
-    if isinstance(charset, str) and charset:
-        try:
-            name = codecs.lookup(charset).name
-            b"a".decode(name, "replace")  # rejects non-text codecs such as base64
-            return name
-        except LookupError, ValueError:
-            pass
-    return "utf-8"
-
-
-# HTML decodes these labels with a wider codec than Python's codec of the same
-# name (WHATWG Encoding Standard), e.g. iso-8859-1 as windows-1252.
-_HTML_DECODERS = {
-    "ascii": "cp1252",
-    "iso8859-1": "cp1252",
-    "iso8859-9": "cp1254",
-    "iso8859-11": "cp874",
-    "tis-620": "cp874",
-    "shift_jis": "cp932",
-    "gb2312": "gb18030",
-    "gbk": "gb18030",
-    "euc_kr": "cp949",
-    "big5": "big5hkscs",
-}
-_BOM_CODECS = (
-    (codecs.BOM_UTF8, "utf-8-sig"),
-    (codecs.BOM_UTF16_LE, "utf-16"),
-    (codecs.BOM_UTF16_BE, "utf-16"),
-)
-
-
-def _declared_html_charset(body: bytes) -> str | None:
-    """Return the charset a <meta> tag declares in the first 1024 bytes, as browsers prescan.
-
-    A byte order mark wins over the tag, as in browsers. A page that can
-    declare UTF-16 in ASCII bytes is not UTF-16, so that maps to utf-8.
-    """
-    for bom, codec in _BOM_CODECS:
-        if body.startswith(bom):
-            return codec
-    parser = MetaCharsetParser()
-    # latin-1 maps each byte to one character, so ASCII markup reads unchanged.
-    parser.feed(body[:1024].decode("latin-1"))
-    if parser.charset is None:
-        return None
-    charset = _text_encoding(parser.charset)
-    if charset.startswith("utf-16"):
-        return "utf-8"
-    return _HTML_DECODERS.get(charset, charset)
-
-
 class HTTPWebToolsClient:
     """Stateless adapter; each call owns its HTTP resources until completion."""
 
@@ -208,9 +146,8 @@ class HTTPWebToolsClient:
                 params={"q": query},
             ) as response,
         ):
-            response.raise_for_status()
             body_bytes = await _read_response_body_capped(
-                response, constants.MAX_WEB_FETCH_RESPONSE_BYTES
+                response.raise_for_status(), constants.MAX_WEB_FETCH_RESPONSE_BYTES
             )
         text = body_bytes.decode("utf-8", errors="replace")
         parser = SearchResultParser()
@@ -227,7 +164,7 @@ class HTTPWebToolsClient:
             addr_infos = await asyncio.to_thread(
                 get_validated_stream_addrinfos_for_egress, current_url, egress
             )
-            host = urlparse(current_url).hostname or ""
+            host = text_or(urlparse(current_url).hostname, "")
             results = getaddrinfo_rows_to_resolve_results(host, addr_infos)
             resolver = _PinnedEgressStaticResolver(results)
             connector = TCPConnector(
@@ -253,7 +190,7 @@ class HTTPWebToolsClient:
                                 f"({constants.MAX_WEB_FETCH_REDIRECTS})"
                             )
                         location = response.headers.get("location")
-                        if not location or not location.strip():
+                        if location in (None, "") or location.strip() == "":
                             raise WebFetchEgressViolation(
                                 "web_fetch redirect response missing Location header"
                             )
@@ -267,9 +204,9 @@ class HTTPWebToolsClient:
                         response, constants.MAX_WEB_FETCH_RESPONSE_BYTES
                     )
                     charset = response.charset
-                    if not charset and "html" in content_type.lower():
-                        charset = _declared_html_charset(body_bytes)
-                    encoding = _text_encoding(charset)
+                    if charset in (None, "") and "html" in content_type.lower():
+                        charset = declared_html_charset(body_bytes)
+                    encoding = text_encoding(charset)
             finally:
                 await connector.close()
 
@@ -281,7 +218,7 @@ class HTTPWebToolsClient:
         if "html" in content_type.lower():
             parser = HTMLTextParser()
             parser.feed(text)
-            title = parser.title or final_url
+            title = text_or(parser.title, final_url)
             data = "\n".join(parser.text_parts)
         return WebFetchResult(
             url=final_url,

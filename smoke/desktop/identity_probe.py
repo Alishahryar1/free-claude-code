@@ -18,10 +18,10 @@ from pystray import Icon, Menu, MenuItem
 from free_claude_code.core.json_types import JsonObject
 
 
-def write_report(output: Path, report: JsonObject):
+def write_report(output: Path, report: JsonObject) -> None:
     pending = output.with_suffix(".pending")
-    pending.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    pending.replace(output)
+    _ = pending.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    _ = pending.replace(output)
 
 
 class _Bundle(Protocol):
@@ -79,7 +79,7 @@ def process_report() -> JsonObject:
         "tiktoken._tiktoken",
     ]
     for extension in extensions:
-        import_module(extension)
+        _ = import_module(extension)
     from free_claude_code.cli.launchers.common import server_command
 
     return {

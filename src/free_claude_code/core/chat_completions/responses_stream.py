@@ -10,7 +10,14 @@ from ..history_replay import (
     encode_replay,
     protected_reasoning,
 )
-from ..json_types import JsonObject, JsonValue, json_object, json_objects
+from ..json_types import (
+    JsonObject,
+    JsonValue,
+    json_object,
+    json_object_or_empty,
+    json_objects,
+    json_objects_or_empty,
+)
 from ..openai_responses import responses_event_index
 from .response import ChatOutput, chat_failure
 
@@ -61,16 +68,16 @@ class ChatResponsesStream:
                     (
                         i
                         for i, known in self._items.items()
-                        if item.get("id") and known.get("id") == item["id"]
+                        if bool(item.get("id")) and known.get("id") == item["id"]
                     ),
                     position,
                 )
                 events.extend(self._item(index, item, complete=True))
-            reason = "tool_calls" if self._calls else "stop"
+            reason = "tool_calls" if self._calls != 0 else "stop"
             if event_type == "response.incomplete":
-                incomplete = json_object(response.get("incomplete_details") or {}).get(
-                    "reason"
-                )
+                incomplete = json_object_or_empty(
+                    response.get("incomplete_details")
+                ).get("reason")
                 if incomplete not in ("max_output_tokens", "content_filter"):
                     raise chat_failure(
                         f"Chat cannot represent Responses incomplete reason {incomplete}"
@@ -166,7 +173,7 @@ class ChatResponsesStream:
         self, index: int, field: str, value: str, position: int
     ) -> list[str]:
         key = (index, field, position)
-        if value and key not in self._emitted_parts:
+        if value != "" and key not in self._emitted_parts:
             if field in {"reasoning", "summary"} and any(
                 owner == index and channel == field
                 for owner, channel, _ in self._emitted_parts
@@ -210,7 +217,7 @@ class ChatResponsesStream:
             "reasoning_text",
         }:
             raise chat_failure(f"Chat cannot represent Responses content {kind}")
-        if part.get("annotations"):
+        if bool(part.get("annotations")):
             raise chat_failure("Chat cannot represent native Responses annotations")
         return self._snapshot_text(
             index,
@@ -231,7 +238,7 @@ class ChatResponsesStream:
         events: list[str] = []
         if kind in ("message", "reasoning"):
             for field in ("summary", "content"):
-                for position, part in enumerate(json_objects(item.get(field) or [])):
+                for position, part in enumerate(json_objects_or_empty(item.get(field))):
                     events.extend(self._part(index, position, part))
             if complete and kind == "reasoning" and protected_reasoning(item):
                 events.extend(
@@ -250,7 +257,7 @@ class ChatResponsesStream:
         ):
             return []
         name = item.get("name", "")
-        if not isinstance(name, str) or not name:
+        if not isinstance(name, str) or name == "":
             raise chat_failure("Responses function call requires a name")
         arguments = item.get("arguments", self._arguments.get(index, ""))
         if not isinstance(arguments, str) or not arguments.startswith(
@@ -258,7 +265,7 @@ class ChatResponsesStream:
         ):
             raise chat_failure("Responses changed streamed function arguments")
         call_id = item.get("call_id")
-        if not isinstance(call_id, str) or not call_id or call_id in self._reserved:
+        if not isinstance(call_id, str) or call_id == "" or call_id in self._reserved:
             call_id = f"call_{uuid4().hex}"
         self._reserved.add(call_id)
         events = self._output.tool(self._calls, call_id, name, arguments)

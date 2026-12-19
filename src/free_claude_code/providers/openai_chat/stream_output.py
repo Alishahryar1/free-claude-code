@@ -12,7 +12,7 @@ from free_claude_code.core.anthropic.streaming import (
 )
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.history_replay import ReplayOrigin
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
     ReasoningBlockState,
     ResponseBlockCompleter,
@@ -148,7 +148,7 @@ class ChatStreamOutput(ABC):
     ) -> list[str]:
         events: list[str] = []
         if source in self._open_reasoning_sources:
-            if opaque:
+            if len(opaque) > 0:
                 events.extend(self._attach_reasoning_replay(opaque.pop(0), source))
             events.extend(self._stop_reasoning_block(source))
             self._open_reasoning_sources.remove(source)
@@ -157,13 +157,13 @@ class ChatStreamOutput(ABC):
         return events
 
     def emit_opaque_reasoning(self, data: str) -> list[str]:
-        if not data:
+        if data == "":
             return []
         self._content_started = True
         return self._emit_opaque_reasoning(data)
 
     def defer_opaque_reasoning(self, data: str) -> None:
-        if data:
+        if data != "":
             self._pending_opaque.append(data)
 
     def flush_reasoning_replay(self) -> list[str]:
@@ -182,8 +182,8 @@ class ChatStreamOutput(ABC):
         events: list[str] = []
         if self.reasoning_replay is not None:
             events.extend(self.reasoning_replay.before_content(self))
-        if self._open_reasoning_sources and not (
-            self.reasoning_replay and self.reasoning_replay.active
+        if len(self._open_reasoning_sources) > 0 and not (
+            self.reasoning_replay is not None and self.reasoning_replay.active
         ):
             for source in sorted(self._open_reasoning_sources):
                 events.extend(self.complete_reasoning_record([], source=source))
@@ -401,28 +401,32 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
     ) -> None:
         super().__init__(input_tokens=input_tokens)
         self._request = tool_adapter.original
-        self._response_model = response_model or self._request.model
+        self._response_model = (
+            response_model if response_model not in (None, "") else self._request.model
+        )
         self._response_id = new_response_id()
         self._created_at = int(time.time())
         self._ledger = ResponsesOutputLedger()
         tool_events = tool_adapter.event_adapter()
-        self._events = ResponseEventBuilder(tool_events.feed if tool_events else None)
+        self._events = ResponseEventBuilder(
+            tool_events.feed if tool_events is not None else None
+        )
         self._completer = ResponseBlockCompleter(
             self._ledger,
             events=self._events,
         )
         self._text_state: TextBlockState | None = None
         self._reasoning_states: dict[int, ReasoningBlockState] = {}
-        self._usage: dict[str, object] | None = None
+        self._usage: JsonObject | None = None
         self._started = False
 
     def _response_payload(
         self,
         *,
         status: str,
-        error: Mapping[str, object] | None = None,
+        error: Mapping[str, JsonValue] | None = None,
         incomplete_details: Mapping[str, str] | None = None,
-    ) -> dict[str, object]:
+    ) -> JsonObject:
         return {
             "id": self._response_id,
             "object": "response",
@@ -488,7 +492,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         if summary:
             added = (
                 ""
-                if state.summary_parts
+                if len(state.summary_parts) > 0
                 else self._events.reasoning_summary_part(
                     state.item_id, state.output_index, "", done=False
                 )
@@ -498,7 +502,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
                 state.item_id, state.output_index, content, done=False
             )
         state.text_parts.append(content)
-        if not content:
+        if content == "":
             return ""
         return self._events.reasoning_text_delta(
             state.item_id, state.output_index, content
@@ -519,12 +523,12 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
                 reasoning_output_item(state, status="in_progress"),
             )
         ]
-        self._ledger.pop_active_block(state.index)
+        self._ledger.discard_active_block(state.index)
         events.extend(self._completer.complete_block(state))
         return events
 
     def _attach_reasoning_replay(self, data: str, source: int) -> list[str]:
-        if state := self._reasoning_states.get(source):
+        if (state := self._reasoning_states.get(source)) is not None:
             state.encrypted_content = data
         return []
 
@@ -532,7 +536,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         state = self._reasoning_states.pop(source, None)
         if state is None:
             return []
-        self._ledger.pop_active_block(state.index)
+        self._ledger.discard_active_block(state.index)
         return self._completer.complete_block(state)
 
     def _start_text_block(self) -> list[str]:
@@ -558,7 +562,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
 
     def _emit_text_delta(self, content: str) -> str:
         state = self._text_state
-        if state is None or not content:
+        if state is None or content == "":
             return ""
         state.text_parts.append(content)
         return self._events.output_text_delta(
@@ -570,7 +574,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         self._text_state = None
         if state is None:
             return []
-        self._ledger.pop_active_block(state.index)
+        self._ledger.discard_active_block(state.index)
         return self._completer.complete_block(state)
 
     def _emit_complete_tool(
@@ -622,7 +626,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         )
 
 
-def _responses_usage(usage: ChatStreamUsage) -> dict[str, object]:
+def _responses_usage(usage: ChatStreamUsage) -> JsonObject:
     cached_tokens = usage.cached_tokens
     if (
         not isinstance(cached_tokens, int)

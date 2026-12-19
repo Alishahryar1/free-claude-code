@@ -21,8 +21,8 @@ def server_environment(
     env: Mapping[str, str], *, caller_home: bool
 ) -> Generator[dict[str, str]]:
     child_env = dict(env)
-    child_env.pop(_CONFIG_DIR, None)
-    child_env.pop(_SOURCE_DIR, None)
+    _ = child_env.pop(_CONFIG_DIR, None)
+    _ = child_env.pop(_SOURCE_DIR, None)
     if caller_home:
         yield child_env
         return
@@ -31,7 +31,7 @@ def server_environment(
     directory = TemporaryDirectory(prefix="fcc-smoke-")
     try:
         private = Path(directory.name)
-        atomic_write_managed_config(snapshot.managed, path=private / ".env")
+        _ = atomic_write_managed_config(snapshot.managed, path=private / ".env")
         child_env[_CONFIG_DIR] = str(private)
         child_env[_SOURCE_DIR] = str(snapshot.path.parent)
         yield child_env

@@ -1,29 +1,36 @@
 """Outbound request, parsing, and resource ownership with no network access."""
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Mapping
+from types import SimpleNamespace
 from typing import override
 from urllib.parse import quote
 
 import httpx
 import pytest
+from aiohttp import TCPConnector
 from aiohttp.abc import AbstractResolver
 
 from free_claude_code.core.web_tools import WebSearchResult
 from free_claude_code.runtime.web_tools import client as web_client
+from free_claude_code.runtime.web_tools.parsers import (
+    declared_html_charset,
+    text_encoding,
+)
+from tests.assertions import cancel_and_assert_cancelled
 
 
 def _httpx_clients(
     monkeypatch: pytest.MonkeyPatch,
     handler: Callable[[httpx.Request], httpx.Response]
     | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
-):
+) -> list[httpx.AsyncClient]:
     original_client = httpx.AsyncClient
     clients = []
 
     def construct(
         *, timeout: float, follow_redirects: bool, headers: Mapping[str, str]
-    ):
+    ) -> httpx.AsyncClient:
         client = original_client(
             timeout=timeout,
             follow_redirects=follow_redirects,
@@ -41,7 +48,7 @@ def _httpx_clients(
 async def test_search_request_parsing_limit_and_client_closure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         assert str(request.url).startswith("https://lite.duckduckgo.com/lite/")
         assert request.url.params["q"] == "query & details"
         assert "free-claude-code/" in request.headers["User-Agent"]
@@ -62,6 +69,30 @@ async def test_search_request_parsing_limit_and_client_closure(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cap", [500, 65_536])
+async def test_search_stops_at_the_response_byte_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    cap: int,
+) -> None:
+    link = b'<a href="/l/?uddg=https%3A%2F%2Fexample.com">First</a>'
+    later = b'<a href="/l/?uddg=https%3A%2F%2Fother.example">Later</a>'
+
+    class Results(httpx.AsyncByteStream):
+        @override
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield (link.rjust(cap) + later).ljust(65_536)
+            pytest.fail("Search read another chunk after reaching the limit")
+
+    monkeypatch.setattr(web_client.constants, "MAX_WEB_FETCH_RESPONSE_BYTES", cap)
+    clients = _httpx_clients(
+        monkeypatch, lambda request: httpx.Response(200, stream=Results())
+    )
+    results = await web_client.HTTPWebToolsClient().search("test")
+    assert results == [WebSearchResult(title="First", url="https://example.com")]
+    assert clients[0].is_closed
+
+
+@pytest.mark.asyncio
 async def test_search_decodes_result_urls_and_titles_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -72,7 +103,7 @@ async def test_search_decodes_result_urls_and_titles_once(
         "https://example.com/caf%C3%A9",
     ]
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         links = [
             f'<a href="/l/?uddg={quote(url, safe="")}&amp;rut=x">Title {index}</a>'
             for index, url in enumerate(targets)
@@ -83,7 +114,7 @@ async def test_search_decodes_result_urls_and_titles_once(
         )
         return httpx.Response(200, text="".join(links))
 
-    _httpx_clients(monkeypatch, handle)
+    _ = _httpx_clients(monkeypatch, handle)
     result = await web_client.HTTPWebToolsClient().search("query")
     assert result == [
         *(
@@ -107,18 +138,18 @@ async def test_search_cancellation_closes_client_and_open_response(
         closed = False
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             entered.set()
             await asyncio.Event().wait()
             yield b""
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             self.closed = True
 
     body = Body()
 
-    async def handle(request: object):
+    async def handle(request: object) -> httpx.Response:
         if not cancel_during_body:
             entered.set()
             await asyncio.Event().wait()
@@ -128,14 +159,12 @@ async def test_search_cancellation_closes_client_and_open_response(
     task = asyncio.create_task(web_client.HTTPWebToolsClient().search("held"))
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         assert len(clients) == 1 and clients[0].is_closed
         assert body.closed is cancel_during_body
     finally:
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 
@@ -154,18 +183,20 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
     connectors = []
     original_connector = web_client.TCPConnector
 
-    def connector(*, resolver: AbstractResolver, force_close: bool):
+    def connector(*, resolver: AbstractResolver, force_close: bool) -> TCPConnector:
         value = original_connector(resolver=resolver, force_close=force_close)
         connectors.append(value)
         return value
 
-    async def chunks(_size):
+    async def chunks(_size: int) -> AsyncIterator[bytes]:
         entered.set()
         await asyncio.Event().wait()
         yield b""
 
     @asynccontextmanager
-    async def response(url: str, *, allow_redirects: bool):
+    async def response(
+        url: str, *, allow_redirects: bool
+    ) -> AsyncGenerator[SimpleNamespace]:
         assert url == "https://8.8.8.8/"
         assert allow_redirects is False
         try:
@@ -181,7 +212,7 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             response_closed.append(True)
 
     @asynccontextmanager
-    async def session(**kwargs: object):
+    async def session(**kwargs: object) -> AsyncGenerator[SimpleNamespace]:
         assert kwargs["connector"] is connectors[-1]
         try:
             yield SimpleNamespace(get=response)
@@ -198,15 +229,13 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
     )
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await cancel_and_assert_cancelled(task)
         assert response_closed == [True]
         assert session_closed == [True]
         assert len(connectors) == 1 and connectors[0].closed
     finally:
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 
@@ -218,6 +247,15 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             {"content-type": "text/html"},
             None,
             b"<html><head><title>Test Title</title></head><body><p>Hello world</p></body></html>",
+            "Test Title",
+            "Hello world",
+        ),
+        (
+            {"content-type": "text/html"},
+            None,
+            b"<html><head><title>Test Title</title></head><body>"
+            b'<svg viewBox="0 0 24 24"><title>Open menu</title><path d=""/></svg>'
+            b"<svg/><p>Hello world</p></body></html>",
             "Test Title",
             "Hello world",
         ),
@@ -326,16 +364,18 @@ async def test_fetch_charset_and_content_type_handling(
 
     from free_claude_code.application.web_tools.ports import WebFetchEgressPolicy
 
-    async def chunks(_size):
+    async def chunks(_size: int) -> AsyncIterator[bytes]:
         yield body
 
-    def raise_for_unread_encoding():
-        if charset:
+    def raise_for_unread_encoding() -> str:
+        if charset not in (None, ""):
             return charset
         raise RuntimeError("Cannot compute fallback encoding of a not yet read body")
 
     @asynccontextmanager
-    async def response(url: str, *, allow_redirects: bool):
+    async def response(
+        url: str, *, allow_redirects: bool
+    ) -> AsyncGenerator[SimpleNamespace]:
         assert url == "https://8.8.8.8/"
         assert allow_redirects is False
         yield SimpleNamespace(
@@ -349,7 +389,7 @@ async def test_fetch_charset_and_content_type_handling(
         )
 
     @asynccontextmanager
-    async def session(**kwargs: object):
+    async def session(**kwargs: object) -> AsyncGenerator[SimpleNamespace]:
         yield SimpleNamespace(get=response)
 
     monkeypatch.setattr(web_client, "ClientSession", session)
@@ -379,7 +419,7 @@ async def test_fetch_charset_and_content_type_handling(
     ],
 )
 def test_text_encoding(charset: str | None, expected: str) -> None:
-    assert web_client._text_encoding(charset) == expected
+    assert text_encoding(charset) == expected
 
 
 @pytest.mark.parametrize(
@@ -419,4 +459,4 @@ def test_text_encoding(charset: str | None, expected: str) -> None:
     ],
 )
 def test_declared_html_charset(body: bytes, expected: str | None) -> None:
-    assert web_client._declared_html_charset(body) == expected
+    assert declared_html_charset(body) == expected

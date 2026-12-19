@@ -19,7 +19,7 @@ Checks (in order):
   suppressions   Ban type ignores and legacy future annotations
   ruff-format    uv run ruff format
   ruff-check     uv run ruff check --fix
-  pyrefly        uv run pyrefly check
+  pyrefly        uv run pyrefly check --error-stale-baseline
   pytest         uv run pytest -v --tb=short
   playwright     Install Chromium and run deterministic Admin browser tests
   macos-desktop  Build and test the native app (macOS GUI required, --only)
@@ -154,7 +154,7 @@ run_ruff_check() {
 
 run_pyrefly() {
     step "pyrefly check"
-    run uv run pyrefly check
+    run uv run pyrefly check --error-stale-baseline
 }
 
 run_pytest() {

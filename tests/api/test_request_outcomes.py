@@ -2,13 +2,12 @@
 
 import asyncio
 import json
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from loguru import logger
 from starlette.types import Message, Receive, Scope, Send
 
 from free_claude_code.api.request_ids import RequestCorrelationMiddleware
@@ -22,25 +21,11 @@ from free_claude_code.core.request_outcomes import (
     record_request_route,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from tests.api.asgi_support import http_scope
 from tests.api.support import create_test_app
-from tests.api.test_request_lifetime import _http_scope
 
 if TYPE_CHECKING:
     from loguru import Record
-
-
-@pytest.fixture
-def outcomes() -> Iterator[list[Record]]:
-    records: list[Record] = []
-    sink = logger.add(
-        lambda message: records.append(message.record),
-        level="INFO",
-        filter=lambda record: record["extra"].get("event") == "request.completed",
-    )
-    try:
-        yield records
-    finally:
-        logger.remove(sink)
 
 
 class OutcomeProvider:
@@ -48,15 +33,19 @@ class OutcomeProvider:
         self.result = result
         self.started = asyncio.Event()
 
-    async def stream_messages(self, request: object, call: object):
+    async def stream_messages(
+        self, request: object, call: object
+    ) -> AsyncIterator[StreamOutput]:
         async for chunk in self._stream("messages"):
             yield chunk
 
-    async def stream_responses(self, request: object, call: object):
+    async def stream_responses(
+        self, request: object, call: object
+    ) -> AsyncIterator[StreamOutput]:
         async for chunk in self._stream("responses"):
             yield chunk
 
-    async def _stream(self, wire_api: str):
+    async def _stream(self, wire_api: str) -> AsyncIterator[StreamOutput]:
         failure = ExecutionFailure(
             FailureKind.RATE_LIMIT, 429, "private error text", True
         )
@@ -166,7 +155,9 @@ def test_fallback_records_selected_provider_without_logging_failed_attempt(
         "open_router": OutcomeProvider("success"),
     }
 
-    def resolve_provider_2(name: str, _api_key_number: int, **kwargs: object):
+    def resolve_provider_2(
+        name: str, _api_key_number: int, **kwargs: object
+    ) -> OutcomeProvider:
         return providers[name]
 
     with (
@@ -271,12 +262,12 @@ async def test_disconnect_logs_cancellation_after_cleanup(
     await frames.put({"type": "http.request", "body": json.dumps(payload).encode()})
     sent = []
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     with patch("free_claude_code.api.routes.resolve_provider", return_value=provider):
         app = create_test_app(Settings())
-        scope = _http_scope(f"/v1/{wire_api}")
+        scope = http_scope(f"/v1/{wire_api}")
         scope["headers"] = [(b"content-type", b"application/json")]
         task = asyncio.create_task(app(scope, frames.get, send))
         try:
@@ -286,7 +277,7 @@ async def test_disconnect_logs_cancellation_after_cleanup(
                 await frames.put({"type": "http.disconnect"})
                 await task
         finally:
-            task.cancel()
+            _ = task.cancel()
             await asyncio.gather(task, return_exceptions=True)
     assert len(outcomes) == 1
     fields = outcomes[0]["extra"]
@@ -310,18 +301,18 @@ async def test_disconnect_logs_cancellation_after_cleanup(
 async def test_other_endpoints_do_not_emit_inference_outcomes(
     outcomes: list[Record], path: str, method: str
 ) -> None:
-    async def app(scope: object, receive: object, send: Send):
+    async def app(scope: object, receive: object, send: Send) -> None:
         assert current_request_outcome.get() is None
         await send({"type": "http.response.start", "status": 200})
         await send({"type": "http.response.body", "body": b"{}"})
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "http.disconnect"}
 
-    async def send(message: object):
+    async def send(message: object) -> None:
         pass
 
-    await RequestOutcomeMiddleware(app)(_http_scope(path, method=method), receive, send)
+    await RequestOutcomeMiddleware(app)(http_scope(path, method=method), receive, send)
     assert outcomes == []
 
 
@@ -332,7 +323,7 @@ async def test_other_endpoints_do_not_emit_inference_outcomes(
 async def test_delivery_outcomes_preserve_control_flow(
     outcomes: list[Record], ending: str
 ) -> None:
-    async def app(scope: object, receive: Receive, send: Send):
+    async def app(scope: object, receive: Receive, send: Send) -> None:
         if ending == "exception":
             raise ValueError("private exception message")
         if ending == "cancelled":
@@ -341,16 +332,16 @@ async def test_delivery_outcomes_preserve_control_flow(
         await send({"type": "http.response.body", "body": b"{}"})
         await receive()
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "http.disconnect"}
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         if ending == "send_failure" and message["type"] == "http.response.body":
             raise OSError("connection closed")
 
     middleware = RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))
     if ending == "late_disconnect":
-        await middleware(_http_scope(), receive, send)
+        await middleware(http_scope(), receive, send)
     else:
         with pytest.raises(
             {
@@ -359,7 +350,7 @@ async def test_delivery_outcomes_preserve_control_flow(
                 "send_failure": OSError,
             }[ending]
         ):
-            await middleware(_http_scope(), receive, send)
+            await middleware(http_scope(), receive, send)
     assert len(outcomes) == 1
     fields = outcomes[0]["extra"]
     assert (
@@ -388,7 +379,7 @@ async def test_wire_observation_preserves_split_utf8_body(
     chunks = [frame[index : index + 2] for index in range(0, len(frame), 2)]
     sent = []
 
-    async def app(scope: object, receive: object, send: Send):
+    async def app(scope: object, receive: object, send: Send) -> None:
         await send(
             {
                 "type": "http.response.start",
@@ -400,14 +391,14 @@ async def test_wire_observation_preserves_split_utf8_body(
             await send({"type": "http.response.body", "body": chunk, "more_body": True})
         await send({"type": "http.response.body", "body": b""})
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "http.disconnect"}
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     await RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))(
-        _http_scope(), receive, send
+        http_scope(), receive, send
     )
     assert b"".join(message.get("body", b"") for message in sent) == frame
     assert len(outcomes) == 1
@@ -425,7 +416,7 @@ async def test_successful_named_events_skip_json_decoding(
         b'event: response.completed\ndata: {"type":"response.completed","response":{"output":[]}}\n\n'
     )
 
-    async def app(scope: object, receive: object, send: Send):
+    async def app(scope: object, receive: object, send: Send) -> None:
         await send(
             {
                 "type": "http.response.start",
@@ -435,17 +426,17 @@ async def test_successful_named_events_skip_json_decoding(
         )
         await send({"type": "http.response.body", "body": frame})
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "http.disconnect"}
 
-    async def send(message: object):
+    async def send(message: object) -> None:
         pass
 
     with patch(
         "free_claude_code.core.anthropic.sse.json.loads", wraps=json.loads
     ) as loads:
         await RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))(
-            _http_scope("/v1/responses"), receive, send
+            http_scope("/v1/responses"), receive, send
         )
     loads.assert_not_called()
     assert len(outcomes) == 1
@@ -459,7 +450,7 @@ async def test_overlapping_requests_keep_separate_outcomes(
     ready = asyncio.Event()
     count = 0
 
-    async def app(scope: Scope, receive: object, send: Send):
+    async def app(scope: Scope, receive: object, send: Send) -> None:
         nonlocal count
         query_string: bytes = scope["query_string"]
         name = query_string.decode()
@@ -471,15 +462,15 @@ async def test_overlapping_requests_keep_separate_outcomes(
         await send({"type": "http.response.start", "status": 200})
         await send({"type": "http.response.body", "body": b"{}"})
 
-    async def receive():
+    async def receive() -> Message:
         await asyncio.Event().wait()
         return {"type": "http.disconnect"}
 
-    async def send(message: object):
+    async def send(message: object) -> None:
         pass
 
     middleware = RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))
-    scopes = [_http_scope(), _http_scope()]
+    scopes = [http_scope(), http_scope()]
     for scope, name in zip(scopes, [b"first", b"second"], strict=True):
         scope["query_string"] = name
     async with asyncio.timeout(5):

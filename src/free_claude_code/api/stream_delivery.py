@@ -10,6 +10,7 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.text import text_or
 
 from .generation_paths import WireApi
 from .stream_publication import PacketPublication
@@ -86,17 +87,20 @@ class PublicResponseStream(AsyncIterator[str]):
         except (Exception, BaseExceptionGroup) as exc:
             self._done = True
             self._publication.discard_held_starts()
-            failure = find_execution_failure(exc) or exc
+            match = find_execution_failure(exc)
+            failure = match if match is not None else exc
             if self._terminal_frame is None:
                 raise
             if self._terminal_failure_observer is not None:
                 self._terminal_failure_observer(failure)
             frame = self._terminal_frame(
-                self._publication.start_frame or self._initial_chunk,
+                text_or(self._publication.start_frame, self._initial_chunk),
                 self._latest_chunk,
                 failure,
             )
-            return self._publish_packet(StreamOutput((frame,)), synthetic=True) or frame
+            return text_or(
+                self._publish_packet(StreamOutput((frame,)), synthetic=True), frame
+            )
 
     def _publish_packet(self, packet: StreamOutput, *, synthetic: bool) -> str | None:
         draft = deepcopy(self._publication)

@@ -39,20 +39,20 @@ def release_paths(paths: list[str]) -> list[str]:
 def release_kind(title: str, paths: list[str]) -> str | None:
     match = PREFIX.fullmatch(title)
     released = release_paths(paths)
-    if not match and RESERVED.match(title):
+    if match is None and RESERVED.match(title) is not None:
         raise ValueError(
             "Use exactly patch: , minor: , or major: followed by a description"
         )
-    if released and not match:
+    if len(released) > 0 and match is None:
         raise ValueError("Release changes require a patch: , minor: , or major: title")
-    if not released and match:
+    if len(released) == 0 and match is not None:
         raise ValueError("A non-release PR must not use a release prefix")
-    return match[1] if match else None
+    return match[1] if match is not None else None
 
 
 def next_version(previous: str, kind: str) -> str:
     match = VERSION.fullmatch(previous)
-    if not match:
+    if match is None:
         raise ValueError(f"Invalid release version: {previous}")
     major, minor, patch = map(int, match.groups())
     if kind == "major":
@@ -112,10 +112,13 @@ def check(base: str, head: str, title: str) -> None:
     base = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}")
     head = git("rev-parse", "--verify", "--end-of-options", f"{head}^{{commit}}")
     paths = changed_paths(git("merge-base", base, head), head)
-    print("Release changes: " + (", ".join(release_paths(paths)) or "none"))
+    changes = release_paths(paths)
+    print("Release changes: " + (", ".join(changes) if len(changes) > 0 else "none"))
     kind = release_kind(title, paths)
     check_packaging(head)
-    print(f"Version policy passed: {kind or 'no release'}")
+    print(
+        f"Version policy passed: {(kind if kind not in (None, '') else 'no release')}"
+    )
 
 
 class _Arguments(argparse.Namespace):
@@ -127,14 +130,13 @@ class _Arguments(argparse.Namespace):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base")
-    parser.add_argument("--head", required=True)
-    parser.add_argument("--title")
-    parser.add_argument("--pr-json", type=Path)
-    args = _Arguments()
-    parser.parse_args(namespace=args)
+    _ = parser.add_argument("--base")
+    _ = parser.add_argument("--head", required=True)
+    _ = parser.add_argument("--title")
+    _ = parser.add_argument("--pr-json", type=Path)
+    args = parser.parse_args(namespace=_Arguments())
     try:
-        if args.pr_json:
+        if args.pr_json is not None:
             pr: _PullRequest = json.loads(args.pr_json.read_text(encoding="utf-8"))
             if pr["head"]["sha"] != git(
                 "rev-parse", "--verify", "--end-of-options", f"{args.head}^{{commit}}"
@@ -143,7 +145,7 @@ def main() -> int:
             base, title = pr["base"]["sha"], pr["title"]
         else:
             base, title = args.base, args.title
-        if not base or title is None:
+        if base in (None, "") or title is None:
             raise ValueError("Provide --pr-json or both --base and --title")
         check(base, args.head, title)
     except (

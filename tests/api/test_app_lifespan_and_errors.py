@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,6 +15,7 @@ from free_claude_code.application.errors import (
     InvalidRequestError,
 )
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.readiness import InitializationWait
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_tasks import run_sync_owned
@@ -30,10 +30,12 @@ from free_claude_code.runtime.application import (
 from free_claude_code.runtime.asgi import RuntimeASGIApp
 from free_claude_code.runtime.bootstrap import _create_transcriber, build_asgi_app
 from free_claude_code.runtime.configuration import ConfigurationService
+from free_claude_code.runtime.messaging_service import MessagingService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.api.support import create_test_app
 from tests.assertions import record_extra
 from tests.mock_calls import positional_arguments
+from tests.providers.admission_support import capture_bindings
 from tests.wire_payload import object_payload, response_object
 
 
@@ -42,7 +44,7 @@ def _settings(**updates: object) -> Settings:
 
 
 @pytest.fixture(autouse=True)
-def _redirect_fcc_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def _redirect_fcc_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
@@ -103,7 +105,7 @@ def test_generation_http_errors_convert_structured_details_to_text(path: str) ->
     detail = {"reason": "invalid request"}
 
     @app.delete(path)
-    async def _raise_http_exception():
+    async def _raise_http_exception() -> None:
         raise HTTPException(400, detail=detail)
 
     response = TestClient(app).delete(path)
@@ -116,7 +118,7 @@ def test_create_app_application_error_handler_returns_anthropic_format() -> None
     app = create_test_app(_settings(log_api_error_tracebacks=False))
 
     @app.get("/raise_application")
-    async def _raise_application():
+    async def _raise_application() -> None:
         raise InvalidRequestError("bad request")
 
     response = TestClient(app).get("/raise_application")
@@ -134,7 +136,7 @@ def test_application_error_handler_does_not_log_error_message() -> None:
     secret = "provider-upstream-secret-detail"
 
     @app.get("/raise_application_secret")
-    async def _raise_application_secret():
+    async def _raise_application_secret() -> None:
         raise InvalidRequestError(secret)
 
     with patch("free_claude_code.api.app.logger.error") as log_error:
@@ -154,7 +156,7 @@ def test_create_app_general_exception_handler_returns_correlated_500() -> None:
     app = create_test_app(_settings(log_api_error_tracebacks=False))
 
     @app.get("/raise_general")
-    async def _raise_general():
+    async def _raise_general() -> None:
         raise RuntimeError("boom")
 
     response = TestClient(app, raise_server_exceptions=False).get("/raise_general")
@@ -171,7 +173,7 @@ def test_general_exception_default_log_excludes_exception_message() -> None:
     secret = "user-provided-secret-token-xyzzy"
 
     @app.get("/raise_secret")
-    async def _raise_secret():
+    async def _raise_secret() -> None:
         raise ValueError(secret)
 
     with patch("free_claude_code.api.app.logger.error") as log_error:
@@ -245,7 +247,7 @@ async def test_runtime_asgi_app_starts_and_closes_owner_once(
     runtime.settings = _settings()
     runtime.start = AsyncMock(side_effect=lambda: logger.info("lifespan starting"))
 
-    async def close():
+    async def close() -> bool:
         logger.info("lifespan closing")
         return True
 
@@ -259,10 +261,10 @@ async def test_runtime_asgi_app_starts_and_closes_owner_once(
     )
     sent: list[Message] = []
 
-    async def receive():
+    async def receive() -> Message:
         return next(received)
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     await app({"type": "lifespan"}, receive, send)
@@ -288,11 +290,11 @@ async def test_asgi_log_context_isolated_across_runtimes_tasks_and_workers(
     release = asyncio.Event()
     jobs = []
 
-    async def background(path: str):
+    async def background(path: str) -> None:
         await release.wait()
         logger.info("background {}", path)
 
-    async def app(scope: Scope, receive: object, send: object):
+    async def app(scope: Scope, receive: object, send: object) -> None:
         path: str = scope["path"]
         logger.info("request {}", path)
         jobs.append(asyncio.create_task(background(path)))
@@ -300,7 +302,7 @@ async def test_asgi_log_context_isolated_across_runtimes_tasks_and_workers(
         if failure is not None:
             raise failure()
 
-    async def request(name: str):
+    async def request(name: str) -> None:
         runtime = MagicMock(spec=ApplicationRuntime, instance_id=name)
         wrapped = RuntimeASGIApp(RequestCorrelationMiddleware(app), runtime)
         try:
@@ -332,7 +334,8 @@ async def test_asgi_log_context_isolated_across_runtimes_tasks_and_workers(
         assert "instance_id" not in record_extra(after)
         assert "request_id" not in record_extra(after)
     assert all(
-        isinstance(result, failure) if failure else result is None for result in results
+        isinstance(result, failure) if failure is not None else result is None
+        for result in results
     )
 
 
@@ -351,10 +354,10 @@ async def test_runtime_asgi_app_reports_incomplete_owned_shutdown() -> None:
     )
     sent: list[Message] = []
 
-    async def receive():
+    async def receive() -> Message:
         return next(received)
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     await app({"type": "lifespan"}, receive, send)
@@ -374,10 +377,10 @@ async def test_runtime_asgi_app_reports_concise_startup_failure() -> None:
     app = RuntimeASGIApp(AsyncMock(), runtime)
     sent: list[Message] = []
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "lifespan.startup"}
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     await app({"type": "lifespan"}, receive, send)
@@ -411,7 +414,8 @@ def test_bootstrap_configures_default_log_and_publishes_only_services(
         level=settings.log_level,
         verbose_third_party=settings.log_raw_api_payloads,
     )
-    api_app = cast(FastAPI, asgi_app.app)
+    api_app = asgi_app.app
+    assert isinstance(api_app, FastAPI)
     assert set(api_app.state._state) == {"services"}
 
 
@@ -419,15 +423,18 @@ def test_bootstrap_app_transparently_exposes_fastapi_interface() -> None:
     with patch("free_claude_code.runtime.bootstrap.configure_logging"):
         asgi_app = build_asgi_app(_settings())
 
-    api_app = cast(FastAPI, asgi_app.app)
+    api_app = asgi_app.app
+    assert isinstance(api_app, FastAPI)
     assert asgi_app.router is api_app.router
     assert asgi_app.routes is api_app.routes
     assert asgi_app.state is api_app.state
     assert asgi_app.openapi == api_app.openapi
 
 
-def test_bootstrap_wires_the_codex_catalog_publisher() -> None:
+@pytest.mark.asyncio
+async def test_bootstrap_wires_the_codex_catalog_publisher() -> None:
     publisher = MagicMock()
+    publisher.publish = MagicMock()
 
     with (
         patch("free_claude_code.runtime.bootstrap.configure_logging"),
@@ -446,7 +453,11 @@ def test_bootstrap_wires_the_codex_catalog_publisher() -> None:
 
     publisher_type.assert_called_once_with()
     publisher.publish.assert_not_called()
-    assert manager._model_catalog_publisher is publisher
+    try:
+        await manager.wait_for_catalog_file(InitializationWait())
+        publisher.publish.assert_called_once_with(manager.catalog_snapshot())
+    finally:
+        await asgi_app.runtime.close()
 
 
 def test_bootstrap_honors_process_log_file_override(
@@ -456,7 +467,7 @@ def test_bootstrap_honors_process_log_file_override(
     monkeypatch.setenv("LOG_FILE", str(log_path))
 
     with patch("free_claude_code.runtime.bootstrap.configure_logging") as configure:
-        build_asgi_app(_settings())
+        _ = build_asgi_app(_settings())
 
     assert configure.call_args.args[0] == log_path
 
@@ -471,6 +482,8 @@ async def test_bootstrap_constructs_fresh_runtime_owned_transcribers() -> None:
     assert isinstance(first, TranscriptionService)
     assert isinstance(second, TranscriptionService)
     assert first is not second
+    await first.close()
+    await second.close()
 
 
 @pytest.mark.asyncio
@@ -486,7 +499,13 @@ async def test_bootstrap_constructs_isolated_runtime_resource_graphs(
         }
     )
 
-    with patch("free_claude_code.runtime.bootstrap.configure_logging"):
+    with (
+        patch("free_claude_code.runtime.bootstrap.configure_logging"),
+        patch(
+            "free_claude_code.runtime.application.MessagingService",
+            wraps=MessagingService,
+        ) as messaging,
+    ):
         first = build_asgi_app(settings)
         second = build_asgi_app(settings)
 
@@ -496,25 +515,18 @@ async def test_bootstrap_constructs_isolated_runtime_resource_graphs(
     first_lease = await first.runtime.provider_manager.acquire()
     second_lease = await second.runtime.provider_manager.acquire()
     try:
-        first_provider = await first_lease.resolve_provider("nvidia_nim")
-        second_provider = await second_lease.resolve_provider("nvidia_nim")
+        with capture_bindings("nvidia_nim") as bindings:
+            first_provider = await first_lease.resolve_provider("nvidia_nim")
+            second_provider = await second_lease.resolve_provider("nvidia_nim")
 
         assert isinstance(first_provider, NvidiaNimProvider)
         assert isinstance(second_provider, NvidiaNimProvider)
-        assert first_provider._admission is not second_provider._admission
-        assert (
-            first.runtime._messaging._transcriber
-            is second.runtime._messaging._transcriber
-            is None
-        )
-        assert first.runtime._messaging._transcriber_factory is not None
-        assert second.runtime._messaging._transcriber_factory is not None
-        first_voice = await first.runtime._messaging._transcriber_factory(settings)
-        second_voice = await second.runtime._messaging._transcriber_factory(settings)
-        assert first_voice is not None and second_voice is not None
-        assert first_voice is not second_voice
-        await first_voice.close()
-        await second_voice.close()
+        first_binding, second_binding = bindings
+        assert first_binding.controller is not second_binding.controller
+        assert messaging.call_count == 2
+        for creation in messaging.call_args_list:
+            assert creation.kwargs["transcriber"] is None
+            assert creation.kwargs["transcriber_factory"] is _create_transcriber
     finally:
         await first_lease.release()
         await second_lease.release()
@@ -533,9 +545,13 @@ async def test_bootstrap_selects_nvidia_transcriber_without_loading_riva() -> No
         }
     )
 
-    transcriber = await _create_transcriber(settings)
+    with patch(
+        "free_claude_code.providers.nvidia_nim.voice.NvidiaNimTranscriber",
+        wraps=NvidiaNimTranscriber,
+    ) as nim:
+        transcriber = await _create_transcriber(settings)
     assert isinstance(transcriber, NvidiaNimTranscriber)
-    assert transcriber._key == "nvapi-first"
+    nim.assert_called_once_with(model=settings.whisper_model, api_key="nvapi-first")
     await transcriber.close()
 
 
@@ -548,9 +564,15 @@ async def test_bootstrap_supplies_only_first_key_to_local_model_downloads() -> N
             "HUGGINGFACE_API_KEY": ["hf-first", "hf-tail"],
         }
     )
-    transcriber = await _create_transcriber(settings)
+    with patch(
+        "free_claude_code.messaging.transcription.TranscriptionService",
+        wraps=TranscriptionService,
+    ) as local:
+        transcriber = await _create_transcriber(settings)
     assert isinstance(transcriber, TranscriptionService)
-    assert transcriber._huggingface_api_key == "hf-first"
+    local.assert_called_once_with(
+        model=settings.whisper_model, device="cpu", huggingface_api_key="hf-first"
+    )
     await transcriber.close()
 
 

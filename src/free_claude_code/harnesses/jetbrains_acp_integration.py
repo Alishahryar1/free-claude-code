@@ -7,11 +7,11 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import cast
 
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
-from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
+from free_claude_code.harnesses.config_file import atomic_write_text, read_json
 
 _NAME = "Claude Code (FCC)"
 _MARKER = "FCC_JETBRAINS_ACP"
@@ -32,7 +32,7 @@ def config_path() -> Path:
 
 
 def _env_root(name: str, fallback: Path) -> Path:
-    value = Path(os.environ.get(name) or fallback)
+    value = Path(text_or(os.environ.get(name), fallback))
     return value if value.is_absolute() else fallback
 
 
@@ -58,19 +58,18 @@ def system_root() -> Path:
     return parent / "JetBrains"
 
 
-def _object(value: object) -> JsonObject:
+def _object(value: JsonValue) -> JsonObject:
     if not isinstance(value, dict):
         raise ValueError("Expected a JSON object")
-    return cast(JsonObject, value)
+    return value
 
 
 def _read(path: Path) -> JsonObject:
     try:
-        source = path.read_text(encoding="utf-8-sig")
+        document = read_json(path)
     except FileNotFoundError:
         return {}
-    value = _object(decode_json(source))
-    return value
+    return _object(document)
 
 
 def _entry(document: JsonObject) -> tuple[JsonObject, JsonObject | None]:
@@ -91,7 +90,7 @@ def _entry(document: JsonObject) -> tuple[JsonObject, JsonObject | None]:
 
 def _version(value: str) -> tuple[int, int, int] | None:
     match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", value)
-    return (int(match[1]), int(match[2]), int(match[3])) if match else None
+    return (int(match[1]), int(match[2]), int(match[3])) if match is not None else None
 
 
 def _node(
@@ -108,7 +107,7 @@ def _node(
         reverse=True,
     )
     candidates = [(directory / executable).resolve() for _, directory in versions]
-    if system_node := shutil.which("node"):
+    if (system_node := shutil.which("node")) is not None:
         candidates.append(Path(system_node).resolve())
     candidates = list(dict.fromkeys(candidates))
     candidates.sort(key=lambda path: str(path) != previous.get("command"))
@@ -141,8 +140,9 @@ def _launch(previous: JsonObject) -> tuple[str, list[str]]:
         )
         version = installed["version"]
         package_spec = _object(_object(installed["distribution"])["npx"])["package"]
-        if not isinstance(version, str) or not re.fullmatch(
-            r"[0-9][A-Za-z0-9._-]*", version
+        if (
+            not isinstance(version, str)
+            or re.fullmatch(r"[0-9][A-Za-z0-9._-]*", version) is None
         ):
             raise SetupError(_MISSING)
         if package_spec != f"{_PACKAGE}@{version}":
@@ -151,7 +151,9 @@ def _launch(previous: JsonObject) -> tuple[str, list[str]]:
         raise SetupError(_MISSING) from None
     previous_args = previous.get("args")
     old_bin = (
-        previous_args[0] if isinstance(previous_args, list) and previous_args else None
+        previous_args[0]
+        if isinstance(previous_args, list) and len(previous_args) > 0
+        else None
     )
     candidates = sorted(
         system_root().glob("*/acp-agents"), key=lambda path: str(path.resolve())
@@ -183,7 +185,8 @@ def _launch(previous: JsonObject) -> tuple[str, list[str]]:
             script = (package / bin_path).resolve()
             if not script.is_relative_to(package) or not script.is_file():
                 continue
-            required = (int(minimum[1]), int(minimum[2] or 0), int(minimum[3] or 0))
+            major, minor, patch = minimum.groups("0")
+            required = (int(major), int(minor), int(patch))
             node = _node(root, required, previous)
             if node is not None:
                 return str(node), [str(script), "--hide-claude-auth"]
@@ -232,7 +235,9 @@ def configure(
     document = _read(path)
     agents, entry = _entry(document)
     if connected is True:
-        _connect(path, document, agents, entry or {}, url, token)
+        _ = _connect(
+            path, document, agents, entry if entry is not None else {}, url, token
+        )
     elif connected is False and entry is not None:
         del agents[_NAME]
         atomic_write_text(path, json.dumps(document, indent=2, allow_nan=False) + "\n")

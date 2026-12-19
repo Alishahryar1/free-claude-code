@@ -158,7 +158,7 @@ def test_server_startup_repairs_invalid_managed_provider_proxy(
     invalid_proxy = "invalid://user:leaked-secret@proxy.example:8080"
     managed = managed_env_path()
     managed.parent.mkdir(parents=True)
-    managed.write_text(
+    _ = managed.write_text(
         "\n".join(
             (
                 "FCC_CONFIG_SCHEMA=2",
@@ -271,7 +271,7 @@ def test_load_server_settings_leaves_process_owned_invalid_proxy_explicit(
     monkeypatch.setenv("OPENAI_PROXY", process_proxy)
     managed = managed_env_path()
     managed.parent.mkdir(parents=True)
-    managed.write_text(
+    _ = managed.write_text(
         "FCC_CONFIG_SCHEMA=2\nOPENAI_PROXY=invalid://managed-proxy\n",
         encoding="utf-8",
     )
@@ -315,7 +315,9 @@ def test_serve_supervisor_restarts_when_app_requests_restart() -> None:
 
     apps: list[FakeApp] = []
 
-    def build_asgi_app(_settings: Settings, restart_callback: Callable[[], None]):
+    def build_asgi_app(
+        _settings: Settings, restart_callback: Callable[[], None]
+    ) -> FakeApp:
         restart_callbacks.append(restart_callback)
         app = FakeApp(runtime=FakeRuntime(instance_id=f"instance-{len(apps)}"))
         apps.append(app)
@@ -336,14 +338,14 @@ def test_serve_supervisor_restarts_when_app_requests_restart() -> None:
             self.should_exit = False
             servers.append(self)
 
-        def run(self, sockets: object = None):
+        def run(self, sockets: object = None) -> None:
             self.on_started()
             if len(servers) == 1:
                 restart_callbacks[-1]()
                 assert self.should_exit is True
                 self.config.app.runtime.is_closed = True
 
-    def fake_config(app: FakeApp, **kwargs: object):
+    def fake_config(app: FakeApp, **kwargs: object) -> FakeConfig:
         return FakeConfig(app)
 
     with (
@@ -376,7 +378,9 @@ def test_serve_supervisor_refuses_restart_after_incomplete_shutdown() -> None:
     servers: list[object] = []
     restart_callbacks: list[Callable[[], None]] = []
 
-    def build_asgi_app(_settings: Settings, restart_callback: Callable[[], None]):
+    def build_asgi_app(
+        _settings: Settings, restart_callback: Callable[[], None]
+    ) -> SimpleNamespace:
         restart_callbacks.append(restart_callback)
         return SimpleNamespace(
             runtime=SimpleNamespace(
@@ -403,12 +407,12 @@ def test_serve_supervisor_refuses_restart_after_incomplete_shutdown() -> None:
             self.should_exit = False
             servers.append(self)
 
-        def run(self, sockets: object = None):
+        def run(self, sockets: object = None) -> None:
             self.on_started()
             restart_callbacks[-1]()
             assert self.should_exit is True
 
-    def fake_config(app: SimpleNamespace, **kwargs: object):
+    def fake_config(app: SimpleNamespace, **kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(app=app, kwargs=kwargs)
 
     with (

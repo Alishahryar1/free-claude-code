@@ -1,10 +1,9 @@
 """Tests for the xKiro OpenAI-chat gateway profile and catalog."""
 
 import json
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
@@ -22,6 +21,7 @@ from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import (
     OPENAI_CHAT_PROFILES,
+    OpenAIChatBehavior,
     OpenAIChatProvider,
 )
 from tests.provider_calls import provider_call
@@ -29,10 +29,13 @@ from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
+    list_standard_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import (
     array_payload,
@@ -45,7 +48,7 @@ _MODEL = "qwen/qwen3.7-flash:free"
 
 
 @pytest_asyncio.fixture
-async def xkiro_provider():
+async def xkiro_provider() -> AsyncIterator[OpenAIChatProvider]:
     provider = profiled_provider(
         "xkiro",
         make_provider_config(api_key="test-xkiro-key", base_url=XKIRO_DEFAULT_BASE),
@@ -58,7 +61,9 @@ async def xkiro_provider():
 
 
 @asynccontextmanager
-async def _wire_provider(handler: Callable[[httpx2.Request], httpx2.Response]):
+async def _wire_provider(
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> AsyncGenerator[OpenAIChatProvider]:
     async with AsyncOpenAI(
         api_key="wire-xkiro-key",
         base_url=XKIRO_DEFAULT_BASE,
@@ -97,9 +102,10 @@ def test_constructs_standard_openai_chat_provider(
     xkiro_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(xkiro_provider, OpenAIChatProvider)
-    assert xkiro_provider._provider_name == "XKIRO"
-    assert xkiro_provider._api_key == "test-xkiro-key"
-    assert xkiro_provider._base_url == XKIRO_DEFAULT_BASE
+    assert xkiro_provider.profile.provider_name == "XKIRO"
+    assert_chat_client(
+        xkiro_provider, api_key="test-xkiro-key", base_url=XKIRO_DEFAULT_BASE
+    )
 
 
 @pytest.mark.parametrize(
@@ -122,10 +128,7 @@ def test_encodes_only_documented_reasoning_efforts(
     reasoning: ReasoningPolicy,
     expected: str | None,
 ) -> None:
-    body = xkiro_provider._chat._build_request_body(
-        _request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(xkiro_provider, _request(), reasoning=reasoning)
 
     assert body.get("reasoning_effort") == expected
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -172,10 +175,7 @@ def test_replays_reasoning_content_with_tool_history(
         ]
     )
 
-    body = xkiro_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(xkiro_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",
@@ -198,7 +198,7 @@ def test_replays_reasoning_content_with_tool_history(
         "content": "print('hello')",
     }
     assert (
-        xkiro_provider._profile.native_reasoning_delta(
+        xkiro_provider.profile.native_reasoning_delta(
             SimpleNamespace(reasoning_content="next thought")
         )[1]
         == "next thought"
@@ -207,20 +207,14 @@ def test_replays_reasoning_content_with_tool_history(
 
 @pytest.mark.asyncio
 async def test_model_catalog_extracts_bare_model_ids(
-    monkeypatch: pytest.MonkeyPatch,
     xkiro_provider: OpenAIChatProvider,
 ) -> None:
-    mock_get = AsyncMock(return_value={"data": [{"id": _MODEL}, {"id": "xkiro/free"}]})
-    monkeypatch.setattr(xkiro_provider._client, "get", mock_get)
-
-    model_infos = await xkiro_provider.list_model_infos()
+    model_infos = await list_standard_models(
+        xkiro_provider, {"data": [{"id": _MODEL}, {"id": "xkiro/free"}]}
+    )
 
     assert model_infos == frozenset(
         {ProviderModelInfo(_MODEL), ProviderModelInfo("xkiro/free")}
-    )
-    mock_get.assert_awaited_once_with(
-        "/models",
-        cast_to=object,
     )
 
 
@@ -234,72 +228,63 @@ async def test_model_catalog_extracts_bare_model_ids(
     ],
 )
 async def test_rejects_malformed_or_empty_catalog_atomically(
-    monkeypatch: pytest.MonkeyPatch,
     xkiro_provider: OpenAIChatProvider,
-    payload: object,
+    payload: JsonObject,
     message: str,
 ) -> None:
-    monkeypatch.setattr(xkiro_provider._client, "get", AsyncMock(return_value=payload))
-
     with pytest.raises(ModelListResponseError, match=message):
-        await xkiro_provider.list_model_infos()
+        await list_standard_models(xkiro_provider, payload)
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_documented_url_and_bearer_auth() -> None:
-    requests: list[httpx2.Request] = []
+    provider = profiled_provider(
+        "xkiro",
+        make_provider_config(api_key="wire-xkiro-key", base_url=XKIRO_DEFAULT_BASE),
+    )
+    response = httpx2.Response(200, json={"data": [{"id": _MODEL}]})
 
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(200, json={"data": [{"id": _MODEL}]})
-
-    async with _wire_provider(handler) as provider:
-        model_infos = await provider.list_model_infos()
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://api.xkiro.com/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-xkiro-key"
+    assert str(response.request.url) == "https://api.xkiro.com/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-xkiro-key"
 
 
 @pytest.mark.asyncio
 async def test_full_catalog_retains_tiers_and_maps_capabilities(
-    monkeypatch: pytest.MonkeyPatch,
     xkiro_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        xkiro_provider._client,
-        "get",
-        AsyncMock(
-            return_value={
-                "data": [
-                    {
-                        "id": _MODEL,
-                        "access_tier": "free",
-                        "capabilities": {
-                            "reasoning": True,
-                            "vision": True,
-                            "tools": True,
-                        },
-                        "context_length": 128000,
-                        "max_output_tokens": 8192,
+    models = await list_standard_models(
+        xkiro_provider,
+        {
+            "data": [
+                {
+                    "id": _MODEL,
+                    "access_tier": "free",
+                    "capabilities": {
+                        "reasoning": True,
+                        "vision": True,
+                        "tools": True,
                     },
-                    {
-                        "id": "paid/model:free",
-                        "access_tier": "paid",
-                        "capabilities": {
-                            "reasoning": False,
-                            "vision": False,
-                            "tools": False,
-                        },
+                    "context_length": 128000,
+                    "max_output_tokens": 8192,
+                },
+                {
+                    "id": "paid/model:free",
+                    "access_tier": "paid",
+                    "capabilities": {
+                        "reasoning": False,
+                        "vision": False,
+                        "tools": False,
                     },
-                    {"id": "premium/model", "access_tier": "premium"},
-                    {"id": _MODEL},
-                ]
-            }
-        ),
+                },
+                {"id": "premium/model", "access_tier": "premium"},
+                {"id": _MODEL},
+            ]
+        },
     )
-    infos = {info.model_id: info for info in await xkiro_provider.list_model_infos()}
+    infos = {info.model_id: info for info in models}
     assert set(infos) == {_MODEL, "paid/model:free", "premium/model"}
     assert infos[_MODEL].supports_thinking is True
     assert infos[_MODEL].input_modalities == frozenset(
@@ -333,8 +318,10 @@ def test_image_and_named_effort_translation(
                 }
             ]
         )
-        body = xkiro_provider._chat._build_request_body(
-            request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.XHIGH)
+        body = messages_chat_body(
+            xkiro_provider,
+            request,
+            reasoning=ReasoningPolicy.on(effort=ReasoningEffort.XHIGH),
         )
     else:
         request = OpenAIResponsesRequest(
@@ -349,9 +336,13 @@ def test_image_and_named_effort_translation(
                 }
             ],
         )
-        body = xkiro_provider._chat._build_responses_request_body(
-            request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.XHIGH)
-        ).body
+        body = (
+            OpenAIChatBehavior(xkiro_provider.profile)
+            .build_responses_body(
+                request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.XHIGH)
+            )
+            .body
+        )
     assert body["reasoning_effort"] == "xhigh"
     assert body["model"] == _MODEL
     messages = body["messages"]
@@ -407,7 +398,7 @@ async def test_chat_stream_preserves_reasoning_tools_and_usage(wire: str) -> Non
         },
     ]
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         frames = [
             {

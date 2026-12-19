@@ -32,7 +32,7 @@ def test_slow_server_finishes_after_diagnostic_threshold(
     ready = threading.Event()
     gate = None
 
-    async def serve():
+    async def serve() -> None:
         nonlocal gate
         control.loop = asyncio.get_running_loop()
         gate = asyncio.Event()
@@ -48,7 +48,7 @@ def test_slow_server_finishes_after_diagnostic_threshold(
 
     snapshot = server_shutdown._task_snapshot
 
-    def release_after_snapshot(control: CodeControl):
+    def release_after_snapshot(control: CodeControl) -> str:
         result = snapshot(control)
         assert gate is not None
         gate.set()
@@ -71,7 +71,7 @@ def test_slow_server_finishes_after_diagnostic_threshold(
     finally:
         if thread.is_alive():
             assert control.loop is not None and gate is not None
-            control.loop.call_soon_threadsafe(gate.set)
+            _ = control.loop.call_soon_threadsafe(gate.set)
         thread.join(5)
 
 
@@ -80,8 +80,8 @@ def test_slow_server_finishes_after_diagnostic_threshold(
 def test_shutdown_timeout_stops_later_tests(
     tmp_path: Path, workers: str, extra_failure: bool
 ) -> None:
-    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
-    (tmp_path / "test_shutdown.py").write_text(
+    _ = (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    _ = (tmp_path / "test_shutdown.py").write_text(
         dedent(f"""
         import asyncio
         import threading

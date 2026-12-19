@@ -14,7 +14,12 @@ from uuid import NAMESPACE_URL, uuid5
 
 from free_claude_code.config.server_urls import same_proxy_url
 from free_claude_code.core.json_types import JsonObject
-from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
+from free_claude_code.core.text import text_or
+from free_claude_code.harnesses.config_file import (
+    atomic_write_text,
+    read_json,
+    xdg_config_home,
+)
 
 _IDENTITY = (
     "https://github.com/Alishahryar1/free-claude-code/integrations/claude-desktop"
@@ -42,26 +47,24 @@ class PendingMigrationError(ValueError):
 def config_root() -> Path:
     home = Path.home()
     if sys.platform == "win32":
-        parent = Path(os.environ.get("LOCALAPPDATA") or home / "AppData/Local")
+        parent = Path(text_or(os.environ.get("LOCALAPPDATA"), home / "AppData/Local"))
     elif sys.platform == "darwin":
         parent = home / "Library/Application Support"
     else:
-        parent = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
-        if not parent.is_absolute():
-            parent = home / ".config"
+        parent = xdg_config_home(home)
     return parent / "Claude-3p"
 
 
 def legacy_windows_root() -> Path | None:
     appdata = os.environ.get("APPDATA")
-    return Path(appdata) / "Claude-3p" if appdata else None
+    return Path(appdata) / "Claude-3p" if appdata not in (None, "") else None
 
 
 def _check_pending_migration(root: Path) -> None:
     if sys.platform != "win32":
         return
     try:
-        root.stat()
+        _ = root.stat()
     except FileNotFoundError:
         pass
     else:
@@ -69,7 +72,7 @@ def _check_pending_migration(root: Path) -> None:
     legacy = legacy_windows_root()
     if legacy is not None:
         try:
-            legacy.stat()
+            _ = legacy.stat()
         except FileNotFoundError:
             return
         raise PendingMigrationError
@@ -84,7 +87,7 @@ def check_unmanaged() -> None:
             for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
                 try:
                     with winreg.OpenKey(hive, r"SOFTWARE\Policies\Claude") as key:
-                        if winreg.QueryInfoKey(key)[1]:
+                        if winreg.QueryInfoKey(key)[1] != 0:
                             raise ManagedDesktopError
                 except FileNotFoundError:
                     pass
@@ -103,7 +106,7 @@ def check_unmanaged() -> None:
             )
             for path in candidates:
                 try:
-                    path.stat()
+                    _ = path.stat()
                 except FileNotFoundError:
                     continue
                 raise ManagedDesktopError
@@ -113,12 +116,12 @@ def check_unmanaged() -> None:
 
 def _read(path: Path) -> JsonObject | None:
     try:
-        value = decode_json(path.read_text(encoding="utf-8-sig"))
+        value = read_json(path)
     except FileNotFoundError:
         return None
     if not isinstance(value, dict):
         raise ValueError("Desktop settings must be objects")
-    return cast(JsonObject, value)
+    return value
 
 
 def _write(path: Path, value: JsonObject) -> bool:
@@ -181,7 +184,7 @@ class _Library:
             self.selected
             and self.mode.get("deploymentMode") == "3p"
             and self.metadata is not None
-            and not self.metadata.get("hybridPointer")
+            and not bool(self.metadata.get("hybridPointer"))
         )
 
     def paths(self) -> JsonObject:
@@ -190,7 +193,7 @@ class _Library:
             "desktop_library": str(self.metadata_path),
             "desktop_settings": str(self.mode_path),
         }
-        if not self.entries or self.selected:
+        if len(self.entries) == 0 or self.selected:
             result["default_profile"] = str(self.default_path)
         return result
 
@@ -200,7 +203,7 @@ class _Library:
 
     def ensure_default(self) -> JsonObject:
         self.validate_default()
-        _write(self.default_path, {})
+        _ = _write(self.default_path, {})
         return {"id": DEFAULT_ID, "name": "Default"}
 
 
@@ -209,10 +212,11 @@ def _load(root: Path) -> _Library:
     library = _Library(root.resolve(), None, [], None, {})
     library.metadata = _read(library.metadata_path)
     library.profile = _read(library.profile_path)
-    library.mode = _read(library.mode_path) or {}
+    mode = _read(library.mode_path)
+    library.mode = mode if mode is not None else {}
     if library.metadata is not None:
         entries = library.metadata.get("entries")
-        if not isinstance(entries, list) or not entries:
+        if not isinstance(entries, list) or len(entries) == 0:
             raise ValueError("Invalid Desktop configuration library")
         ids: set[str] = set()
         for entry in entries:
@@ -223,7 +227,7 @@ def _load(root: Path) -> _Library:
             ):
                 raise ValueError("Invalid Desktop entry")
             entry_id = entry["id"]
-            if not re.fullmatch(r"[a-f0-9-]{36}", entry_id) or entry_id in ids:
+            if re.fullmatch(r"[a-f0-9-]{36}", entry_id) is None or entry_id in ids:
                 raise ValueError("Invalid or duplicate Desktop entry ID")
             if entry_id == FCC_ID and entry["name"] != "FCC":
                 raise ValueError("FCC profile ID is already used")
@@ -233,7 +237,7 @@ def _load(root: Path) -> _Library:
             raise ValueError("Invalid Desktop active entry")
         library.entries = cast(list[JsonObject], entries)
     if library.profile is not None:
-        _headers(library.profile)
+        _ = _headers(library.profile)
         registered = any(entry["id"] == FCC_ID for entry in library.entries)
         if library.profile.get("inferenceProvider") != "gateway" or (
             not registered and not _owned(library.profile)
@@ -245,12 +249,12 @@ def _load(root: Path) -> _Library:
 def _values(url: str, token: str) -> JsonObject:
     parsed = urlsplit(url)
     if (
-        not token
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
+        token == ""
+        or parsed.hostname in (None, "")
+        or parsed.username not in (None, "")
+        or parsed.password not in (None, "")
+        or parsed.query != ""
+        or parsed.fragment != ""
         or parsed.path not in ("", "/")
     ):
         raise ValueError("Invalid Desktop gateway")
@@ -323,7 +327,7 @@ def _current(library: _Library, values: JsonObject, token_path: Path) -> bool:
 
 
 def _update_profile(library: _Library, values: JsonObject, token_path: Path) -> bool:
-    profile = dict(library.profile or {})
+    profile = dict(library.profile) if library.profile is not None else {}
     token = str(values[_KEY])
     headers = {
         k: v for k, v in _headers(profile).items() if k.lower() != _VIEW_HEADER.lower()
@@ -336,7 +340,7 @@ def _update_profile(library: _Library, values: JsonObject, token_path: Path) -> 
         token_path.unlink(missing_ok=True)
     profile.update({k: v for k, v in values.items() if not (sealed and k == _KEY)})
     # Desktop otherwise restricts tool network access to the inference gateway.
-    profile.setdefault("coworkEgressAllowedHosts", ["*"])
+    _ = profile.setdefault("coworkEgressAllowedHosts", ["*"])
     profile["inferenceCustomHeaders"] = headers
     changed = _write(library.profile_path, profile)
     _remember(token_path, token)
@@ -371,34 +375,36 @@ def _disconnect(library: _Library, path: Path, intent: bool | None) -> None:
     if library.selected:
         library.validate_default()
     return_to_sign_in = intent is True or library.selected
-    _write(path, {"root": str(library.root), "return_to_sign_in": return_to_sign_in})
+    _ = _write(
+        path, {"root": str(library.root), "return_to_sign_in": return_to_sign_in}
+    )
     if library.selected:
         default = library.ensure_default()
         entries = list(library.entries)
         if not any(entry["id"] == DEFAULT_ID for entry in entries):
             entries.append(default)
-        metadata = dict(library.metadata or {})
+        metadata = dict(library.metadata) if library.metadata is not None else {}
         metadata.update({"entries": entries, "appliedId": DEFAULT_ID})
-        metadata.pop("hybridPointer", None)
-        _write(library.metadata_path, metadata)
+        _ = metadata.pop("hybridPointer", None)
+        _ = _write(library.metadata_path, metadata)
         library = _load(library.root)
     if (
         return_to_sign_in
         and library.metadata is not None
         and library.metadata.get("appliedId") == DEFAULT_ID
-        and not library.metadata.get("hybridPointer")
+        and not bool(library.metadata.get("hybridPointer"))
         and _empty_profile(library.default_path)
     ):
-        _write(library.mode_path, library.mode | {"deploymentMode": "1p"})
+        _ = _write(library.mode_path, library.mode | {"deploymentMode": "1p"})
     # Keep the registered ownership until unlink succeeds, even if its header
     # was changed. A retry after unlink safely accepts the missing profile.
     library.profile_path.unlink(missing_ok=True)
     library = _load(library.root)
     entries = [entry for entry in library.entries if entry["id"] != FCC_ID]
     if len(entries) != len(library.entries):
-        metadata = dict(library.metadata or {})
+        metadata = dict(library.metadata) if library.metadata is not None else {}
         metadata["entries"] = entries
-        _write(library.metadata_path, metadata)
+        _ = _write(library.metadata_path, metadata)
     remaining = _load(library.root)
     if remaining.profile is not None or any(
         entry["id"] == FCC_ID for entry in remaining.entries
@@ -437,17 +443,17 @@ def configure(
             raise PendingDisconnectError
         _check_pending_migration(library.root)
         values = _values(proxy_root_url, auth_token)
-        if not library.entries:
+        if len(library.entries) == 0:
             library.validate_default()
             library.entries = [library.ensure_default()]
-        _update_profile(library, values, token_path)
+        _ = _update_profile(library, values, token_path)
         entries = [entry for entry in library.entries if entry["id"] != FCC_ID]
         entries.append({"id": FCC_ID, "name": "FCC"})
-        metadata = dict(library.metadata or {})
+        metadata = dict(library.metadata) if library.metadata is not None else {}
         metadata.update({"entries": entries, "appliedId": FCC_ID})
-        metadata.pop("hybridPointer", None)
-        _write(library.metadata_path, metadata)
-        _write(library.mode_path, library.mode | {"deploymentMode": "3p"})
+        _ = metadata.pop("hybridPointer", None)
+        _ = _write(library.metadata_path, metadata)
+        _ = _write(library.mode_path, library.mode | {"deploymentMode": "3p"})
     elif connected is False:
         _disconnect(library, disconnect_path, intent)
         token_path.unlink(missing_ok=True)

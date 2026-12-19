@@ -3,7 +3,10 @@
 import pytest
 from playwright.sync_api import ConsoleMessage, Page, Route, ViewportSize, expect
 
+from e2e.form_support import request_object
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, close_provider, open_provider
+from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import object_payload, response_object, response_payload
 
 
@@ -12,7 +15,7 @@ from tests.wire_payload import object_payload, response_object, response_payload
 )
 def test_retired_provider_is_absent_and_default_setup_remains_available(
     page: Page, admin_base_url: str
-):
+) -> None:
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
     expect(page.locator('[data-provider="github_models"]')).to_have_count(0)
     expect(page.locator("#field-GITHUB_MODELS_TOKEN")).to_have_count(0)
@@ -36,7 +39,7 @@ def _open_admin(
 ) -> None:
     page.set_viewport_size(viewport)
     page.emulate_media(reduced_motion="reduce")
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
 
 
@@ -148,10 +151,10 @@ def test_startup_model_count_handles_empty_and_single_model_catalogs(
         object_payload(data["cached_models"])["open_router"] = models
         route.fulfill(json=data)
 
-    page.route("**/admin/api/status", status)
+    _ = page.route("**/admin/api/status", status)
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
     expect(page.locator('[data-provider-check-result="open_router"]')).to_have_text(
-        "1 model available" if models else "0 models available"
+        "1 model available" if len(models) > 0 else "0 models available"
     )
     expect(page.locator('[data-provider-check-result="nvidia_nim"]')).to_be_hidden()
 
@@ -161,14 +164,14 @@ def test_delayed_startup_status_does_not_replace_a_manual_provider_check(
     page: Page, admin_base_url: str, manual_result: str
 ) -> None:
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
+    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     snapshot = response_payload(page.request.get(f"{admin_base_url}/admin/api/status"))
     startup: list[Route] = []
     manual: list[Route] = []
 
     def hold_first_status(route: Route) -> None:
         # Only the stale snapshot is held. Later refreshes must finish normally.
-        if startup:
+        if len(startup) > 0:
             route.continue_()
         else:
             startup.append(route)
@@ -178,13 +181,13 @@ def test_delayed_startup_status_does_not_replace_a_manual_provider_check(
         manual.append(route)
         page.evaluate("window.manualRequests = (window.manualRequests || 0) + 1")
 
-    page.route("**/admin/api/status", hold_first_status)
-    page.route("**/admin/api/providers/open_router/test", hold_manual)
+    _ = page.route("**/admin/api/status", hold_first_status)
+    _ = page.route("**/admin/api/providers/open_router/test", hold_manual)
     page.evaluate("void refreshStartup()")
-    page.wait_for_function("window.startupRequests >= 1")
+    page.wait_for_function("window.startupRequests >= 1").dispose()
     dialog = open_provider(page, "open_router")
     dialog.get_by_role("button", name="Refresh models", exact=True).click()
-    page.wait_for_function("window.manualRequests >= 1")
+    page.wait_for_function("window.manualRequests >= 1").dispose()
     expected = "Checking..."
     if manual_result != "pending":
         manual.pop().fulfill(
@@ -204,7 +207,7 @@ def test_delayed_startup_status_does_not_replace_a_manual_provider_check(
     with page.expect_response("**/admin/api/status") as response:
         startup[0].fulfill(json=snapshot)
     response.value.finished()
-    page.wait_for_function("!state.startupRequest")
+    page.wait_for_function("!state.startupRequest").dispose()
     expect(result).to_have_text(expected)
     expect(dialog.locator("#providerDialogCheck")).to_have_text(expected)
     if manual_result == "pending":
@@ -226,18 +229,20 @@ def test_local_model_discovery_takes_precedence_over_reachability(
     availability: list[Route] = []
 
     def status(route: Route) -> None:
-        if startup:
+        if len(startup) > 0:
             route.fulfill(json=snapshot)
         else:
             startup.append(route)
 
-    page.route("**/admin/api/status", status)
-    page.route(
+    _ = page.route("**/admin/api/status", status)
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: availability.append(route),
     )
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
-    page.wait_for_function("!!state.startupRequest && !!state.localStatusRequest")
+    page.wait_for_function(
+        "!!state.startupRequest && !!state.localStatusRequest"
+    ).dispose()
     snapshot = response_object(page.request.get(f"{admin_base_url}/admin/api/status"))
     object_payload(object_payload(snapshot["startup"])["providers"])["lmstudio"] = (
         discovery
@@ -271,7 +276,7 @@ def test_local_model_discovery_takes_precedence_over_reachability(
     expect(result).to_have_text(primary)
     if not availability_first:
         availability.pop().fulfill(json=probe)
-        page.wait_for_function("!state.localStatusRequest")
+        page.wait_for_function("!state.localStatusRequest").dispose()
     expect(result).to_have_text(primary)
     expect(detail).to_have_text(diagnostic)
     expect(detail).to_have_class(
@@ -342,19 +347,19 @@ def test_admin_loading_finishes_before_local_availability_checks(
 ) -> None:
     pending: list[Route] = []
 
-    def hold(route: Route):
+    def hold(route: Route) -> None:
         pending.append(route)
         page.evaluate("window.localChecks = (window.localChecks || 0) + 1")
 
-    page.route("**/admin/api/providers/*/local-status", hold)
+    _ = page.route("**/admin/api/providers/*/local-status", hold)
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     key = api_key_input(page, "NVIDIA_NIM_API_KEY")
     key.fill("unsaved-key")
     expect(page.locator("#dirtyState")).to_have_text("No changes")
     expect(page.locator("#saveProvider")).to_be_enabled()
 
-    page.wait_for_function("window.localChecks === 4")
+    page.wait_for_function("window.localChecks === 4").dispose()
     for route in pending:
         payload = response_object(route.fetch())
         if payload["provider_id"] == "llamacpp":
@@ -386,13 +391,13 @@ def test_local_availability_failure_does_not_fail_admin_loading(
     pending: list[Route] = []
     errors: list[str] = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: pending.append(route),
     )
     with page.expect_request("**/admin/api/providers/lmstudio/local-status"):
-        page.goto(f"{admin_base_url}/admin")
-    open_provider(page, "nvidia_nim")
+        assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
+    _ = open_provider(page, "nvidia_nim")
     expect(api_key_input(page, "NVIDIA_NIM_API_KEY")).to_be_editable()
     close_provider(page)
     if failure == "http":
@@ -479,7 +484,7 @@ def test_local_provider_diagnostics_are_visible_on_cards_and_in_the_dialog(
         provider_id = route.request.url.split("/")[-2]
         route.fulfill(json=results[provider_id])
 
-    page.route("**/admin/api/providers/*/local-status", reply)
+    _ = page.route("**/admin/api/providers/*/local-status", reply)
     _open_admin(page, admin_base_url, viewport)
 
     expect(page.locator('[data-provider-availability-result="lmstudio"]')).to_have_text(
@@ -506,11 +511,11 @@ def test_manual_provider_test_takes_precedence_over_automatic_availability(
 ) -> None:
     availability: list[Route] = []
     manual: list[Route] = []
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: availability.append(route),
     )
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/test", lambda route: manual.append(route)
     )
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
@@ -557,7 +562,9 @@ def test_manual_provider_test_takes_precedence_over_automatic_availability(
     expect(dialog.get_by_role("button", name="Test", exact=True)).to_be_enabled()
 
 
-def test_xkiro_uses_standard_provider_configuration(page: Page, admin_base_url: str):
+def test_xkiro_uses_standard_provider_configuration(
+    page: Page, admin_base_url: str
+) -> None:
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
     card = page.locator('[data-provider="xkiro"]')
     expect(card.get_by_role("button", name="Configure", exact=True)).to_be_visible()
@@ -572,11 +579,11 @@ def test_xkiro_uses_standard_provider_configuration(page: Page, admin_base_url: 
 
 def test_anthropic_standard_modal_groups_key_workspace_and_proxy(
     page: Page, admin_base_url: str
-):
-    submissions = []
+) -> None:
+    submissions: list[JsonObject] = []
 
-    def save(route: Route):
-        submissions.append(route.request.post_data_json)
+    def save(route: Route) -> None:
+        submissions.append(request_object(route.request))
         route.fulfill(
             json={
                 "applied": True,
@@ -585,7 +592,7 @@ def test_anthropic_standard_modal_groups_key_workspace_and_proxy(
             }
         )
 
-    page.route("**/admin/api/config/apply", save)
+    _ = page.route("**/admin/api/config/apply", save)
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
     card = page.locator('[data-provider="anthropic"]')
     expect(card.get_by_role("button", name="Configure", exact=True)).to_be_visible()
@@ -600,13 +607,12 @@ def test_anthropic_standard_modal_groups_key_workspace_and_proxy(
     dialog.get_by_role("button", name="Save", exact=True).click()
     expect(dialog).not_to_be_visible()
     assert len(submissions) == 1
-    submitted = submissions[0]
-    assert isinstance(submitted, dict)
-    assert set(submitted["values"]) == {
+    values = object_payload(submissions[0]["values"])
+    assert set(values) == {
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_WORKSPACE_ID",
     }
-    assert submitted["values"]["ANTHROPIC_API_KEY"]["entries"] == [
+    assert object_payload(values["ANTHROPIC_API_KEY"])["entries"] == [
         {"value": "test-api-key"}
     ]
-    assert submitted["values"]["ANTHROPIC_WORKSPACE_ID"] == "wrkspc_test"
+    assert values["ANTHROPIC_WORKSPACE_ID"] == "wrkspc_test"
