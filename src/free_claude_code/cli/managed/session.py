@@ -254,7 +254,7 @@ class ManagedClaudeSession:
     ) -> AsyncGenerator[JsonObject]:
         """Process a single line and yield events."""
         for event in parse_managed_claude_stdout_line(line_str, parse_state):
-            if isinstance(event, dict) and event.get("type") == "session_info":
+            if event.get("type") == "session_info":
                 session_id = event.get("session_id")
                 if isinstance(session_id, str):
                     self.current_session_id = session_id

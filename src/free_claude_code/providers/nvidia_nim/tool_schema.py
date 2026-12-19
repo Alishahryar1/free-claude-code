@@ -159,9 +159,8 @@ def _collect_nim_tool_property_names(value: JsonValue) -> set[str]:
     if isinstance(value, dict):
         properties = value.get("properties")
         if isinstance(properties, dict):
-            for property_name, property_schema in properties.items():
-                if isinstance(property_name, str):
-                    names.add(property_name)
+            names.update(properties)
+            for property_schema in properties.values():
                 names.update(_collect_nim_tool_property_names(property_schema))
         for key, item in value.items():
             if key != "properties":

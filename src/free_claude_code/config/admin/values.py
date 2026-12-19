@@ -1,7 +1,6 @@
 """Admin config value state and API response assembly."""
 
 import json
-from enum import Enum
 
 from free_claude_code.config.api_keys import encode_api_keys, normalize_api_keys
 from free_claude_code.config.custom_providers import REASONING_FORMATS
@@ -44,16 +43,11 @@ def normalize_for_env(value: object, *, key: str | None = None) -> str | None:
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
-            if value
+            if len(value) > 0
             else None
         )
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, Enum):
-        return str(value.value)
-    if isinstance(value, tuple) and all(isinstance(item, str) for item in value):
-        items: tuple[str, ...] = value
-        return ",".join(items)
     return str(value).strip()
 
 

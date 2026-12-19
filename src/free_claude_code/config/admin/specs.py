@@ -1,7 +1,6 @@
 """Typed metadata owned by the Admin configuration boundary."""
 
 from dataclasses import dataclass
-from enum import Enum
 from typing import Literal
 
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
@@ -75,8 +74,6 @@ class ConfigFieldSpec:
             return None
         if isinstance(value, bool):
             return "true" if value else "false"
-        if isinstance(value, Enum):
-            return str(value.value)
         return str(value)
 
     @property

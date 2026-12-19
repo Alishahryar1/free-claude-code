@@ -226,12 +226,6 @@ class MessagingNodeRunner:
                 session_id=parent_session_id,
                 fork_session=bool(parent_session_id),
             ):
-                if not isinstance(event_data, dict):
-                    logger.warning(
-                        f"HANDLER: Non-dict event received: {type(event_data)}"
-                    )
-                    continue
-
                 (
                     captured_session_id,
                     temp_session_id,

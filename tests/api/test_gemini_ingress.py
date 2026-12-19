@@ -17,7 +17,7 @@ from free_claude_code.cli.uvicorn_server import (
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.gemini.models import GeminiRequest
 from free_claude_code.core.gemini.native_request import native_gemini_body
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, is_wire_dict
 from free_claude_code.core.reasoning import ReasoningEffort
 from free_claude_code.core.stream_output import StreamOutput
 from tests.api.support import create_test_app, provider_manager_for_app
@@ -275,8 +275,10 @@ def test_query_api_key_is_masked_before_uvicorn_console_and_file_handlers(
 ) -> None:
     config = uvicorn_log_config(console=console)
     loggers = config["loggers"]
-    assert isinstance(loggers, dict)
-    assert loggers["uvicorn.access"]["filters"] == ["query_credentials"]
+    assert is_wire_dict(loggers)
+    access = loggers["uvicorn.access"]
+    assert is_wire_dict(access)
+    assert access["filters"] == ["query_credentials"]
     record = logging.LogRecord(
         "uvicorn.access",
         logging.INFO,

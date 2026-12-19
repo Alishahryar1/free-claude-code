@@ -45,26 +45,32 @@ _SECRET_VALUE_KEYS = frozenset(
 )
 
 
+def sanitize_trace_fields[K](fields: Mapping[K, object]) -> dict[str, object]:
+    """Redact credentials at every depth of a trace record."""
+    out: dict[str, object] = {}
+    for key, value in fields.items():
+        name = str(key)
+        lowered = name.lower()
+        if lowered in _SECRET_VALUE_KEYS or lowered.replace("-", "_").endswith(
+            (
+                "_api_key",
+                "_api_keys",
+                "_api_token",
+                "_api_tokens",
+                "_secret_key",
+                "_secret_keys",
+            )
+        ):
+            out[name] = "<redacted>"
+        else:
+            out[name] = sanitize_trace_value(value)
+    return out
+
+
 def sanitize_trace_value(obj: object) -> object:
     """Recursively copy JSON-like structures redacting credential-shaped keys."""
     if is_wire_mapping(obj):
-        out: dict[str, object] = {}
-        for k, v in obj.items():
-            name = str(k).lower()
-            if name in _SECRET_VALUE_KEYS or name.replace("-", "_").endswith(
-                (
-                    "_api_key",
-                    "_api_keys",
-                    "_api_token",
-                    "_api_tokens",
-                    "_secret_key",
-                    "_secret_keys",
-                )
-            ):
-                out[str(k)] = "<redacted>"
-            else:
-                out[str(k)] = sanitize_trace_value(v)
-        return out
+        return sanitize_trace_fields(obj)
     if is_list_or_tuple(obj):
         return [sanitize_trace_value(x) for x in obj]
     return obj
@@ -83,7 +89,7 @@ def trace_event(
     logger.opt(lazy=True).debug(
         "TRACE {}",
         lambda: event,
-        trace_payload=lambda: sanitize_trace_value(
+        trace_payload=lambda: sanitize_trace_fields(
             {
                 "stage": stage,
                 "event": event,
@@ -120,15 +126,15 @@ async def close_stream_input(
 
 def extract_claude_session_id_from_headers(headers: Mapping[str, str]) -> str | None:
     """Best-effort session id forwarded by Claude Code / SDK via HTTP."""
-    lowered = {k.lower(): v for k, v in headers.items() if isinstance(v, str)}
+    lowered = {k.lower(): v for k, v in headers.items()}
     for key in (
         "anthropic-session-id",
         "x-anthropic-session-id",
         "claude-session-id",
         "x-claude-session-id",
     ):
-        candidate = lowered.get(key)
-        if candidate:
+        candidate = lowered.get(key, "")
+        if candidate != "":
             return candidate
     return None
 
@@ -226,8 +232,8 @@ async def traced_async_stream[T: str | _FramedOutput](
         )
 
 
-def provider_chat_body_snapshot(body: Mapping[str, object]) -> object:
+def provider_chat_body_snapshot(body: Mapping[str, object]) -> dict[str, object]:
     """Sanitized OpenAI-compat chat body subset for traces (conversation text verbatim)."""
     keys = ("model", "messages", "tools", "tool_choice", "temperature", "max_tokens")
     snap = {k: body[k] for k in keys if k in body and body[k] is not None}
-    return sanitize_trace_value(snap)
+    return sanitize_trace_fields(snap)
