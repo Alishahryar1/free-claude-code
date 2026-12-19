@@ -1,7 +1,7 @@
 """OpenAI Responses fixtures shared by transport and replay tests."""
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 
 import httpx2
 from openai import AsyncOpenAI
@@ -13,10 +13,14 @@ from free_claude_code.core.openai_responses import (
     ResponsesToolPolicy,
 )
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import ProviderAdmission
+from free_claude_code.providers.base import ProviderConfig
+from free_claude_code.providers.openai_api.provider import OpenAIAPIProvider
+from free_claude_code.providers.openai_codex.auth import OpenAIAccess
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from tests.provider_calls import provider_call
-from tests.providers.support import immediate_admission
+from tests.providers.support import immediate_admission, make_provider_config
 from tests.public_stream import delivered
 
 
@@ -146,3 +150,72 @@ async def collect_native(
     if public:
         return [await delivered(stream, "responses")]
     return list(await collect_response(stream, protocol="responses"))
+
+
+def response_events(*events: tuple[str, JsonObject]) -> str:
+    return "".join(
+        f"event: {name}\ndata: {json.dumps(payload)}\n\n" for name, payload in events
+    )
+
+
+def complete_stream(text: str) -> str:
+    return response_events(
+        (
+            "response.created",
+            {"type": "response.created", "response": {"id": "resp_1"}},
+        ),
+        (
+            "response.output_text.delta",
+            {"type": "response.output_text.delta", "delta": text},
+        ),
+        (
+            "response.completed",
+            {
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_1",
+                    "usage": {"input_tokens": 3, "output_tokens": 2},
+                },
+            },
+        ),
+    )
+
+
+def openai_api_provider(
+    handler: httpx2.MockTransport, *, max_attempts: int = 1
+) -> OpenAIAPIProvider:
+    return OpenAIAPIProvider(
+        make_provider_config("platform-key", "https://api.openai.com/v1"),
+        admission=immediate_admission(
+            provider_name="openai_api", max_attempts=max_attempts
+        ),
+        transport=handler,
+    )
+
+
+async def collect_stream(stream: AsyncIterator[StreamOutput]) -> str:
+    return "".join([frame async for chunk in stream for frame in chunk.frames])
+
+
+class FakeCodexAuth:
+    def __init__(self) -> None:
+        self.access_calls = 0
+        self.recovery_calls = 0
+        self.current_token = "access_1"
+
+    async def access(self) -> OpenAIAccess:
+        self.access_calls += 1
+        return OpenAIAccess(self.current_token, "account_1", False)
+
+    async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess:
+        assert rejected_token == self.current_token
+        self.recovery_calls += 1
+        self.current_token = "access_2"
+        return OpenAIAccess(self.current_token, "account_1", False)
+
+
+def codex_config() -> ProviderConfig:
+    return make_provider_config(
+        api_key="",
+        base_url="https://chatgpt.com/backend-api/codex",
+    )

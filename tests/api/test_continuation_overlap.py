@@ -14,7 +14,7 @@ from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
-from tests.api.test_tool_call_buffer import _frames, _response
+from tests.api.tool_streams import sse_frames, stream_response
 from tests.assertions import cancel_and_assert_cancelled
 from tests.providers.history_support import history_harness
 from tests.providers.support import assistant_history_text
@@ -336,7 +336,7 @@ async def test_overflow_preserves_public_prefix_and_closes_the_source(
         try:
             state.begin_attempt()
             attempts.append(1)
-            for frame in _frames(
+            for frame in sse_frames(
                 "responses",
                 [
                     (event["type"], event)
@@ -349,12 +349,12 @@ async def test_overflow_preserves_public_prefix_and_closes_the_source(
             attempts.append(2)
             for event in responses_parts(["He"], representation="text_done")[:4]:
                 yield completed_output(
-                    (_frames("responses", [(event["type"], event)])[0],)
+                    (sse_frames("responses", [(event["type"], event)])[0],)
                 )
             for _ in range(30):
                 event = {"type": "ping", "padding": "x" * 60}
                 yield completed_output(
-                    (_frames("responses", [(event["type"], event)])[0],)
+                    (sse_frames("responses", [(event["type"], event)])[0],)
                 )
             pytest.fail("the owner must stop reading after its overlap limit")
         finally:
@@ -379,7 +379,7 @@ async def test_overlap_release_records_each_packet_only_when_returned() -> None:
         state = current_stream_delivery()
         assert state is not None
         states.append(state)
-        for frame in _frames(
+        for frame in sse_frames(
             "responses",
             [
                 (event["type"], event)
@@ -389,7 +389,9 @@ async def test_overlap_release_records_each_packet_only_when_returned() -> None:
             yield completed_output((frame,))
         state.begin_continuation()
         for event in responses_parts(["He", "llo world."], representation="text_done"):
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
             prefix = state.prefix
             assert prefix is not None
             if (
@@ -403,7 +405,7 @@ async def test_overlap_release_records_each_packet_only_when_returned() -> None:
             ):
                 resumed.append(prefix.text)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     events = []
     try:
         async for chunk in response.body_iterator:
@@ -432,7 +434,9 @@ async def test_hidden_attempt_replacement_discards_queued_replay() -> None:
         assert state is not None
         state.begin_attempt()
         prefix = text_events("responses", "Hello ", complete=False)
-        for frame in _frames("responses", [(event["type"], event) for event in prefix]):
+        for frame in sse_frames(
+            "responses", [(event["type"], event) for event in prefix]
+        ):
             yield completed_output((frame,))
         state.begin_continuation()
         for _ in range(2):
@@ -444,13 +448,17 @@ async def test_hidden_attempt_replacement_discards_queued_replay() -> None:
                 "item_id": "msg_abandoned",
                 "delta": "He",
             }
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
             prefix = state.prefix
             assert prefix is not None
             unpublished.append((state.attempt_content_released, prefix.text))
         state.begin_attempt()
         for event in responses_parts(["world."], representation="text_done"):
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
 
     raw = await delivered(source(), "responses")
     assert unpublished == [(False, "Hello "), (False, "Hello ")]
@@ -473,21 +481,21 @@ async def test_cancellation_drops_ambiguous_replay_and_closes_the_source() -> No
         states.append(state)
         try:
             prefix = text_events("responses", "Hello ", complete=False)
-            for frame in _frames(
+            for frame in sse_frames(
                 "responses", [(event["type"], event) for event in prefix]
             ):
                 yield completed_output((frame,))
             state.begin_continuation()
             for event in responses_parts(["He"], representation="text_done")[:4]:
                 yield completed_output(
-                    (_frames("responses", [(event["type"], event)])[0],)
+                    (sse_frames("responses", [(event["type"], event)])[0],)
                 )
             waiting.set()
             await asyncio.Event().wait()
         finally:
             closed.append(True)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     returned = []
 
     async def consume() -> None:

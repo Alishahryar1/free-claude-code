@@ -383,12 +383,12 @@ def test_native_chat_nullable_fields_accumulate_later_values(
 @pytest.mark.parametrize("choices", [[], {}])
 def test_native_chat_usage_trailer_completes_stream(choices: JsonValue) -> None:
     from tests.api.test_four_protocol_matrix import matrix_app
-    from tests.providers.test_openai_chat_transport import _success
+    from tests.providers.chat_support import chat_success
 
     usage = {"prompt_tokens": 22, "completion_tokens": 4, "total_tokens": 26}
 
     def reply(_: httpx2.Request) -> httpx2.Response:
-        return _success(usage_trailer={"choices": choices, "usage": usage})
+        return chat_success(usage_trailer={"choices": choices, "usage": usage})
 
     with TestClient(matrix_app("chat", sdk_reply=reply)) as client:
         response = client.post(
@@ -410,7 +410,7 @@ def test_native_chat_usage_trailer_completes_stream(choices: JsonValue) -> None:
 
 def test_non_streaming_chat_preserves_fractional_usage() -> None:
     from tests.api.test_four_protocol_matrix import matrix_app
-    from tests.providers.test_openai_chat_transport import _success
+    from tests.providers.chat_support import chat_success
 
     usage = {
         "prompt_tokens": 22,
@@ -420,7 +420,7 @@ def test_non_streaming_chat_preserves_fractional_usage() -> None:
     }
 
     def reply(_: httpx2.Request) -> httpx2.Response:
-        return _success(usage_trailer={"choices": [], "usage": usage})
+        return chat_success(usage_trailer={"choices": [], "usage": usage})
 
     with TestClient(matrix_app("chat", sdk_reply=reply)) as client:
         response = client.post(

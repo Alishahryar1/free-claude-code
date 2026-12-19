@@ -19,7 +19,7 @@ from tests.api.test_delivered_stream_recovery import (
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered, partial_tool
-from tests.api.test_tool_call_buffer_transports import _tools
+from tests.api.tool_streams import read_tools
 from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import array_payload, object_array, object_payload
@@ -291,7 +291,7 @@ async def test_handoff_snapshot_matches_published_closures(
             send(
                 "responses",
                 [{"role": "user", "content": "read"}],
-                tools=_tools("responses"),
+                tools=read_tools("responses"),
             ),
             "responses",
         )

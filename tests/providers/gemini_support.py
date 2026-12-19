@@ -1,13 +1,14 @@
 """Shared Gemini request, response and streaming fixtures."""
 
 import json
-from collections.abc import AsyncIterable, AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping, Sequence
 
 import httpx
 import httpx2
 from openai import AsyncOpenAI
 
 from free_claude_code.application.response_collection import collected_frames
+from free_claude_code.config.provider_catalog import GEMINI_DEFAULT_BASE
 from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
@@ -18,6 +19,7 @@ from free_claude_code.core.gemini.response import GeminiResponseAccumulator
 from free_claude_code.core.json_types import DecimalJsonValue, JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
 from free_claude_code.providers.openai_chat import (
     OpenAIChatBehavior,
@@ -25,7 +27,8 @@ from free_claude_code.providers.openai_chat import (
 )
 from free_claude_code.providers.openai_chat.client import OpenAIAsyncCredentialProvider
 from free_claude_code.providers.vertex.client import _PROFILE as VERTEX_PROFILE
-from tests.providers.support import immediate_admission
+from tests.provider_calls import provider_call
+from tests.providers.support import immediate_admission, make_provider_config
 from tests.wire_payload import object_array, object_payload, string_payload
 
 
@@ -242,3 +245,24 @@ def gemini_thought_text(parts: Sequence[JsonObject]) -> str:
         for part in parts
         if part.get("thought") is True
     )
+
+
+def gemini_provider(
+    reply: Callable[[httpx.Request], httpx.Response], *, max_attempts: int
+) -> GeminiProvider:
+    return GeminiProvider(
+        make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
+        admission=immediate_admission(max_attempts=max_attempts),
+        transport=httpx.MockTransport(reply),
+    )
+
+
+async def drain_gemini(provider: GeminiProvider) -> None:
+    try:
+        async for _ in provider.stream_messages(
+            messages_ingress(),
+            provider_call("public", request_id="matrix"),
+        ):
+            pass
+    finally:
+        await provider.cleanup()

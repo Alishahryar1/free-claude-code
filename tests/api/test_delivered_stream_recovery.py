@@ -25,8 +25,7 @@ from free_claude_code.providers.recovery_errors import RetryableProviderProtocol
 from free_claude_code.providers.request_correction import RequestCorrector
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_hidden_stream_retries import delivered, partial_tool
-from tests.api.test_tool_call_buffer import _response
-from tests.api.test_tool_call_buffer_transports import _tools
+from tests.api.tool_streams import read_tools, stream_response
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.history_support import events_for, history_harness
@@ -266,7 +265,8 @@ async def test_text_cutoff_continues_one_response_and_preserves_tools(
 
     async with history_harness(protocol, reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "greet"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "greet"}], tools=read_tools(wire)),
+            wire,
         )
     events = parse_sse_text(result)
     assert_completed(events, wire)
@@ -299,7 +299,8 @@ async def test_released_tool_finishes_handoff_without_another_request(
 
     async with history_harness(protocol, reply, max_attempts=1) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     events = parse_sse_text(result)
     assert len(bodies) == 1
@@ -350,7 +351,8 @@ async def test_partial_call_after_public_text_is_discarded_before_continuation(
 
     async with history_harness(protocol, reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     events = parse_sse_text(result)
     assert_completed(events, wire)
@@ -682,7 +684,7 @@ async def test_hidden_hosted_action_after_text_blocks_continuation(
         _,
     ):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "search"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "search"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 1
@@ -722,7 +724,7 @@ async def test_cancellation_during_continuation_closes_both_attempts() -> None:
         )
 
     p = provider(reply)
-    response = await _response(
+    response = await stream_response(
         "messages",
         p.stream_native_messages(
             NativeMessagesRequest(native_body(True)),
@@ -760,7 +762,8 @@ async def test_completed_signed_thinking_and_call_can_finish_without_regeneratio
         "messages", lambda _: (200, events + calls), max_attempts=1
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 1
     assert_completed(parse_sse_text(result), wire)
@@ -801,7 +804,7 @@ def test_http_recovery_then_real_harness_tool_result_has_no_private_history() ->
     body = {
         **native_body(True),
         "model": "anthropic/primary",
-        "tools": _tools("messages"),
+        "tools": read_tools("messages"),
     }
     with TestClient(app) as client:
         first = client.post("/v1/messages", json=body)
@@ -1224,7 +1227,8 @@ async def test_continuation_call_is_not_published_before_later_protected_state(
 
     async with history_harness("messages", reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 2
     assert "call_probe" not in result

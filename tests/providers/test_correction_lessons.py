@@ -16,17 +16,17 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.groq import GroqProvider
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.open_router import OpenRouterProvider
+from tests.providers.groq_support import (
+    BadRequest,
+    send_chat,
+    sent_output_caps,
+    successful_stream,
+)
 from tests.providers.history_support import events_for, history_harness, saved_reply
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     scripted_chat,
-)
-from tests.providers.test_openai_chat_output_cap import (
-    _BadRequest,
-    _ok,
-    _send,
-    _sent_caps,
 )
 from tests.providers.test_readable_history_negotiation import readable_history
 
@@ -35,18 +35,18 @@ REJECTED = (400, {"type": "invalid_request_error", "message": "Rejected"})
 
 @pytest.mark.asyncio
 async def test_output_cap_is_learned_even_when_no_attempt_remains() -> None:
-    error = _BadRequest("max_completion_tokens must be less than or equal to 40960")
+    error = BadRequest("max_completion_tokens must be less than or equal to 40960")
     async with scripted_chat(
         GroqProvider,
         make_provider_config(api_key="key", base_url=GROQ_DEFAULT_BASE),
         admission=immediate_admission(max_attempts=1),
     ) as (provider, create):
-        create.side_effect = [error, _ok()]
+        create.side_effect = [error, successful_stream()]
         with pytest.raises(ExecutionFailure):
-            await _send(provider)
-        await _send(provider)
+            await send_chat(provider)
+        await send_chat(provider)
 
-    assert _sent_caps(create) == [64000, 40960]
+    assert sent_output_caps(create) == [64000, 40960]
 
 
 def _chat(

@@ -46,8 +46,8 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.api.asgi_support import json_error, serve_response
 from tests.api.test_hidden_stream_retries import delivered
-from tests.api.test_response_streams import _json_error, _serve
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.history_support import events_for
@@ -347,10 +347,10 @@ async def test_hidden_normal_stop_prevents_request_corrections(
                 endpoint_context=endpoint,
             )
         if public:
-            options = {"pre_start_error_response": _json_error, "request_id": "stopped"}
+            options = {"pre_start_error_response": json_error, "request_id": "stopped"}
             response = await (
                 anthropic_sse_streaming_response(
-                    source, pre_start_error_response=_json_error, request_id="stopped"
+                    source, pre_start_error_response=json_error, request_id="stopped"
                 )
                 if wire == "messages"
                 else openai_responses_sse_streaming_response(
@@ -358,7 +358,7 @@ async def test_hidden_normal_stop_prevents_request_corrections(
                 )
             )
             if isinstance(response, StreamingResponse):
-                sent = await _serve(response)
+                sent = await serve_response(response)
                 if stopped:
                     result = b"".join(
                         message.get("body", b"") for message in sent

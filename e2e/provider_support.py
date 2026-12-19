@@ -1,5 +1,7 @@
 """Interactions with provider settings through the rendered Admin UI."""
 
+import json
+
 from playwright.sync_api import Locator, Page, expect
 
 
@@ -21,3 +23,15 @@ def api_key_input(page: Page, key: str, index: int = 0) -> Locator:
     while inputs.count() <= index:
         editor.get_by_role("button", name="Add key", exact=True).click()
     return inputs.nth(index)
+
+
+def open_models(page: Page, admin_base_url: str) -> None:
+    page.emulate_media(reduced_motion="reduce")
+    page.goto(f"{admin_base_url}/admin")
+    expect(page.locator("#messageArea")).to_have_text("")
+    page.get_by_role("button", name="Model Config", exact=True).click()
+
+
+def fallbacks(editor: Locator) -> list[dict[str, str | int]]:
+    value = editor.locator("#field-MODEL_FALLBACKS").input_value()
+    return json.loads(value) if value != "" else []

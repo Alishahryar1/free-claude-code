@@ -22,9 +22,9 @@ from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
 )
+from tests.api.asgi_support import http_scope
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_native_token_count import count_body
-from tests.api.test_request_lifetime import _http_scope
 from tests.providers.messages_support import Wire, messages_events, messages_sse
 from tests.providers.support import without_empty_reasoning
 from tests.providers.test_anthropic_provider import native_body, provider
@@ -206,7 +206,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
     try:
         if disconnect:
             body = json.dumps(native_body(True)).encode()
-            scope = _http_scope()
+            scope = http_scope()
             scope["headers"] = [(b"content-type", b"application/json")]
             sent = []
             pending = True

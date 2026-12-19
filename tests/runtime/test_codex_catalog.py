@@ -21,7 +21,7 @@ from free_claude_code.runtime.codex_catalog import (
     CodexModelCatalogPublisher,
     write_codex_model_catalog,
 )
-from tests.harnesses.test_codex_model_catalog import _models_payload
+from tests.runtime.catalog_support import models_payload
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -202,10 +202,10 @@ def test_catalog_writer_skips_identical_content_and_replaces_changes(
 ) -> None:
     catalog_path = tmp_path / "codex-model-catalog.json"
     first = build_codex_model_catalog(
-        catalog_models_from_response(_models_payload("nvidia_nim/first"))
+        catalog_models_from_response(models_payload("nvidia_nim/first"))
     )
     second = build_codex_model_catalog(
-        catalog_models_from_response(_models_payload("nvidia_nim/second"))
+        catalog_models_from_response(models_payload("nvidia_nim/second"))
     )
 
     assert write_codex_model_catalog(catalog_path, first) is True
@@ -233,7 +233,7 @@ def test_catalog_writer_cleans_temporary_file_after_replace_failure(
         write_codex_model_catalog(
             catalog_path,
             build_codex_model_catalog(
-                catalog_models_from_response(_models_payload("nvidia_nim/replacement"))
+                catalog_models_from_response(models_payload("nvidia_nim/replacement"))
             ),
         )
 

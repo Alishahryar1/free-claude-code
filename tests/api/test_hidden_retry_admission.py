@@ -23,8 +23,13 @@ from free_claude_code.core.stream_delivery import (
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
-from tests.api.test_response_streams import _json_error, _serve
+from tests.api.asgi_support import json_error, serve_response
 from tests.provider_calls import provider_call
+from tests.providers.admission_support import (
+    admission_controller,
+    http_status_error,
+    open_generation_attempt,
+)
 from tests.providers.history_support import events_for, history_harness
 from tests.providers.messages_support import (
     Endpoint,
@@ -33,16 +38,15 @@ from tests.providers.messages_support import (
     messages_stream,
     messages_transport,
 )
-from tests.providers.test_provider_admission import _controller, _open, _status_error
 from tests.providers.test_request_recovery_transitions import Wire
 from tests.wire_payload import decode_object
 
 
 async def _response(source: AsyncIterator[StreamOutput], wire: str) -> Response:
-    options = {"pre_start_error_response": _json_error, "request_id": "stopped"}
+    options = {"pre_start_error_response": json_error, "request_id": "stopped"}
     return await (
         anthropic_sse_streaming_response(
-            source, pre_start_error_response=_json_error, request_id="stopped"
+            source, pre_start_error_response=json_error, request_id="stopped"
         )
         if wire == "messages"
         else openai_responses_sse_streaming_response(source, headers={}, **options)
@@ -65,7 +69,7 @@ async def _messages_path(
 ]:
     bodies = []
     wires = []
-    admission = _controller(max_attempts=max_attempts, max_concurrency=2)
+    admission = admission_controller(max_attempts=max_attempts, max_concurrency=2)
 
     def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
@@ -140,7 +144,7 @@ async def test_stopped_first_messages_event_releases_admission(
         assert admission._episodes == {}
         recovered = await asyncio.wait_for(_response(source(), wire), timeout=1)
         assert isinstance(recovered, StreamingResponse)
-        await _serve(recovered)
+        await serve_response(recovered)
         assert len(bodies) == 2 + probe
         assert all(item.close_calls == 1 for item in wires)
 
@@ -160,7 +164,7 @@ async def test_unstopped_first_messages_event_still_retries(route: str) -> None:
             source(), "responses" if route == "responses" else "messages"
         )
         assert isinstance(result, StreamingResponse)
-        await _serve(result)
+        await serve_response(result)
         assert len(bodies) == 2 and bodies[0] == bodies[1]
         assert all(item.close_calls == 1 for item in wires)
         assert admission._episodes == {}
@@ -193,7 +197,7 @@ async def test_stopped_first_responses_event_releases_admission(
         failed = await _response(send(wire, history), wire)
         if wire == "messages":
             assert failed.status_code == 200
-            sent = await _serve(failed)
+            sent = await serve_response(failed)
             output = parse_sse_text(
                 b"".join(item.get("body", b"") for item in sent).decode()
             )
@@ -205,7 +209,7 @@ async def test_stopped_first_responses_event_releases_admission(
             _response(send(wire, history), wire), timeout=1
         )
         assert isinstance(recovered, StreamingResponse)
-        await _serve(recovered)
+        await serve_response(recovered)
         assert len(bodies) == 2
 
 
@@ -220,7 +224,7 @@ async def test_stopped_messages_cannot_close_another_executions_recovery(
         @override
         async def __aiter__(self) -> AsyncIterator[bytes]:
             assert leader is not None
-            await leader.fail(_status_error(503))
+            await leader.fail(http_status_error(503))
             await leader.aclose()
             async for chunk in super().__aiter__():
                 yield chunk
@@ -231,13 +235,13 @@ async def test_stopped_messages_cannot_close_another_executions_recovery(
     async with _messages_path(route, callback) as (source, _bodies, _wires, admission):
         with bind_stream_delivery(StreamDeliveryState()):
             other = admission.start_execution(model="native")
-        leader = await _open(other)
+        leader = await open_generation_attempt(other)
         result = await _response(
             source(), "responses" if route == "responses" else "messages"
         )
         assert result.status_code == 502
         assert admission._episodes["native"].leader is other
-        probe = await asyncio.wait_for(_open(other), timeout=1)
+        probe = await asyncio.wait_for(open_generation_attempt(other), timeout=1)
         await probe.accept()
         await probe.aclose()
         other.succeed()

@@ -6,7 +6,7 @@ structured traces.
 """
 
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from types import ModuleType
 from typing import override
 
@@ -23,16 +23,19 @@ from free_claude_code.core.stream_delivery import (
 )
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.endpoint_types import HttpEndpoint
-from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.gemini.transport import GeminiTransport
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
-from tests.providers.gemini_support import gemini_sse, messages_ingress
+from tests.providers.admission_support import attempt_outcomes, trace_events
+from tests.providers.gemini_support import (
+    drain_gemini,
+    gemini_provider,
+    gemini_sse,
+)
 from tests.providers.history_support import history_harness
-from tests.providers.support import immediate_admission, make_provider_config
-from tests.wire_payload import string_payload
+from tests.providers.support import immediate_admission
 
 
 class _TimedOut(httpx.AsyncByteStream, httpx2.AsyncByteStream):
@@ -47,27 +50,6 @@ class _TimedOut(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         yield b""
 
 
-def _events(traces: list[JsonObject], name: str) -> list[JsonObject]:
-    return [payload for payload in traces if payload["event"] == name]
-
-
-def _outcomes(traces: list[JsonObject]) -> list[tuple[str, str]]:
-    return [
-        (string_payload(payload["operation_kind"]), string_payload(payload["outcome"]))
-        for payload in _events(traces, "provider.attempt.resolved")
-    ]
-
-
-def _gemini(
-    reply: Callable[[httpx.Request], httpx.Response], *, max_attempts: int
-) -> GeminiProvider:
-    return GeminiProvider(
-        make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
-        admission=immediate_admission(max_attempts=max_attempts),
-        transport=httpx.MockTransport(reply),
-    )
-
-
 def _gemini_payloads(*payloads: JsonObject) -> httpx.Response:
     return httpx.Response(
         200,
@@ -80,20 +62,6 @@ async def _failure(stream: AsyncIterator[StreamOutput]) -> ExecutionFailure:
     with pytest.raises(ExecutionFailure) as caught:
         _ = [frame async for chunk in stream for frame in chunk.frames]
     return caught.value
-
-
-async def _drain_gemini(provider: GeminiProvider) -> None:
-    try:
-        _ = [
-            frame
-            async for chunk in provider.stream_messages(
-                messages_ingress(),
-                provider_call("public", request_id="matrix"),
-            )
-            for frame in chunk.frames
-        ]
-    finally:
-        await provider.cleanup()
 
 
 @pytest.mark.asyncio
@@ -122,8 +90,12 @@ async def test_continuation_failure_before_first_event_reaches_admission(
 
     assert len(bodies) == 3
     for event in ("provider.attempt.started", "provider.attempt.resolved"):
-        assert [row["api_key_number"] for row in _events(traces, event)] == [2, 2, 2]
-    assert _outcomes(traces) == [
+        assert [row["api_key_number"] for row in trace_events(traces, event)] == [
+            2,
+            2,
+            2,
+        ]
+    assert attempt_outcomes(traces) == [
         ("generation", "accepted"),
         ("continuation", "retryable_failure"),
         ("continuation", "accepted"),
@@ -149,7 +121,7 @@ async def test_messages_stop_rejected_before_acceptance_accepts_the_attempt(
         )
 
     assert len(bodies) == 1
-    assert _outcomes(traces) == [("generation", "accepted")]
+    assert attempt_outcomes(traces) == [("generation", "accepted")]
     assert failure.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
 
 
@@ -175,11 +147,11 @@ async def test_gemini_stop_rejected_before_acceptance_accepts_the_attempt(
         )
 
     with pytest.raises(ExecutionFailure) as caught:
-        await _drain_gemini(_gemini(reply, max_attempts=3))
+        await drain_gemini(gemini_provider(reply, max_attempts=3))
 
     assert calls == 1
     assert "grounding" in caught.value.message
-    assert _outcomes(traces) == [("generation", "accepted")]
+    assert attempt_outcomes(traces) == [("generation", "accepted")]
 
 
 class _RefreshingEndpoint:
@@ -233,7 +205,7 @@ def _trace_shape(traces: list[JsonObject]) -> dict[str, list[list[str]]]:
     return {
         name: [
             sorted(set(payload) - {"stage", "event", "source"})
-            for payload in _events(traces, name)
+            for payload in trace_events(traces, name)
         ]
         for name in ("provider.recovery.early_retry", "provider.response.error")
     }
@@ -297,7 +269,7 @@ async def test_gemini_exhausted_undelivered_stream_traces(
         )
 
     with pytest.raises(ExecutionFailure):
-        await _drain_gemini(_gemini(reply, max_attempts=2))
+        await drain_gemini(gemini_provider(reply, max_attempts=2))
 
     assert calls == 2
     assert _trace_shape(traces) == _SHARED_SHAPE

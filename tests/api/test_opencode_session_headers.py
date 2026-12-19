@@ -15,12 +15,12 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.opencode import create_opencode_provider
 from free_claude_code.providers.opencode.provider import OpenCodeProvider
 from tests.api.support import create_test_app, provider_manager_for_app
-from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_opencode import (
-    _catalog_payload,
-    _chat_event_stream,
-    _responses_event_stream,
+from tests.providers.opencode_support import (
+    catalog_payload,
+    chat_event_stream,
+    responses_event_stream,
 )
+from tests.providers.support import immediate_admission, make_provider_config
 
 pytestmark = pytest.mark.asyncio
 
@@ -29,9 +29,9 @@ OPENCODE_USER_AGENT = "opencode/latest/2.0.10/cli"
 
 def successful_response(request: httpx2.Request) -> httpx2.Response:
     body = (
-        _responses_event_stream("hello")
+        responses_event_stream("hello")
         if request.url.path.endswith("/responses")
-        else _chat_event_stream("hello")
+        else chat_event_stream("hello")
     )
     return httpx2.Response(
         200, headers={"content-type": "text/event-stream"}, text=body
@@ -68,7 +68,7 @@ async def wire_client(
         catalog_requests.append(request)
         return httpx.Response(
             200,
-            json=_catalog_payload(
+            json=catalog_payload(
                 provider_key="opencode-go"
                 if provider_id == "opencode_go"
                 else "opencode"

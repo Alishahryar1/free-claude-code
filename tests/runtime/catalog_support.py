@@ -11,6 +11,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.async_rwlock import AsyncReadWriteLock
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
@@ -83,3 +84,18 @@ def pause_next_write(
 
     monkeypatch.setattr(lock, "write", held)
     return entered, release
+
+
+def models_payload(*model_ids: str) -> JsonObject:
+    return {
+        "data": [
+            {
+                "id": model_id,
+                "provider_model_ref": (
+                    model_id.removeprefix("claude-3-freecc-no-thinking/")
+                ),
+                "display_name": model_id,
+            }
+            for model_id in model_ids
+        ]
+    }

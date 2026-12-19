@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Literal, overload
+from typing import Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import openai
@@ -20,11 +20,6 @@ from free_claude_code.config.provider_catalog import NVIDIA_NIM_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
-from free_claude_code.core.history_replay import (
-    ReplayOrigin,
-    ReplayRecord,
-    encode_replay,
-)
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
@@ -36,7 +31,12 @@ from free_claude_code.providers.nvidia_nim.tool_schema import (
 )
 from tests.provider_calls import provider_call
 from tests.providers.history_support import events_for, history_harness, saved_reply
-from tests.providers.request_factory import make_messages_request
+from tests.providers.nim_support import (
+    alias_provider,
+    alias_request,
+    make_request,
+    tool,
+)
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
@@ -61,110 +61,8 @@ def message(role: str, content: Sequence[Mapping[str, JsonValue]] | str) -> Json
     return {"role": role, "content": content}
 
 
-def tool(
-    name: str, description: str, input_schema: Mapping[str, JsonValue]
-) -> JsonObject:
-    return {"name": name, "description": description, "input_schema": input_schema}
-
-
 def block(**fields: JsonValue) -> JsonObject:
     return fields
-
-
-def make_request(model: str = "test-model", **overrides: object) -> MessagesRequest:
-    overrides.setdefault("stop_sequences", ["STOP"])
-    return make_messages_request(model, **overrides)
-
-
-def _alias_provider() -> NvidiaNimProvider:
-    return NvidiaNimProvider(
-        make_provider_config(api_key="a", base_url="https://provider.invalid/v1"),
-        admission=immediate_admission(max_attempts=4),
-    )
-
-
-@overload
-def _alias_request(
-    wire: Literal["messages"] = "messages", *, reasoning_history: bool = False
-) -> MessagesRequest: ...
-
-
-@overload
-def _alias_request(
-    wire: Literal["responses"], *, reasoning_history: bool = False
-) -> OpenAIResponsesRequest: ...
-
-
-def _alias_request(
-    wire: Literal["messages", "responses"] = "messages",
-    *,
-    reasoning_history: bool = False,
-) -> MessagesRequest | OpenAIResponsesRequest:
-    schema = {
-        "type": "object",
-        "properties": {"pattern": {"type": "string"}, "type": {"type": "string"}},
-        "required": ["pattern", "type"],
-        "additionalProperties": False,
-    }
-    history = [{"role": "user", "content": "Search"}]
-    if reasoning_history:
-        carrier = encode_replay(
-            ReplayRecord(
-                ReplayOrigin(
-                    "source", "chat", "https://source.invalid/v1", "a", "test"
-                ),
-                {
-                    "reasoning_details": [
-                        {
-                            "type": "reasoning.text",
-                            "text": "Need the tool.",
-                            "index": 0,
-                        }
-                    ]
-                },
-            )
-        )
-        history = [
-            {
-                "role": "assistant",
-                "content": [
-                    {
-                        "type": "thinking",
-                        "thinking": "Need the tool.",
-                        "signature": carrier,
-                    },
-                    {
-                        "type": "tool_use",
-                        "name": "Grep",
-                        "id": "prior",
-                        "input": {"pattern": "needle", "type": "py"},
-                    },
-                ],
-            },
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": "prior",
-                        "content": "result",
-                    },
-                ],
-            },
-        ]
-    if wire == "messages":
-        return make_request(
-            system=None,
-            messages=history,
-            tools=[tool("Grep", "Search file contents", schema)],
-        )
-    return OpenAIResponsesRequest.model_validate(
-        {
-            "model": "test-model",
-            "input": history,
-            "tools": [{"type": "function", "name": "Grep", "parameters": schema}],
-        }
-    )
 
 
 def _alias_events() -> list[JsonObject]:
@@ -207,7 +105,7 @@ def _alias_events() -> list[JsonObject]:
 async def test_argument_aliases_survive_request_corrections(
     wire: Literal["messages", "responses"], correction: str | None
 ) -> None:
-    request = _alias_request(wire, reasoning_history=correction == "reasoning_content")
+    request = alias_request(wire, reasoning_history=correction == "reasoning_content")
     if correction == "chat_template":
         assert isinstance(request, MessagesRequest)
         request.extra_body = {"chat_template": "custom_template"}
@@ -221,7 +119,7 @@ async def test_argument_aliases_survive_request_corrections(
         return 200, _alias_events()
 
     async with history_harness(
-        "chat", responder, chat_provider_factory=_alias_provider
+        "chat", responder, chat_provider_factory=alias_provider
     ) as (
         _,
         bodies,
@@ -272,9 +170,9 @@ async def test_argument_aliases_survive_shared_history_correction(
             "free_claude_code.providers.nvidia_nim.client._PROFILE",
             replace(NIM_PROFILE, structured_reasoning_details=True),
         ):
-            return _alias_provider()
+            return alias_provider()
 
-    request = _alias_request()
+    request = alias_request()
     request.messages.insert(
         0,
         type(request.messages[0]).model_validate(
@@ -549,7 +447,7 @@ def test_responses_request_omits_sampling_defaults(
 
 @pytest.mark.asyncio
 async def test_reasoning_rejection_preserves_normal_output_allowance() -> None:
-    request = _alias_request()
+    request = alias_request()
     request.max_tokens = 64
     original = deepcopy(request.model_dump())
 
@@ -561,7 +459,7 @@ async def test_reasoning_rejection_preserves_normal_output_allowance() -> None:
         return 200, _alias_events()
 
     async with history_harness(
-        "chat", responder, chat_provider_factory=_alias_provider
+        "chat", responder, chat_provider_factory=alias_provider
     ) as (
         _,
         bodies,
@@ -1058,7 +956,7 @@ async def test_minimax_markup_is_not_a_tool_call(
         }
     )
     async with history_harness(
-        "chat", lambda _: (200, upstream), chat_provider_factory=_alias_provider
+        "chat", lambda _: (200, upstream), chat_provider_factory=alias_provider
     ) as (send, bodies, _):
         saved = await saved_reply(
             send(
@@ -1135,7 +1033,7 @@ async def test_nim_structured_tool_arguments_are_preserved(
     async with history_harness(
         "chat",
         lambda _: (200, tool_events("chat", arguments)),
-        chat_provider_factory=_alias_provider,
+        chat_provider_factory=alias_provider,
     ) as (send, bodies, _):
         events = [
             frame

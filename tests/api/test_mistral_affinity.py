@@ -15,8 +15,8 @@ from free_claude_code.config.loader import settings_from_env
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.mistral import MistralProvider
 from tests.api.support import create_test_app, provider_manager_for_app
+from tests.providers.opencode_support import chat_event_stream
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_opencode import _chat_event_stream
 from tests.wire_payload import response_object
 
 
@@ -33,7 +33,7 @@ async def mistral_wire(
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_chat_event_stream("hello"),
+            text=chat_event_stream("hello"),
         )
 
     def sdk(
@@ -148,7 +148,7 @@ async def test_nonstream_recovery_keeps_affinity(session_id: str | None) -> None
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_chat_event_stream("recovered"),
+            text=chat_event_stream("recovered"),
         )
 
     async with mistral_wire(handler) as (client, requests):

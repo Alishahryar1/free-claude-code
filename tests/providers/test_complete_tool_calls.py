@@ -14,11 +14,11 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
-from tests.api.test_tool_call_buffer import _response
+from tests.api.tool_streams import stream_response
 from tests.provider_calls import provider_call
 from tests.providers.history_support import events_for, history_harness
-from tests.providers.test_chat_translated_transport import _tool_names
 from tests.providers.test_native_tool_arguments import tool_events
+from tests.stream_contracts import event_tool_names
 from tests.wire_payload import object_array, object_payload
 
 
@@ -78,7 +78,7 @@ async def test_parallel_name_fragments_wait_for_source_completion(
         bodies,
         _,
     ):
-        response = await _response(
+        response = await stream_response(
             wire, send(wire, [{"role": "user", "content": "read"}], tools=tools)
         )
         try:
@@ -92,7 +92,7 @@ async def test_parallel_name_fragments_wait_for_source_completion(
         value
         for event in output
         if event.event in starts
-        for value in _tool_names(event)
+        for value in event_tool_names(event)
     ]
     assert names == [name, "other"]
     assert len(bodies) == 1
@@ -121,7 +121,7 @@ async def test_incomplete_response_item_never_becomes_a_complete_message_tool() 
         _,
         _,
     ):
-        response = await _response(
+        response = await stream_response(
             "messages", send("messages", [{"role": "user", "content": "read"}])
         )
         assert isinstance(response, ManagedStreamingResponse)
@@ -174,7 +174,7 @@ async def test_completed_response_call_survives_an_earlier_unfinished_call(
         provider,
     ):
         if wire in {"messages", "responses"}:
-            response = await _response(
+            response = await stream_response(
                 wire, send(wire, [{"role": "user", "content": "read"}])
             )
         else:

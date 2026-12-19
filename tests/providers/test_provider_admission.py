@@ -20,7 +20,6 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.providers import admission, failure_reporting
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
-    ProviderAttempt,
     ProviderCorrectionAction,
     ProviderExecution,
     ProviderExecutionState,
@@ -31,48 +30,12 @@ from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from free_claude_code.providers.stream_recovery import TruncatedProviderStreamError
 from tests.assertions import cancel_and_assert_cancelled
 from tests.mock_calls import keyword_arguments
+from tests.providers.admission_support import (
+    admission_controller,
+    http_status_error,
+    open_generation_attempt,
+)
 from tests.wire_payload import string_payload
-
-
-def _controller(
-    *,
-    provider_name: str = "TEST",
-    rate_limit: int = 1_000_000,
-    rate_window: float = 1.0,
-    max_concurrency: int = 1_000,
-    max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT,
-    base_delay: float = 0.0,
-    max_delay: float = 0.0,
-) -> ProviderAdmissionController:
-    return ProviderAdmissionController(
-        provider_name=provider_name,
-        rate_limit=rate_limit,
-        rate_window=rate_window,
-        max_concurrency=max_concurrency,
-        max_attempts=max_attempts,
-        base_delay=base_delay,
-        max_delay=max_delay,
-        jitter=0.0,
-    )
-
-
-def _status_error(
-    status: int,
-    *,
-    retry_after: str | None = None,
-) -> httpx.HTTPStatusError:
-    request = httpx.Request("POST", "https://provider.test/chat/completions")
-    headers = {"retry-after": retry_after} if retry_after is not None else None
-    response = httpx.Response(status, request=request, headers=headers)
-    return httpx.HTTPStatusError(
-        f"upstream returned {status}",
-        request=request,
-        response=response,
-    )
-
-
-async def _open(execution: ProviderExecution) -> ProviderAttempt:
-    return await execution.open_attempt(ProviderOperationKind.GENERATION)
 
 
 @dataclass
@@ -131,7 +94,7 @@ def test_admission_rejects_invalid_configuration(
 
 @pytest.mark.asyncio
 async def test_execution_exposes_one_bounded_attempt_budget() -> None:
-    execution = _controller(max_attempts=2).start_execution()
+    execution = admission_controller(max_attempts=2).start_execution()
 
     assert execution.max_attempts == 2
     assert execution.attempts_started == 0
@@ -149,25 +112,25 @@ async def test_execution_exposes_one_bounded_attempt_budget() -> None:
 
 @pytest.mark.asyncio
 async def test_execution_allows_only_one_active_physical_attempt() -> None:
-    execution = _controller().start_execution()
-    attempt = await _open(execution)
+    execution = admission_controller().start_execution()
+    attempt = await open_generation_attempt(execution)
 
     with pytest.raises(RuntimeError, match="active attempt"):
-        await _open(execution)
+        await open_generation_attempt(execution)
 
     await attempt.aclose()
 
 
 @pytest.mark.asyncio
 async def test_attempt_outcome_and_close_are_idempotent() -> None:
-    controller = _controller(max_concurrency=1)
+    controller = admission_controller(max_concurrency=1)
     execution = controller.start_execution()
-    error = _status_error(400)
+    error = http_status_error(400)
 
     with patch("free_claude_code.providers.admission.trace_event") as trace:
-        attempt = await _open(execution)
+        attempt = await open_generation_attempt(execution)
         first = await attempt.fail(error)
-        repeated = await attempt.fail(_status_error(503))
+        repeated = await attempt.fail(http_status_error(503))
         await attempt.accept()
         assert await attempt.correct(error) is ProviderCorrectionAction.FINAL
         await attempt.aclose()
@@ -186,7 +149,7 @@ async def test_attempt_outcome_and_close_are_idempotent() -> None:
     assert resolved[0]["outcome"] == "rejected"
 
     replacement = await asyncio.wait_for(
-        _open(controller.start_execution()),
+        open_generation_attempt(controller.start_execution()),
         timeout=1,
     )
     await replacement.accept()
@@ -195,17 +158,17 @@ async def test_attempt_outcome_and_close_are_idempotent() -> None:
 
 @pytest.mark.asyncio
 async def test_deterministic_correction_is_typed_and_final_at_exhaustion() -> None:
-    execution = _controller(max_attempts=2).start_execution()
-    error = _status_error(400)
+    execution = admission_controller(max_attempts=2).start_execution()
+    error = http_status_error(400)
 
-    first = await _open(execution)
+    first = await open_generation_attempt(execution)
     assert await first.correct(error) is ProviderCorrectionAction.RETRY
     await first.aclose()
     state_after_retry = execution.state
     assert state_after_retry is ProviderExecutionState.ACTIVE
     assert execution.attempts_remaining == 1
 
-    final = await _open(execution)
+    final = await open_generation_attempt(execution)
     assert await final.correct(error) is ProviderCorrectionAction.FINAL
     await final.aclose()
     assert execution.state is ProviderExecutionState.FAILED
@@ -215,7 +178,7 @@ async def test_deterministic_correction_is_typed_and_final_at_exhaustion() -> No
 
 @pytest.mark.asyncio
 async def test_successful_run_call_is_terminal() -> None:
-    execution = _controller().start_execution()
+    execution = admission_controller().start_execution()
 
     assert (
         await execution.run_call(
@@ -227,12 +190,12 @@ async def test_successful_run_call_is_terminal() -> None:
     assert execution.state is ProviderExecutionState.SUCCEEDED
     assert execution.attempts_remaining == 0
     with pytest.raises(RuntimeError, match="terminal"):
-        await _open(execution)
+        await open_generation_attempt(execution)
 
 
 @pytest.mark.asyncio
 async def test_proactive_rate_limit_is_a_strict_rolling_window() -> None:
-    controller = _controller(rate_limit=1, rate_window=0.04)
+    controller = admission_controller(rate_limit=1, rate_window=0.04)
 
     first_execution = controller.start_execution()
     first = await first_execution.open_attempt(ProviderOperationKind.GENERATION)
@@ -251,7 +214,7 @@ async def test_proactive_rate_limit_is_a_strict_rolling_window() -> None:
 
 @pytest.mark.asyncio
 async def test_concurrency_bulkhead_limits_active_attempts() -> None:
-    controller = _controller(max_concurrency=2)
+    controller = admission_controller(max_concurrency=2)
     first = await controller.start_execution().open_attempt(
         ProviderOperationKind.GENERATION
     )
@@ -277,7 +240,7 @@ async def test_concurrency_bulkhead_limits_active_attempts() -> None:
 
 @pytest.mark.asyncio
 async def test_attempt_cancellation_releases_concurrency() -> None:
-    controller = _controller(max_concurrency=1)
+    controller = admission_controller(max_concurrency=1)
     entered = asyncio.Event()
 
     async def never_finishes() -> None:
@@ -308,7 +271,7 @@ async def test_attempt_cancellation_releases_concurrency() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "error",
-    [_status_error(503), ssl.SSLWantReadError("read would block")],
+    [http_status_error(503), ssl.SSLWantReadError("read would block")],
     ids=["http_503", "tls_want_read"],
 )
 async def test_run_call_uses_one_attempt_budget(error: Exception) -> None:
@@ -335,11 +298,11 @@ async def test_run_call_uses_one_attempt_budget(error: Exception) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "error",
-    [_status_error(429), ssl.SSLWantReadError("read would block")],
+    [http_status_error(429), ssl.SSLWantReadError("read would block")],
     ids=["http_429", "tls_want_read"],
 )
 async def test_run_call_succeeds_without_multiplying_attempts(error: Exception) -> None:
-    controller = _controller(max_concurrency=1)
+    controller = admission_controller(max_concurrency=1)
     attempts = 0
 
     async def recover() -> str:
@@ -364,14 +327,14 @@ async def test_run_call_succeeds_without_multiplying_attempts(error: Exception) 
 
 @pytest.mark.asyncio
 async def test_recovery_traces_keep_the_logical_request_id() -> None:
-    controller = _controller(max_attempts=2)
+    controller = admission_controller(max_attempts=2)
     attempts = 0
 
     async def recover() -> str:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise _status_error(503)
+            raise http_status_error(503)
         return "recovered"
 
     with patch("free_claude_code.providers.admission.trace_event") as trace:
@@ -402,14 +365,14 @@ async def test_recovery_traces_keep_the_logical_request_id() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("slot", [1, 3])
 async def test_each_physical_call_has_one_correlated_trace_pair(slot: int) -> None:
-    controller = _controller(max_attempts=2)
+    controller = admission_controller(max_attempts=2)
     calls = 0
 
     async def recover() -> str:
         nonlocal calls
         calls += 1
         if calls == 1:
-            raise _status_error(503)
+            raise http_status_error(503)
         return "ok"
 
     execution = controller.for_key(slot).start_execution(request_id="req_attempts")
@@ -452,8 +415,8 @@ async def test_each_physical_call_has_one_correlated_trace_pair(slot: int) -> No
 
 @pytest.mark.asyncio
 async def test_direct_exhaustion_trace_keeps_the_logical_request_id() -> None:
-    controller = _controller(max_attempts=1)
-    error = _status_error(503)
+    controller = admission_controller(max_attempts=1)
+    error = http_status_error(503)
 
     async def fail() -> None:
         raise error
@@ -479,13 +442,13 @@ async def test_direct_exhaustion_trace_keeps_the_logical_request_id() -> None:
 
 @pytest.mark.asyncio
 async def test_non_retryable_error_is_attempted_once() -> None:
-    controller = _controller()
+    controller = admission_controller()
     attempts = 0
 
     async def reject() -> None:
         nonlocal attempts
         attempts += 1
-        raise _status_error(400)
+        raise http_status_error(400)
 
     with pytest.raises(httpx.HTTPStatusError):
         await controller.start_execution().run_call(
@@ -498,7 +461,7 @@ async def test_non_retryable_error_is_attempted_once() -> None:
 
 @pytest.mark.asyncio
 async def test_openai_413_does_not_retry_sleep_or_open_recovery() -> None:
-    controller = _controller()
+    controller = admission_controller()
     attempts = 0
     request = httpx2.Request("POST", "https://provider.test/chat/completions")
     response = httpx2.Response(
@@ -544,7 +507,7 @@ async def test_openai_413_does_not_retry_sleep_or_open_recovery() -> None:
 
 @pytest.mark.asyncio
 async def test_pre_response_protocol_failure_opens_coordinated_recovery() -> None:
-    controller = _controller()
+    controller = admission_controller()
     execution = controller.start_execution()
     attempt = await execution.open_attempt(ProviderOperationKind.GENERATION)
 
@@ -562,14 +525,14 @@ async def test_pre_response_protocol_failure_opens_coordinated_recovery() -> Non
 
 @pytest.mark.asyncio
 async def test_provider_override_can_classify_retryable_semantics() -> None:
-    controller = _controller()
+    controller = admission_controller()
     attempts = 0
 
     async def degraded() -> str:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise _status_error(400)
+            raise http_status_error(400)
         return "healthy"
 
     def classify(error: Exception) -> ExecutionFailure | None:
@@ -594,13 +557,13 @@ async def test_provider_override_can_classify_retryable_semantics() -> None:
 
 @pytest.mark.asyncio
 async def test_discovery_requests_share_recovery_health() -> None:
-    controller = _controller()
+    controller = admission_controller()
     discovery = controller.start_execution(model=None)
     discovery_attempt = await discovery.open_attempt(
         ProviderOperationKind.MODEL_DISCOVERY
     )
 
-    assert (await discovery_attempt.fail(_status_error(503))).retry_allowed
+    assert (await discovery_attempt.fail(http_status_error(503))).retry_allowed
     await discovery_attempt.aclose()
 
     follower = controller.start_execution(model=None)
@@ -623,20 +586,22 @@ async def test_discovery_requests_share_recovery_health() -> None:
 async def test_one_leader_backs_off_while_followers_coalesce(
     recovery_clock: RecoveryClock,
 ) -> None:
-    controller = _controller(base_delay=2.0, max_delay=60.0)
+    controller = admission_controller(base_delay=2.0, max_delay=60.0)
     leader_execution = controller.start_execution()
     follower_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    follower = await _open(follower_execution)
-    error = _status_error(429)
+    leader = await open_generation_attempt(leader_execution)
+    follower = await open_generation_attempt(follower_execution)
+    error = http_status_error(429)
 
     assert (await leader.fail(error)).retry_allowed
     assert (await follower.fail(error)).retry_allowed
     await leader.aclose()
     await follower.aclose()
 
-    leader_probe_task = asyncio.create_task(_open(leader_execution))
-    follower_attempt_task = asyncio.create_task(_open(follower_execution))
+    leader_probe_task = asyncio.create_task(open_generation_attempt(leader_execution))
+    follower_attempt_task = asyncio.create_task(
+        open_generation_attempt(follower_execution)
+    )
     await asyncio.sleep(0)
     assert not leader_probe_task.done()
     assert not follower_attempt_task.done()
@@ -656,18 +621,18 @@ async def test_one_leader_backs_off_while_followers_coalesce(
 
 @pytest.mark.asyncio
 async def test_cancelled_follower_leaves_recovery_episode() -> None:
-    controller = _controller(base_delay=1.0, max_delay=1.0)
+    controller = admission_controller(base_delay=1.0, max_delay=1.0)
     leader_execution = controller.start_execution()
     follower_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    follower = await _open(follower_execution)
+    leader = await open_generation_attempt(leader_execution)
+    follower = await open_generation_attempt(follower_execution)
 
-    assert (await leader.fail(_status_error(503))).retry_allowed
-    assert (await follower.fail(_status_error(503))).retry_allowed
+    assert (await leader.fail(http_status_error(503))).retry_allowed
+    assert (await follower.fail(http_status_error(503))).retry_allowed
     await leader.aclose()
     await follower.aclose()
 
-    follower_wait = asyncio.create_task(_open(follower_execution))
+    follower_wait = asyncio.create_task(open_generation_attempt(follower_execution))
     await asyncio.sleep(0)
     episode = controller._episodes.get(None)
     assert episode is not None
@@ -682,19 +647,19 @@ async def test_cancelled_follower_leaves_recovery_episode() -> None:
 async def test_cancelled_backoff_leader_transfers_to_a_waiter(
     recovery_clock: RecoveryClock,
 ) -> None:
-    controller = _controller(base_delay=2.0, max_delay=60.0)
+    controller = admission_controller(base_delay=2.0, max_delay=60.0)
     leader_execution = controller.start_execution()
     follower_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    follower = await _open(follower_execution)
+    leader = await open_generation_attempt(leader_execution)
+    follower = await open_generation_attempt(follower_execution)
 
-    assert (await leader.fail(_status_error(503))).retry_allowed
-    assert (await follower.fail(_status_error(503))).retry_allowed
+    assert (await leader.fail(http_status_error(503))).retry_allowed
+    assert (await follower.fail(http_status_error(503))).retry_allowed
     await leader.aclose()
     await follower.aclose()
 
-    leader_task = asyncio.create_task(_open(leader_execution))
-    follower_task = asyncio.create_task(_open(follower_execution))
+    leader_task = asyncio.create_task(open_generation_attempt(leader_execution))
+    follower_task = asyncio.create_task(open_generation_attempt(follower_execution))
     await asyncio.sleep(0)
 
     await cancel_and_assert_cancelled(leader_task)
@@ -711,22 +676,22 @@ async def test_cancelled_backoff_leader_transfers_to_a_waiter(
 
 @pytest.mark.asyncio
 async def test_stale_in_flight_success_cannot_close_recovery_episode() -> None:
-    controller = _controller()
+    controller = admission_controller()
     leader_execution = controller.start_execution()
     stale_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    stale = await _open(stale_execution)
+    leader = await open_generation_attempt(leader_execution)
+    stale = await open_generation_attempt(stale_execution)
 
-    assert (await leader.fail(_status_error(503))).retry_allowed
+    assert (await leader.fail(http_status_error(503))).retry_allowed
     await leader.aclose()
     await stale.accept()
     await stale.aclose()
 
-    waiting = asyncio.create_task(_open(controller.start_execution()))
+    waiting = asyncio.create_task(open_generation_attempt(controller.start_execution()))
     await asyncio.sleep(0)
     assert not waiting.done()
 
-    probe = await _open(leader_execution)
+    probe = await open_generation_attempt(leader_execution)
     await probe.accept()
     await probe.aclose()
     resumed = await asyncio.wait_for(waiting, timeout=1)
@@ -736,19 +701,21 @@ async def test_stale_in_flight_success_cannot_close_recovery_episode() -> None:
 
 @pytest.mark.asyncio
 async def test_abandoned_probe_transfers_leadership() -> None:
-    controller = _controller()
+    controller = admission_controller()
     leader_execution = controller.start_execution()
     follower_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    follower = await _open(follower_execution)
+    leader = await open_generation_attempt(leader_execution)
+    follower = await open_generation_attempt(follower_execution)
 
-    assert (await leader.fail(_status_error(503))).retry_allowed
-    assert (await follower.fail(_status_error(503))).retry_allowed
+    assert (await leader.fail(http_status_error(503))).retry_allowed
+    assert (await follower.fail(http_status_error(503))).retry_allowed
     await leader.aclose()
     await follower.aclose()
 
-    abandoned_probe = await _open(leader_execution)
-    follower_probe_task = asyncio.create_task(_open(follower_execution))
+    abandoned_probe = await open_generation_attempt(leader_execution)
+    follower_probe_task = asyncio.create_task(
+        open_generation_attempt(follower_execution)
+    )
     await asyncio.sleep(0)
     assert not follower_probe_task.done()
 
@@ -760,20 +727,22 @@ async def test_abandoned_probe_transfers_leadership() -> None:
 
 @pytest.mark.asyncio
 async def test_cancelled_probe_capacity_wait_remains_abandonable() -> None:
-    controller = _controller(max_concurrency=1)
+    controller = admission_controller(max_concurrency=1)
     leader_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    assert (await leader.fail(_status_error(503))).retry_allowed
+    leader = await open_generation_attempt(leader_execution)
+    assert (await leader.fail(http_status_error(503))).retry_allowed
     await leader.aclose()
 
-    blocker = await _open(controller.start_execution(model="other"))
-    queued = asyncio.create_task(_open(leader_execution))
+    blocker = await open_generation_attempt(controller.start_execution(model="other"))
+    queued = asyncio.create_task(open_generation_attempt(leader_execution))
     await asyncio.sleep(0)
     assert controller._episodes[None].probe_active
     await cancel_and_assert_cancelled(queued)
     await blocker.aclose()
 
-    replacement = await asyncio.wait_for(_open(controller.start_execution()), 1)
+    replacement = await asyncio.wait_for(
+        open_generation_attempt(controller.start_execution()), 1
+    )
     await replacement.accept()
     await replacement.aclose()
     assert controller._capacity._active_attempts == 0
@@ -781,10 +750,10 @@ async def test_cancelled_probe_capacity_wait_remains_abandonable() -> None:
 
 @pytest.mark.asyncio
 async def test_cancelled_probe_close_releases_slot_and_transfers_leadership() -> None:
-    controller = _controller(max_concurrency=1)
+    controller = admission_controller(max_concurrency=1)
     leader_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    assert (await leader.fail(_status_error(503))).retry_allowed
+    leader = await open_generation_attempt(leader_execution)
+    assert (await leader.fail(http_status_error(503))).retry_allowed
     await leader.aclose()
     closing = asyncio.Event()
 
@@ -793,10 +762,12 @@ async def test_cancelled_probe_close_releases_slot_and_transfers_leadership() ->
             closing.set()
             await asyncio.Event().wait()
 
-    probe = await _open(leader_execution)
+    probe = await open_generation_attempt(leader_execution)
     scope = ProviderAttemptScope(probe, provider_name="TEST", request_id=None)
     scope.retain(Resource())
-    follower = asyncio.create_task(_open(controller.start_execution()))
+    follower = asyncio.create_task(
+        open_generation_attempt(controller.start_execution())
+    )
     close = asyncio.create_task(scope.aclose(active_error=None))
     await asyncio.wait_for(closing.wait(), 1)
     await cancel_and_assert_cancelled(close)
@@ -809,23 +780,23 @@ async def test_cancelled_probe_close_releases_slot_and_transfers_leadership() ->
 
 @pytest.mark.asyncio
 async def test_non_retryable_probe_closes_episode_and_only_rejects_leader() -> None:
-    controller = _controller()
+    controller = admission_controller()
     leader_execution = controller.start_execution()
     follower_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    follower = await _open(follower_execution)
+    leader = await open_generation_attempt(leader_execution)
+    follower = await open_generation_attempt(follower_execution)
 
-    assert (await leader.fail(_status_error(503))).retry_allowed
-    assert (await follower.fail(_status_error(503))).retry_allowed
+    assert (await leader.fail(http_status_error(503))).retry_allowed
+    assert (await follower.fail(http_status_error(503))).retry_allowed
     await leader.aclose()
     await follower.aclose()
 
-    probe = await _open(leader_execution)
-    follower_task = asyncio.create_task(_open(follower_execution))
+    probe = await open_generation_attempt(leader_execution)
+    follower_task = asyncio.create_task(open_generation_attempt(follower_execution))
     await asyncio.sleep(0)
     assert not follower_task.done()
 
-    decision = await probe.fail(_status_error(400))
+    decision = await probe.fail(http_status_error(400))
     assert not decision.retryable
     assert not decision.retry_allowed
     await probe.aclose()
@@ -836,24 +807,24 @@ async def test_non_retryable_probe_closes_episode_and_only_rejects_leader() -> N
 
 @pytest.mark.asyncio
 async def test_probe_exhaustion_fails_waiters_and_opens_after_cooldown() -> None:
-    controller = _controller(
+    controller = admission_controller(
         max_attempts=2,
         base_delay=0.02,
         max_delay=0.02,
     )
     leader_execution = controller.start_execution()
     follower_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    follower = await _open(follower_execution)
-    error = _status_error(429)
+    leader = await open_generation_attempt(leader_execution)
+    follower = await open_generation_attempt(follower_execution)
+    error = http_status_error(429)
 
     assert (await leader.fail(error)).retry_allowed
     assert (await follower.fail(error)).retry_allowed
     await leader.aclose()
     await follower.aclose()
 
-    follower_wait = asyncio.create_task(_open(follower_execution))
-    probe = await _open(leader_execution)
+    follower_wait = asyncio.create_task(open_generation_attempt(follower_execution))
+    probe = await open_generation_attempt(leader_execution)
     assert not (await probe.fail(error)).retry_allowed
     await probe.aclose()
 
@@ -862,73 +833,73 @@ async def test_probe_exhaustion_fails_waiters_and_opens_after_cooldown() -> None
     assert waiter_error.value.last_error is error
 
     with pytest.raises(ProviderRecoveryExhausted):
-        await _open(controller.start_execution())
+        await open_generation_attempt(controller.start_execution())
 
     await asyncio.sleep(0.03)
-    recovery = await _open(controller.start_execution())
+    recovery = await open_generation_attempt(controller.start_execution())
     await recovery.accept()
     await recovery.aclose()
 
 
 @pytest.mark.asyncio
 async def test_exhausted_waiter_cannot_join_a_later_recovery_generation() -> None:
-    controller = _controller(
+    controller = admission_controller(
         max_attempts=2,
         base_delay=0.01,
         max_delay=0.01,
     )
     leader_execution = controller.start_execution()
     delayed_waiter_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    delayed_waiter = await _open(delayed_waiter_execution)
-    error = _status_error(503)
+    leader = await open_generation_attempt(leader_execution)
+    delayed_waiter = await open_generation_attempt(delayed_waiter_execution)
+    error = http_status_error(503)
 
     assert (await leader.fail(error)).retry_allowed
     assert (await delayed_waiter.fail(error)).retry_allowed
     await leader.aclose()
     await delayed_waiter.aclose()
 
-    probe = await _open(leader_execution)
+    probe = await open_generation_attempt(leader_execution)
     assert not (await probe.fail(error)).retry_allowed
     await probe.aclose()
 
     await asyncio.sleep(0.02)
-    later = await _open(controller.start_execution())
+    later = await open_generation_attempt(controller.start_execution())
     await later.accept()
     await later.aclose()
 
     with pytest.raises(ProviderRecoveryExhausted) as exc_info:
-        await _open(delayed_waiter_execution)
+        await open_generation_attempt(delayed_waiter_execution)
     assert exc_info.value.last_error is error
 
 
 @pytest.mark.asyncio
 async def test_late_in_flight_failure_keeps_exhausted_generation_outcome() -> None:
-    controller = _controller(
+    controller = admission_controller(
         max_attempts=2,
         base_delay=0.01,
         max_delay=0.01,
     )
     leader_execution = controller.start_execution()
     stale_execution = controller.start_execution()
-    leader = await _open(leader_execution)
-    stale = await _open(stale_execution)
-    error = _status_error(503)
+    leader = await open_generation_attempt(leader_execution)
+    stale = await open_generation_attempt(stale_execution)
+    error = http_status_error(503)
 
     assert (await leader.fail(error)).retry_allowed
     await leader.aclose()
-    probe = await _open(leader_execution)
+    probe = await open_generation_attempt(leader_execution)
     assert not (await probe.fail(error)).retry_allowed
     await probe.aclose()
 
-    stale_decision = await stale.fail(_status_error(503))
+    stale_decision = await stale.fail(http_status_error(503))
     assert stale_decision.retryable
     assert not stale_decision.retry_allowed
     await stale.aclose()
     await asyncio.sleep(0.02)
 
     with pytest.raises(ProviderRecoveryExhausted) as exc_info:
-        await _open(stale_execution)
+        await open_generation_attempt(stale_execution)
     assert exc_info.value.last_error is error
 
 
@@ -937,14 +908,14 @@ async def test_late_in_flight_failure_keeps_exhausted_generation_outcome() -> No
 async def test_retry_after_within_ceiling_keeps_coordinated_backoff(
     hint: str | None, recovery_clock: RecoveryClock
 ) -> None:
-    controller = _controller(max_attempts=2, base_delay=1, max_delay=60)
+    controller = admission_controller(max_attempts=2, base_delay=1, max_delay=60)
     execution = controller.start_execution()
-    attempt = await _open(execution)
-    assert (await attempt.fail(_status_error(429, retry_after=hint))).retry_allowed
+    attempt = await open_generation_attempt(execution)
+    assert (await attempt.fail(http_status_error(429, retry_after=hint))).retry_allowed
     await attempt.aclose()
 
     delay = float(hint) if hint in {"7", "60"} else 1.0
-    pending = asyncio.create_task(_open(execution))
+    pending = asyncio.create_task(open_generation_attempt(execution))
     await asyncio.sleep(0)
     recovery_clock.now += delay - 0.5
     controller._notify_recovery_waiters()
@@ -962,9 +933,9 @@ async def test_retry_after_within_ceiling_keeps_coordinated_backoff(
 async def test_long_http_date_stops_retry_and_reopens_at_deadline(
     recovery_clock: RecoveryClock,
 ) -> None:
-    controller = _controller(max_delay=60)
+    controller = admission_controller(max_delay=60)
     future = format_datetime(datetime.now(UTC) + timedelta(hours=1), usegmt=True)
-    error = _status_error(503, retry_after=future)
+    error = http_status_error(503, retry_after=future)
 
     async def fail() -> None:
         raise error
@@ -984,12 +955,14 @@ async def test_long_http_date_stops_retry_and_reopens_at_deadline(
     recovery_clock.now = deadline - 0.5
     denied = controller.start_execution(model="primary")
     with pytest.raises(ProviderRecoveryExhausted) as blocked:
-        await _open(denied)
+        await open_generation_attempt(denied)
     assert blocked.value.retry_not_before == deadline
     assert denied.attempts_started == 0
 
     recovery_clock.now = deadline
-    admitted = await _open(controller.start_execution(model="primary"))
+    admitted = await open_generation_attempt(
+        controller.start_execution(model="primary")
+    )
     await admitted.accept()
     await admitted.aclose()
 
@@ -999,34 +972,40 @@ async def test_long_http_date_stops_retry_and_reopens_at_deadline(
 async def test_long_hint_supersedes_short_recovery_and_releases_waiters(
     leader_wait: str, recovery_clock: RecoveryClock
 ) -> None:
-    controller = _controller(max_concurrency=3, base_delay=10, max_delay=60)
+    controller = admission_controller(max_concurrency=3, base_delay=10, max_delay=60)
     leader = controller.start_execution(model="primary")
-    first = await _open(leader)
-    long_source = await _open(controller.start_execution(model="primary"))
-    shorter_source = await _open(controller.start_execution(model="primary"))
+    first = await open_generation_attempt(leader)
+    long_source = await open_generation_attempt(
+        controller.start_execution(model="primary")
+    )
+    shorter_source = await open_generation_attempt(
+        controller.start_execution(model="primary")
+    )
 
-    assert (await first.fail(_status_error(503))).retry_allowed
+    assert (await first.fail(http_status_error(503))).retry_allowed
     await first.aclose()
     holder = None
     leader_task = None
     probe = None
     if leader_wait == "capacity":
-        holder = await _open(controller.start_execution(model="other"))
+        holder = await open_generation_attempt(
+            controller.start_execution(model="other")
+        )
     if leader_wait != "backoff":
         recovery_clock.now += 10
     if leader_wait == "in_flight":
-        probe = await _open(leader)
+        probe = await open_generation_attempt(leader)
     else:
-        leader_task = asyncio.create_task(_open(leader))
+        leader_task = asyncio.create_task(open_generation_attempt(leader))
 
     follower = controller.start_execution(model="primary")
-    follower_task = asyncio.create_task(_open(follower))
+    follower_task = asyncio.create_task(open_generation_attempt(follower))
     await asyncio.sleep(0)
     assert not follower_task.done()
     if leader_task is not None:
         assert not leader_task.done()
 
-    error = _status_error(429, retry_after="3600")
+    error = http_status_error(429, retry_after="3600")
     decision = await long_source.fail(error)
     assert decision.retryable and not decision.retry_allowed
     deadline = recovery_clock.now + 3600
@@ -1037,7 +1016,7 @@ async def test_long_hint_supersedes_short_recovery_and_releases_waiters(
             assert blocked.value.last_error is error
             assert blocked.value.retry_not_before == deadline
 
-    shorter = await shorter_source.fail(_status_error(503, retry_after="120"))
+    shorter = await shorter_source.fail(http_status_error(503, retry_after="120"))
     assert not shorter.retry_allowed
     assert isinstance(shorter.error, ProviderRecoveryExhausted)
     assert shorter.error.last_error is error
@@ -1047,7 +1026,7 @@ async def test_long_hint_supersedes_short_recovery_and_releases_waiters(
         await probe.aclose()
 
     with pytest.raises(ProviderRecoveryExhausted) as blocked:
-        await _open(controller.start_execution(model="primary"))
+        await open_generation_attempt(controller.start_execution(model="primary"))
     assert blocked.value.last_error is error
     assert blocked.value.retry_not_before == deadline
 
@@ -1057,7 +1036,9 @@ async def test_long_hint_supersedes_short_recovery_and_releases_waiters(
         await holder.accept()
         await holder.aclose()
     healthy = [
-        await asyncio.wait_for(_open(controller.start_execution(model="other")), 1)
+        await asyncio.wait_for(
+            open_generation_attempt(controller.start_execution(model="other")), 1
+        )
         for _ in range(3)
     ]
     for attempt in healthy:
@@ -1071,46 +1052,50 @@ async def test_long_hint_supersedes_short_recovery_and_releases_waiters(
 async def test_terminal_waiters_keep_captured_failure(
     elapsed: int, recovery_clock: RecoveryClock
 ) -> None:
-    controller = _controller(base_delay=10, max_delay=60)
+    controller = admission_controller(base_delay=10, max_delay=60)
     queued_execution = controller.start_execution(model="primary")
     between_attempts = controller.start_execution(model="primary")
-    leader = await _open(controller.start_execution(model="primary"))
-    follower = await _open(between_attempts)
-    shorter = await _open(controller.start_execution(model="primary"))
-    longer = await _open(controller.start_execution(model="primary"))
+    leader = await open_generation_attempt(controller.start_execution(model="primary"))
+    follower = await open_generation_attempt(between_attempts)
+    shorter = await open_generation_attempt(controller.start_execution(model="primary"))
+    longer = await open_generation_attempt(controller.start_execution(model="primary"))
     try:
-        assert (await leader.fail(_status_error(503))).retry_allowed
-        assert (await follower.fail(_status_error(503))).retry_allowed
+        assert (await leader.fail(http_status_error(503))).retry_allowed
+        assert (await follower.fail(http_status_error(503))).retry_allowed
         await leader.aclose()
         await follower.aclose()
 
-        queued = asyncio.create_task(_open(queued_execution))
+        queued = asyncio.create_task(open_generation_attempt(queued_execution))
         await asyncio.sleep(0)
         assert not queued.done()
 
-        original_error = _status_error(429, retry_after="120")
+        original_error = http_status_error(429, retry_after="120")
         original_deadline = recovery_clock.now + 120
         original_decision = await shorter.fail(original_error)
         assert isinstance(original_decision.error, ProviderRecoveryExhausted)
         assert original_decision.error.retry_not_before == recovery_clock.now + 120
-        later_error = _status_error(503, retry_after="3600")
+        later_error = http_status_error(503, retry_after="3600")
         await longer.fail(later_error)
         deadline = recovery_clock.now + 3600
         await shorter.aclose()
         await longer.aclose()
         with pytest.raises(ProviderRecoveryExhausted) as current:
-            await _open(controller.start_execution(model="primary"))
+            await open_generation_attempt(controller.start_execution(model="primary"))
         assert current.value.last_error is later_error
         assert current.value.retry_not_before == deadline
 
         recovery_clock.now += elapsed
         if elapsed == 3600:
-            new_attempt = await _open(controller.start_execution(model="primary"))
-            await new_attempt.fail(_status_error(429, retry_after="120"))
+            new_attempt = await open_generation_attempt(
+                controller.start_execution(model="primary")
+            )
+            await new_attempt.fail(http_status_error(429, retry_after="120"))
             await new_attempt.aclose()
         else:
             with pytest.raises(ProviderRecoveryExhausted) as still_blocked:
-                await _open(controller.start_execution(model="primary"))
+                await open_generation_attempt(
+                    controller.start_execution(model="primary")
+                )
             assert still_blocked.value.last_error is later_error
             assert still_blocked.value.retry_not_before == deadline
 
@@ -1148,7 +1133,7 @@ async def test_terminal_waiters_keep_captured_failure(
 async def test_terminal_episode_selects_late_attempt_failure(
     recovery_clock: RecoveryClock, late_budget: int, long_first: bool
 ) -> None:
-    controller = _controller(max_attempts=2, max_delay=60)
+    controller = admission_controller(max_attempts=2, max_delay=60)
     leader = controller.start_execution(model="primary")
     late = ProviderExecution(
         controller,
@@ -1157,20 +1142,22 @@ async def test_terminal_episode_selects_late_attempt_failure(
         model="primary",
         api_key_number=1,
     )
-    first = await _open(leader)
-    late_attempt = await _open(late)
-    extending = await _open(controller.start_execution(model="primary"))
+    first = await open_generation_attempt(leader)
+    late_attempt = await open_generation_attempt(late)
+    extending = await open_generation_attempt(
+        controller.start_execution(model="primary")
+    )
     try:
-        await first.fail(_status_error(503))
+        await first.fail(http_status_error(503))
         await first.aclose()
-        probe = await _open(leader)
-        ordinary = _status_error(503, retry_after="2")
-        cooldown = _status_error(429, retry_after="3600")
+        probe = await open_generation_attempt(leader)
+        ordinary = http_status_error(503, retry_after="2")
+        cooldown = http_status_error(429, retry_after="3600")
         if long_first:
             await extending.fail(cooldown)
         else:
             await probe.fail(ordinary)
-        decision = await late_attempt.fail(_status_error(502))
+        decision = await late_attempt.fail(http_status_error(502))
         assert not decision.retry_allowed
         assert isinstance(decision.error, ProviderRecoveryExhausted)
         assert decision.error is late.last_failure
@@ -1186,11 +1173,11 @@ async def test_terminal_episode_selects_late_attempt_failure(
         await extending.aclose()
         await late_attempt.aclose()
         # Repeated failure reporting and cleanup cannot replace the terminal cause.
-        repeated = await late_attempt.fail(_status_error(400))
+        repeated = await late_attempt.fail(http_status_error(400))
         assert repeated.error is decision.error
         assert decision.error.last_error is (cooldown if long_first else ordinary)
         with pytest.raises(ProviderRecoveryExhausted) as blocked:
-            await _open(controller.start_execution(model="primary"))
+            await open_generation_attempt(controller.start_execution(model="primary"))
         assert blocked.value.last_error is cooldown
     finally:
         controller.close()
@@ -1200,25 +1187,27 @@ async def test_terminal_episode_selects_late_attempt_failure(
 async def test_gate_rejection_stays_terminal_after_route_reopens(
     recovery_clock: RecoveryClock,
 ) -> None:
-    controller = _controller(max_delay=60)
-    source = await _open(controller.start_execution(model="primary"))
+    controller = admission_controller(max_delay=60)
+    source = await open_generation_attempt(controller.start_execution(model="primary"))
     try:
-        error = _status_error(429, retry_after="120")
+        error = http_status_error(429, retry_after="120")
         await source.fail(error)
         await source.aclose()
         rejected = controller.start_execution(model="primary")
         with pytest.raises(ProviderRecoveryExhausted) as first:
-            await _open(rejected)
+            await open_generation_attempt(rejected)
         assert rejected.state is ProviderExecutionState.FAILED
         assert rejected.attempts_started == 0
         assert rejected.last_failure is first.value
         recovery_clock.now += 120
         with pytest.raises(ProviderRecoveryExhausted) as repeated:
-            await _open(rejected)
+            await open_generation_attempt(rejected)
         assert repeated.value.last_error is error
         assert repeated.value.retry_not_before == first.value.retry_not_before
         assert rejected.attempts_started == 0
-        fresh = await _open(controller.start_execution(model="primary"))
+        fresh = await open_generation_attempt(
+            controller.start_execution(model="primary")
+        )
         await fresh.accept()
         await fresh.aclose()
     finally:
@@ -1229,7 +1218,7 @@ async def test_gate_rejection_stays_terminal_after_route_reopens(
 async def test_failed_scope_rechecks_retry_after_cleanup_and_releases_capacity_once() -> (
     None
 ):
-    controller = _controller(max_concurrency=3, base_delay=2, max_delay=60)
+    controller = admission_controller(max_concurrency=3, base_delay=2, max_delay=60)
     closing = asyncio.Event()
     release = asyncio.Event()
     close_count = 0
@@ -1242,18 +1231,19 @@ async def test_failed_scope_rechecks_retry_after_cleanup_and_releases_capacity_o
             await release.wait()
 
     leader, follower, extending = [
-        await _open(controller.start_execution(model="primary")) for _ in range(3)
+        await open_generation_attempt(controller.start_execution(model="primary"))
+        for _ in range(3)
     ]
     scope = ProviderAttemptScope(follower, provider_name="TEST", request_id=None)
     scope.retain(Resource())
-    assert (await leader.fail(_status_error(503))).retry_allowed
+    assert (await leader.fail(http_status_error(503))).retry_allowed
     await leader.aclose()
 
     async with asyncio.timeout(1), asyncio.TaskGroup() as tasks:
-        pending = tasks.create_task(scope.fail(_status_error(503)))
+        pending = tasks.create_task(scope.fail(http_status_error(503)))
         await closing.wait()
         try:
-            cooldown = _status_error(429, retry_after="3600")
+            cooldown = http_status_error(429, retry_after="3600")
             await extending.fail(cooldown)
             await extending.aclose()
             assert controller._capacity._active_attempts == 1
@@ -1272,21 +1262,21 @@ async def test_failed_scope_rechecks_retry_after_cleanup_and_releases_capacity_o
 
 @pytest.mark.asyncio
 async def test_provider_controllers_do_not_share_recovery_state() -> None:
-    first = _controller(provider_name="FIRST")
-    second = _controller(provider_name="SECOND")
+    first = admission_controller(provider_name="FIRST")
+    second = admission_controller(provider_name="SECOND")
     first_execution = first.start_execution()
-    first_attempt = await _open(first_execution)
+    first_attempt = await open_generation_attempt(first_execution)
 
-    assert (await first_attempt.fail(_status_error(503))).retry_allowed
+    assert (await first_attempt.fail(http_status_error(503))).retry_allowed
     await first_attempt.aclose()
 
     independent = await asyncio.wait_for(
-        _open(second.start_execution()),
+        open_generation_attempt(second.start_execution()),
         timeout=1,
     )
     await independent.accept()
     await independent.aclose()
 
-    probe = await _open(first_execution)
+    probe = await open_generation_attempt(first_execution)
     await probe.accept()
     await probe.aclose()

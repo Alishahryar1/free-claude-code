@@ -22,18 +22,18 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatRequestPolicy,
 )
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
-from tests.application.test_execution import _routed_request, _routed_responses_request
+from tests.application.execution_support import (
+    routed_messages_request,
+    routed_responses_request,
+)
+from tests.providers.chat_support import chat_success
+from tests.providers.opencode_support import catalog_payload, opencode_with_transports
+from tests.providers.responses_support import (
+    FakeCodexAuth,
+    codex_config,
+    complete_stream,
+)
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_openai_chat_transport import _success
-from tests.providers.test_openai_codex_provider import (
-    _complete_stream,
-    _config,
-    _FakeAuth,
-)
-from tests.providers.test_opencode import (
-    _catalog_payload,
-    _provider_with_wire_transports,
-)
 
 
 def _stream(
@@ -57,7 +57,7 @@ async def test_executor_converts_chat_request_once(wire: str) -> None:
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         generation_calls.append(request)
-        return _success()
+        return chat_success()
 
     async with AsyncOpenAI(
         api_key="test",
@@ -84,7 +84,9 @@ async def test_executor_converts_chat_request_once(wire: str) -> None:
             else "_build_responses_request_body"
         )
         routed = (
-            _routed_request() if wire == "messages" else _routed_responses_request()
+            routed_messages_request()
+            if wire == "messages"
+            else routed_responses_request()
         )
         with patch.object(
             provider._chat,
@@ -109,7 +111,7 @@ async def test_executor_converts_chat_request_once(wire: str) -> None:
 async def test_executor_converts_selected_opencode_route_once(
     wire: str, egress: str, warm: bool
 ) -> None:
-    provider, generation, catalog = _provider_with_wire_transports(_catalog_payload())
+    provider, generation, catalog = opencode_with_transports(catalog_payload())
     transport = provider._chat if egress == "chat" else provider._responses
     builders = {
         ("chat", "messages"): "_build_request_body",
@@ -126,12 +128,12 @@ async def test_executor_converts_selected_opencode_route_once(
     }
     update = {"model": f"{egress}-selector"}
     if wire == "messages":
-        messages_route = _routed_request()
+        messages_route = routed_messages_request()
         routed = replace(
             messages_route, request=messages_route.request.model_copy(update=update)
         )
     else:
-        responses_route = _routed_responses_request()
+        responses_route = routed_responses_request()
         routed = replace(
             responses_route, request=responses_route.request.model_copy(update=update)
         )
@@ -162,18 +164,20 @@ async def test_executor_converts_subscription_request_once(wire: str) -> None:
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_complete_stream("hello"),
+            text=complete_stream("hello"),
         )
 
-    auth = _FakeAuth()
+    auth = FakeCodexAuth()
     provider = OpenAICodexProvider(
-        _config(),
+        codex_config(),
         auth=auth,
         admission=immediate_admission(),
         transport=httpx2.MockTransport(reply),
     )
     name = "_build_messages_body" if wire == "messages" else "_build_native_body"
-    routed = _routed_request() if wire == "messages" else _routed_responses_request()
+    routed = (
+        routed_messages_request() if wire == "messages" else routed_responses_request()
+    )
     try:
         with patch.object(
             provider._responses,

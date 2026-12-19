@@ -24,8 +24,13 @@ from free_claude_code.providers.request_correction import (
 from free_claude_code.providers.request_correction.rejection import Rejection
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
-from tests.api.test_tool_call_buffer import _call, _frames, _response, _start
-from tests.api.test_tool_call_buffer_transports import _tools
+from tests.api.tool_streams import (
+    read_tools,
+    sse_frames,
+    stream_response,
+    stream_start,
+    tool_call_events,
+)
 from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
@@ -43,9 +48,9 @@ from tests.wire_payload import (
 async def test_retained_prefix_does_not_keep_stream_alive(consume: bool) -> None:
     async def source() -> AsyncIterator[StreamOutput]:
         for event in text_events("responses", "Hello"):
-            yield completed_output(_frames("responses", [(event["type"], event)]))
+            yield completed_output(sse_frames("responses", [(event["type"], event)]))
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     stream = response.body_iterator
     assert isinstance(stream, PublicResponseStream)
     state = stream.state
@@ -75,19 +80,21 @@ async def test_completion_proof_survives_replay_hold_until_later_text() -> None:
         state = current_stream_delivery()
         assert state is not None
         for value in text_events("responses", "Hello ", complete=False):
-            yield completed_output(_frames("responses", [(value["type"], value)]))
+            yield completed_output(sse_frames("responses", [(value["type"], value)]))
         state.begin_continuation()
         state.begin_attempt()
         for value in text_events("responses", "He", complete=False):
-            yield completed_output(_frames("responses", [(value["type"], value)]))
-        yield completed_output(_frames("responses", _call("responses", index=1)))
+            yield completed_output(sse_frames("responses", [(value["type"], value)]))
+        yield completed_output(
+            sse_frames("responses", tool_call_events("responses", index=1))
+        )
         assert state.prefix is not None and not state.prefix.has_calls
         value = text_events("responses", "llo world.", complete=False)[-1]
-        yield completed_output(_frames("responses", [(value["type"], value)]))
+        yield completed_output(sse_frames("responses", [(value["type"], value)]))
         assert state.prefix is not None
         observed.append(state.prefix.has_calls)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     try:
         async for _ in response.body_iterator:
             pass
@@ -133,7 +140,7 @@ async def test_continuation_preserves_call_completed_by_terminal_snapshot(
             send(
                 "responses",
                 [{"role": "user", "content": "greet and read"}],
-                tools=_tools("responses"),
+                tools=read_tools("responses"),
             ),
             "responses",
         )
@@ -167,8 +174,12 @@ async def test_body_correction_depends_on_current_attempt_publication(
             return 200, text_events("responses", "Hello ", complete=False)
         if len(bodies) == 2:
             prefix = text_events("responses", "world ", complete=False)
-            hidden = _frames(
-                "responses", [_call("responses", 0)[0], _call("responses", 1)[0]]
+            hidden = sse_frames(
+                "responses",
+                [
+                    tool_call_events("responses", 0)[0],
+                    tool_call_events("responses", 1)[0],
+                ],
             )
             return 200, [
                 *(prefix if visible else prefix[:1]),
@@ -216,11 +227,15 @@ async def test_released_tool_packet_is_complete_before_upstream_resumes() -> Non
         state = current_stream_delivery()
         assert state is not None
         states.append(state)
-        yield completed_output(("".join(_frames("responses", [_start("responses")])),))
-        yield completed_output(("".join(_frames("responses", _call("responses"))),))
+        yield completed_output(
+            ("".join(sse_frames("responses", [stream_start("responses")])),)
+        )
+        yield completed_output(
+            ("".join(sse_frames("responses", tool_call_events("responses"))),)
+        )
         resumed.append(state.content_released)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     try:
         iterator = aiter(response.body_iterator)
         assert parse_sse_text(str(await anext(iterator)))[0].event == "response.created"
@@ -265,13 +280,13 @@ async def test_public_transform_failure_preserves_returned_packets_and_emits_err
         try:
             for event in text_events("responses", "Hello ", complete=False):
                 yield completed_output(
-                    (_frames("responses", [(event["type"], event)])[0],)
+                    (sse_frames("responses", [(event["type"], event)])[0],)
                 )
             delivery.begin_continuation()
             yield completed_output(
                 (
                     "".join(
-                        _frames(
+                        sse_frames(
                             "responses",
                             [
                                 (event["type"], event)
@@ -365,7 +380,7 @@ async def test_filtered_snapshot_does_not_change_overlap_target_identity() -> No
         for event in text:
             if "output_index" in event:
                 event["output_index"] = 1
-        call = _call("responses", 0)[0]
+        call = tool_call_events("responses", 0)[0]
         terminal = text[-1]
         array_payload(object_payload(terminal["response"])["output"]).insert(
             0, call[1]["item"]
@@ -397,10 +412,14 @@ async def test_attempt_resets_are_atomic_and_old_closures_do_not_commit_new_atte
         assert state is not None
         state.begin_attempt()
         for event in text_events("responses", "Hello ", complete=False):
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
         state.begin_continuation()
         state.begin_attempt()
-        yield completed_output((_frames("responses", [_start("responses")])[0],))
+        yield completed_output(
+            (sse_frames("responses", [stream_start("responses")])[0],)
+        )
         attempts.append(state.attempt_content_released)
 
         yield completed_output(('event: response.output_item.added\ndata: {"type":',))
@@ -409,7 +428,9 @@ async def test_attempt_resets_are_atomic_and_old_closures_do_not_commit_new_atte
         state.begin_attempt()
         state.begin_attempt()
         for event in text_events("responses", "world."):
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
         attempts.append(state.attempt_content_released)
 
     raw = await delivered(source(), "responses")

@@ -35,9 +35,10 @@ from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
-from tests.api.test_response_streams import _json_error, _serve
+from tests.api.asgi_support import json_error, serve_response
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
+from tests.providers.chat_support import chat_chunk_bytes
 from tests.providers.request_factory import make_messages_request
 from tests.providers.responses_support import completed_event, responses_sse, text_delta
 from tests.providers.support import make_provider_config, profiled_provider
@@ -137,26 +138,12 @@ class ResponseBody(httpx2.AsyncByteStream):
             raise self.close_error
 
 
-def _chat_chunk(text: bool | int | str, *, finish_reason: str | None = None) -> bytes:
-    return responses_sse(
-        {
-            "id": "chat_test",
-            "object": "chat.completion.chunk",
-            "created": 0,
-            "model": "model",
-            "choices": [
-                {"index": 0, "delta": {"content": text}, "finish_reason": finish_reason}
-            ],
-        }
-    ).encode()
-
-
 def _chunks(kind: str, text: str) -> tuple[bytes, bytes]:
     if kind == "responses":
         return responses_sse(text_delta(text)).encode(), responses_sse(
             completed_event()
         ).encode()
-    return _chat_chunk(text), _chat_chunk(
+    return chat_chunk_bytes(text), chat_chunk_bytes(
         "", finish_reason="stop"
     ) + b"data: [DONE]\n\n"
 
@@ -462,7 +449,7 @@ async def test_cancelled_retry_cleanup_releases_recovery_ownership(
 @pytest.mark.asyncio
 async def test_mistral_cleanup_preserves_normalization_error() -> None:
     body = ResponseBody(
-        _chat_chunk("hello"), close_error=RuntimeError("cleanup secret-token")
+        chat_chunk_bytes("hello"), close_error=RuntimeError("cleanup secret-token")
     )
     client = AsyncOpenAI(
         api_key="test",
@@ -528,7 +515,7 @@ class _RejectingNormalizedStream:
 async def test_normalization_failure_closes_response_before_retry(
     wire: Literal["messages", "responses"],
 ) -> None:
-    body = ResponseBody(_chat_chunk("reject normalization"))
+    body = ResponseBody(chat_chunk_bytes("reject normalization"))
     requests = 0
 
     def handler(request: object) -> httpx2.Response:
@@ -540,7 +527,7 @@ async def test_normalization_failure_closes_response_before_retry(
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            content=_chat_chunk("recovered", finish_reason="stop")
+            content=chat_chunk_bytes("recovered", finish_reason="stop")
             + b"data: [DONE]\n\n",
         )
 
@@ -576,7 +563,9 @@ async def test_normalization_failure_closes_response_before_retry(
 async def test_rejected_first_stopped_chunk_returns_error_and_releases_admission(
     wire: Literal["messages", "responses"],
 ) -> None:
-    body = ResponseBody(_chat_chunk("reject normalization", finish_reason="length"))
+    body = ResponseBody(
+        chat_chunk_bytes("reject normalization", finish_reason="length")
+    )
     requests = 0
 
     def handler(request: object) -> httpx2.Response:
@@ -588,12 +577,12 @@ async def test_rejected_first_stopped_chunk_returns_error_and_releases_admission
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            content=_chat_chunk("unexpected retry", finish_reason="stop")
+            content=chat_chunk_bytes("unexpected retry", finish_reason="stop")
             + b"data: [DONE]\n\n",
         )
 
     async with _harness("nim", handler) as (provider, client, admission):
-        options = {"pre_start_error_response": _json_error, "request_id": "raw-stop"}
+        options = {"pre_start_error_response": json_error, "request_id": "raw-stop"}
         source = _public_stream(provider, wire)
 
         def side_effect_2(
@@ -610,7 +599,7 @@ async def test_rejected_first_stopped_chunk_returns_error_and_releases_admission
                 response = await (
                     anthropic_sse_streaming_response(
                         source,
-                        pre_start_error_response=_json_error,
+                        pre_start_error_response=json_error,
                         request_id="raw-stop",
                     )
                     if wire == "messages"
@@ -619,7 +608,7 @@ async def test_rejected_first_stopped_chunk_returns_error_and_releases_admission
                     )
                 )
                 if isinstance(response, StreamingResponse):
-                    await _serve(response)
+                    await serve_response(response)
         assert response.status_code >= 400
         assert requests == 1
         assert body.close_count == 1 and not client.is_closed()
@@ -632,7 +621,7 @@ async def test_sdk_observer_runs_before_normalization_without_owning_cleanup(
     reject_normalization: bool,
 ) -> None:
     text = "reject normalization" if reject_normalization else "hello"
-    body = ResponseBody(_chat_chunk(text, finish_reason="stop"))
+    body = ResponseBody(chat_chunk_bytes(text, finish_reason="stop"))
     seen: list[ChatCompletionChunk] = []
 
     def callback(_: object) -> httpx2.Response:
@@ -664,7 +653,7 @@ async def test_sdk_observer_runs_before_normalization_without_owning_cleanup(
 
 @pytest.mark.asyncio
 async def test_chunk_transform_runs_before_observer_and_returns_same_event() -> None:
-    body = ResponseBody(_chat_chunk(0, finish_reason="stop"))
+    body = ResponseBody(chat_chunk_bytes(0, finish_reason="stop"))
     seen = []
 
     def transform(chunk: ChatCompletionChunk) -> ChatCompletionChunk:
@@ -709,7 +698,7 @@ async def test_chunk_transform_runs_before_observer_and_returns_same_event() -> 
 async def test_chunk_transform_failure_releases_response_without_retry(
     wire: Literal["messages", "responses"],
 ) -> None:
-    body = ResponseBody(_chat_chunk(True))
+    body = ResponseBody(chat_chunk_bytes(True))
     requests = 0
 
     def handler(_: httpx2.Request) -> httpx2.Response:

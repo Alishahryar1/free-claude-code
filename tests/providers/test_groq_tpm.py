@@ -4,12 +4,10 @@ from collections.abc import AsyncIterator
 from copy import deepcopy
 from unittest.mock import MagicMock
 
-import httpx2
 import openai
 import pytest
 from openai.types.chat import ChatCompletionChunk
 
-from free_claude_code.config.provider_catalog import GROQ_DEFAULT_BASE
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue
@@ -19,32 +17,32 @@ from free_claude_code.providers.groq import GroqProvider
 from free_claude_code.providers.groq.client import GroqChatBehavior
 from free_claude_code.providers.groq.tpm import correct_tpm_completion_budget
 from tests.provider_calls import provider_call
+from tests.providers.groq_support import (
+    GROQ_MODEL,
+    ITPM_MESSAGE,
+    ORIGINAL_MAX,
+    groq_error_detail,
+    groq_provider,
+    groq_status_error,
+)
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
-    immediate_admission,
-    make_provider_config,
     scripted_chat,
     sdk_chat_chunk,
 )
 
-_MODEL = "openai/gpt-oss-120b"
 _LIMIT = 8_000
 _REQUESTED = 26_206
-_ORIGINAL_MAX = 24_576
 _CORRECTED_MAX = 6_370
-_ITPM_MESSAGE = (
-    "Request too large for model `qwen/qwen3.8-27b` on input tokens per minute "
-    "(ITPM): Limit 7000, Requested 23253, please reduce your message size"
-)
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
-@pytest.mark.parametrize("message", [_ITPM_MESSAGE, "Token allowance exceeded"])
+@pytest.mark.parametrize("message", [ITPM_MESSAGE, "Token allowance exceeded"])
 def test_token_limit_failure_is_actionable_without_parsing_prose(
     wrapped: bool, message: str
 ) -> None:
-    error = _status_error(detail=_detail(message), wrapped=wrapped)
+    error = groq_status_error(detail=groq_error_detail(message), wrapped=wrapped)
     failure = finalize_provider_failure(
         error,
         provider_name="GROQ",
@@ -60,69 +58,29 @@ def test_token_limit_failure_is_actionable_without_parsing_prose(
     assert "higher" in failure.message
 
 
-def _detail(
-    message: str = (
-        "Request too large for model `openai/gpt-oss-120b` on tokens per minute "
-        "(TPM): Limit 8000, Requested 26206, please reduce your message size"
-    ),
-    *,
-    error_type: str = "tokens",
-    code: str = "rate_limit_exceeded",
-) -> dict[str, str]:
-    return {"message": message, "type": error_type, "code": code}
-
-
-def _status_error(
-    *,
-    status: int = 413,
-    detail: object | None = None,
-    wrapped: bool = False,
-) -> openai.APIStatusError:
-    request = httpx2.Request("POST", f"{GROQ_DEFAULT_BASE}/chat/completions")
-    response = httpx2.Response(status, request=request)
-    body = _detail() if detail is None else detail
-    if wrapped:
-        body = {"error": body}
-    return openai.APIStatusError(
-        "Groq request rejected",
-        response=response,
-        body=body,
-    )
-
-
 @pytest.mark.parametrize(
     "error",
     [
-        _status_error(status=429),
-        _status_error(status=401),
-        _status_error(detail=_detail(error_type="invalid_request_error")),
-        _status_error(detail=_detail(code="request_too_large")),
-        _status_error(detail={"message": "body too large"}),
-        _status_error(detail={**_detail(), "message": 42}),
-        _status_error(detail={**_detail(), "error": _detail()}),
-        _status_error(detail="not JSON"),
+        groq_status_error(status=429),
+        groq_status_error(status=401),
+        groq_status_error(detail=groq_error_detail(error_type="invalid_request_error")),
+        groq_status_error(detail=groq_error_detail(code="request_too_large")),
+        groq_status_error(detail={"message": "body too large"}),
+        groq_status_error(detail={**groq_error_detail(), "message": 42}),
+        groq_status_error(detail={**groq_error_detail(), "error": groq_error_detail()}),
+        groq_status_error(detail="not JSON"),
     ],
 )
 def test_unrelated_or_ambiguous_errors_defer_to_shared_policy(error: Exception) -> None:
     assert GroqChatBehavior().failure_override(error) is None
 
 
-def _body(max_completion_tokens: JsonValue = _ORIGINAL_MAX) -> JsonObject:
+def _body(max_completion_tokens: JsonValue = ORIGINAL_MAX) -> JsonObject:
     return {
-        "model": _MODEL,
+        "model": GROQ_MODEL,
         "messages": [{"role": "user", "content": "hello"}],
         "max_completion_tokens": max_completion_tokens,
     }
-
-
-def _provider(*, max_attempts: int = 5) -> GroqProvider:
-    return GroqProvider(
-        make_provider_config("test-groq-key", GROQ_DEFAULT_BASE),
-        admission=immediate_admission(
-            provider_name="GROQ",
-            max_attempts=max_attempts,
-        ),
-    )
 
 
 def _chunk(
@@ -153,14 +111,14 @@ async def _successful_stream() -> AsyncIterator[ChatCompletionChunk]:
 async def _drain(
     provider: GroqProvider,
     *,
-    max_tokens: int = _ORIGINAL_MAX,
+    max_tokens: int = ORIGINAL_MAX,
     reasoning: ReasoningPolicy = ReasoningPolicy.off(),
 ) -> None:
     _ = [
         frame
         async for event in provider.stream_messages(
-            make_messages_request(_MODEL, max_tokens=max_tokens),
-            provider_call(_MODEL, reasoning=reasoning),
+            make_messages_request(GROQ_MODEL, max_tokens=max_tokens),
+            provider_call(GROQ_MODEL, reasoning=reasoning),
         )
         for frame in event.frames
     ]
@@ -172,14 +130,14 @@ def test_exact_tpm_rejection_corrects_only_completion_budget(wrapped: bool) -> N
     original = deepcopy(body)
 
     correction = correct_tpm_completion_budget(
-        _status_error(wrapped=wrapped),
+        groq_status_error(wrapped=wrapped),
         body,
     )
 
     assert correction is not None
     assert correction.limit == _LIMIT
     assert correction.requested == _REQUESTED
-    assert correction.previous_max_completion_tokens == _ORIGINAL_MAX
+    assert correction.previous_max_completion_tokens == ORIGINAL_MAX
     assert correction.corrected_max_completion_tokens == _CORRECTED_MAX
     assert correction.body == {**body, "max_completion_tokens": _CORRECTED_MAX}
     assert correction.body is not body
@@ -190,7 +148,9 @@ def test_exact_tpm_rejection_corrects_only_completion_budget(wrapped: bool) -> N
     "quota", ["input tokens per minute (ITPM)", "output tokens per minute (OTPM)"]
 )
 def test_separate_token_quotas_do_not_use_combined_tpm_arithmetic(quota: str) -> None:
-    error = _status_error(detail=_detail(f"{quota}: Limit 8000, Requested 26206"))
+    error = groq_status_error(
+        detail=groq_error_detail(f"{quota}: Limit 8000, Requested 26206")
+    )
     assert correct_tpm_completion_budget(error, _body()) is None
     failure = GroqChatBehavior().failure_override(error)
     assert failure is not None
@@ -200,37 +160,40 @@ def test_separate_token_quotas_do_not_use_combined_tpm_arithmetic(quota: str) ->
 @pytest.mark.parametrize(
     ("error", "body"),
     [
-        (_status_error(status=429), _body()),
-        (_status_error(detail=_detail(error_type="rate_limit")), _body()),
-        (_status_error(detail=_detail(code="context_length_exceeded")), _body()),
-        (_status_error(detail=_detail("Request too large")), _body()),
+        (groq_status_error(status=429), _body()),
+        (groq_status_error(detail=groq_error_detail(error_type="rate_limit")), _body()),
         (
-            _status_error(
-                detail=_detail(
+            groq_status_error(detail=groq_error_detail(code="context_length_exceeded")),
+            _body(),
+        ),
+        (groq_status_error(detail=groq_error_detail("Request too large")), _body()),
+        (
+            groq_status_error(
+                detail=groq_error_detail(
                     "tokens per minute (TPM): Limit 8000, Requested 26206garbage"
                 )
             ),
             _body(),
         ),
         (
-            _status_error(
-                detail=_detail(
+            groq_status_error(
+                detail=groq_error_detail(
                     "tokens per minute (TPM): Limit 8000, Requested 26206,000"
                 )
             ),
             _body(),
         ),
         (
-            _status_error(
-                detail=_detail(
+            groq_status_error(
+                detail=groq_error_detail(
                     "tokens per minute (TPM): Limit 8000, Requested 26206, 000"
                 )
             ),
             _body(),
         ),
         (
-            _status_error(
-                detail=_detail(
+            groq_status_error(
+                detail=groq_error_detail(
                     "tokens per minute (TPM): Limit 8000, Requested 26206; "
                     "tokens per minute (TPM): Limit 8000, Requested 26206"
                 )
@@ -238,42 +201,48 @@ def test_separate_token_quotas_do_not_use_combined_tpm_arithmetic(quota: str) ->
             _body(),
         ),
         (
-            _status_error(
-                detail=_detail("tokens per minute (TPM): Limit 8000, Requested 8000")
+            groq_status_error(
+                detail=groq_error_detail(
+                    "tokens per minute (TPM): Limit 8000, Requested 8000"
+                )
             ),
             _body(),
         ),
         (
-            _status_error(
-                detail=_detail("tokens per minute (TPM): Limit 8000, Requested 9000")
+            groq_status_error(
+                detail=groq_error_detail(
+                    "tokens per minute (TPM): Limit 8000, Requested 9000"
+                )
             ),
             _body(),
         ),
         (
-            _status_error(
-                detail=_detail("tokens per minute (TPM): Limit 8000, Requested 24576")
+            groq_status_error(
+                detail=groq_error_detail(
+                    "tokens per minute (TPM): Limit 8000, Requested 24576"
+                )
             ),
             _body(),
         ),
         (
-            _status_error(
-                detail=_detail(
+            groq_status_error(
+                detail=groq_error_detail(
                     "tokens per minute (TPM): Limit 80000000000000000000, "
                     "Requested 90000000000000000000"
                 )
             ),
             _body(),
         ),
-        (_status_error(), _body(None)),
-        (_status_error(), _body(True)),
-        (_status_error(), _body(10_000)),
+        (groq_status_error(), _body(None)),
+        (groq_status_error(), _body(True)),
+        (groq_status_error(), _body(10_000)),
         (
-            _status_error(),
-            {**_body(), "extra_body": {"max_completion_tokens": _ORIGINAL_MAX}},
+            groq_status_error(),
+            {**_body(), "extra_body": {"max_completion_tokens": ORIGINAL_MAX}},
         ),
         (
-            _status_error(),
-            {**_body(), "extra_body": {"max_tokens": _ORIGINAL_MAX}},
+            groq_status_error(),
+            {**_body(), "extra_body": {"max_tokens": ORIGINAL_MAX}},
         ),
     ],
     ids=[
@@ -305,9 +274,12 @@ def test_non_authoritative_tpm_rejection_is_not_corrected(
 
 @pytest.mark.asyncio
 async def test_tpm_correction_emits_one_downstream_lifecycle() -> None:
-    async with scripted_chat(_provider) as (provider, create):
-        request = make_messages_request(_MODEL, max_tokens=_ORIGINAL_MAX)
-        create.side_effect = [_status_error(), SDKStreamDouble(_successful_stream())]
+    async with scripted_chat(groq_provider) as (provider, create):
+        request = make_messages_request(GROQ_MODEL, max_tokens=ORIGINAL_MAX)
+        create.side_effect = [
+            groq_status_error(),
+            SDKStreamDouble(_successful_stream()),
+        ]
 
         raw = "".join(
             [
@@ -322,9 +294,7 @@ async def test_tpm_correction_emits_one_downstream_lifecycle() -> None:
 
         events = parse_sse_text(raw)
         assert create.await_count == 2
-        assert (
-            create.await_args_list[0].kwargs["max_completion_tokens"] == _ORIGINAL_MAX
-        )
+        assert create.await_args_list[0].kwargs["max_completion_tokens"] == ORIGINAL_MAX
         assert (
             create.await_args_list[1].kwargs["max_completion_tokens"] == _CORRECTED_MAX
         )
@@ -336,8 +306,8 @@ async def test_tpm_correction_emits_one_downstream_lifecycle() -> None:
 
 @pytest.mark.asyncio
 async def test_tpm_correction_is_one_shot_per_request() -> None:
-    async with scripted_chat(_provider) as (provider, create):
-        create.side_effect = [_status_error(), _status_error()]
+    async with scripted_chat(groq_provider) as (provider, create):
+        create.side_effect = [groq_status_error(), groq_status_error()]
 
         with pytest.raises(ExecutionFailure):
             await _drain(provider)
@@ -347,8 +317,8 @@ async def test_tpm_correction_is_one_shot_per_request() -> None:
 
 @pytest.mark.asyncio
 async def test_tpm_correction_respects_physical_attempt_ceiling() -> None:
-    async with scripted_chat(_provider, max_attempts=1) as (provider, create):
-        create.side_effect = _status_error()
+    async with scripted_chat(groq_provider, max_attempts=1) as (provider, create):
+        create.side_effect = groq_status_error()
 
         with pytest.raises(ExecutionFailure):
             await _drain(provider)
@@ -358,7 +328,7 @@ async def test_tpm_correction_respects_physical_attempt_ceiling() -> None:
 
 def _reasoning_error() -> openai.APIStatusError:
     message = "`reasoning_effort` value `high` must be one of `none` or `default`"
-    return _status_error(
+    return groq_status_error(
         status=400,
         detail={"message": message, "type": "invalid_request_error"},
     )
@@ -369,9 +339,9 @@ def _reasoning_error() -> openai.APIStatusError:
 async def test_tpm_and_reasoning_corrections_compose(
     errors: tuple[str, str],
 ) -> None:
-    async with scripted_chat(_provider) as (provider, create):
+    async with scripted_chat(groq_provider) as (provider, create):
         failures = {
-            "tpm": _status_error(),
+            "tpm": groq_status_error(),
             "reasoning": _reasoning_error(),
         }
         create.side_effect = [
@@ -391,12 +361,14 @@ async def test_tpm_and_reasoning_corrections_compose(
 
 @pytest.mark.asyncio
 async def test_distinct_requests_get_independent_tpm_corrections() -> None:
-    async with scripted_chat(_provider) as (provider, create):
-        second_error = _status_error(
-            detail=_detail("tokens per minute (TPM): Limit 8000, Requested 22000")
+    async with scripted_chat(groq_provider) as (provider, create):
+        second_error = groq_status_error(
+            detail=groq_error_detail(
+                "tokens per minute (TPM): Limit 8000, Requested 22000"
+            )
         )
         create.side_effect = [
-            _status_error(),
+            groq_status_error(),
             SDKStreamDouble(_successful_stream()),
             second_error,
             SDKStreamDouble(_successful_stream()),

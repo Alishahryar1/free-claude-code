@@ -20,7 +20,11 @@ from free_claude_code.providers.admission_registry import ProviderAdmissionRegis
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from tests.assertions import cancel_and_assert_cancelled
-from tests.providers.test_provider_admission import _controller, _open, _status_error
+from tests.providers.admission_support import (
+    admission_controller,
+    http_status_error,
+    open_generation_attempt,
+)
 
 
 class Payload:
@@ -45,7 +49,7 @@ async def exhaust(
 
 @pytest.mark.asyncio
 async def test_expired_requests_are_collected_without_more_traffic() -> None:
-    controller = _controller(max_attempts=1, base_delay=0.03, max_delay=0.03)
+    controller = admission_controller(max_attempts=1, base_delay=0.03, max_delay=0.03)
     refs = [await exhaust(controller, str(i)) for i in range(8)]
     gc.collect()
     assert any(ref() is not None for ref in refs)
@@ -57,10 +61,10 @@ async def test_expired_requests_are_collected_without_more_traffic() -> None:
 
 @pytest.mark.asyncio
 async def test_idle_abandonment_preserves_backoff_then_expires() -> None:
-    controller = _controller(base_delay=0.03, max_delay=0.03)
+    controller = admission_controller(base_delay=0.03, max_delay=0.03)
     execution = controller.start_execution(model="a")
-    attempt = await _open(execution)
-    await attempt.fail(_status_error(503))
+    attempt = await open_generation_attempt(execution)
+    await attempt.fail(http_status_error(503))
     await attempt.aclose()
     execution.abandon()
     assert "a" in controller._episodes
@@ -70,7 +74,7 @@ async def test_idle_abandonment_preserves_backoff_then_expires() -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_between_resolved_attempts_releases_leader() -> None:
-    controller = _controller()
+    controller = admission_controller()
     entered = asyncio.Event()
 
     class ClosingResource:
@@ -81,11 +85,13 @@ async def test_cancel_between_resolved_attempts_releases_leader() -> None:
     async def request() -> None:
         execution = controller.start_execution(model="a")
         scope = ProviderAttemptScope(
-            await _open(execution), provider_name="TEST", request_id=None
+            await open_generation_attempt(execution),
+            provider_name="TEST",
+            request_id=None,
         )
         scope.retain(ClosingResource())
         try:
-            await scope.attempt.fail(_status_error(503))
+            await scope.attempt.fail(http_status_error(503))
         finally:
             try:
                 await scope.aclose(active_error=None)
@@ -96,7 +102,7 @@ async def test_cancel_between_resolved_attempts_releases_leader() -> None:
     await asyncio.wait_for(entered.wait(), 1)
     await cancel_and_assert_cancelled(task)
     next_attempt = await asyncio.wait_for(
-        _open(controller.start_execution(model="a")), 1
+        open_generation_attempt(controller.start_execution(model="a")), 1
     )
     await next_attempt.accept()
     await next_attempt.aclose()
@@ -106,13 +112,13 @@ async def test_cancel_between_resolved_attempts_releases_leader() -> None:
 
 @pytest.mark.asyncio
 async def test_terminal_waiter_detaches_before_opening_next_attempt() -> None:
-    controller = _controller()
+    controller = admission_controller()
     leader = controller.start_execution(model="a")
     follower = controller.start_execution(model="a")
-    first = await _open(leader)
-    second = await _open(follower)
+    first = await open_generation_attempt(leader)
+    second = await open_generation_attempt(follower)
     for attempt in (first, second):
-        await attempt.fail(_status_error(503))
+        await attempt.fail(http_status_error(503))
         await attempt.aclose()
     follower.abandon()
     assert follower not in controller._episodes["a"].waiters
@@ -122,7 +128,7 @@ async def test_terminal_waiter_detaches_before_opening_next_attempt() -> None:
 
 @pytest.mark.asyncio
 async def test_timer_does_not_capture_request_context() -> None:
-    controller = _controller(max_attempts=1, base_delay=60, max_delay=60)
+    controller = admission_controller(max_attempts=1, base_delay=60, max_delay=60)
     context = ContextVar("request_payload")
     payload = Payload()
     ref = weakref.ref(payload)
@@ -162,13 +168,13 @@ async def test_registry_retirement_releases_scheduled_controller(custom: bool) -
 
 @pytest.mark.asyncio
 async def test_expiry_allows_concurrent_fresh_attempts() -> None:
-    controller = _controller(max_attempts=1, base_delay=0.03, max_delay=0.03)
+    controller = admission_controller(max_attempts=1, base_delay=0.03, max_delay=0.03)
     await exhaust(controller, "a")
     await asyncio.sleep(0.06)
     first, second = await asyncio.wait_for(
         asyncio.gather(
-            _open(controller.start_execution(model="a")),
-            _open(controller.start_execution(model="a")),
+            open_generation_attempt(controller.start_execution(model="a")),
+            open_generation_attempt(controller.start_execution(model="a")),
         ),
         1,
     )
@@ -189,12 +195,14 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 async def test_live_members_and_reserved_probes_survive_deadlines(
     clock: list[float],
 ) -> None:
-    controller = _controller(base_delay=1, max_delay=1)
+    controller = admission_controller(base_delay=1, max_delay=1)
     leader = controller.start_execution(model="a")
     follower = controller.start_execution(model="a")
-    attempts = [await _open(execution) for execution in (leader, follower)]
+    attempts = [
+        await open_generation_attempt(execution) for execution in (leader, follower)
+    ]
     for attempt in attempts:
-        await attempt.fail(_status_error(503))
+        await attempt.fail(http_status_error(503))
         await attempt.aclose()
     episode = controller._episodes["a"]
     clock[0] += 10
@@ -206,9 +214,9 @@ async def test_live_members_and_reserved_probes_survive_deadlines(
     controller.reconfigure(
         ProviderAdmissionLimits(1000, 60, 1, PROVIDER_MAX_ATTEMPTS_DEFAULT)
     )
-    blocker = await _open(controller.start_execution(model="b"))
+    blocker = await open_generation_attempt(controller.start_execution(model="b"))
     leader.abandon()
-    queued = asyncio.create_task(_open(follower))
+    queued = asyncio.create_task(open_generation_attempt(follower))
     await asyncio.sleep(0)
     assert episode.probe_active
     clock[0] += 10
@@ -229,14 +237,14 @@ async def test_live_members_and_reserved_probes_survive_deadlines(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("probe", [False, True])
 async def test_terminal_execution_cannot_open_queued_attempt(probe: bool) -> None:
-    controller = _controller(max_concurrency=1)
+    controller = admission_controller(max_concurrency=1)
     execution = controller.start_execution(model="a")
     if probe:
-        attempt = await _open(execution)
-        await attempt.fail(_status_error(503))
+        attempt = await open_generation_attempt(execution)
+        await attempt.fail(http_status_error(503))
         await attempt.aclose()
-    blocker = await _open(controller.start_execution(model="b"))
-    queued = asyncio.create_task(_open(execution))
+    blocker = await open_generation_attempt(controller.start_execution(model="b"))
+    queued = asyncio.create_task(open_generation_attempt(execution))
     await asyncio.sleep(0)
     execution.abandon()
     with pytest.raises(RuntimeError, match="terminal"):
@@ -251,18 +259,23 @@ async def test_terminal_execution_cannot_open_queued_attempt(probe: bool) -> Non
 async def test_exhausted_waiters_keep_their_failure_after_expiry(
     clock: list[float],
 ) -> None:
-    controller = _controller(max_attempts=2, base_delay=1, max_delay=1)
+    controller = admission_controller(max_attempts=2, base_delay=1, max_delay=1)
     leader = controller.start_execution(model="a")
     followers = [controller.start_execution(model="a") for _ in range(3)]
-    attempts = [await _open(execution) for execution in [leader, *followers]]
+    attempts = [
+        await open_generation_attempt(execution) for execution in [leader, *followers]
+    ]
     for attempt in attempts:
-        await attempt.fail(_status_error(503))
+        await attempt.fail(http_status_error(503))
         await attempt.aclose()
-    waiting = [asyncio.create_task(_open(execution)) for execution in followers]
+    waiting = [
+        asyncio.create_task(open_generation_attempt(execution))
+        for execution in followers
+    ]
     await asyncio.sleep(0)
     clock[0] += 1
-    probe = await _open(leader)
-    error = _status_error(429)
+    probe = await open_generation_attempt(leader)
+    error = http_status_error(429)
     await probe.fail(error)
     await probe.aclose()
     clock[0] += 1
@@ -284,21 +297,24 @@ async def test_exhausted_waiters_keep_their_failure_after_expiry(
 async def test_late_normal_failure_obeys_current_cooldown(
     clock: list[float], expired: bool
 ) -> None:
-    controller = _controller(max_attempts=2, base_delay=1, max_delay=1)
+    controller = admission_controller(max_attempts=2, base_delay=1, max_delay=1)
     leader = controller.start_execution(model="a")
     late = controller.start_execution(model="a")
-    first, normal = await _open(leader), await _open(late)
-    await first.fail(_status_error(503))
+    first, normal = (
+        await open_generation_attempt(leader),
+        await open_generation_attempt(late),
+    )
+    await first.fail(http_status_error(503))
     await first.aclose()
     clock[0] += 1
-    probe = await _open(leader)
-    old_error = _status_error(429)
+    probe = await open_generation_attempt(leader)
+    old_error = http_status_error(429)
     await probe.fail(old_error)
     await probe.aclose()
     generation = controller._episodes["a"].generation
     if expired:
         clock[0] += 1  # No timer callback: failure lookup must prune due state.
-    new_error = _status_error(503)
+    new_error = http_status_error(503)
     decision = await normal.fail(new_error)
     await normal.aclose()
     assert decision.retry_allowed is expired
@@ -318,7 +334,7 @@ async def test_late_normal_failure_obeys_current_cooldown(
 async def test_one_timer_tracks_multiple_deadlines_and_current_state(
     clock: list[float],
 ) -> None:
-    controller = _controller(max_attempts=1, base_delay=1, max_delay=1)
+    controller = admission_controller(max_attempts=1, base_delay=1, max_delay=1)
     await exhaust(controller, "a")
     first_timer = controller._expiry_timer
     clock[0] += 0.5
@@ -351,15 +367,17 @@ async def test_one_timer_tracks_multiple_deadlines_and_current_state(
 
 @pytest.mark.asyncio
 async def test_zero_delay_expiry_preserves_occupied_capacity_and_rate_history() -> None:
-    controller = _controller(max_attempts=1, max_concurrency=1)
-    attempt = await _open(controller.start_execution(model="a"))
+    controller = admission_controller(max_attempts=1, max_concurrency=1)
+    attempt = await open_generation_attempt(controller.start_execution(model="a"))
     history = tuple(controller._capacity._admission_times)
-    await attempt.fail(_status_error(503))
+    await attempt.fail(http_status_error(503))
     assert controller._episodes == {}
     assert controller._expiry_timer is None
     assert controller._capacity._active_attempts == 1
     assert tuple(controller._capacity._admission_times) == history
-    queued = asyncio.create_task(_open(controller.start_execution(model="a")))
+    queued = asyncio.create_task(
+        open_generation_attempt(controller.start_execution(model="a"))
+    )
     await asyncio.sleep(0)
     assert not queued.done()
     await attempt.aclose()
@@ -374,18 +392,20 @@ async def test_zero_delay_expiry_preserves_occupied_capacity_and_rate_history() 
 async def test_old_backoff_cancellation_cannot_detach_replacement_leader(
     clock: list[float],
 ) -> None:
-    controller = _controller(base_delay=1, max_delay=1)
+    controller = admission_controller(base_delay=1, max_delay=1)
     leader = controller.start_execution(model="a")
     follower = controller.start_execution(model="a")
-    attempts = [await _open(execution) for execution in (leader, follower)]
+    attempts = [
+        await open_generation_attempt(execution) for execution in (leader, follower)
+    ]
     for attempt in attempts:
-        await attempt.fail(_status_error(503))
+        await attempt.fail(http_status_error(503))
         await attempt.aclose()
-    sleeping = asyncio.create_task(_open(leader))
+    sleeping = asyncio.create_task(open_generation_attempt(leader))
     await asyncio.sleep(0)
     leader.abandon()
     clock[0] += 1
-    replacement = await _open(follower)
+    replacement = await open_generation_attempt(follower)
     await cancel_and_assert_cancelled(sleeping)
     assert controller._episodes["a"].leader is follower
     assert controller._episodes["a"].probe_active

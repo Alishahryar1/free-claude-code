@@ -19,6 +19,7 @@ from free_claude_code.providers.admission import (
 )
 from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.open_router import OpenRouterProvider
+from tests.api.asgi_support import serve_response
 from tests.api.test_delivered_stream_recovery import (
     after_text,
     assert_completed,
@@ -27,10 +28,8 @@ from tests.api.test_delivered_stream_recovery import (
 )
 from tests.api.test_hidden_stream_retries import partial_tool
 from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
-from tests.api.test_response_streams import _serve
-from tests.api.test_tool_call_buffer import _response
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.application.test_execution import _routed_request, _target
+from tests.api.tool_streams import read_tools, stream_response
+from tests.application.execution_support import model_target, routed_messages_request
 from tests.providers.history_support import HistorySend, events_for, history_harness
 from tests.providers.support import (
     assistant_history_text,
@@ -69,9 +68,9 @@ async def delivered_candidates(
             continuation=continuation,
         )
 
-    routed = _routed_request(
+    routed = routed_messages_request(
         *(
-            _target(f"fallback-{index}", f"model-{index}")
+            model_target(f"fallback-{index}", f"model-{index}")
             for index in range(1, len(senders))
         )
     )
@@ -82,8 +81,8 @@ async def delivered_candidates(
         request_id="midstream-fallback",
         open_candidate=open_candidate,
     )
-    response = await _response(wire, body)
-    messages = await _serve(response)
+    response = await stream_response(wire, body)
+    messages = await serve_response(response)
     return b"".join(message.get("body", b"") for message in messages).decode()
 
 
@@ -165,7 +164,7 @@ async def test_exhausted_model_continues_on_next_candidate(
             target, lambda _: (200, text_events(target, "Hello there. Done."))
         ) as (second, second_bodies, _),
     ):
-        raw = await delivered_candidates([first, second], wire, tools=_tools(wire))
+        raw = await delivered_candidates([first, second], wire, tools=read_tools(wire))
 
     assert len(first_bodies) == 2
     assert len(second_bodies) == 1
@@ -369,7 +368,7 @@ async def test_abandoned_calls_never_cross_model_boundary(
             max_attempts=1,
         ) as (second, second_bodies, _),
     ):
-        raw = await delivered_candidates([first, second], wire, tools=_tools(wire))
+        raw = await delivered_candidates([first, second], wire, tools=read_tools(wire))
     assert len(first_bodies) == len(second_bodies) == 1
     assert "call_abandoned" not in raw and "abandoned" not in str(second_bodies[0])
     assert len(object_array(second_bodies[0]["messages"])) == (3 if visible else 1)
@@ -502,7 +501,7 @@ async def test_released_calls_handoff_only_for_retryable_failure(
             _,
         ),
     ):
-        raw = await delivered_candidates([first, second], wire, tools=_tools(wire))
+        raw = await delivered_candidates([first, second], wire, tools=read_tools(wire))
     assert len(first_bodies) == 1
     # Messages block stop alone has no complete call to hand off.
     if protocol == "messages":
@@ -580,7 +579,7 @@ async def test_hidden_hosted_activity_remains_a_model_boundary_after_local_retry
             _,
         ),
     ):
-        raw = await delivered_candidates([first, second], wire, tools=_tools(wire))
+        raw = await delivered_candidates([first, second], wire, tools=read_tools(wire))
     assert len(first_bodies) == (1 if wire == "responses" else 2)
     assert second_bodies == []
     events = parse_sse_text(raw)

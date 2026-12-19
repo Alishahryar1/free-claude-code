@@ -26,15 +26,15 @@ from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
-from tests.providers.gemini_support import gemini_sse, messages_ingress
+from tests.providers.admission_support import attempt_outcomes, trace_events
+from tests.providers.gemini_support import (
+    drain_gemini,
+    gemini_provider,
+    gemini_sse,
+    messages_ingress,
+)
 from tests.providers.history_support import history_harness
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_stream_failure_resolution_transports import (
-    _drain_gemini,
-    _events,
-    _gemini,
-    _outcomes,
-)
 from tests.wire_payload import decode_object, object_payload
 
 HISTORY = [{"role": "user", "content": "greet"}]
@@ -53,8 +53,8 @@ _COMPLETED_FIELDS = {"provider", "request_id", "transport"}
 
 
 def _lifecycle(payloads: list[JsonObject]) -> tuple[int, int]:
-    sent = _events(payloads, "provider.request.sent")
-    completed = _events(payloads, "provider.response.completed")
+    sent = trace_events(payloads, "provider.request.sent")
+    completed = trace_events(payloads, "provider.response.completed")
     assert all(set(payload) >= _SENT_FIELDS for payload in sent)
     assert all(set(payload) >= _COMPLETED_FIELDS for payload in completed)
     return len(sent), len(completed)
@@ -105,7 +105,7 @@ async def test_successful_request_lifecycle_traces(
         assert await _drain(send("messages", HISTORY)) is None
 
     assert _lifecycle(traces) == LIFECYCLE_TRACES[protocol]
-    assert _outcomes(traces) == [("generation", "accepted")]
+    assert attempt_outcomes(traces) == [("generation", "accepted")]
 
 
 @pytest.mark.asyncio
@@ -115,10 +115,10 @@ async def test_gemini_successful_request_lifecycle_traces(
     def callback(_request: object) -> httpx.Response:
         return gemini_sse([{"text": "ok"}])
 
-    await _drain_gemini(_gemini(callback, max_attempts=2))
+    await drain_gemini(gemini_provider(callback, max_attempts=2))
 
     assert _lifecycle(traces) == LIFECYCLE_TRACES["gemini"]
-    assert _outcomes(traces) == [("generation", "accepted")]
+    assert attempt_outcomes(traces) == [("generation", "accepted")]
 
 
 # A credential failure is not a provider call: it opens no attempt and is
@@ -141,7 +141,7 @@ async def test_endpoint_failure_opens_no_attempt(
 
     assert status == 503
     assert bodies == []
-    assert (context.calls, _outcomes(traces)) == ENDPOINT_FAILURE
+    assert (context.calls, attempt_outcomes(traces)) == ENDPOINT_FAILURE
 
 
 @pytest.mark.asyncio
@@ -173,7 +173,7 @@ async def test_gemini_endpoint_failure_opens_no_attempt(
 
     assert status == 503
     assert sent == []
-    assert (context.calls, _outcomes(traces)) == ENDPOINT_FAILURE
+    assert (context.calls, attempt_outcomes(traces)) == ENDPOINT_FAILURE
 
 
 EXHAUSTED_STATUS = {"chat": 503, "responses": 503, "messages": 529, "gemini": 529}
@@ -191,8 +191,8 @@ async def test_exhausted_attempts_resolve_each_failure_once(
 
     assert len(bodies) == 2
     assert status == EXHAUSTED_STATUS[protocol]
-    assert _outcomes(traces) == [("generation", "retryable_failure")] * 2
-    assert len(_events(traces, "provider.response.error")) == 1
+    assert attempt_outcomes(traces) == [("generation", "retryable_failure")] * 2
+    assert len(trace_events(traces, "provider.response.error")) == 1
 
 
 @pytest.mark.asyncio
@@ -206,12 +206,12 @@ async def test_gemini_exhausted_attempts_resolve_each_failure_once(
         return httpx.Response(503, json={"error": {"message": "busy"}})
 
     with pytest.raises(ExecutionFailure) as caught:
-        await _drain_gemini(_gemini(reply, max_attempts=2))
+        await drain_gemini(gemini_provider(reply, max_attempts=2))
 
     assert len(calls) == 2
     assert caught.value.status_code == EXHAUSTED_STATUS["gemini"]
-    assert _outcomes(traces) == [("generation", "retryable_failure")] * 2
-    assert len(_events(traces, "provider.response.error")) == 1
+    assert attempt_outcomes(traces) == [("generation", "retryable_failure")] * 2
+    assert len(trace_events(traces, "provider.response.error")) == 1
 
 
 THINKING_REQUIRED = {"message": "Thinking cannot be disabled"}

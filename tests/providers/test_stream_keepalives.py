@@ -40,10 +40,10 @@ from free_claude_code.providers.openai_chat import (
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
+from tests.providers.chat_support import chat_chunk_bytes
 from tests.providers.messages_support import Endpoint, messages_events, messages_sse
 from tests.providers.request_factory import make_messages_request
 from tests.providers.responses_support import completed_event, text_delta
-from tests.providers.test_sdk_stream_lifecycle import _chat_chunk
 
 EGRESSES = ("chat", "responses", "messages", "native_messages", "gemini")
 READ_TIMEOUT = 0.2
@@ -287,8 +287,8 @@ async def test_cancellation_during_heartbeats_closes_and_releases(egress: str) -
 def successful_frames(egress: str) -> list[bytes]:
     if egress == "chat":
         return [
-            _chat_chunk("hello"),
-            _chat_chunk("", finish_reason="stop"),
+            chat_chunk_bytes("hello"),
+            chat_chunk_bytes("", finish_reason="stop"),
             b"data: [DONE]\n\n",
         ]
     if egress == "responses":
@@ -387,7 +387,7 @@ async def test_timeout_after_public_output_preserves_prefix_and_reports_failure(
 @pytest.mark.asyncio
 async def test_chat_buffered_recovery_read_also_times_out() -> None:
     prefix = "x" * 70000  # Exceed the private workflow's early holdback.
-    first = Frames([_chat_chunk(prefix)])
+    first = Frames([chat_chunk_bytes(prefix)])
     recovery = Heartbeats(b": keep-alive\n\n")
     bodies = iter([first, recovery])
     async with upstream("chat", lambda: next(bodies), attempts=2) as (stream, _):

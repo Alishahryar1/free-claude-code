@@ -1,16 +1,22 @@
 import asyncio
 from collections.abc import AsyncIterator, Mapping
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, _Call, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 from openai.types.chat import ChatCompletionChunk
 
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    is_wire_dict,
+    is_wire_list,
+)
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.support import create_test_app
+from tests.mock_calls import MockCall
 from tests.providers.support import (
     SDKStreamDouble,
     build_chat_provider,
@@ -56,14 +62,16 @@ def image_payload(wire: str, stream: bool) -> JsonObject:
     return payload
 
 
-def sent_parts(call: _Call) -> list[JsonValue]:
-    messages: list[JsonObject] = call.kwargs["messages"]
-    return [
-        part
-        for message in messages
-        if isinstance(message["content"], list)
-        for part in message["content"]
-    ]
+def sent_parts(call: MockCall) -> list[object]:
+    messages = call.kwargs["messages"]
+    assert is_wire_list(messages)
+    parts: list[object] = []
+    for message in messages:
+        assert is_wire_dict(message)
+        content = message["content"]
+        if is_wire_list(content):
+            parts.extend(content)
+    return parts
 
 
 async def answered() -> AsyncIterator[ChatCompletionChunk]:

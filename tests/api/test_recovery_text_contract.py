@@ -30,7 +30,7 @@ from tests.api.test_delivered_stream_recovery import (
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered
-from tests.api.test_tool_call_buffer_transports import _tools
+from tests.api.tool_streams import read_tools
 from tests.provider_calls import provider_call
 from tests.providers.history_support import events_for, history_harness
 from tests.providers.messages_support import Endpoint, messages_sse
@@ -452,7 +452,7 @@ async def test_complete_calls_do_not_bypass_unsupported_text_guard(
     async with history_harness(
         "responses", lambda _: (200, prefix + calls), max_attempts=1
     ) as (_, bodies, transport):
-        fields: JsonObject = {"tools": _tools("responses")}
+        fields: JsonObject = {"tools": read_tools("responses")}
         if constraint == "structured":
             fields["text"] = {"format": output_format("json_schema")}
         raw = await delivered(responses_stream(transport, **fields), "responses")

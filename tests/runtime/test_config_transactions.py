@@ -18,7 +18,11 @@ from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.assertions import cancel_and_assert_cancelled
-from tests.runtime.test_application_runtime import TrackingFactory, _prepared, _settings
+from tests.runtime.application_support import (
+    TrackingFactory,
+    prepared_update,
+    runtime_settings,
+)
 
 
 @pytest.mark.asyncio
@@ -28,9 +32,9 @@ async def test_integration_write_finishes_before_configuration_publication(
 ) -> None:
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
-        _settings("nvidia_nim/old"), runtime_factory=factory
+        runtime_settings("nvidia_nim/old"), runtime_factory=factory
     )
-    prepared = _prepared(_settings("nvidia_nim/new"), tmp_path)
+    prepared = prepared_update(runtime_settings("nvidia_nim/new"), tmp_path)
     configuration = MagicMock(spec_set=ConfigurationService)
     configuration.prepare = AsyncMock(return_value=prepared)
     configuration.commit = AsyncMock(return_value=prepared.applied_response())
@@ -87,8 +91,8 @@ async def test_integration_write_finishes_before_configuration_publication(
 async def test_credential_validation_does_not_block_integrations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
-    prepared = _prepared(_settings("nvidia_nim/new"), tmp_path)
+    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/old"))
+    prepared = prepared_update(runtime_settings("nvidia_nim/new"), tmp_path)
     configuration = MagicMock(spec_set=ConfigurationService)
     configuration.prepare = AsyncMock(return_value=prepared)
     configuration.commit = AsyncMock()
@@ -121,9 +125,11 @@ async def test_credential_validation_does_not_block_integrations(
 async def test_awaitable_restart_callback_is_not_executed_under_apply_lock(
     tmp_path: Path,
 ) -> None:
-    manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
-    prepared = _prepared(
-        _settings("nvidia_nim/old", port=9090), tmp_path, pending_fields=("PORT",)
+    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/old"))
+    prepared = prepared_update(
+        runtime_settings("nvidia_nim/old", port=9090),
+        tmp_path,
+        pending_fields=("PORT",),
     )
     configuration = MagicMock(spec_set=ConfigurationService)
     configuration.prepare = AsyncMock(return_value=prepared)
@@ -176,9 +182,11 @@ async def test_cancelled_commit_settles_before_shutdown(
 ) -> None:
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
-        _settings("nvidia_nim/old"), runtime_factory=factory
+        runtime_settings("nvidia_nim/old"), runtime_factory=factory
     )
-    prepared = _prepared(_settings("nvidia_nim/new"), tmp_path, pending_fields=pending)
+    prepared = prepared_update(
+        runtime_settings("nvidia_nim/new"), tmp_path, pending_fields=pending
+    )
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def commit(update: PreparedAdminUpdate) -> JsonObject:
@@ -301,8 +309,8 @@ async def test_cancellation_at_finalization_handoff_prevents_persistence(
 async def test_cancellation_waiting_for_replacement_does_not_persist(
     tmp_path: Path,
 ) -> None:
-    manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
-    prepared = _prepared(_settings("nvidia_nim/new"), tmp_path)
+    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/old"))
+    prepared = prepared_update(runtime_settings("nvidia_nim/new"), tmp_path)
     configuration = MagicMock(spec_set=ConfigurationService)
     configuration.prepare = AsyncMock(return_value=prepared)
     configuration.commit = AsyncMock()
@@ -342,7 +350,7 @@ async def test_worker_commit_retains_ownership_against_queued_apply(
     monkeypatch.delenv("LOG_LEVEL", raising=False)
     store = ManagedConfigStore()
     store.initialize()
-    manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
+    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/old"))
     restart = MagicMock(return_value=None)
     runtime = ApplicationRuntime(
         manager,

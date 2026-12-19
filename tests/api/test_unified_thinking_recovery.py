@@ -12,6 +12,7 @@ from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import readable_reasoning
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from tests.api.asgi_support import serve_response
 from tests.api.test_delivered_stream_recovery import (
     assert_completed,
     public_text,
@@ -21,9 +22,7 @@ from tests.api.test_hidden_stream_retries import delivered, executed
 from tests.api.test_initial_stream_holdback import GatedBody, encode
 from tests.api.test_midstream_model_fallback import delivered_candidates
 from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
-from tests.api.test_response_streams import _serve
-from tests.api.test_tool_call_buffer import _response
-from tests.api.test_tool_call_buffer_transports import _tools
+from tests.api.tool_streams import read_tools, stream_response
 from tests.providers.history_support import chat_reasoning_events, history_harness
 from tests.wire_payload import (
     array_payload,
@@ -190,8 +189,8 @@ async def test_matched_thinking_releases_answer_before_upstream_completes(
 
         async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         wait_visible = asyncio.create_task(visible.wait())
@@ -547,7 +546,7 @@ async def test_equal_late_alias_records_held_by_tool_gate_keep_independent_range
 
     async with history_harness("chat", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
-            send(wire, [{"role": "user", "content": "hello"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "hello"}], tools=read_tools(wire)),
             wire,
         )
         events = parse_sse_text(raw)

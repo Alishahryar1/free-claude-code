@@ -1,0 +1,65 @@
+"""Provider admission and recovery scenarios."""
+
+import httpx
+
+from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
+from free_claude_code.core.json_types import JsonObject
+from free_claude_code.providers.admission import (
+    ProviderAdmissionController,
+    ProviderAttempt,
+    ProviderExecution,
+    ProviderOperationKind,
+)
+from tests.wire_payload import string_payload
+
+
+def admission_controller(
+    *,
+    provider_name: str = "TEST",
+    rate_limit: int = 1_000_000,
+    rate_window: float = 1.0,
+    max_concurrency: int = 1_000,
+    max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT,
+    base_delay: float = 0.0,
+    max_delay: float = 0.0,
+) -> ProviderAdmissionController:
+    return ProviderAdmissionController(
+        provider_name=provider_name,
+        rate_limit=rate_limit,
+        rate_window=rate_window,
+        max_concurrency=max_concurrency,
+        max_attempts=max_attempts,
+        base_delay=base_delay,
+        max_delay=max_delay,
+        jitter=0.0,
+    )
+
+
+def http_status_error(
+    status: int,
+    *,
+    retry_after: str | None = None,
+) -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "https://provider.test/chat/completions")
+    headers = {"retry-after": retry_after} if retry_after is not None else None
+    response = httpx.Response(status, request=request, headers=headers)
+    return httpx.HTTPStatusError(
+        f"upstream returned {status}",
+        request=request,
+        response=response,
+    )
+
+
+async def open_generation_attempt(execution: ProviderExecution) -> ProviderAttempt:
+    return await execution.open_attempt(ProviderOperationKind.GENERATION)
+
+
+def trace_events(traces: list[JsonObject], name: str) -> list[JsonObject]:
+    return [payload for payload in traces if payload["event"] == name]
+
+
+def attempt_outcomes(traces: list[JsonObject]) -> list[tuple[str, str]]:
+    return [
+        (string_payload(payload["operation_kind"]), string_payload(payload["outcome"]))
+        for payload in trace_events(traces, "provider.attempt.resolved")
+    ]

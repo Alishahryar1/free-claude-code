@@ -27,7 +27,10 @@ from free_claude_code.core.history_replay import (
     resolve_messages_replay,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
-from free_claude_code.core.openai_responses import OpenAIResponsesRequest
+from free_claude_code.core.openai_responses import (
+    OpenAIResponsesRequest,
+    ResponsesToolPolicy,
+)
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
@@ -206,6 +209,7 @@ def history_harness(
     key: str = "a",
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
+    tool_policy: ResponsesToolPolicy = ResponsesToolPolicy(),
     admission: ProviderAdmission | None = None,
 ) -> AsyncGenerator[_Harness[OpenAIResponsesTransport]]: ...
 
@@ -259,6 +263,7 @@ async def history_harness(
     key: str = "a",
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
+    tool_policy: ResponsesToolPolicy = ResponsesToolPolicy(),
     admission: ProviderAdmission | None = None,
 ) -> AsyncGenerator[
     _Harness[AnthropicMessagesTransport | OpenAIResponsesTransport | OpenAIChatProvider]
@@ -325,7 +330,10 @@ async def history_harness(
         client = responses_client(reply_openai, api_key=key)
         if protocol == "responses":
             provider = responses_transport(
-                client, max_attempts=max_attempts, admission=admission
+                client,
+                max_attempts=max_attempts,
+                admission=admission,
+                tool_policy=tool_policy,
             )
         else:
             with patch(

@@ -5,8 +5,7 @@ import json
 import pytest
 from playwright.sync_api import Page, expect
 
-from e2e.provider_support import open_provider
-from e2e.test_admin_models import _fallbacks, _open_models
+from e2e.provider_support import fallbacks, open_models, open_provider
 from e2e.test_api_key_lists import add_key
 
 CUSTOM_ID = "custom_" + "a" * 32
@@ -21,7 +20,7 @@ def test_numbered_rows_edit_reorder_save_and_reopen(
     page: Page, admin_base_url: str
 ) -> None:
     page.set_viewport_size({"width": 1280, "height": 1200})
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     model = editor.locator("#field-MODEL_FALLBACKS-add")
     key = editor.get_by_label("Fallback API key", exact=True)
@@ -51,21 +50,21 @@ def test_numbered_rows_edit_reorder_save_and_reopen(
         {"model": "groq/model-a", "reasoning": "high", "api_key_number": 3},
         {"model": "groq/model-b", "reasoning": "low", "api_key_number": 2},
     ]
-    assert _fallbacks(editor) == expected
+    assert fallbacks(editor) == expected
     editor.locator(".model-list-row").first.get_by_role(
         "button", name="Move groq/model-a", exact=True
     ).drag_to(
         editor.locator(".model-list-row").last, target_position={"x": 10, "y": 38}
     )
     expected.reverse()
-    assert _fallbacks(editor) == expected
+    assert fallbacks(editor) == expected
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
     expect(page.locator("#dirtyState")).to_have_text("No changes")
     page.reload()
     page.get_by_role("button", name="Model Config", exact=True).click()
-    assert _fallbacks(editor) == expected
+    assert fallbacks(editor) == expected
     expect(editor.get_by_label("API key for groq/model-a", exact=True)).to_have_value(
         "3"
     )
@@ -99,7 +98,7 @@ def test_numbered_rows_edit_reorder_save_and_reopen(
 def test_options_follow_shared_custom_and_default_authentication(
     page: Page, admin_base_url: str
 ) -> None:
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     model = editor.locator("#field-MODEL_FALLBACKS-add")
     key = editor.get_by_label("Fallback API key", exact=True)
@@ -131,7 +130,7 @@ def test_options_follow_shared_custom_and_default_authentication(
 def test_changed_provider_resets_key_without_resetting_reasoning(
     page: Page, admin_base_url: str
 ) -> None:
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     add = editor.locator("#field-MODEL_FALLBACKS-add")
     add.fill("groq/model")
@@ -141,7 +140,7 @@ def test_changed_provider_resets_key_without_resetting_reasoning(
     model = editor.get_by_role("combobox", name="Fallback model 1", exact=True)
     model.fill("open_router/other")
     expect(model).to_be_focused()
-    assert _fallbacks(editor) == [
+    assert fallbacks(editor) == [
         {"model": "open_router/other", "reasoning": "max", "api_key_number": 1}
     ]
     expect(
@@ -166,7 +165,7 @@ def test_changed_provider_resets_key_without_resetting_reasoning(
     indirect=True,
 )
 def test_process_owned_key_selector_is_locked(page: Page, admin_base_url: str) -> None:
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     expect(editor.get_by_label("Fallback API key", exact=True)).to_be_disabled()
     key = editor.get_by_label("API key for groq/model", exact=True)
@@ -178,7 +177,7 @@ def test_process_owned_key_selector_is_locked(page: Page, admin_base_url: str) -
 def test_provider_reload_keeps_draft_and_marks_removed_number_unavailable(
     page: Page, admin_base_url: str
 ) -> None:
-    _open_models(page, admin_base_url)
+    open_models(page, admin_base_url)
     page.get_by_role("button", name="Providers", exact=True).click()
     dialog = open_provider(page, "nvidia_nim")
     for value in ("first", "second", "third"):
@@ -205,7 +204,7 @@ def test_provider_reload_keeps_draft_and_marks_removed_number_unavailable(
     expect(key.locator("option")).to_have_text(
         ["Key 1", "Key 2", "Key 3 (unavailable)"]
     )
-    assert _fallbacks(editor)[0]["api_key_number"] == 3
+    assert fallbacks(editor)[0]["api_key_number"] == 3
     key.select_option("2")
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()

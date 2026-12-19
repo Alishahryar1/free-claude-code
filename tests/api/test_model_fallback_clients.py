@@ -18,7 +18,7 @@ from tests.api.test_delivered_stream_recovery import (
 )
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_midstream_model_fallback import delivered_candidates
-from tests.api.test_tool_call_buffer_transports import _tools
+from tests.api.tool_streams import read_tools
 from tests.providers.history_support import history_harness
 from tests.providers.messages_support import Wire, messages_sse
 from tests.providers.support import without_empty_reasoning
@@ -115,7 +115,7 @@ async def test_responses_sdk_consumes_fallback_and_replays_only_real_tool_histor
         ) as (second, second_bodies, _),
     ):
         raw = await delivered_candidates(
-            [first, second], "responses", tools=_tools("responses")
+            [first, second], "responses", tools=read_tools("responses")
         )
         http = httpx2.AsyncClient(
             transport=httpx2.MockTransport(
@@ -157,7 +157,7 @@ async def test_responses_sdk_consumes_fallback_and_replays_only_real_tool_histor
             },
         ]
         following = await delivered(
-            second("responses", history, tools=_tools("responses")), "responses"
+            second("responses", history, tools=read_tools("responses")), "responses"
         )
         assert_completed(parse_sse_text(following), "responses")
         assert "file-data" in str(second_bodies[-1])

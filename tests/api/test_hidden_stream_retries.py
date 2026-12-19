@@ -28,10 +28,9 @@ from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
 from free_claude_code.providers.openai_chat.presentation import ChatStreamPresenter
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
-from tests.api.test_response_streams import _serve
-from tests.api.test_tool_call_buffer import _response
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.application.test_execution import _routed_request
+from tests.api.asgi_support import serve_response
+from tests.api.tool_streams import read_tools, stream_response
+from tests.application.execution_support import routed_messages_request
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.history_support import (
@@ -89,7 +88,7 @@ def executed(
         return body
 
     return stream_model_candidates(
-        (ProviderModelCandidate(_routed_request().resolved.primary),),
+        (ProviderModelCandidate(routed_messages_request().resolved.primary),),
         get_delivery=current_stream_delivery,
         wire_api=wire,
         request_id="hidden-retry",
@@ -98,8 +97,8 @@ def executed(
 
 
 async def delivered(body: AsyncIterator[StreamOutput], wire: WireProtocol) -> str:
-    response = await _response(wire, executed(body, wire))
-    messages = await _serve(response)
+    response = await stream_response(wire, executed(body, wire))
+    messages = await serve_response(response)
     return b"".join(message.get("body", b"") for message in messages).decode()
 
 
@@ -149,7 +148,7 @@ async def test_hidden_tool_cutoff_retries_identical_generation(
 
     async with history_harness(protocol, reply) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 2
@@ -310,7 +309,7 @@ async def test_normal_chat_stop_survives_normalization_failure(
         chat_provider_factory=_nim_factory,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 1
@@ -336,7 +335,7 @@ async def test_unstopped_normalization_failure_can_retry(
         chat_provider_factory=_nim_factory,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
@@ -359,7 +358,7 @@ async def test_replacement_stop_prevents_third_generation(
         chat_provider_factory=_nim_factory,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
@@ -393,7 +392,7 @@ async def test_concurrent_normalized_requests_keep_stop_evidence_independent(
                     send(
                         "messages",
                         [{"role": "user", "content": label}],
-                        tools=_tools("messages"),
+                        tools=read_tools("messages"),
                     ),
                     "messages",
                 )
@@ -429,7 +428,7 @@ async def test_raw_stop_survives_normalization_and_later_null_and_empty_choices(
         chat_provider_factory=_nim_factory,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)),
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
             wire,
         )
     assert len(bodies) == 1
@@ -493,7 +492,8 @@ async def test_complete_call_held_by_partial_call_restarts_on_last_attempt(
         max_attempts=2,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
     assert "call_oldA" not in result and "call_oldB" not in result
@@ -512,7 +512,8 @@ async def test_hidden_failures_exhaust_one_budget_without_salvage(
         max_attempts=2,
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
     assert "call_oldA" not in result and "call_oldB" not in result
@@ -539,7 +540,8 @@ async def test_replacement_rejection_before_frames_uses_public_empty_envelope(
 
     async with history_harness(protocol, reply) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 2 and bodies[0] == bodies[1]
     assert "call_oldA" not in result and "call_oldB" not in result
@@ -590,7 +592,8 @@ async def test_typed_upstream_failure_qualifies_before_wire_error(
         ),
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == (2 if retryable else 1)
     if retryable:
@@ -630,7 +633,8 @@ async def test_normal_responses_stop_prevents_retry_when_adapter_raises(
     ):
         transport._event_adapter_factory = lambda: adapter
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 1
     assert "call_abandoned" not in result
@@ -659,7 +663,8 @@ async def test_messages_normal_stop_with_open_hidden_block_cannot_retry(
         _,
     ):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 1 and "call_abandoned" not in result
 
@@ -692,7 +697,8 @@ async def test_thinking_behind_abandoned_tool_drains_before_recovery(
         ),
     ) as (send, bodies, _):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 1 and "hidden old reasoning" in result
     assert "call_oldA" not in result and "call_oldB" not in result
@@ -727,7 +733,8 @@ async def test_normal_chat_finish_survives_later_parser_failure(
         _,
     ):
         result = await delivered(
-            send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
+            wire,
         )
     assert len(bodies) == 1
     assert ("call_abandoned" in result) == (reason in {"stop", "tool_calls"})
@@ -900,7 +907,7 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
 
     p = provider(reply)
     try:
-        response = await _response(
+        response = await stream_response(
             "messages",
             p.stream_native_messages(
                 NativeMessagesRequest(native_body(True)),
@@ -943,7 +950,7 @@ async def test_hidden_retry_keeps_correction_and_uses_its_remaining_budget() -> 
             send(
                 "responses",
                 [native_reasoning("responses"), {"role": "user", "content": "read"}],
-                tools=_tools("responses"),
+                tools=read_tools("responses"),
             ),
             "responses",
         )

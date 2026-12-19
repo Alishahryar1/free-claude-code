@@ -17,9 +17,9 @@ from free_claude_code.providers.openai_chat.stream_output import (
     AnthropicChatStreamOutput,
     ChatStreamUsage,
 )
+from tests.providers.chat_support import reasoning_chunks
 from tests.providers.history_support import events_for, history_harness, saved_reply
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_native_reasoning_completion import _chunks
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -174,7 +174,7 @@ async def test_completed_only_reasoning_keeps_final_answer_open(field: str) -> N
 async def test_chat_secondary_reasoning_prefix_is_not_repeated(
     wire: WireProtocol,
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -352,7 +352,7 @@ async def test_chat_signed_details_keep_their_own_text_on_replay(
     if native_alias:
         for (delta, _), text in zip(deltas, aliases, strict=False):
             delta["reasoning_content"] = text
-    async with history_harness("chat", lambda _: (200, _chunks(deltas))) as (
+    async with history_harness("chat", lambda _: (200, reasoning_chunks(deltas))) as (
         send,
         bodies,
         _,
@@ -409,7 +409,7 @@ async def test_chat_signed_details_keep_their_own_text_on_replay(
 async def test_chat_explicit_signed_empty_text_retains_its_kind(
     wire: WireProtocol,
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -500,7 +500,7 @@ async def test_native_first_alias_preserves_later_signed_details(
         deltas.append(({"content": "Answer."}, "stop"))
     async with history_harness(
         "chat",
-        lambda _: (200, _chunks(deltas)),
+        lambda _: (200, reasoning_chunks(deltas)),
         chat_provider_factory=lambda: KiloProvider(
             make_provider_config(api_key="a", base_url="https://provider.invalid/v1"),
             admission=immediate_admission(),
@@ -530,7 +530,7 @@ async def test_native_first_alias_preserves_later_signed_details(
 async def test_identical_signed_details_keep_independent_ownership(
     wire: WireProtocol,
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             ({"reasoning_content": "Same.Same."}, None),
             ({"content": "Answer."}, None),

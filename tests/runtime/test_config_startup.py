@@ -13,7 +13,7 @@ from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.runtime.test_application_runtime import _settings
+from tests.runtime.application_support import runtime_settings
 
 
 @pytest.mark.asyncio
@@ -26,7 +26,7 @@ async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool) -
     loop.set_exception_handler(lambda _loop, context: unhandled_errors.append(context))
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     store = ManagedConfigStore()
-    manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
+    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/old"))
     runtime = ApplicationRuntime(
         manager, configuration=ConfigurationService(store), transcriber=None
     )
@@ -99,7 +99,7 @@ async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool) -
 async def test_closed_runtime_cannot_start_another_configuration_writer() -> None:
     store = ManagedConfigStore()
     runtime = ApplicationRuntime(
-        ProviderRuntimeManager(_settings("nvidia_nim/old")),
+        ProviderRuntimeManager(runtime_settings("nvidia_nim/old")),
         configuration=ConfigurationService(store),
         transcriber=None,
     )

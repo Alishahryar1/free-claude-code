@@ -52,6 +52,7 @@ from free_claude_code.providers.openai_chat import (
 from free_claude_code.providers.openai_chat.client import create_chat_client
 from free_claude_code.providers.opencode import OpenCodeProvider
 from tests.provider_calls import provider_call
+from tests.providers.admission_support import admission_controller
 from tests.wire_payload import (
     decode_object,
     int_payload,
@@ -341,16 +342,7 @@ def immediate_admission(
     max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT,
 ) -> ProviderAdmissionController:
     """Return a real controller with deterministic zero-delay recovery."""
-    return ProviderAdmissionController(
-        provider_name=provider_name,
-        rate_limit=1_000_000,
-        rate_window=1.0,
-        max_concurrency=1_000,
-        max_attempts=max_attempts,
-        base_delay=0.0,
-        max_delay=0.0,
-        jitter=0.0,
-    )
+    return admission_controller(provider_name=provider_name, max_attempts=max_attempts)
 
 
 def profiled_provider(

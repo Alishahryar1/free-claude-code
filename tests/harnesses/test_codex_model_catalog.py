@@ -3,22 +3,8 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.harnesses.codex_model_catalog import (
     build_codex_model_catalog,
 )
+from tests.runtime.catalog_support import models_payload
 from tests.wire_payload import object_array, string_payload
-
-
-def _models_payload(*model_ids: str) -> JsonObject:
-    return {
-        "data": [
-            {
-                "id": model_id,
-                "provider_model_ref": (
-                    model_id.removeprefix("claude-3-freecc-no-thinking/")
-                ),
-                "display_name": model_id,
-            }
-            for model_id in model_ids
-        ]
-    }
 
 
 def _catalog_models(catalog: JsonObject) -> list[JsonObject]:
@@ -32,7 +18,7 @@ def _slugs(catalog: JsonObject) -> list[str]:
 def test_codex_catalog_uses_direct_configured_and_cached_model_slugs() -> None:
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload(
+            models_payload(
                 "nvidia_nim/nvidia/nemotron-3-super",
                 "open_router/meta-llama/llama-3.3-70b",
             )
@@ -81,7 +67,7 @@ def test_codex_catalog_ignores_rows_without_direct_provider_identity() -> None:
 def test_codex_catalog_deduplicates_direct_wire_ids() -> None:
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload(
+            models_payload(
                 "nvidia_nim/provider-model",
                 "nvidia_nim/provider-model",
             )
@@ -94,7 +80,7 @@ def test_codex_catalog_deduplicates_direct_wire_ids() -> None:
 def test_codex_catalog_preserves_no_thinking_only_entries_for_routing() -> None:
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload("claude-3-freecc-no-thinking/open_router/plain-model")
+            models_payload("claude-3-freecc-no-thinking/open_router/plain-model")
         )
     )
 
@@ -104,7 +90,7 @@ def test_codex_catalog_preserves_no_thinking_only_entries_for_routing() -> None:
 def test_codex_catalog_ordering_and_priorities_are_deterministic() -> None:
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload(
+            models_payload(
                 "anthropic/gemini/models/gemini-test",
                 "nvidia_nim/nvidia/test",
                 "anthropic/gemini/models/gemini-test",
@@ -127,7 +113,7 @@ def test_codex_catalog_accepts_direct_provider_slugs_without_a_provider_registry
 ):
     catalog = build_codex_model_catalog(
         catalog_models_from_response(
-            _models_payload(
+            models_payload(
                 "nvidia_nim/provider-model",
                 "future_provider/provider-model",
             )

@@ -15,7 +15,7 @@ from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.providers.test_provider_admission import _open, _status_error
+from tests.providers.admission_support import http_status_error, open_generation_attempt
 from tests.runtime.test_provider_manager import RuntimeFactory
 
 
@@ -265,8 +265,8 @@ async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succ
     lease = await manager.acquire()
     controller = manager._admission_registry.get(custom_id)
     execution = controller.start_execution(model="model")
-    attempt = await _open(execution)
-    await attempt.fail(_status_error(503, retry_after="60"))
+    attempt = await open_generation_attempt(execution)
+    await attempt.fail(http_status_error(503, retry_after="60"))
     await attempt.aclose()
     execution.abandon()
     timer = controller._expiry_timer

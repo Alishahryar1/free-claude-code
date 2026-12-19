@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from typing import override
 
@@ -14,7 +14,7 @@ from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import ReplayOrigin, decode_replay
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses.chat_request import (
     build_responses_chat_request,
 )
@@ -32,6 +32,7 @@ from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
+from tests.providers.chat_support import reasoning_chunks
 from tests.providers.history_support import (
     events_for,
     history_harness,
@@ -47,28 +48,13 @@ from tests.wire_payload import (
 )
 
 
-def _chunks(
-    deltas: Sequence[tuple[Mapping[str, JsonValue], str | None]],
-) -> list[JsonObject]:
-    return [
-        {
-            "id": "chat_native_reasoning",
-            "object": "chat.completion.chunk",
-            "created": 0,
-            "model": "actual-returned",
-            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
-        }
-        for delta, finish in deltas
-    ]
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 @pytest.mark.parametrize("thinking", ["", "Plan."])
 async def test_plain_reasoning_emits_no_artificial_replay_state(
     wire: str, thinking: str
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             ({"reasoning_content": thinking}, None),
             ({"content": "Answer."}, "stop"),
@@ -115,7 +101,7 @@ async def test_plain_reasoning_emits_no_artificial_replay_state(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_late_opaque_metadata_finishes_before_answer(wire: str) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -200,7 +186,7 @@ async def test_native_reasoning_is_forwarded_without_replacement(
 async def test_google_message_signature_round_trips_in_its_native_field(
     wire: WireProtocol, signature_first: bool
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             ({"content": "Pong"}, None),
             (
@@ -272,7 +258,7 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
             ]
         }
     )
-    first = _chunks([(delta, None)])
+    first = reasoning_chunks([(delta, None)])
 
     class Cutoff(httpx2.AsyncByteStream):
         @override
@@ -289,7 +275,7 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
             admission=immediate_admission(max_attempts=2),
         )
 
-    second = _chunks([({"content": "Recovered answer."}, "stop")])
+    second = reasoning_chunks([({"content": "Recovered answer."}, "stop")])
     async with history_harness(
         "chat",
         lambda bodies: (200, Cutoff() if len(bodies) == 1 else second),
@@ -331,7 +317,7 @@ async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
             ]
         }
     )
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             ({"reasoning_content": "Plan.", **opaque}, None),
             ({"content": "Partial answer."}, None),
@@ -447,7 +433,7 @@ async def test_responses_late_cipher_preserves_thinking_and_final_answer() -> No
 
 @pytest.mark.asyncio
 async def test_responses_retains_distinct_summary_and_full_reasoning() -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -481,7 +467,7 @@ async def test_responses_retains_distinct_summary_and_full_reasoning() -> None:
 async def test_hiding_readable_thinking_preserves_opaque_replay_state(
     wire: str,
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -612,7 +598,7 @@ def test_existing_responses_tool_delta_does_not_close_final_text() -> None:
 async def test_unrecognized_detail_data_is_not_a_reasoning_signature(
     wire: WireProtocol,
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -641,7 +627,7 @@ async def test_unrecognized_detail_data_is_not_a_reasoning_signature(
 async def test_fragmented_summary_and_distinct_full_thought_replay_once(
     wire: WireProtocol,
 ) -> None:
-    upstream = _chunks(
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -678,7 +664,7 @@ async def test_fragmented_summary_and_distinct_full_thought_replay_once(
 
 @pytest.mark.asyncio
 async def test_hidden_readable_only_cutoff_retries_without_delivered_content() -> None:
-    first = _chunks(
+    first = reasoning_chunks(
         [
             (
                 {
@@ -701,7 +687,7 @@ async def test_hidden_readable_only_cutoff_retries_without_delivered_content() -
             yield ("data: " + json.dumps(first[0]) + "\n\n").encode()
             await asyncio.sleep(0.9)
 
-    second = _chunks([({"content": "Recovered answer."}, "stop")])
+    second = reasoning_chunks([({"content": "Recovered answer."}, "stop")])
     async with history_harness(
         "chat",
         lambda bodies: (200, Cutoff() if len(bodies) == 1 else second),

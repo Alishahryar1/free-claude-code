@@ -17,19 +17,25 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import DecimalJsonObject, JsonObject
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from tests.api.test_response_streams import _json_error, _serve
-from tests.api.test_tool_call_buffer import _call, _end, _frames, _response, _start
-from tests.api.test_web_server_tools import (
+from tests.api.asgi_support import json_error, serve_response
+from tests.api.search_support import (
     ScriptedSelectionProvider,
-    _automatic_search_request,
-    _automatic_search_service,
-    _provider_text_events,
+    automatic_search_request,
+    automatic_search_service,
+    provider_text_events,
+)
+from tests.api.tool_streams import (
+    sse_frames,
+    stream_end,
+    stream_response,
+    stream_start,
+    tool_call_events,
 )
 from tests.wire_payload import object_payload
 
 
 async def drained(body: AsyncIterator[StreamOutput], wire: str) -> str:
-    response = await _response(wire, body)
+    response = await stream_response(wire, body)
     try:
         return "".join([str(chunk) async for chunk in response.body_iterator])
     finally:
@@ -43,7 +49,7 @@ async def drained(body: AsyncIterator[StreamOutput], wire: str) -> str:
 async def test_messages_start_is_published_only_with_committed_activity(
     ending: str,
 ) -> None:
-    start = _frames("messages", [_start("messages")])[0]
+    start = sse_frames("messages", [stream_start("messages")])[0]
     harmless = ': keepalive\r\n\r\nevent: ping\r\ndata: {"type":"ping"}\r\n\r\n'
     activity = (
         'event: future\ndata: {"type":"future","extension":0.1234567890123456789}\n\n'
@@ -55,19 +61,21 @@ async def test_messages_start_is_published_only_with_committed_activity(
         if ending == "activity":
             yield completed_output((activity,))
         if ending in {"activity", "empty"}:
-            yield completed_output(("".join(_frames("messages", _end("messages"))),))
+            yield completed_output(
+                ("".join(sse_frames("messages", stream_end("messages"))),)
+            )
         elif ending == "stop":
             yield completed_output(
                 ('event: message_stop\ndata: {"type":"message_stop"}\n\n',)
             )
         elif ending == "error":
             yield completed_output(
-                ("".join(_frames("messages", _end("messages", failed=True))),)
+                ("".join(sse_frames("messages", stream_end("messages", failed=True))),)
             )
         elif ending == "raise":
             raise RuntimeError("stream interrupted")
 
-    response = await _response("messages", source())
+    response = await stream_response("messages", source())
     try:
         iterator = aiter(response.body_iterator)
         assert str(await anext(iterator)) == harmless
@@ -90,7 +98,14 @@ async def test_messages_deferral_preserves_duplicate_starts_within_one_attempt()
     None
 ):
     raw = "".join(
-        _frames("messages", [_start("messages"), _start("messages"), *_end("messages")])
+        sse_frames(
+            "messages",
+            [
+                stream_start("messages"),
+                stream_start("messages"),
+                *stream_end("messages"),
+            ],
+        )
     )
 
     async def source() -> AsyncIterator[StreamOutput]:
@@ -106,10 +121,10 @@ async def test_messages_deferral_preserves_duplicate_starts_within_one_attempt()
 async def test_unicode_metadata_preserves_bytes_and_retry_eligibility(
     wire: str, separator: str, ending: str
 ) -> None:
-    start = _start(wire)
+    start = stream_start(wire)
     envelope = object_payload(start[1]["message" if wire == "messages" else "response"])
     envelope["extension"] = "before" + separator + "after"
-    raw = _frames(wire, [start])[0].replace("\n", ending)
+    raw = sse_frames(wire, [start])[0].replace("\n", ending)
     released = []
 
     async def source() -> AsyncIterator[StreamOutput]:
@@ -117,7 +132,7 @@ async def test_unicode_metadata_preserves_bytes_and_retry_eligibility(
         assert state is not None
         yield completed_output((raw,))
         released.append(state.content_released)
-        yield completed_output(("".join(_frames(wire, _end(wire))),))
+        yield completed_output(("".join(sse_frames(wire, stream_end(wire))),))
 
     result = await drained(source(), wire)
     assert released == [False]
@@ -140,7 +155,13 @@ async def test_unicode_comment_does_not_release_content(separator: str) -> None:
         yield completed_output((raw,))
         released.append(state.content_released)
         yield completed_output(
-            ("".join(_frames("messages", [_start("messages"), *_end("messages")])),)
+            (
+                "".join(
+                    sse_frames(
+                        "messages", [stream_start("messages"), *stream_end("messages")]
+                    )
+                ),
+            )
         )
 
     assert (await drained(source(), "messages")).startswith(raw)
@@ -150,7 +171,7 @@ async def test_unicode_comment_does_not_release_content(separator: str) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"])
 async def test_unicode_meaningful_frame_still_releases_content(separator: str) -> None:
-    raw = _frames("messages", [_start("messages")])[0]
+    raw = sse_frames("messages", [stream_start("messages")])[0]
     raw += 'event: future\ndata: {"type":"future","text":"a' + separator + 'b"}\n\n'
     released = []
 
@@ -159,7 +180,9 @@ async def test_unicode_meaningful_frame_still_releases_content(separator: str) -
         assert state is not None
         yield completed_output((raw,))
         released.append(state.content_released)
-        yield completed_output(("".join(_frames("messages", _end("messages"))),))
+        yield completed_output(
+            ("".join(sse_frames("messages", stream_end("messages"))),)
+        )
 
     assert (await drained(source(), "messages")).startswith(raw)
     assert released == [True]
@@ -180,7 +203,7 @@ async def test_unicode_meaningful_frame_still_releases_content(separator: str) -
 async def test_opaque_frame_closes_eligibility_and_preserves_payload_fields(
     payload: JsonObject,
 ) -> None:
-    raw = _frames("responses", [_start("responses")])[0]
+    raw = sse_frames("responses", [stream_start("responses")])[0]
     raw += "event: future\ndata: " + json.dumps(payload) + "\n\n"
     seen = []
 
@@ -248,7 +271,9 @@ async def test_classifier_resets_projection_when_hidden_attempt_is_replaced() ->
         state = current_stream_delivery()
         assert state is not None
         state.begin_attempt()
-        yield completed_output(("".join(_frames("messages", [_start("messages")])),))
+        yield completed_output(
+            ("".join(sse_frames("messages", [stream_start("messages")])),)
+        )
         yield completed_output(
             (
                 'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"hidden"}}\n\n',
@@ -259,9 +284,13 @@ async def test_classifier_resets_projection_when_hidden_attempt_is_replaced() ->
         yield completed_output(
             (
                 "".join(
-                    _frames(
+                    sse_frames(
                         "messages",
-                        [_start("messages"), *_call("messages", 0), *_end("messages")],
+                        [
+                            stream_start("messages"),
+                            *tool_call_events("messages", 0),
+                            *stream_end("messages"),
+                        ],
                     )
                 ),
             )
@@ -269,13 +298,13 @@ async def test_classifier_resets_projection_when_hidden_attempt_is_replaced() ->
 
     response = await anthropic_sse_streaming_response(
         source(),
-        pre_start_error_response=_json_error,
+        pre_start_error_response=json_error,
         request_id="classifier-retry",
         hide_reasoning=True,
     )
     assert isinstance(response, StreamingResponse)
     output = b"".join(
-        message.get("body", b"") for message in await _serve(response)
+        message.get("body", b"") for message in await serve_response(response)
     ).decode()
     assert "hidden" not in output
     assert "call_0" in output and "message_stop" in output
@@ -292,14 +321,16 @@ async def test_prefetch_read_and_close_can_migrate_tasks_without_context_leak() 
         seen.append(state)
         try:
             yield completed_output(
-                ("".join(_frames("messages", [_start("messages")])),)
+                ("".join(sse_frames("messages", [stream_start("messages")])),)
             )
             assert current_stream_delivery() is state
-            yield completed_output(("".join(_frames("messages", _end("messages"))),))
+            yield completed_output(
+                ("".join(sse_frames("messages", stream_end("messages"))),)
+            )
         finally:
             closed.append(current_stream_delivery())
 
-    response = await asyncio.create_task(_response("messages", source()))
+    response = await asyncio.create_task(stream_response("messages", source()))
     assert current_stream_delivery() is None
     iterator = aiter(response.body_iterator)
 
@@ -332,12 +363,12 @@ async def test_private_web_search_masks_public_observer_during_read_and_close() 
             finally:
                 closed.append(current_stream_delivery())
 
-    provider = ObservedSelection(_provider_text_events("private decision"))
-    response = await _automatic_search_service(provider).create(
-        _automatic_search_request()
+    provider = ObservedSelection(provider_text_events("private decision"))
+    response = await automatic_search_service(provider).create(
+        automatic_search_request()
     )
     assert isinstance(response, StreamingResponse)
-    messages = await _serve(response)
+    messages = await serve_response(response)
     output = b"".join(message.get("body", b"") for message in messages).decode()
     assert "private decision" in output
     assert seen == closed
@@ -358,9 +389,11 @@ async def test_concurrent_responses_do_not_share_delivery_or_call_aliases() -> N
         assert state is not None
         states[label] = state
         state.begin_attempt()
-        yield completed_output(("".join(_frames("messages", [_start("messages")])),))
-        call = _call("messages", 0, '{"path":"' + label + '"}')
-        yield completed_output(("".join(_frames("messages", call[:2])),))
+        yield completed_output(
+            ("".join(sse_frames("messages", [stream_start("messages")])),)
+        )
+        call = tool_call_events("messages", 0, '{"path":"' + label + '"}')
+        yield completed_output(("".join(sse_frames("messages", call[:2])),))
         if len(states) == 2:
             both.set()
         await both.wait()
@@ -371,15 +404,16 @@ async def test_concurrent_responses_do_not_share_delivery_or_call_aliases() -> N
             yield completed_output(
                 (
                     "".join(
-                        _frames(
-                            "messages", [_start("messages"), *call, *_end("messages")]
+                        sse_frames(
+                            "messages",
+                            [stream_start("messages"), *call, *stream_end("messages")],
                         )
                     ),
                 )
             )
         else:
             yield completed_output(
-                ("".join(_frames("messages", [call[2], *_end("messages")])),)
+                ("".join(sse_frames("messages", [call[2], *stream_end("messages")])),)
             )
             other_done.set()
 

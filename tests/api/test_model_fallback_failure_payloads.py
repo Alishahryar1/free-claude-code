@@ -28,7 +28,7 @@ from tests.api.test_delivered_stream_recovery import (
 )
 from tests.api.test_hidden_stream_retries import partial_tool
 from tests.api.test_midstream_model_fallback import delivered_candidates
-from tests.api.test_tool_call_buffer_transports import _tools
+from tests.api.tool_streams import read_tools
 from tests.assertions import require_present
 from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
@@ -116,7 +116,9 @@ async def test_final_native_snapshot_cannot_release_a_withheld_call() -> None:
         _,
         _,
     ):
-        raw = await delivered_candidates([send], "responses", tools=_tools("responses"))
+        raw = await delivered_candidates(
+            [send], "responses", tools=read_tools("responses")
+        )
     events = parse_sse_text(raw)
     assert "call_abandoned" not in raw and "unreleased" not in raw
     assert (
@@ -266,7 +268,7 @@ async def test_failed_snapshot_preserves_independently_completed_call(
         raw = await delivered_candidates(
             [first] if same_candidate else [first, last],
             "responses",
-            tools=_tools("responses"),
+            tools=read_tools("responses"),
         )
     assert len(first_bodies) == (2 if same_candidate else 1)
     assert len(last_bodies) == (0 if same_candidate else 1)

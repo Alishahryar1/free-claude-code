@@ -20,7 +20,7 @@ from free_claude_code.providers.admission import (
 )
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from tests.mock_calls import keyword_arguments
-from tests.providers.test_provider_admission import _status_error
+from tests.providers.admission_support import http_status_error
 
 _RECOVERY_EVENTS = {
     "provider.recovery.opened",
@@ -78,7 +78,7 @@ async def test_first_failure_opens_an_episode_led_by_the_failing_execution(
 ) -> None:
     controller = _controller()
     execution = controller.start_execution(model="m")
-    error = _status_error(503)
+    error = http_status_error(503)
 
     decision, rows = await _fail(await _attempt(execution), error)
 
@@ -102,11 +102,11 @@ async def test_failed_probe_schedules_the_next_probe_with_more_backoff(
 ) -> None:
     controller = _controller()
     execution = controller.start_execution(model="m")
-    await _fail(await _attempt(execution), _status_error(503))
+    await _fail(await _attempt(execution), http_status_error(503))
     generation = controller._episodes["m"].generation
     clock.value = 102.0
     probe = await _attempt(execution)
-    error = _status_error(429)
+    error = http_status_error(429)
 
     decision, rows = await _fail(probe, error)
 
@@ -128,9 +128,9 @@ async def test_failure_outside_the_probe_waits_for_the_leader(clock: _Clock) -> 
     follower = controller.start_execution(model="m")
     first = await _attempt(leader)
     second = await _attempt(follower)
-    await _fail(first, _status_error(503))
+    await _fail(first, http_status_error(503))
 
-    decision, rows = await _fail(second, _status_error(502))
+    decision, rows = await _fail(second, http_status_error(502))
 
     assert decision.retry_allowed
     assert [row["event"] for row in rows] == ["provider.retry.coalesced"]
@@ -146,7 +146,7 @@ async def test_last_attempt_without_an_episode_opens_an_exhausted_one(
 ) -> None:
     controller = _controller(max_attempts=1)
     execution = controller.start_execution(model="m", request_id="req")
-    error = _status_error(503)
+    error = http_status_error(503)
 
     decision, rows = await _fail(await _attempt(execution), error)
 
@@ -174,11 +174,11 @@ async def test_last_probe_exhausts_the_episode_and_fails_its_waiters(
     follower = controller.start_execution(model="m")
     first = await _attempt(leader)
     second = await _attempt(follower)
-    await _fail(first, _status_error(503))
-    await _fail(second, _status_error(503))
+    await _fail(first, http_status_error(503))
+    await _fail(second, http_status_error(503))
     clock.value = 102.0
     probe = await _attempt(leader)
-    error = _status_error(429)
+    error = http_status_error(429)
 
     decision, rows = await _fail(probe, error)
 
@@ -204,9 +204,9 @@ async def test_last_attempt_outside_the_probe_leaves_the_episode_alone(
     other = controller.start_execution(model="m")
     first = await _attempt(leader)
     second = await _attempt(other)
-    leader_error = _status_error(503)
+    leader_error = http_status_error(503)
     await _fail(first, leader_error)
-    error = _status_error(502)
+    error = http_status_error(502)
     episode = controller._episodes["m"]
     episode.terminal_until = None
     episode.leader = leader
@@ -232,12 +232,12 @@ async def test_failure_after_the_episode_closed_takes_the_episode_failure(
     stale = controller.start_execution(model="m")
     first = await _attempt(leader)
     late = await _attempt(stale)
-    error = _status_error(503)
+    error = http_status_error(503)
     await _fail(first, error)
     clock.value = 102.0
     await _fail(await _attempt(leader), error)
 
-    decision, rows = await _fail(late, _status_error(502, retry_after="1"))
+    decision, rows = await _fail(late, http_status_error(502, retry_after="1"))
 
     assert not decision.retry_allowed
     assert rows == []
@@ -250,7 +250,7 @@ async def test_failure_after_the_episode_closed_takes_the_episode_failure(
 async def test_long_retry_after_starts_a_reported_cooldown(clock: _Clock) -> None:
     controller = _controller()
     execution = controller.start_execution(model="m", request_id="req")
-    error = _status_error(429, retry_after="3600")
+    error = http_status_error(429, retry_after="3600")
 
     decision, rows = await _fail(await _attempt(execution), error)
 
@@ -275,7 +275,7 @@ async def test_retry_after_at_the_ceiling_still_backs_off(clock: _Clock) -> None
     execution = controller.start_execution(model="m")
 
     decision, rows = await _fail(
-        await _attempt(execution), _status_error(429, retry_after="60")
+        await _attempt(execution), http_status_error(429, retry_after="60")
     )
 
     assert decision.retry_allowed
@@ -293,13 +293,13 @@ async def test_cooldown_over_an_open_episode_fails_only_an_idle_leader(
     other = controller.start_execution(model="m")
     first = await _attempt(leader)
     source = await _attempt(other)
-    await _fail(first, _status_error(503))
+    await _fail(first, http_status_error(503))
     generation = controller._episodes["m"].generation
     probe = None
     if leader_in_flight:
         clock.value = 102.0
         probe = await _attempt(leader)
-    error = _status_error(429, retry_after="600")
+    error = http_status_error(429, retry_after="600")
 
     decision, rows = await _fail(source, error)
 
@@ -325,8 +325,8 @@ async def test_longer_cooldown_extends_an_earlier_one(clock: _Clock) -> None:
     controller = _controller()
     first = await _attempt(controller.start_execution(model="m"))
     second = await _attempt(controller.start_execution(model="m"))
-    await _fail(first, _status_error(429, retry_after="120"))
-    error = _status_error(429, retry_after="600")
+    await _fail(first, http_status_error(429, retry_after="120"))
+    error = http_status_error(429, retry_after="600")
 
     decision, rows = await _fail(second, error)
 
@@ -343,10 +343,10 @@ async def test_shorter_cooldown_takes_the_covering_one(clock: _Clock) -> None:
     controller = _controller()
     first = await _attempt(controller.start_execution(model="m"))
     second = await _attempt(controller.start_execution(model="m"))
-    error = _status_error(429, retry_after="600")
+    error = http_status_error(429, retry_after="600")
     await _fail(first, error)
 
-    decision, rows = await _fail(second, _status_error(429, retry_after="120"))
+    decision, rows = await _fail(second, http_status_error(429, retry_after="120"))
 
     assert rows == []
     assert isinstance(decision.error, ProviderRecoveryExhausted)
@@ -373,11 +373,11 @@ async def test_cooldown_inside_an_exhausted_window_reports_that_window(
     monkeypatch.setattr(admission.random, "uniform", replace_uniform)
     first = await _attempt(controller.start_execution(model="m"))
     second = await _attempt(controller.start_execution(model="m"))
-    exhausted_error = _status_error(503)
+    exhausted_error = http_status_error(503)
     await _fail(first, exhausted_error)
     assert controller._episodes["m"].terminal_until == 170.0
 
-    decision, rows = await _fail(second, _status_error(429, retry_after="65"))
+    decision, rows = await _fail(second, http_status_error(429, retry_after="65"))
 
     assert [row["event"] for row in rows] == ["provider.recovery.cooldown"]
     assert rows[0]["delay_s"] == 70.0
@@ -396,7 +396,7 @@ async def test_transitions_finish_without_yielding(clock: _Clock) -> None:
     controller = _controller()
     execution = controller.start_execution(model="m")
     attempt = await _attempt(execution)
-    task = asyncio.ensure_future(attempt.fail(_status_error(503)))
+    task = asyncio.ensure_future(attempt.fail(http_status_error(503)))
     await asyncio.sleep(0)
     assert task.done()
     await attempt.aclose()

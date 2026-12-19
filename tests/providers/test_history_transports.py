@@ -35,10 +35,10 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.open_router import OpenRouterProvider
-from tests.application.test_execution import (
+from tests.application.execution_support import (
     ControlledProvider,
-    _routed_request,
-    _target,
+    model_target,
+    routed_messages_request,
 )
 from tests.provider_calls import provider_call
 from tests.providers.history_support import (
@@ -479,9 +479,9 @@ async def test_stream_history_rejection_respects_the_public_commit_boundary(
     ]
     async with history_harness(protocol, responder) as (send, bodies, _):
         if committed:
-            from tests.api.test_tool_call_buffer import _response
+            from tests.api.tool_streams import stream_response
 
-            response = await _response("messages", send("messages", history))
+            response = await stream_response("messages", send("messages", history))
             try:
                 output = "".join([str(chunk) async for chunk in response.body_iterator])
             finally:
@@ -534,7 +534,7 @@ async def test_successful_fallback_preserves_raw_state_and_gets_unmodified_input
             ),
             admission=immediate_admission(),
         )
-    routed = _routed_request(_target("open_router", "fallback-model"))
+    routed = routed_messages_request(model_target("open_router", "fallback-model"))
     original = routed.request.model_dump()
 
     def resolve_provider(
@@ -797,9 +797,9 @@ async def test_chat_pending_reasoning_is_discarded_on_failure_or_retry(
             assert len(bodies) == 2
             assert reasoning_carrier(saved, wire) == "opaque-original"
             return
-        from tests.api.test_tool_call_buffer import _response
+        from tests.api.tool_streams import stream_response
 
-        response = await _response(wire, stream)
+        response = await stream_response(wire, stream)
         try:
             output = "".join([str(chunk) async for chunk in response.body_iterator])
         finally:

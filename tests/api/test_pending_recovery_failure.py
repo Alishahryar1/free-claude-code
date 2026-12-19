@@ -19,7 +19,7 @@ from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_stream_delivery import drained
-from tests.api.test_tool_call_buffer import _response
+from tests.api.tool_streams import stream_response
 from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
@@ -196,7 +196,7 @@ async def test_cancellation_during_pending_continuation_emits_no_failure() -> No
         finally:
             closed.append(True)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     try:
         with pytest.raises(asyncio.CancelledError):
             async for chunk in response.body_iterator:

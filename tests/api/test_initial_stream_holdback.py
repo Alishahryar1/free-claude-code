@@ -18,6 +18,7 @@ from free_claude_code.api.response_streams import (
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from tests.api.asgi_support import json_error, serve_response
 from tests.api.test_delivered_stream_recovery import (
     assert_completed,
     public_text,
@@ -28,9 +29,7 @@ from tests.api.test_hidden_stream_retries import (
     executed,
     partial_tool,
 )
-from tests.api.test_response_streams import _json_error, _serve
-from tests.api.test_tool_call_buffer import _response
-from tests.api.test_tool_call_buffer_transports import _tools
+from tests.api.tool_streams import read_tools, stream_response
 from tests.providers.history_support import events_for, history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import object_payload
@@ -94,8 +93,8 @@ async def test_initial_text_reaches_http_without_another_upstream_event(
 
         async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         wait_visible = asyncio.create_task(visible.wait())
@@ -164,8 +163,8 @@ async def test_cutoff_continues_already_released_text(
 
         async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:
@@ -215,8 +214,8 @@ async def test_failure_after_immediate_release_continues_the_visible_answer(
 
         async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:
@@ -260,10 +259,10 @@ async def test_cancellation_drains_the_read_before_closing_its_http_body(
 
         async def serve() -> None:
             source = send(
-                wire, [{"role": "user", "content": "hello"}], tools=_tools(wire)
+                wire, [{"role": "user", "content": "hello"}], tools=read_tools(wire)
             )
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:
@@ -301,7 +300,9 @@ async def test_closing_prefetched_response_closes_without_starting_another_read(
 
     async with history_harness(protocol, lambda _: (200, body)) as (send, bodies, _):
         source = send(wire, [{"role": "user", "content": "hello"}])
-        response = await asyncio.wait_for(_response(wire, executed(source, wire)), 2)
+        response = await asyncio.wait_for(
+            stream_response(wire, executed(source, wire)), 2
+        )
         await bind_response_lifetime(response, release)
         try:
             assert not body.waiting.is_set()
@@ -343,10 +344,10 @@ async def test_immediate_delivery_keeps_incomplete_tools_hidden_and_retryable(
 
         async def serve() -> None:
             source = send(
-                wire, [{"role": "user", "content": "read"}], tools=_tools(wire)
+                wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)
             )
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:
@@ -390,12 +391,12 @@ async def test_immediate_delivery_keeps_projected_reasoning_hidden_and_retryable
             source = send("messages", [{"role": "user", "content": "hello"}])
             response = await anthropic_sse_streaming_response(
                 executed(source, "messages"),
-                pre_start_error_response=_json_error,
+                pre_start_error_response=json_error,
                 request_id="hidden-reasoning",
                 hide_reasoning=True,
             )
             assert isinstance(response, ManagedStreamingResponse)
-            await _serve(response, send=capture)
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:

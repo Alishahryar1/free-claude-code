@@ -17,10 +17,10 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from free_claude_code.providers.runtime.runtime import create_provider
 from tests.core.openai_responses.discovery_tools import AGENTS, SEARCH
 from tests.provider_calls import provider_call
-from tests.providers.test_opencode import (
-    _catalog_payload,
-    _provider_with_wire_transports,
-    _responses_event_stream,
+from tests.providers.opencode_support import (
+    catalog_payload,
+    opencode_with_transports,
+    responses_event_stream,
 )
 from tests.wire_payload import (
     array_payload,
@@ -159,7 +159,7 @@ async def test_provider_discovery_call_and_result_round_trip(
         if native:
             packets = [
                 decode_object(line[6:])
-                for line in _responses_event_stream("done").splitlines()
+                for line in responses_event_stream("done").splitlines()
                 if line.startswith("data: ")
             ]
             if name:
@@ -273,8 +273,8 @@ async def test_provider_discovery_call_and_result_round_trip(
         )
 
     if native:
-        provider, _, _ = _provider_with_wire_transports(
-            _catalog_payload(), generation_response=upstream
+        provider, _, _ = opencode_with_transports(
+            catalog_payload(), generation_response=upstream
         )
     else:
         client = AsyncOpenAI(

@@ -23,7 +23,7 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
-from tests.api.test_tool_call_buffer import _response
+from tests.api.tool_streams import stream_response
 from tests.provider_calls import provider_call
 from tests.providers.history_support import history_harness
 from tests.providers.messages_support import Wire, messages_sse
@@ -47,7 +47,7 @@ async def public_frames(body: AsyncIterator[StreamOutput], wire: str) -> list[st
             body, request_id="native-wire", pre_start_error_response=fail
         )
     else:
-        response = await _response(wire, body)
+        response = await stream_response(wire, body)
     assert isinstance(response, ManagedStreamingResponse)
     try:
         return [str(frame) async for frame in response.body_iterator]

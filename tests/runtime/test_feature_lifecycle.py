@@ -9,17 +9,17 @@ from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from free_claude_code.runtime.sqlite_database import SQLiteDatabase
-from tests.runtime.test_application_runtime import (
+from tests.runtime.application_support import (
     TrackingFactory,
     TrackingMessagingRuntime,
     TrackingTranscriber,
-    _settings,
+    runtime_settings,
 )
 
 
 @pytest.mark.asyncio
 async def test_close_cancels_both_feature_owners_before_acquiring_config_lock() -> None:
-    manager = ProviderRuntimeManager(_settings("nvidia_nim/model"))
+    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
     import_started = asyncio.Event()
 
     async def start_database() -> None:
@@ -63,7 +63,7 @@ async def test_close_cancels_both_feature_owners_before_acquiring_config_lock() 
 @pytest.mark.asyncio
 async def test_draining_runtime_rejects_new_feature_work() -> None:
     runtime = ApplicationRuntime(
-        ProviderRuntimeManager(_settings("nvidia_nim/model")),
+        ProviderRuntimeManager(runtime_settings("nvidia_nim/model")),
         configuration=AsyncMock(spec=ConfigurationService),
         transcriber=None,
     )
@@ -85,7 +85,7 @@ async def test_failed_messaging_drain_retains_shared_dependencies_until_retry() 
     events = []
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
-        _settings("nvidia_nim/model"), runtime_factory=factory
+        runtime_settings("nvidia_nim/model"), runtime_factory=factory
     )
     code = MagicMock(spec_set=CodeService)
     database = MagicMock(spec_set=SQLiteDatabase)

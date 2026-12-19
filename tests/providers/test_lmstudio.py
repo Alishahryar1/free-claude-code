@@ -38,12 +38,12 @@ from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.lmstudio import LMStudioProvider
-from tests.application.test_execution import (
+from tests.application.execution_support import (
     FakeProvider,
     ResponsesFakeProvider,
-    _routed_request,
-    _routed_responses_request,
-    _target,
+    model_target,
+    routed_messages_request,
+    routed_responses_request,
 )
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
@@ -223,10 +223,12 @@ def execute_stream(
 ) -> AsyncIterator[StreamOutput]:
     if wire == "messages":
         return executor.stream_messages(
-            _routed_request(*fallbacks), raw_log_payload=dict, request_id=request_id
+            routed_messages_request(*fallbacks),
+            raw_log_payload=dict,
+            request_id=request_id,
         )
     return executor.stream_responses(
-        _routed_responses_request(*fallbacks),
+        routed_responses_request(*fallbacks),
         raw_log_payload=dict,
         request_id=request_id,
     )
@@ -566,7 +568,7 @@ async def test_cancelling_primary_context_validation_closes_lookup(
             AsyncMock(side_effect=resolve_provider),
         )
         stream = execute_stream(
-            executor, wire, "context-cancel", _target("fallback", "fallback-model")
+            executor, wire, "context-cancel", model_target("fallback", "fallback-model")
         )
         async with asyncio.timeout(2):
             task = asyncio.ensure_future(anext(stream))
@@ -1082,7 +1084,10 @@ async def test_context_rejection_before_first_event_allows_fallback(wire: str) -
             AsyncMock(side_effect=resolve_provider),
         )
         stream = execute_stream(
-            executor, wire, "context-fallback", _target("fallback", "fallback-model")
+            executor,
+            wire,
+            "context-fallback",
+            model_target("fallback", "fallback-model"),
         )
         output = [frame async for event in stream for frame in event.frames]
         assert output == [

@@ -29,6 +29,7 @@ from free_claude_code.providers.openai_responses.transport import (
 )
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.provider_calls import provider_call
+from tests.providers.chat_support import make_chat_transport
 from tests.providers.gemini_support import (
     chat_response,
     collect,
@@ -47,7 +48,6 @@ from tests.providers.messages_support import (
 from tests.providers.responses_support import responses_sse, responses_transport
 from tests.providers.support import immediate_admission
 from tests.providers.test_native_tool_arguments import tool_events
-from tests.providers.test_openai_chat_transport import _transport
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -103,7 +103,9 @@ async def test_chat_gemini_stream_preserves_text_identity_and_reported_usage() -
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         value, chunks = await collect(
-            _transport(client).stream_gemini(gemini_request(), provider_call("public"))
+            make_chat_transport(client).stream_gemini(
+                gemini_request(), provider_call("public")
+            )
         )
     assert value["modelVersion"] == "public"
     assert gemini_parts(value) == [{"text": "hello world"}]
@@ -149,7 +151,7 @@ async def test_chat_gemini_never_releases_invalid_executable_arguments(
     ) as client:
         request = gemini_request(tools=[{"functionDeclarations": [{"name": "read"}]}])
         with pytest.raises(ExecutionFailure):
-            async for chunk in _transport(client).stream_gemini(
+            async for chunk in make_chat_transport(client).stream_gemini(
                 request, provider_call(request.model)
             ):
                 assert "functionCall" not in "".join(chunk.frames)

@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
 from free_claude_code.core.json_types import DecimalJsonObject, JsonObject, JsonValue
@@ -27,12 +27,12 @@ from tests.providers.history_support import (
 from tests.providers.messages_support import Endpoint, messages_events
 from tests.providers.responses_support import completed_response
 from tests.providers.test_native_tool_arguments import tool_events
+from tests.stream_contracts import event_tool_names
 from tests.wire_payload import (
     array_payload,
     chat_message,
     object_array,
     object_payload,
-    string_payload,
 )
 
 
@@ -382,22 +382,6 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
     assert object_array(bodies[-1]["messages"])[1]["reasoning_details"] == expected
 
 
-def _tool_names(event: SSEEvent) -> list[str]:
-    data = event.data
-    block = data.get("content_block")
-    if isinstance(block, dict) and block.get("type") == "tool_use":
-        return [string_payload(block["name"])]
-    items = [data.get("item")]
-    response = data.get("response")
-    if isinstance(response, dict):
-        items += array_payload(response.get("output") or [])
-    return [
-        string_payload(item["name"])
-        for item in items
-        if isinstance(item, dict) and item.get("type") == "function_call"
-    ]
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_fragmented_tool_name_starts_with_complete_name(wire: str) -> None:
@@ -440,5 +424,5 @@ async def test_fragmented_tool_name_starts_with_complete_name(wire: str) -> None
         output = parse_sse_text(
             "".join([frame async for chunk in stream for frame in chunk.frames])
         )
-    names = [name for event in output for name in _tool_names(event)]
+    names = [name for event in output for name in event_tool_names(event)]
     assert len(names) > 0 and set(names) == {"Read"}

@@ -22,8 +22,8 @@ from free_claude_code.core.request_outcomes import (
     record_request_route,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from tests.api.asgi_support import http_scope
 from tests.api.support import create_test_app
-from tests.api.test_request_lifetime import _http_scope
 
 if TYPE_CHECKING:
     from loguru import Record
@@ -282,7 +282,7 @@ async def test_disconnect_logs_cancellation_after_cleanup(
 
     with patch("free_claude_code.api.routes.resolve_provider", return_value=provider):
         app = create_test_app(Settings())
-        scope = _http_scope(f"/v1/{wire_api}")
+        scope = http_scope(f"/v1/{wire_api}")
         scope["headers"] = [(b"content-type", b"application/json")]
         task = asyncio.create_task(app(scope, frames.get, send))
         try:
@@ -327,7 +327,7 @@ async def test_other_endpoints_do_not_emit_inference_outcomes(
     async def send(message: object) -> None:
         pass
 
-    await RequestOutcomeMiddleware(app)(_http_scope(path, method=method), receive, send)
+    await RequestOutcomeMiddleware(app)(http_scope(path, method=method), receive, send)
     assert outcomes == []
 
 
@@ -356,7 +356,7 @@ async def test_delivery_outcomes_preserve_control_flow(
 
     middleware = RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))
     if ending == "late_disconnect":
-        await middleware(_http_scope(), receive, send)
+        await middleware(http_scope(), receive, send)
     else:
         with pytest.raises(
             {
@@ -365,7 +365,7 @@ async def test_delivery_outcomes_preserve_control_flow(
                 "send_failure": OSError,
             }[ending]
         ):
-            await middleware(_http_scope(), receive, send)
+            await middleware(http_scope(), receive, send)
     assert len(outcomes) == 1
     fields = outcomes[0]["extra"]
     assert (
@@ -413,7 +413,7 @@ async def test_wire_observation_preserves_split_utf8_body(
         sent.append(message)
 
     await RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))(
-        _http_scope(), receive, send
+        http_scope(), receive, send
     )
     assert b"".join(message.get("body", b"") for message in sent) == frame
     assert len(outcomes) == 1
@@ -451,7 +451,7 @@ async def test_successful_named_events_skip_json_decoding(
         "free_claude_code.core.anthropic.sse.json.loads", wraps=json.loads
     ) as loads:
         await RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))(
-            _http_scope("/v1/responses"), receive, send
+            http_scope("/v1/responses"), receive, send
         )
     loads.assert_not_called()
     assert len(outcomes) == 1
@@ -485,7 +485,7 @@ async def test_overlapping_requests_keep_separate_outcomes(
         pass
 
     middleware = RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))
-    scopes = [_http_scope(), _http_scope()]
+    scopes = [http_scope(), http_scope()]
     for scope, name in zip(scopes, [b"first", b"second"], strict=True):
         scope["query_string"] = name
     async with asyncio.timeout(5):

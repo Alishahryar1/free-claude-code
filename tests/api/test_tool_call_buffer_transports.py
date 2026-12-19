@@ -5,7 +5,7 @@ import pytest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.open_router import OpenRouterProvider
-from tests.api.test_tool_call_buffer import _response
+from tests.api.tool_streams import read_tools, stream_response
 from tests.providers.history_support import history_harness
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_native_tool_arguments import tool_events
@@ -15,14 +15,6 @@ from tests.wire_payload import (
     object_payload,
     string_payload,
 )
-
-
-def _tools(wire: str) -> list[JsonObject]:
-    return (
-        [{"type": "function", "name": "read", "parameters": {"type": "object"}}]
-        if wire == "responses"
-        else [{"name": "read", "input_schema": {"type": "object"}}]
-    )
 
 
 @pytest.mark.asyncio
@@ -35,8 +27,9 @@ async def test_real_transport_arguments_reach_http_unchanged(
     async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, arguments))
     ) as (send, bodies, _):
-        response = await _response(
-            wire, send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire))
+        response = await stream_response(
+            wire,
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
         )
         result = "".join([str(chunk) async for chunk in response.body_iterator])
         await response.aclose()
@@ -149,8 +142,9 @@ async def test_real_transport_cutoff_cannot_complete_partial_tool(
         chat_provider_factory=chat_provider,
         max_attempts=1,
     ) as (send, bodies, _):
-        response = await _response(
-            wire, send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire))
+        response = await stream_response(
+            wire,
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
         )
         result = "".join([str(chunk) async for chunk in response.body_iterator])
         await response.aclose()
@@ -232,8 +226,9 @@ async def test_native_signed_thinking_interleaves_with_parallel_tool_calls(
         bodies,
         _,
     ):
-        response = await _response(
-            wire, send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire))
+        response = await stream_response(
+            wire,
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
         )
         result = "".join([str(chunk) async for chunk in response.body_iterator])
         await response.aclose()

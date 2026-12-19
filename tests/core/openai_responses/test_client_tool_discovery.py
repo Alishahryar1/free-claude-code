@@ -36,7 +36,7 @@ from free_claude_code.providers.openai_responses.presentation import (
     NativeResponsesPresenter,
 )
 from tests.core.openai_responses.discovery_tools import AGENTS, SEARCH
-from tests.providers.test_opencode import _responses_event_stream
+from tests.providers.opencode_support import responses_event_stream
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -343,7 +343,7 @@ def test_interrupted_discovery_preserves_terminal_failure(
         "status": "completed",
         "content": [{"type": "output_text", "text": "Saved work", "annotations": []}],
     }
-    response = parse_sse_text(_responses_event_stream(""))[-1].data["response"]
+    response = parse_sse_text(responses_event_stream(""))[-1].data["response"]
     object_payload(
         object_payload(object_payload(response)["usage"])["input_tokens_details"]
     )["cache_write_tokens"] = 0
@@ -993,7 +993,7 @@ def test_native_original_arguments_agree_across_the_stream(prefix: str) -> None:
         "status": "in_progress",
         "arguments": prefix,
     }
-    created = parse_sse_text(_responses_event_stream(""))[0].data
+    created = parse_sse_text(responses_event_stream(""))[0].data
     events = list(stream.feed("response.created", created))
     events.extend(
         stream.feed("response.output_item.added", {"item": item, "output_index": 0})

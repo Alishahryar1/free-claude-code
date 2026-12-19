@@ -7,6 +7,7 @@ from free_claude_code.core.anthropic.server_tool_types import (
 )
 from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming import AnthropicStreamLedger
+from tests.wire_payload import array_payload, string_payload
 
 # Content blocks that only use content_block_start/stop (no deltas), including
 # Anthropic server tools and eager text emitted in a single start event.
@@ -180,3 +181,19 @@ class ScriptedLedger(AnthropicStreamLedger):
             return []
         index, self._open_thinking = self._open_thinking, None
         return [self.content_block_stop(index)]
+
+
+def event_tool_names(event: SSEEvent) -> list[str]:
+    data = event.data
+    block = data.get("content_block")
+    if isinstance(block, dict) and block.get("type") == "tool_use":
+        return [string_payload(block["name"])]
+    items = [data.get("item")]
+    response = data.get("response")
+    if isinstance(response, dict):
+        items += array_payload(response.get("output") or [])
+    return [
+        string_payload(item["name"])
+        for item in items
+        if isinstance(item, dict) and item.get("type") == "function_call"
+    ]
