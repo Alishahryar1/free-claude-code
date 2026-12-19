@@ -14,6 +14,7 @@ from free_claude_code.providers.admission_registry import ProviderAdmissionRegis
 from free_claude_code.providers.groq import GroqProvider
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from free_claude_code.providers.runtime import ProviderRuntime
+from tests.providers.admission_support import capture_timers
 
 
 @pytest.mark.asyncio
@@ -104,7 +105,6 @@ async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
         assert isinstance(old_first, GroqProvider)
         assert isinstance(healthy, GroqProvider)
         assert isinstance(same_credential, GroqProvider)
-        controller = registry.get("groq", api_key="synthetic-first")
         moved = same_credential._admission.start_execution(model="model")
         async with await moved.open_attempt(
             ProviderOperationKind.GENERATION
@@ -119,24 +119,23 @@ async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
             headers={"retry-after": retry_after},
             request=httpx.Request("POST", "https://provider.example"),
         )
-        await old_attempt.fail(
-            httpx.HTTPStatusError(
-                "unavailable", request=response.request, response=response
+        with capture_timers() as timers:
+            await old_attempt.fail(
+                httpx.HTTPStatusError(
+                    "unavailable", request=response.request, response=response
+                )
             )
-        )
-        await old_attempt.aclose()
-        execution.abandon()
+            await old_attempt.aclose()
+            execution.abandon()
         for event in ("provider.attempt.started", "provider.attempt.resolved"):
             assert [
                 (row["execution_id"], row["api_key_number"])
                 for row in traces
                 if row["event"] == event
             ] == [(moved.execution_id, 2), (execution.execution_id, 1)]
-        timer = controller._expiry_timer
-        assert timer is not None
+        (timer,) = timers
         await old_runtime.cleanup()
-        assert controller._expiry_timer is timer
-        assert not timer.cancelled()
+        assert not timer.handle.cancelled()
         blocked = same_credential._admission.start_execution(model="model")
         same_route = blocked.open_attempt(ProviderOperationKind.GENERATION)
         if retry_after == "3600":

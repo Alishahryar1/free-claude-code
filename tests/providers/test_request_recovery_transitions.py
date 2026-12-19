@@ -30,6 +30,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
@@ -50,6 +51,7 @@ from tests.api.asgi_support import json_error, serve_response
 from tests.api.test_hidden_stream_retries import delivered
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
+from tests.providers.admission_support import trace_events
 from tests.providers.history_support import events_for
 from tests.providers.messages_support import messages_events, messages_transport
 from tests.providers.support import make_provider_config
@@ -299,7 +301,12 @@ def _partial(protocol: str, text: str = "") -> list[JsonObject]:
 )
 @pytest.mark.parametrize("stopped,public", [(True, True), (False, True), (True, False)])
 async def test_hidden_normal_stop_prevents_request_corrections(
-    protocol: str, wire: WireProtocol, failure_kind: str, stopped: bool, public: bool
+    protocol: str,
+    wire: WireProtocol,
+    failure_kind: str,
+    stopped: bool,
+    public: bool,
+    traces: list[TraceFields],
 ) -> None:
     error = (
         {
@@ -334,7 +341,7 @@ async def test_hidden_normal_stop_prevents_request_corrections(
     async with _transport(
         protocol,
         callback,
-    ) as (provider, endpoint, bodies, wires, admission):
+    ) as (provider, endpoint, bodies, wires, _):
         if wire == "messages":
             source = _stream(provider, endpoint, _request(protocol))
         else:
@@ -385,7 +392,7 @@ async def test_hidden_normal_stop_prevents_request_corrections(
         calls = 1 if stopped else 2
         assert len(bodies) == calls
         assert all(item.close_calls == 1 for item in wires)
-        assert admission._episodes == {}
+        assert trace_events(traces, "provider.recovery.opened") == []
         assert endpoint.calls == (
             [False, True]
             if calls == 2 and failure_kind == "authentication"

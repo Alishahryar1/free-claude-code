@@ -1,6 +1,12 @@
 """Provider admission and recovery scenarios."""
 
 import asyncio
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from contextvars import Context
+from dataclasses import dataclass
+from functools import partial
+from unittest.mock import patch
 
 import httpx
 
@@ -13,6 +19,41 @@ from free_claude_code.providers.admission import (
     ProviderOperationKind,
 )
 from tests.wire_payload import string_payload
+
+
+@dataclass
+class RecoveryClock:
+    now: float = 100.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@dataclass(frozen=True)
+class ScheduledTimer:
+    handle: asyncio.TimerHandle
+    fire: Callable[[], None]
+
+
+@contextmanager
+def capture_timers() -> Generator[list[ScheduledTimer]]:
+    """Observe timers scheduled during an admission transition on the real loop."""
+    loop = asyncio.get_running_loop()
+    call_later = loop.call_later
+    timers: list[ScheduledTimer] = []
+
+    def schedule(
+        delay: float,
+        callback: Callable[..., None],
+        *args: object,
+        context: Context | None = None,
+    ) -> asyncio.TimerHandle:
+        handle = call_later(delay, callback, *args, context=context)
+        timers.append(ScheduledTimer(handle, partial(callback, *args)))
+        return handle
+
+    with patch.object(loop, "call_later", schedule):
+        yield timers
 
 
 def admission_controller(

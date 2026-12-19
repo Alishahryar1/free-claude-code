@@ -20,7 +20,11 @@ from free_claude_code.runtime.provider_manager import (
     ProviderRuntimeManager,
 )
 from tests.assertions import cancel_pending
-from tests.providers.admission_support import http_status_error, open_generation_attempt
+from tests.providers.admission_support import (
+    capture_timers,
+    http_status_error,
+    open_generation_attempt,
+)
 from tests.runtime.test_provider_manager import RuntimeFactory
 
 
@@ -256,9 +260,10 @@ async def test_separate_provider_ids_and_managers_have_independent_capacity() ->
 
 
 @pytest.mark.asyncio
-async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succeeds() -> (
-    None
-):
+@pytest.mark.parametrize("retry_cleanup", [False, True])
+async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succeeds(
+    retry_cleanup: bool,
+) -> None:
     from free_claude_code.config.custom_providers import CustomProviderDefinition
 
     custom_id = "custom_12345678123412341234123456789abc"
@@ -279,25 +284,29 @@ async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succ
     controller = registry.get(custom_id)
     execution = controller.start_execution(model="model")
     attempt = await open_generation_attempt(execution)
-    await attempt.fail(http_status_error(503, retry_after="60"))
-    await attempt.aclose()
-    execution.abandon()
-    timer = controller._expiry_timer
-    assert timer is not None
+    with capture_timers() as timers:
+        await attempt.fail(http_status_error(503, retry_after="60"))
+        await attempt.aclose()
+        execution.abandon()
+    (timer,) = timers
     await manager.replace(
         settings.model_copy(update={"custom_providers": ()}), commit=AsyncMock()
     )
     assert registry.get(custom_id) is controller
-    factory.runtimes[0].cleanup_error = OSError("not closed yet")
+    if retry_cleanup:
+        factory.runtimes[0].cleanup_error = OSError("not closed yet")
     await lease.release()
-    assert registry.get(custom_id) is controller
-    assert controller._expiry_timer is timer and not timer.cancelled()
-    factory.runtimes[0].cleanup_error = None
-    await manager._close_generation(manager._retired[1])
-    assert registry.get(custom_id) is not controller
-    assert timer.cancelled()
-    assert controller._episodes == {}
+    if retry_cleanup:
+        assert registry.get(custom_id) is controller
+        assert not timer.handle.cancelled()
+        factory.runtimes[0].cleanup_error = None
+    else:
+        assert registry.get(custom_id) is not controller
+        assert timer.handle.cancelled()
     await manager.close()
+    assert timer.handle.cancelled()
+    with pytest.raises(RuntimeError, match="closed"):
+        await open_generation_attempt(controller.start_execution(model="model"))
     with pytest.raises(RuntimeError, match="closed"):
         _ = registry.get("nvidia_nim")
 

@@ -24,6 +24,7 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
@@ -40,6 +41,7 @@ from free_claude_code.providers.recovery_errors import RetryableProviderProtocol
 from tests.api.asgi_support import json_error, serve_response
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
+from tests.providers.admission_support import trace_events
 from tests.providers.chat_support import chat_chunk_bytes
 from tests.providers.request_factory import make_messages_request
 from tests.providers.responses_support import completed_event, responses_sse, text_delta
@@ -400,6 +402,7 @@ async def test_cancelled_normalizer_construction_cleanup_releases_admission() ->
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_cancelled_retry_cleanup_releases_recovery_ownership(
     wire: Literal["messages", "responses"],
+    traces: list[TraceFields],
 ) -> None:
     failed_body = ResponseBody(block_close=True)
     healthy_body = ResponseBody(*_chunks("chat", "recovered"))
@@ -433,12 +436,15 @@ async def test_cancelled_retry_cleanup_releases_recovery_ownership(
             ):
                 task = asyncio.create_task(consume())
                 await asyncio.wait_for(failed_body.close_started.wait(), 2)
-                assert admission._episodes["model"].leader is not None
+                (opened,) = trace_events(traces, "provider.recovery.opened")
+                assert opened["model"] == "model"
                 await cancel_and_assert_cancelled(task)
-            assert admission._episodes == {}
             await _assert_admission_available(admission)
             async with asyncio.timeout(2):
                 assert "recovered" in await consume()
+            started = trace_events(traces, "provider.attempt.started")[-1]
+            assert started["model"] == "model"
+            assert started["probe"] is False
             assert not client.is_closed()
             assert failed_body.close_count == 1
         finally:

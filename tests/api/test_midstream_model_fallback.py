@@ -10,7 +10,11 @@ from free_claude_code.application.routing import ProviderModelCandidate
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
-from free_claude_code.core.stream_delivery import current_stream_delivery
+from free_claude_code.core.stream_delivery import (
+    StreamDeliveryState,
+    bind_stream_delivery,
+    current_stream_delivery,
+)
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.core.trace import TraceFields
@@ -20,6 +24,7 @@ from free_claude_code.providers.admission import (
 )
 from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.open_router import OpenRouterProvider
+from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from tests.api.asgi_support import serve_response
 from tests.api.test_delivered_stream_recovery import (
     after_text,
@@ -31,6 +36,7 @@ from tests.api.test_hidden_stream_retries import partial_tool
 from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
 from tests.api.tool_streams import read_tools, stream_response
 from tests.application.execution_support import model_target, routed_messages_request
+from tests.providers.admission_support import open_generation_attempt
 from tests.providers.history_support import HistorySend, events_for, history_harness
 from tests.providers.support import (
     assistant_history_text,
@@ -619,8 +625,11 @@ async def test_exhausted_model_allows_another_model_on_same_client(
         _,
     ):
         raw = await delivered_candidates([send, send], wire)
-        blocked = controller._episodes["provider-model"]
-        assert blocked.terminal_until is not None
+        with bind_stream_delivery(StreamDeliveryState()):
+            blocked = controller.start_execution(model="provider-model")
+        with pytest.raises(ProviderRecoveryExhausted):
+            await open_generation_attempt(blocked)
+        assert blocked.attempts_started == 0
     expected_models = ["provider-model"] * (2 if partial else 1) + ["model-1"]
     assert [body["model"] for body in bodies] == expected_models
     events = parse_sse_text(raw)

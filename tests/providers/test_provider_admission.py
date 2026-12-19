@@ -4,10 +4,8 @@ import asyncio
 import ssl
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -17,40 +15,29 @@ import pytest
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.providers import admission, failure_reporting
+from free_claude_code.core.trace import TraceFields
+from free_claude_code.providers import failure_reporting
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderCorrectionAction,
-    ProviderExecution,
     ProviderExecutionState,
     ProviderOperationKind,
 )
+from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from free_claude_code.providers.stream_recovery import TruncatedProviderStreamError
 from tests.assertions import cancel_and_assert_cancelled
 from tests.mock_calls import keyword_arguments
 from tests.providers.admission_support import (
+    RecoveryClock,
     admission_controller,
     assert_single_slot_available,
     http_status_error,
     open_generation_attempt,
+    trace_events,
 )
 from tests.wire_payload import string_payload
-
-
-@dataclass
-class RecoveryClock:
-    now: float = 100.0
-
-
-@pytest.fixture
-def recovery_clock(monkeypatch: pytest.MonkeyPatch) -> RecoveryClock:
-    clock = RecoveryClock()
-    monotonic_time = SimpleNamespace(monotonic=lambda: clock.now)
-    monkeypatch.setattr(admission, "time", monotonic_time)
-    monkeypatch.setattr(failure_reporting, "time", monotonic_time)
-    return clock
 
 
 @pytest.mark.parametrize(
@@ -614,7 +601,6 @@ async def test_one_leader_backs_off_while_followers_coalesce(
     assert not follower_attempt_task.done()
 
     recovery_clock.now += 2
-    controller._notify_recovery_waiters()
     leader_probe = await asyncio.wait_for(leader_probe_task, timeout=1)
     assert not follower_attempt_task.done()
 
@@ -628,7 +614,7 @@ async def test_one_leader_backs_off_while_followers_coalesce(
 
 @pytest.mark.asyncio
 async def test_cancelled_follower_leaves_recovery_episode() -> None:
-    controller = admission_controller(base_delay=1.0, max_delay=1.0)
+    controller = admission_controller(max_attempts=2)
     leader_execution = controller.start_execution()
     follower_execution = controller.start_execution()
     leader = await open_generation_attempt(leader_execution)
@@ -641,13 +627,16 @@ async def test_cancelled_follower_leaves_recovery_episode() -> None:
 
     follower_wait = asyncio.create_task(open_generation_attempt(follower_execution))
     await asyncio.sleep(0)
-    episode = controller._episodes.get(None)
-    assert episode is not None
-    assert follower_execution in episode.waiters
+    assert not follower_wait.done()
 
     await cancel_and_assert_cancelled(follower_wait)
 
-    assert follower_execution not in episode.waiters
+    async with await open_generation_attempt(leader_execution) as probe:
+        error = http_status_error(429)
+        assert not (await probe.fail(error)).retry_allowed
+    # Exhaustion terminalizes every attached follower.
+    assert follower_execution.can_attempt
+    assert follower_execution.terminal_failure is None
 
 
 @pytest.mark.asyncio
@@ -674,7 +663,6 @@ async def test_cancelled_backoff_leader_transfers_to_a_waiter(
     await asyncio.sleep(0)
     assert not follower_task.done()
     recovery_clock.now += 2
-    controller._notify_recovery_waiters()
     probe = await asyncio.wait_for(follower_task, timeout=1)
 
     await probe.accept()
@@ -733,7 +721,9 @@ async def test_abandoned_probe_transfers_leadership() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cancelled_probe_capacity_wait_remains_abandonable() -> None:
+async def test_cancelled_probe_capacity_wait_remains_abandonable(
+    traces: list[TraceFields],
+) -> None:
     controller = admission_controller(max_concurrency=1)
     leader_execution = controller.start_execution()
     leader = await open_generation_attempt(leader_execution)
@@ -743,7 +733,8 @@ async def test_cancelled_probe_capacity_wait_remains_abandonable() -> None:
     blocker = await open_generation_attempt(controller.start_execution(model="other"))
     queued = asyncio.create_task(open_generation_attempt(leader_execution))
     await asyncio.sleep(0)
-    assert controller._episodes[None].probe_active
+    assert not queued.done()
+    assert len(trace_events(traces, "provider.recovery.probe")) == 1
     await cancel_and_assert_cancelled(queued)
     await blocker.aclose()
 
@@ -925,12 +916,10 @@ async def test_retry_after_within_ceiling_keeps_coordinated_backoff(
     pending = asyncio.create_task(open_generation_attempt(execution))
     await asyncio.sleep(0)
     recovery_clock.now += delay - 0.5
-    controller._notify_recovery_waiters()
     await asyncio.sleep(0)
     assert not pending.done()
 
     recovery_clock.now += 0.5
-    controller._notify_recovery_waiters()
     probe = await asyncio.wait_for(pending, timeout=1)
     await probe.accept()
     await probe.aclose()
@@ -1140,15 +1129,10 @@ async def test_terminal_waiters_keep_captured_failure(
 async def test_terminal_episode_selects_late_attempt_failure(
     recovery_clock: RecoveryClock, late_budget: int, long_first: bool
 ) -> None:
-    controller = admission_controller(max_attempts=2, max_delay=60)
+    controller = admission_controller(max_attempts=late_budget, max_delay=60)
+    late = controller.start_execution(model="primary")
+    controller.reconfigure(ProviderAdmissionLimits(1000, 1, 5, 2))
     leader = controller.start_execution(model="primary")
-    late = ProviderExecution(
-        controller,
-        max_attempts=late_budget,
-        request_id=None,
-        model="primary",
-        api_key_number=1,
-    )
     first = await open_generation_attempt(leader)
     late_attempt = await open_generation_attempt(late)
     extending = await open_generation_attempt(
@@ -1253,7 +1237,12 @@ async def test_failed_scope_rechecks_retry_after_cleanup_and_releases_capacity_o
             cooldown = http_status_error(429, retry_after="3600")
             await extending.fail(cooldown)
             await extending.aclose()
-            assert controller._capacity._active_attempts == 1
+            controller.reconfigure(ProviderAdmissionLimits(1000, 1, 1, 3))
+            queued = tasks.create_task(
+                open_generation_attempt(controller.start_execution(model="other"))
+            )
+            await asyncio.sleep(0)
+            assert not queued.done()
         finally:
             release.set()
 
@@ -1263,7 +1252,12 @@ async def test_failed_scope_rechecks_retry_after_cleanup_and_releases_capacity_o
     assert failure.error.last_error is cooldown
     await scope.aclose(active_error=None)
     assert close_count == 1
-    assert controller._capacity._active_attempts == 0
+    async with queued.result() as admitted:
+        await admitted.accept()
+        waiting = asyncio.create_task(assert_single_slot_available(controller))
+        await asyncio.sleep(0)
+        assert not waiting.done()
+    await waiting
     controller.close()
 
 

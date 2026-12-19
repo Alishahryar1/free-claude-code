@@ -21,6 +21,7 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from tests.api.asgi_support import json_error, serve_response
@@ -29,6 +30,7 @@ from tests.providers.admission_support import (
     admission_controller,
     http_status_error,
     open_generation_attempt,
+    trace_events,
 )
 from tests.providers.history_support import events_for, history_harness
 from tests.providers.messages_support import (
@@ -119,7 +121,7 @@ async def _messages_path(
     "max_attempts,probe", [(3, False), (1, False), (3, True), (2, True)]
 )
 async def test_stopped_first_messages_event_releases_admission(
-    route: str, terminal: str, max_attempts: int, probe: bool
+    route: str, terminal: str, max_attempts: int, probe: bool, traces: list[TraceFields]
 ) -> None:
     stopped: JsonObject = {"type": terminal}
     if terminal == "message_delta":
@@ -135,23 +137,25 @@ async def test_stopped_first_messages_event_releases_admission(
         source,
         bodies,
         wires,
-        admission,
+        _,
     ):
         failed = await _response(source(), wire)
         assert failed.status_code == 502
         assert len(bodies) == 1 + probe
         assert all(item.close_calls == 1 for item in wires)
-        assert admission._episodes == {}
         recovered = await asyncio.wait_for(_response(source(), wire), timeout=1)
         assert isinstance(recovered, StreamingResponse)
         await serve_response(recovered)
+        assert trace_events(traces, "provider.attempt.started")[-1]["probe"] is False
         assert len(bodies) == 2 + probe
         assert all(item.close_calls == 1 for item in wires)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["native", "messages", "responses"])
-async def test_unstopped_first_messages_event_still_retries(route: str) -> None:
+async def test_unstopped_first_messages_event_still_retries(
+    route: str, traces: list[TraceFields]
+) -> None:
     def respond(ordinal: int) -> tuple[int, JsonObject | list[JsonObject]]:
         return 200, (
             [{"type": "message_delta", "delta": {"stop_reason": None}}]
@@ -159,7 +163,7 @@ async def test_unstopped_first_messages_event_still_retries(route: str) -> None:
             else messages_events()
         )
 
-    async with _messages_path(route, respond) as (source, bodies, wires, admission):
+    async with _messages_path(route, respond) as (source, bodies, wires, _):
         result = await _response(
             source(), "responses" if route == "responses" else "messages"
         )
@@ -167,7 +171,8 @@ async def test_unstopped_first_messages_event_still_retries(route: str) -> None:
         await serve_response(result)
         assert len(bodies) == 2 and bodies[0] == bodies[1]
         assert all(item.close_calls == 1 for item in wires)
-        assert admission._episodes == {}
+        assert len(trace_events(traces, "provider.recovery.early_retry")) == 1
+        assert trace_events(traces, "provider.recovery.opened") == []
 
 
 @pytest.mark.asyncio
@@ -217,6 +222,7 @@ async def test_stopped_first_responses_event_releases_admission(
 @pytest.mark.parametrize("route", ["native", "messages", "responses"])
 async def test_stopped_messages_cannot_close_another_executions_recovery(
     route: str,
+    traces: list[TraceFields],
 ) -> None:
     leader = None
 
@@ -240,8 +246,10 @@ async def test_stopped_messages_cannot_close_another_executions_recovery(
             source(), "responses" if route == "responses" else "messages"
         )
         assert result.status_code == 502
-        assert admission._episodes["native"].leader is other
         probe = await asyncio.wait_for(open_generation_attempt(other), timeout=1)
+        started = trace_events(traces, "provider.attempt.started")[-1]
+        assert started["execution_id"] == other.execution_id
+        assert started["probe"] is True
         await probe.accept()
         await probe.aclose()
         other.succeed()
