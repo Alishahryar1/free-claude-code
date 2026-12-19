@@ -27,6 +27,7 @@ from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -191,8 +192,11 @@ def test_init_uses_openai_chat_provider(
     open_router_provider: OpenRouterProvider,
 ) -> None:
     assert isinstance(open_router_provider, OpenAIChatProvider)
-    assert open_router_provider._api_key == "test_openrouter_key"
-    assert open_router_provider._base_url == "https://openrouter.ai/api/v1"
+    assert_chat_client(
+        open_router_provider,
+        api_key="test_openrouter_key",
+        base_url="https://openrouter.ai/api/v1",
+    )
 
 
 def test_build_request_body_uses_openai_chat_shape(

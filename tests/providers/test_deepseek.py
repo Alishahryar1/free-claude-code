@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
-from openai import BadRequestError
+from openai import AsyncOpenAI, BadRequestError
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -32,6 +32,7 @@ from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
     SDKStreamDouble,
+    assert_chat_client_created,
     capture_openai_chat_wire_body,
     immediate_admission,
     make_provider_config,
@@ -65,12 +66,15 @@ def test_default_base_url_alias() -> None:
 
 def test_init(deepseek_config: ProviderConfig) -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_client:
         provider = DeepSeekProvider(deepseek_config, admission=immediate_admission())
-    assert provider._api_key == "test_deepseek_key"
-    assert provider._base_url == "https://api.deepseek.com"
-    assert mock_client.called
+    assert_chat_client_created(
+        provider,
+        mock_client,
+        api_key="test_deepseek_key",
+        base_url="https://api.deepseek.com",
+    )
 
 
 def test_responses_request_uses_deepseek_chat_policy(

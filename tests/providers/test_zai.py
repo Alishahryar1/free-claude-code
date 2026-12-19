@@ -12,6 +12,7 @@ from free_claude_code.core.anthropic.models import Message, MessagesRequest
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.fixture_parameters import fixture_parameter
 from tests.providers.support import (
+    assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -43,12 +44,11 @@ def test_init_uses_surface_specific_openai_chat_endpoint(
     zai_provider: OpenAIChatProvider,
 ) -> None:
     assert isinstance(zai_provider, OpenAIChatProvider)
-    assert zai_provider._api_key == "test_zai_key"
     expected_base = {
         "ZAI": ZAI_CODING_DEFAULT_BASE,
         "ZAI_API": ZAI_API_DEFAULT_BASE,
     }[zai_provider._provider_name]
-    assert zai_provider._base_url == expected_base
+    assert_chat_client(zai_provider, api_key="test_zai_key", base_url=expected_base)
 
 
 def test_build_request_body_openai_chat(zai_provider: OpenAIChatProvider) -> None:

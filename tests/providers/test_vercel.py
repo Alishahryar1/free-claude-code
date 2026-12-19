@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -19,6 +20,7 @@ from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_chat_client_created,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -56,7 +58,7 @@ def test_default_base_url_constant() -> None:
 
 def test_init_uses_default_base_url_and_api_key(vercel_config: ProviderConfig) -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_openai:
         provider = profiled_provider(
             "vercel",
@@ -64,9 +66,12 @@ def test_init_uses_default_base_url_and_api_key(vercel_config: ProviderConfig) -
             admission=immediate_admission(),
         )
 
-    assert provider._api_key == "test_vercel_key"
-    assert provider._base_url == VERCEL_AI_GATEWAY_DEFAULT_BASE
-    mock_openai.assert_called_once()
+    assert_chat_client_created(
+        provider,
+        mock_openai,
+        api_key="test_vercel_key",
+        base_url=VERCEL_AI_GATEWAY_DEFAULT_BASE,
+    )
 
 
 def test_init_strips_trailing_slash(vercel_config: ProviderConfig) -> None:

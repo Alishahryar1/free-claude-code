@@ -48,7 +48,10 @@ from free_claude_code.config.provider_catalog import (
     ZENMUX_DEFAULT_BASE,
 )
 from free_claude_code.config.settings import Settings
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import (
+    ProviderAdmission,
+    ProviderAdmissionController,
+)
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.alibaba_cloud import AlibabaCloudProvider
@@ -59,6 +62,7 @@ from free_claude_code.providers.deepseek import DeepSeekProvider
 from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.github_copilot.provider import GitHubCopilotProvider
 from free_claude_code.providers.groq import GroqProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.kilo import KiloProvider
 from free_claude_code.providers.lmstudio import LMStudioProvider
 from free_claude_code.providers.mistral import MistralProvider
@@ -1157,7 +1161,9 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "kilo": KiloProvider,
         "cerebras": OpenAIChatProvider,
     }
-    sentinel_admission = MagicMock(spec=ProviderAdmissionController)
+    sentinel_admission = MagicMock(spec_set=ProviderAdmissionController)
+    binding = MagicMock(spec_set=ProviderAdmission)
+    sentinel_admission.for_key = MagicMock(return_value=binding)
     auth = MagicMock()
 
     def callback(
@@ -1207,7 +1213,6 @@ async def test_create_provider_instantiates_each_builtin() -> None:
 
             assert isinstance(provider, provider_cls)
             sentinel_admission.for_key.assert_called_once_with(1)
-            binding = sentinel_admission.for_key.return_value
             if isinstance(provider, OpenCodeProvider):
                 assert provider._chat._admission is binding
                 assert provider._responses._admission is binding
@@ -1246,11 +1251,16 @@ async def test_provider_runtime_caches_by_provider_id() -> None:
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_provider_creation_retries_after_shared_failure(cancelled: bool) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(cleanup=AsyncMock())
+    provider = MagicMock(spec_set=BaseProvider)
+    provider.cleanup = AsyncMock()
     attempts = 0
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> MagicMock:
         nonlocal attempts
         attempts += 1
@@ -1303,12 +1313,17 @@ async def test_provider_creation_retries_after_shared_failure(cancelled: bool) -
 @pytest.mark.asyncio
 async def test_finished_creation_callback_cannot_forget_a_new_retry() -> None:
     retry_entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(cleanup=AsyncMock())
+    provider = MagicMock(spec_set=BaseProvider)
+    provider.cleanup = AsyncMock()
     attempts = 0
     retry = None
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> MagicMock:
         nonlocal attempts, retry
         attempts += 1
@@ -1353,11 +1368,16 @@ async def test_cancelled_acquisition_keeps_construction_available_to_next_caller
     None
 ):
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(cleanup=AsyncMock())
+    provider = MagicMock(spec_set=BaseProvider)
+    provider.cleanup = AsyncMock()
     attempts = 0
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> MagicMock:
         nonlocal attempts
         attempts += 1
@@ -1401,7 +1421,11 @@ async def test_abandoned_creation_failure_has_no_unretrieved_exception() -> None
     errors = []
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> Never:
         entered.set()
         await release.wait()
@@ -1442,10 +1466,15 @@ async def test_abandoned_creation_failure_has_no_unretrieved_exception() -> None
 @pytest.mark.asyncio
 async def test_shutdown_drains_construction_that_finishes_during_cancellation() -> None:
     entered = asyncio.Event()
-    provider = MagicMock(cleanup=AsyncMock())
+    provider = MagicMock(spec_set=BaseProvider)
+    provider.cleanup = AsyncMock()
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> MagicMock:
         entered.set()
         try:

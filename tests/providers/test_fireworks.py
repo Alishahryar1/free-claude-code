@@ -9,6 +9,7 @@ from free_claude_code.core.anthropic.models import Message, MessagesRequest
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_OFF,
+    assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -32,8 +33,11 @@ def fireworks_provider() -> OpenAIChatProvider:
 
 def test_init_uses_openai_chat_provider(fireworks_provider: OpenAIChatProvider) -> None:
     assert isinstance(fireworks_provider, OpenAIChatProvider)
-    assert fireworks_provider._api_key == "test_fireworks_key"
-    assert fireworks_provider._base_url == FIREWORKS_DEFAULT_BASE
+    assert_chat_client(
+        fireworks_provider,
+        api_key="test_fireworks_key",
+        base_url=FIREWORKS_DEFAULT_BASE,
+    )
 
 
 def test_base_url_constant() -> None:

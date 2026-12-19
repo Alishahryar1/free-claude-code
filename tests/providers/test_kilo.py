@@ -24,6 +24,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -91,8 +92,9 @@ def test_init_uses_specialized_openai_chat_provider(
 ) -> None:
     assert isinstance(kilo_provider, KiloProvider)
     assert isinstance(kilo_provider, OpenAIChatProvider)
-    assert kilo_provider._api_key == "test_kilo_key"
-    assert kilo_provider._base_url == KILO_DEFAULT_BASE
+    assert_chat_client(
+        kilo_provider, api_key="test_kilo_key", base_url=KILO_DEFAULT_BASE
+    )
     assert kilo_provider._provider_name == "KILO"
 
 

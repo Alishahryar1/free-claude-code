@@ -20,6 +20,7 @@ from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -84,8 +85,11 @@ def test_constructs_standard_openai_chat_provider(
 ) -> None:
     assert isinstance(lightning_provider, OpenAIChatProvider)
     assert lightning_provider._provider_name == "LIGHTNING"
-    assert lightning_provider._api_key == "test-lightning-key"
-    assert lightning_provider._base_url == LIGHTNING_DEFAULT_BASE
+    assert_chat_client(
+        lightning_provider,
+        api_key="test-lightning-key",
+        base_url=LIGHTNING_DEFAULT_BASE,
+    )
 
 
 @pytest.mark.parametrize(

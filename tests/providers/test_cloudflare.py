@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.errors import ApplicationUnavailableError
@@ -26,6 +27,7 @@ from free_claude_code.providers.cloudflare import (
 from tests.provider_calls import provider_call
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_chat_client_created,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -104,7 +106,8 @@ def test_init_composes_account_scoped_openai_chat_base_url(
 ) -> None:
     with (
         patch(
-            "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+            "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
+            wraps=AsyncOpenAI,
         ) as mock_openai,
         patch("httpx.AsyncClient") as mock_httpx_client,
     ):
@@ -114,12 +117,11 @@ def test_init_composes_account_scoped_openai_chat_base_url(
             admission=immediate_admission(),
         )
 
-    assert provider._api_key == "test-cloudflare-token"
-    assert provider._base_url == _BASE_URL
+    assert_chat_client_created(
+        provider, mock_openai, api_key="test-cloudflare-token", base_url=_BASE_URL
+    )
     assert provider._model_search_url == _MODEL_SEARCH_URL
     assert provider._provider_name == "CLOUDFLARE"
-    assert mock_openai.call_args.kwargs["base_url"] == _BASE_URL
-    assert mock_openai.call_args.kwargs["api_key"] == "test-cloudflare-token"
     assert mock_httpx_client.called
 
 

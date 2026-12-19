@@ -16,6 +16,7 @@ from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     capture_openai_chat_wire_body,
     immediate_admission,
     list_profile_models,
@@ -42,8 +43,9 @@ _request = partial(minimal_messages_request, "openai/gpt-oss-20b")
 
 
 def test_init_uses_documented_endpoint(wandb_provider: OpenAIChatProvider) -> None:
-    assert wandb_provider._api_key == "test-wandb-key"
-    assert wandb_provider._base_url == WANDB_INFERENCE_DEFAULT_BASE
+    assert_chat_client(
+        wandb_provider, api_key="test-wandb-key", base_url=WANDB_INFERENCE_DEFAULT_BASE
+    )
     assert wandb_provider._provider_name == "WANDB"
 
 

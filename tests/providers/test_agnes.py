@@ -15,6 +15,7 @@ from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     list_profile_models,
     make_provider_config,
@@ -42,8 +43,9 @@ _request = partial(minimal_messages_request, "agnes-2.0-flash")
 def test_init_uses_documented_endpoint(
     agnes_provider: OpenAIChatProvider,
 ) -> None:
-    assert agnes_provider._api_key == "test-agnes-key"
-    assert agnes_provider._base_url == AGNES_DEFAULT_BASE
+    assert_chat_client(
+        agnes_provider, api_key="test-agnes-key", base_url=AGNES_DEFAULT_BASE
+    )
     assert agnes_provider._provider_name == "AGNES"
 
 

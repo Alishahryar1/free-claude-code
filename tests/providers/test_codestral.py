@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -18,6 +19,7 @@ from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_chat_client_created,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -50,16 +52,19 @@ def codestral_provider(codestral_config: ProviderConfig) -> OpenAIChatProvider:
 def test_init(codestral_config: ProviderConfig) -> None:
     """Test provider initialization."""
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_openai:
         provider = profiled_provider(
             "mistral_codestral",
             codestral_config,
             admission=immediate_admission(),
         )
-        assert provider._api_key == "test_codestral_key"
-        assert provider._base_url == CODESTRAL_DEFAULT_BASE
-        mock_openai.assert_called_once()
+        assert_chat_client_created(
+            provider,
+            mock_openai,
+            api_key="test_codestral_key",
+            base_url=CODESTRAL_DEFAULT_BASE,
+        )
 
 
 def test_default_base_url() -> None:

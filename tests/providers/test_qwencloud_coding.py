@@ -14,6 +14,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -37,8 +38,11 @@ def qwencloud_coding_provider() -> OpenAIChatProvider:
 def test_init_uses_openai_chat_provider(
     qwencloud_coding_provider: OpenAIChatProvider,
 ) -> None:
-    assert qwencloud_coding_provider._api_key == "test-qwencloud-coding-key"
-    assert qwencloud_coding_provider._base_url == QWENCLOUD_CODING_DEFAULT_BASE
+    assert_chat_client(
+        qwencloud_coding_provider,
+        api_key="test-qwencloud-coding-key",
+        base_url=QWENCLOUD_CODING_DEFAULT_BASE,
+    )
     assert qwencloud_coding_provider._provider_name == "QWENCLOUD_CODING"
 
 

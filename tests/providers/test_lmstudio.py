@@ -50,6 +50,7 @@ from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
     SDKStreamDouble,
+    assert_chat_client_created,
     continuation_seed,
     immediate_admission,
     make_provider_config,
@@ -245,13 +246,13 @@ def completion_response() -> httpx2.Response:
 def test_init(lmstudio_config: ProviderConfig) -> None:
     """Test provider initialization."""
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_openai:
         provider = LMStudioProvider(lmstudio_config, admission=immediate_admission())
-        assert provider._api_key == "lm-studio"
-        assert provider._base_url == LMSTUDIO_DEFAULT_BASE
+        assert_chat_client_created(
+            provider, mock_openai, api_key="lm-studio", base_url=LMSTUDIO_DEFAULT_BASE
+        )
         assert provider._provider_name == "LMSTUDIO"
-        mock_openai.assert_called_once()
 
 
 def test_default_base_url_constant() -> None:

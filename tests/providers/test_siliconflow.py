@@ -19,6 +19,7 @@ from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     list_profile_models,
     make_provider_config,
@@ -49,8 +50,11 @@ def siliconflow_provider() -> OpenAIChatProvider:
 def test_init_uses_documented_endpoint(
     siliconflow_provider: OpenAIChatProvider,
 ) -> None:
-    assert siliconflow_provider._api_key == "test-siliconflow-key"
-    assert siliconflow_provider._base_url == SILICONFLOW_DEFAULT_BASE
+    assert_chat_client(
+        siliconflow_provider,
+        api_key="test-siliconflow-key",
+        base_url=SILICONFLOW_DEFAULT_BASE,
+    )
     assert siliconflow_provider._provider_name == "SILICONFLOW"
 
 

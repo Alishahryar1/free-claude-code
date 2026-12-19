@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from openai import AsyncOpenAI
 
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
@@ -13,6 +14,7 @@ from free_claude_code.core.reasoning import (
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
+    assert_chat_client_created,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -37,16 +39,16 @@ def _provider() -> OpenAIChatProvider:
 
 def test_init_uses_resource_v1_url_and_api_key() -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as openai_client:
         provider = _provider()
 
     assert provider._provider_name == "AZURE_OPENAI"
-    assert provider._api_key == "azure-key"
-    assert provider._base_url == AZURE_OPENAI_BASE_URL.rstrip("/")
-    assert openai_client.call_args.kwargs["api_key"] == "azure-key"
-    assert openai_client.call_args.kwargs["base_url"] == AZURE_OPENAI_BASE_URL.rstrip(
-        "/"
+    assert_chat_client_created(
+        provider,
+        openai_client,
+        api_key="azure-key",
+        base_url=AZURE_OPENAI_BASE_URL.rstrip("/"),
     )
 
 

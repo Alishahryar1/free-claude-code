@@ -11,6 +11,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -34,8 +35,9 @@ def novita_provider() -> OpenAIChatProvider:
 
 def test_init_uses_openai_chat_provider(novita_provider: OpenAIChatProvider) -> None:
     assert isinstance(novita_provider, OpenAIChatProvider)
-    assert novita_provider._api_key == "test_novita_key"
-    assert novita_provider._base_url == NOVITA_DEFAULT_BASE
+    assert_chat_client(
+        novita_provider, api_key="test_novita_key", base_url=NOVITA_DEFAULT_BASE
+    )
 
 
 def test_base_url_constant() -> None:

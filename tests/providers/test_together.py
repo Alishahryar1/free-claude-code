@@ -18,6 +18,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -41,8 +42,9 @@ def together_provider() -> OpenAIChatProvider:
 def test_init_uses_openai_chat_provider(
     together_provider: OpenAIChatProvider,
 ) -> None:
-    assert together_provider._api_key == "test-together-key"
-    assert together_provider._base_url == TOGETHER_DEFAULT_BASE
+    assert_chat_client(
+        together_provider, api_key="test-together-key", base_url=TOGETHER_DEFAULT_BASE
+    )
     assert together_provider._provider_name == "TOGETHER"
 
 

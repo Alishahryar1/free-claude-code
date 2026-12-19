@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import openai
 import pytest
 from httpx2 import Request, Response, Timeout
+from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.constants import (
@@ -40,6 +41,7 @@ from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
     SDKStreamDouble,
+    assert_chat_client_created,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -407,15 +409,18 @@ def _make_internal_server_error(message: str) -> openai.InternalServerError:
 async def test_init(provider_config: ProviderConfig) -> None:
     """Test provider initialization."""
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_openai:
         provider = NvidiaNimProvider(
             provider_config,
             admission=immediate_admission(),
         )
-        assert provider._api_key == "test_key"
-        assert provider._base_url == "https://test.api.nvidia.com/v1"
-        mock_openai.assert_called_once()
+        assert_chat_client_created(
+            provider,
+            mock_openai,
+            api_key="test_key",
+            base_url="https://test.api.nvidia.com/v1",
+        )
 
 
 @pytest.mark.asyncio

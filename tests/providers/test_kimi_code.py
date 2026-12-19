@@ -12,6 +12,7 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -44,8 +45,11 @@ def kimi_code_provider() -> OpenAIChatProvider:
 def test_init_uses_subscription_endpoint_and_identifies_fcc(
     kimi_code_provider: OpenAIChatProvider,
 ) -> None:
-    assert kimi_code_provider._api_key == "test-subscription-key"
-    assert kimi_code_provider._base_url == "https://api.kimi.com/coding/v1"
+    assert_chat_client(
+        kimi_code_provider,
+        api_key="test-subscription-key",
+        base_url="https://api.kimi.com/coding/v1",
+    )
     assert kimi_code_provider._provider_name == "KIMI_CODE"
     assert kimi_code_provider._client.default_headers["User-Agent"] == (
         "free-claude-code"

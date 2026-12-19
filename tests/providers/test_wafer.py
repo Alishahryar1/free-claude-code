@@ -14,6 +14,7 @@ from free_claude_code.providers.openai_chat import (
 )
 from tests.providers.support import (
     REASONING_OFF,
+    assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -46,8 +47,9 @@ def test_default_base_url() -> None:
 
 def test_init_uses_openai_chat_provider(wafer_provider: OpenAIChatProvider) -> None:
     assert isinstance(wafer_provider, OpenAIChatProvider)
-    assert wafer_provider._api_key == "test-wafer-key"
-    assert wafer_provider._base_url == WAFER_DEFAULT_BASE
+    assert_chat_client(
+        wafer_provider, api_key="test-wafer-key", base_url=WAFER_DEFAULT_BASE
+    )
     assert wafer_provider._provider_name == "WAFER"
 
 

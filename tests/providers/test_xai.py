@@ -20,6 +20,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -41,8 +42,9 @@ def xai_provider() -> OpenAIChatProvider:
 
 
 def test_init_uses_openai_chat_provider(xai_provider: OpenAIChatProvider) -> None:
-    assert xai_provider._api_key == "test-xai-key"
-    assert xai_provider._base_url == "https://api.x.ai/v1"
+    assert_chat_client(
+        xai_provider, api_key="test-xai-key", base_url="https://api.x.ai/v1"
+    )
     assert xai_provider._provider_name == "XAI"
 
 

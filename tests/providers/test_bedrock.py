@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import BEDROCK_DEFAULT_BASE
@@ -11,6 +12,7 @@ from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
+    assert_chat_client_created,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -50,15 +52,14 @@ def test_init_uses_bearer_key_and_normalizes_regional_openai_base(
     configured: str, expected: str
 ) -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as openai_client:
         provider = _provider(configured)
 
     assert provider._provider_name == "BEDROCK"
-    assert provider._api_key == "bedrock-key"
-    assert provider._base_url == expected
-    assert openai_client.call_args.kwargs["api_key"] == "bedrock-key"
-    assert openai_client.call_args.kwargs["base_url"] == expected
+    assert_chat_client_created(
+        provider, openai_client, api_key="bedrock-key", base_url=expected
+    )
 
 
 def test_request_uses_portable_chat_fields_without_invented_reasoning() -> None:

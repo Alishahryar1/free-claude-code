@@ -16,6 +16,7 @@ from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from free_claude_code.providers.openai_chat.profiles import OPENAI_CHAT_PROFILES
 from tests.providers.support import (
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -63,8 +64,11 @@ def test_constructs_standard_openai_chat_provider(
 ) -> None:
     assert isinstance(experiential_provider, OpenAIChatProvider)
     assert experiential_provider._provider_name == "EXPERIENTIAL"
-    assert experiential_provider._api_key == "test-experiential-key"
-    assert experiential_provider._base_url == EXPERIENTIAL_DEFAULT_BASE
+    assert_chat_client(
+        experiential_provider,
+        api_key="test-experiential-key",
+        base_url=EXPERIENTIAL_DEFAULT_BASE,
+    )
 
 
 @pytest.mark.parametrize(

@@ -17,6 +17,7 @@ from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -44,8 +45,9 @@ def test_constructs_standard_openai_chat_provider(
 ) -> None:
     assert isinstance(scaleway_provider, OpenAIChatProvider)
     assert scaleway_provider._provider_name == "SCALEWAY"
-    assert scaleway_provider._api_key == "test-scaleway-key"
-    assert scaleway_provider._base_url == SCALEWAY_DEFAULT_BASE
+    assert_chat_client(
+        scaleway_provider, api_key="test-scaleway-key", base_url=SCALEWAY_DEFAULT_BASE
+    )
 
 
 @pytest.mark.parametrize(

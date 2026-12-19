@@ -12,6 +12,7 @@ from free_claude_code.config.provider_catalog import KIMI_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import Message, MessagesRequest
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
+    assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -35,8 +36,9 @@ def kimi_provider() -> OpenAIChatProvider:
 
 def test_init_uses_openai_chat_provider(kimi_provider: OpenAIChatProvider) -> None:
     assert isinstance(kimi_provider, OpenAIChatProvider)
-    assert kimi_provider._api_key == "test_kimi_key"
-    assert kimi_provider._base_url == "https://api.moonshot.ai/v1"
+    assert_chat_client(
+        kimi_provider, api_key="test_kimi_key", base_url="https://api.moonshot.ai/v1"
+    )
 
 
 def test_build_request_body_openai_chat(kimi_provider: OpenAIChatProvider) -> None:

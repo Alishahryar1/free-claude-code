@@ -25,6 +25,7 @@ from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
     SDKStreamDouble,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -115,8 +116,9 @@ def _chunk(
 def test_init_uses_documented_cline_api(
     cline_pass_provider: OpenAIChatProvider,
 ) -> None:
-    assert cline_pass_provider._api_key == "test-cline-key"
-    assert cline_pass_provider._base_url == CLINE_DEFAULT_BASE
+    assert_chat_client(
+        cline_pass_provider, api_key="test-cline-key", base_url=CLINE_DEFAULT_BASE
+    )
     assert cline_pass_provider._provider_name == "CLINE_PASS"
     assert cline_pass_provider._profile.user_agent is None
 

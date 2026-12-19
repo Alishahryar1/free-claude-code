@@ -28,6 +28,7 @@ from tests.provider_calls import provider_call
 from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_chat_client,
     immediate_admission,
     list_profile_models,
     make_provider_config,
@@ -90,8 +91,9 @@ def _chunk(
 def test_init_uses_documented_endpoint(
     zenmux_provider: OpenAIChatProvider,
 ) -> None:
-    assert zenmux_provider._api_key == "test-zenmux-key"
-    assert zenmux_provider._base_url == ZENMUX_DEFAULT_BASE
+    assert_chat_client(
+        zenmux_provider, api_key="test-zenmux-key", base_url=ZENMUX_DEFAULT_BASE
+    )
     assert zenmux_provider._provider_name == "ZENMUX"
 
 

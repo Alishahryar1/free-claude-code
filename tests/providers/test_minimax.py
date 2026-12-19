@@ -17,6 +17,7 @@ from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -79,8 +80,9 @@ def test_default_base_url() -> None:
 
 def test_init_uses_openai_chat_provider(minimax_provider: OpenAIChatProvider) -> None:
     assert isinstance(minimax_provider, OpenAIChatProvider)
-    assert minimax_provider._api_key == "test-minimax-key"
-    assert minimax_provider._base_url == MINIMAX_DEFAULT_BASE
+    assert_chat_client(
+        minimax_provider, api_key="test-minimax-key", base_url=MINIMAX_DEFAULT_BASE
+    )
     assert minimax_provider._provider_name == "MINIMAX"
 
 

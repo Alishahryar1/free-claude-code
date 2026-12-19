@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx2 import Timeout
+from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -15,6 +16,7 @@ from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_chat_client_created,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -67,15 +69,16 @@ def test_init_uses_openai_chat_client() -> None:
         http_connect_timeout=5.0,
     )
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as openai_client:
         provider = profiled_provider(
             "llamacpp", config, admission=immediate_admission()
         )
 
     assert provider._provider_name == "LLAMACPP"
-    assert provider._base_url == "http://localhost:8080/v1"
-    assert provider._api_key == "llamacpp"
+    assert_chat_client_created(
+        provider, openai_client, api_key="llamacpp", base_url="http://localhost:8080/v1"
+    )
     timeout: object = openai_client.call_args.kwargs["timeout"]
     assert isinstance(timeout, Timeout)
     assert (timeout.read, timeout.write, timeout.connect) == (600.0, 15.0, 5.0)

@@ -29,6 +29,7 @@ from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -100,8 +101,9 @@ def test_constructs_standard_openai_chat_provider(
 ) -> None:
     assert isinstance(xkiro_provider, OpenAIChatProvider)
     assert xkiro_provider._provider_name == "XKIRO"
-    assert xkiro_provider._api_key == "test-xkiro-key"
-    assert xkiro_provider._base_url == XKIRO_DEFAULT_BASE
+    assert_chat_client(
+        xkiro_provider, api_key="test-xkiro-key", base_url=XKIRO_DEFAULT_BASE
+    )
 
 
 @pytest.mark.parametrize(

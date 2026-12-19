@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import openai
 import pytest
 from httpx2 import Request, Response
+from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -24,6 +25,7 @@ from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_chat_client_created,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -53,12 +55,15 @@ def mistral_provider(mistral_config: ProviderConfig) -> MistralProvider:
 def test_init(mistral_config: ProviderConfig) -> None:
     """Test provider initialization."""
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_openai:
         provider = MistralProvider(mistral_config, admission=immediate_admission())
-        assert provider._api_key == "test_mistral_key"
-        assert provider._base_url == MISTRAL_DEFAULT_BASE
-        mock_openai.assert_called_once()
+        assert_chat_client_created(
+            provider,
+            mock_openai,
+            api_key="test_mistral_key",
+            base_url=MISTRAL_DEFAULT_BASE,
+        )
 
 
 def test_default_base_url() -> None:

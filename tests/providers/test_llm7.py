@@ -19,6 +19,7 @@ from tests.providers.support import (
     REASONING_DEFAULT,
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -94,8 +95,9 @@ def test_constructs_standard_openai_chat_provider(
 ) -> None:
     assert isinstance(llm7_provider, OpenAIChatProvider)
     assert llm7_provider._provider_name == "LLM7"
-    assert llm7_provider._api_key == "test-llm7-key"
-    assert llm7_provider._base_url == LLM7_DEFAULT_BASE
+    assert_chat_client(
+        llm7_provider, api_key="test-llm7-key", base_url=LLM7_DEFAULT_BASE
+    )
 
 
 @pytest.mark.parametrize(

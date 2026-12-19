@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import CEREBRAS_DEFAULT_BASE
@@ -16,6 +17,7 @@ from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_chat_client_created,
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
@@ -80,14 +82,17 @@ def cerebras_provider(cerebras_config: ProviderConfig) -> OpenAIChatProvider:
 def test_init(cerebras_config: ProviderConfig) -> None:
     """Test provider initialization."""
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_openai:
         provider = profiled_provider(
             "cerebras", cerebras_config, admission=immediate_admission()
         )
-        assert provider._api_key == "test_cerebras_key"
-        assert provider._base_url == CEREBRAS_DEFAULT_BASE
-        mock_openai.assert_called_once()
+        assert_chat_client_created(
+            provider,
+            mock_openai,
+            api_key="test_cerebras_key",
+            base_url=CEREBRAS_DEFAULT_BASE,
+        )
 
 
 def test_default_base_url_constant() -> None:

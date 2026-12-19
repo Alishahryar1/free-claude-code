@@ -139,6 +139,24 @@ def sdk_chat_chunk(value: object) -> ChatCompletionChunk:
     return chunk
 
 
+def assert_chat_client(
+    provider: OpenAIChatProvider, *, api_key: str, base_url: str
+) -> None:
+    """Check what the OpenAI SDK will use for requests."""
+    client = provider._client
+    assert client.api_key == api_key
+    assert str(client.base_url).removesuffix("/") == base_url
+
+
+def assert_chat_client_created(
+    provider: OpenAIChatProvider, constructor: Mock, *, api_key: str, base_url: str
+) -> None:
+    """Check the exact constructor inputs before the SDK normalizes the URL."""
+    constructor.assert_called_once()
+    assert_chat_client(provider, api_key=api_key, base_url=base_url)
+    assert constructor.call_args.kwargs["base_url"] == base_url
+
+
 async def assert_cleanup_closes_client(provider: OpenAIChatProvider) -> None:
     client = provider._client
     assert not client.is_closed()

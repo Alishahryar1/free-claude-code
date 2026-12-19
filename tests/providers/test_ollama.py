@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import (
@@ -18,6 +19,7 @@ from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_chat_client_created,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
@@ -60,27 +62,29 @@ def _cloud_provider() -> OpenAIChatProvider:
 )
 def test_init_normalizes_openai_base_url(configured: str, expected: str) -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as openai_client:
         provider = _provider(configured)
 
     assert provider._provider_name == "OLLAMA"
-    assert provider._base_url == expected
-    assert provider._api_key == "ollama"
-    assert openai_client.call_args.kwargs["base_url"] == expected
+    assert_chat_client_created(
+        provider, openai_client, api_key="ollama", base_url=expected
+    )
 
 
 def test_cloud_init_uses_fixed_openai_endpoint_and_api_key() -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as openai_client:
         provider = _cloud_provider()
 
     assert provider._provider_name == "OLLAMA_CLOUD"
-    assert provider._base_url == OLLAMA_CLOUD_DEFAULT_BASE
-    assert provider._api_key == "ollama-cloud-key"
-    assert openai_client.call_args.kwargs["base_url"] == OLLAMA_CLOUD_DEFAULT_BASE
-    assert openai_client.call_args.kwargs["api_key"] == "ollama-cloud-key"
+    assert_chat_client_created(
+        provider,
+        openai_client,
+        api_key="ollama-cloud-key",
+        base_url=OLLAMA_CLOUD_DEFAULT_BASE,
+    )
 
 
 def test_build_request_body_uses_openai_chat_shape() -> None:

@@ -24,6 +24,7 @@ from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
     list_profile_models,
     make_provider_config,
@@ -76,8 +77,11 @@ def deepinfra_provider() -> OpenAIChatProvider:
 def test_init_uses_openai_chat_provider(
     deepinfra_provider: OpenAIChatProvider,
 ) -> None:
-    assert deepinfra_provider._api_key == "test-deepinfra-key"
-    assert deepinfra_provider._base_url == DEEPINFRA_DEFAULT_BASE
+    assert_chat_client(
+        deepinfra_provider,
+        api_key="test-deepinfra-key",
+        base_url=DEEPINFRA_DEFAULT_BASE,
+    )
     assert deepinfra_provider._provider_name == "DEEPINFRA"
 
 
