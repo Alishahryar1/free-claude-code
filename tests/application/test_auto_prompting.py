@@ -172,17 +172,19 @@ def test_get_auto_prompter_rebuilds_when_configuration_changes() -> None:
     first_prompter = get_auto_prompter(disabled, AsyncMock(), lambda _p, _m: None)
     assert first_prompter.config.enabled is False
 
-    # AUTO_RESTARTER enables the auto-restarter (recovery prompts) via settings field.
-    # The auto-restarter is verified via settings.auto_restarter_enabled in execution.
-    get_auto_prompter(restarter_enabled, AsyncMock(), lambda _p, _m: None)
+    restarter_prompter = get_auto_prompter(
+        restarter_enabled, AsyncMock(), lambda _p, _m: None
+    )
     assert restarter_enabled.auto_restarter_enabled is True
+    assert restarter_prompter.config.restarter_enabled is True
+    assert restarter_prompter is not first_prompter
 
     # AUTO_PROMPTER_PLAN enables the auto-prompting plan evaluator.
     second_evaluator = get_auto_prompter(
         evaluator_enabled, AsyncMock(), lambda _p, _m: None
     )
     assert second_evaluator.config.enabled is True
-    assert second_evaluator is not first_prompter
+    assert second_evaluator is not restarter_prompter
 
     module._auto_prompter = None
 

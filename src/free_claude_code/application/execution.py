@@ -17,6 +17,7 @@ from free_claude_code.core.anthropic import (
     get_token_count,
 )
 from free_claude_code.core.anthropic.tokens import TokenCounter
+from free_claude_code.core.async_iterators import try_close_async_iterator
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini.tokens import estimate_gemini_input_tokens
 from free_claude_code.core.openai_responses import (
@@ -39,6 +40,7 @@ from free_claude_code.core.trace import (
 )
 
 from .auto_prompting import get_auto_prompter
+from .code_sessions.models import CodeItem
 from .code_sessions.ports import CodeStore
 from .model_fallback import CandidateStreamOpener, WireApi, stream_model_candidates
 from .plan_supervisor import PlanDiscoveryInput, PlanSupervisor
@@ -161,7 +163,7 @@ class ProviderExecutor:
             open_candidate=open_candidate,
         )
 
-    async def stream_messages(
+    def stream_messages(
         self,
         routed: RoutedMessagesRequest,
         *,
@@ -169,6 +171,30 @@ class ProviderExecutor:
         request_id: str,
         session_id: str | None = None,
         code_store: CodeStore | None = None,
+    ) -> AsyncIterator[StreamOutput]:
+        input_tokens = self._token_counter(
+            routed.request.messages,
+            routed.request.system,
+            routed.request.tools,
+        )
+        return self._stream_messages(
+            routed,
+            raw_log_payload=raw_log_payload,
+            request_id=request_id,
+            session_id=session_id,
+            code_store=code_store,
+            initial_input_tokens=input_tokens,
+        )
+
+    async def _stream_messages(
+        self,
+        routed: RoutedMessagesRequest,
+        *,
+        raw_log_payload: Callable[[], object],
+        request_id: str,
+        session_id: str | None,
+        code_store: CodeStore | None,
+        initial_input_tokens: int,
     ) -> AsyncIterator[StreamOutput]:
         """Execute one Anthropic Messages request with optional auto-prompting retry.
 
@@ -207,48 +233,55 @@ class ProviderExecutor:
             settings.provider_max_attempts, 50
         )  # generous cap; auto-prompter has its own logic
         consecutive_5xx = 0
+        delivery_state = current_stream_delivery() or StreamDeliveryState()
 
         attempt = 1
         while attempt <= max_attempts:
-            # Reset stream delivery state for this attempt
-            delivery_state = StreamDeliveryState()
+            if attempt > 1:
+                delivery_state.begin_attempt()
             content_released = False
-
-            with bind_stream_delivery(delivery_state):
-                primary_request = routed.request.model_copy(deep=True)
-                client_reasoning = client_reasoning_policy(routed.request)
-                input_tokens = self._token_counter(
+            primary_request = routed.request.model_copy(deep=True)
+            client_reasoning = client_reasoning_policy(routed.request)
+            input_tokens = (
+                initial_input_tokens
+                if attempt == 1
+                else self._token_counter(
                     routed.request.messages,
                     routed.request.system,
                     routed.request.tools,
                 )
+            )
 
-                open_candidate = self._messages_candidate_opener(
-                    routed=routed,
+            open_candidate = self._messages_candidate_opener(
+                routed=routed,
+                request_id=request_id,
+                primary_request=primary_request,
+                client_reasoning=client_reasoning,
+                input_tokens=input_tokens,
+            )
+
+            body: AsyncIterator[StreamOutput] | None = None
+            try:
+                body = self._response_stream(
+                    resolved=routed.resolved,
+                    reasoning=routed.reasoning,
+                    wire_api="messages",
+                    raw_log_label="FULL_PAYLOAD",
+                    raw_log_payload=raw_log_payload,
+                    request_snapshot=lambda: anthropic_request_snapshot(routed.request),
+                    ingress_count_name="message_count",
+                    ingress_count=len(routed.request.messages),
                     request_id=request_id,
-                    primary_request=primary_request,
-                    client_reasoning=client_reasoning,
-                    input_tokens=input_tokens,
+                    open_candidate=open_candidate,
                 )
-
+                run_outcome = ""
                 try:
-                    body = self._response_stream(
-                        resolved=routed.resolved,
-                        reasoning=routed.reasoning,
-                        wire_api="messages",
-                        raw_log_label="FULL_PAYLOAD",
-                        raw_log_payload=raw_log_payload,
-                        request_snapshot=lambda: anthropic_request_snapshot(
-                            routed.request
-                        ),
-                        ingress_count_name="message_count",
-                        ingress_count=len(routed.request.messages),
-                        request_id=request_id,
-                        open_candidate=open_candidate,
-                    )
-                    run_outcome = ""
-                    # Yield chunks from this attempt
-                    async for chunk in body:
+                    while True:
+                        try:
+                            with bind_stream_delivery(delivery_state):
+                                chunk = await anext(body)
+                        except StopAsyncIteration:
+                            break
                         yield chunk
                         if (
                             plan_enabled
@@ -257,131 +290,137 @@ class ProviderExecutor:
                             remaining = _PLAN_RUN_OUTCOME_MAX_CHARS - len(run_outcome)
                             run_outcome += chunk.frames[0] if chunk.frames else ""
                             run_outcome = run_outcome[:remaining]
+                finally:
+                    with bind_stream_delivery(delivery_state):
+                        close_error = await try_close_async_iterator(body)
+                    if close_error is not None:
+                        raise close_error
 
-                    content_released = delivery_state.content_released
-                    # Successful stream (no 5xx) resets the consecutive-5xx counter.
+                content_released = delivery_state.content_released
+                # Successful stream (no 5xx) resets the consecutive-5xx counter.
+                consecutive_5xx = 0
+
+                if (
+                    plan_enabled
+                    and plan_supervisor is not None
+                    and not content_released
+                ):
+                    discovery_input = await self._plan_discovery_input(
+                        session_id, code_store, routed.request
+                    )
+                    decision = await plan_supervisor.decide_after_stop(
+                        session_id,
+                        run_outcome=run_outcome,
+                        discovery_input=discovery_input,
+                    )
+                    if decision.continue_ and decision.message:
+                        if (
+                            plan_max_iterations
+                            and plan_continuations >= plan_max_iterations
+                        ):
+                            logger.info(
+                                "Plan supervisor: executor continuation cap {} "
+                                "reached for session {}; stopping",
+                                plan_max_iterations,
+                                session_id,
+                            )
+                            return
+                        plan_continuations += 1
+                        routed.request.messages.append(
+                            Message(role="user", content=decision.message)
+                        )
+                        attempt += 1
+                        continue
+                return
+            except ExecutionFailure as failure:
+                content_released = delivery_state.content_released
+                is_5xx = 500 <= (failure.status_code or 0) <= 599
+                if is_5xx:
+                    consecutive_5xx += 1
+                else:
                     consecutive_5xx = 0
-
+                # Check if auto-prompter or auto-restarter should trigger:
+                # - 5xx status code
+                # - auto-prompter or auto-restarter enabled in settings
+                # - no public output emitted yet (content_released == False)
+                _auto_prompter_enabled = (
+                    auto_prompter.is_auto_prompter_enabled()
+                    or settings.auto_restarter_enabled
+                )
+                if _auto_prompter_enabled and is_5xx and not content_released:
+                    # Excessive consecutive 5xx: log warning; restart is never
+                    # auto-executed without explicit user confirmation.
                     if (
-                        plan_enabled
-                        and plan_supervisor is not None
-                        and not content_released
+                        settings.auto_restarter_max_consecutive_5xx > 0
+                        and consecutive_5xx
+                        >= settings.auto_restarter_max_consecutive_5xx
                     ):
+                        logger.warning(
+                            "Auto-Restarter: {} consecutive 5xx failures "
+                            "(threshold {}); server restart may be needed. "
+                            "Restart is not auto-executed; confirm manually.",
+                            consecutive_5xx,
+                            settings.auto_restarter_max_consecutive_5xx,
+                        )
+                    # Generate recovery prompt using the configured auto-prompter model
+                    try:
+                        with bind_stream_delivery(delivery_state):
+                            prompt = await auto_prompter.generate_recovery_prompt(
+                                routed.request
+                            )
+                        if prompt:
+                            # Append recovery prompt to request messages
+                            recovery_msg = Message(role="user", content=prompt)
+                            routed.request.messages.append(recovery_msg)
+                            # Exponential backoff with Poisson jitter
+                            delay = auto_prompter.compute_backoff_delay(attempt)
+                            await asyncio.sleep(delay)
+                            # Continue to next attempt with the recovery prompt
+                            attempt += 1
+                            continue
+                    except Exception as error:
+                        logger.warning(
+                            "Auto-Restarter: recovery prompt generation failed ({}), "
+                            "falling through to plan-supervisor fallback",
+                            type(error).__name__,
+                        )
+                    # If auto-prompt did not produce a recovery prompt, try plan-supervisor
+                    # continuation so that when retries stop we still attempt to continue
+                    # rather than immediately failing.
+                    if plan_enabled and plan_supervisor is not None:
                         discovery_input = await self._plan_discovery_input(
                             session_id, code_store, routed.request
                         )
                         decision = await plan_supervisor.decide_after_stop(
                             session_id,
-                            run_outcome=run_outcome,
+                            run_outcome="",
                             discovery_input=discovery_input,
                         )
                         if decision.continue_ and decision.message:
-                            if (
-                                plan_max_iterations
-                                and plan_continuations >= plan_max_iterations
-                            ):
-                                logger.info(
-                                    "Plan supervisor: executor continuation cap {} "
-                                    "reached for session {}; stopping",
-                                    plan_max_iterations,
-                                    session_id,
-                                )
-                                return
-                            plan_continuations += 1
-                            routed.request.messages.append(
-                                Message(role="user", content=decision.message)
-                            )
-                            attempt += 1
-                            continue
-                    return
-                except ExecutionFailure as failure:
-                    content_released = delivery_state.content_released
-                    is_5xx = 500 <= (failure.status_code or 0) <= 599
-                    if is_5xx:
-                        consecutive_5xx += 1
-                    else:
-                        consecutive_5xx = 0
-                    # Check if auto-prompter or auto-restarter should trigger:
-                    # - 5xx status code
-                    # - auto-prompter or auto-restarter enabled in settings
-                    # - no public output emitted yet (content_released == False)
-                    _auto_prompter_enabled = (
-                        auto_prompter.is_auto_prompter_enabled()
-                        or settings.auto_restarter_enabled
-                    )
-                    if _auto_prompter_enabled and is_5xx and not content_released:
-                        # Excessive consecutive 5xx: log warning; restart is never
-                        # auto-executed without explicit user confirmation.
-                        if (
-                            settings.auto_restarter_max_consecutive_5xx > 0
-                            and consecutive_5xx
-                            >= settings.auto_restarter_max_consecutive_5xx
-                        ):
-                            logger.warning(
-                                "Auto-Restarter: {} consecutive 5xx failures "
-                                "(threshold {}); server restart may be needed. "
-                                "Restart is not auto-executed; confirm manually.",
-                                consecutive_5xx,
-                                settings.auto_restarter_max_consecutive_5xx,
-                            )
-                        # Generate recovery prompt using the configured auto-prompter model
-                        try:
-                            prompt = await auto_prompter.generate_recovery_prompt(
-                                routed.request
-                            )
-                            if prompt:
-                                # Append recovery prompt to request messages
-                                recovery_msg = Message(role="user", content=prompt)
-                                routed.request.messages.append(recovery_msg)
-                                # Exponential backoff with Poisson jitter
-                                delay = auto_prompter.compute_backoff_delay(attempt)
-                                await asyncio.sleep(delay)
-                                # Continue to next retry attempt with modified request
-                                attempt += 1
-                                continue
-                        except Exception as error:
-                            logger.warning(
-                                "Auto-Restarter: recovery prompt generation failed ({}), "
-                                "falling through to plan-supervisor fallback",
-                                type(error).__name__,
-                            )
-                        # If auto-prompt did not produce a recovery prompt, try plan-supervisor
-                        # continuation so that when retries stop we still attempt to continue
-                        # rather than immediately failing.
-                        if plan_enabled and plan_supervisor is not None:
-                            discovery_input = await self._plan_discovery_input(
-                                session_id, code_store, routed.request
-                            )
-                            decision = await plan_supervisor.decide_after_stop(
-                                session_id,
-                                run_outcome="",
-                                discovery_input=discovery_input,
-                            )
-                            if decision.continue_ and decision.message:
-                                logger.info(
-                                    "Auto-Prompter: continuing after auto-prompt failure "
-                                    "for session {} (reason: {})",
-                                    session_id,
-                                    decision.reason,
-                                )
-                                recovery_msg = Message(
-                                    role="user", content=decision.message
-                                )
-                                routed.request.messages.append(recovery_msg)
-                                plan_continuations += 1
-                                attempt += 1
-                                continue
                             logger.info(
-                                "Auto-Prompter: stopping after auto-prompt failure "
+                                "Auto-Prompter: continuing after auto-prompt failure "
                                 "for session {} (reason: {})",
                                 session_id,
                                 decision.reason,
                             )
-                            # Do not re-raise; exit the retry loop cleanly.
-                            return
-                    # If the 5xx pre-output condition is not met, or plan supervision is not
-                    # enabled, re-raise the original failure.
-                    raise
+                            recovery_msg = Message(
+                                role="user", content=decision.message
+                            )
+                            routed.request.messages.append(recovery_msg)
+                            plan_continuations += 1
+                            attempt += 1
+                            continue
+                        logger.info(
+                            "Auto-Prompter: stopping after auto-prompt failure "
+                            "for session {} (reason: {})",
+                            session_id,
+                            decision.reason,
+                        )
+                        # Do not re-raise; exit the retry loop cleanly.
+                        return
+                # If the 5xx pre-output condition is not met, or plan supervision is not
+                # enabled, re-raise the original failure.
+                raise
 
             attempt += 1
 
@@ -446,7 +485,7 @@ class ProviderExecutor:
         """Gather plan evidence from the code session store, falling back to the request."""
         title = request.model
         run_text = ""
-        items: tuple = ()
+        items: tuple[CodeItem, ...] = ()
 
         if code_store is not None:
             try:

@@ -32,7 +32,7 @@ safety_classifier_bypass: bool = Field(
 
 **Handler** — Bypass gate + synthetic response:
 - Gate at line 147: `if self._settings.safety_classifier_bypass and stop_seq is not None:`
-- Method at line 456: `_synthetic_classifier_allow_response()` 
+- Method at line 456: `_synthetic_classifier_allow_response()`
 - Verdict format: `<severity>0</severity>` (current) or `<block>no</block>` (legacy)
 - Both streaming modes supported via `_to_public_response()`
 

@@ -33,7 +33,7 @@ ConfigFieldSpec(
 ### 3. `src/free_claude_code/api/handlers/messages.py`
 - Added `import json`
 - **Bypass gate in `create()`** (lines 146-153): Before `_enforce_safety_classifier_policy()`, checks `self._settings.safety_classifier_bypass and stop_seq is not None`. If true, calls `_synthetic_classifier_allow_response()`.
-- **`_synthetic_classifier_allow_response()` method** (lines 456-496): 
+- **`_synthetic_classifier_allow_response()` method** (lines 456-496):
   - Detects stop sequence via `detect_safety_classifier_stop_sequence()`
   - Generates verdict: `<severity>0</severity>` (current) or `<block>no</block>` (legacy)
   - Builds SSE frames: `message_start`, `content_block_start/delta/stop`, `message_delta`, `message_stop`

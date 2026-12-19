@@ -22,6 +22,7 @@ from free_claude_code.application.model_metadata import (
 )
 from free_claude_code.config.admin.values import MASKED_SECRET
 from free_claude_code.config.api_keys import normalize_api_keys
+from free_claude_code.config.constants import DEFAULT_PROMPT_ROUTER_MODEL
 from free_claude_code.config.env_files import (
     dotenv_values_from_file,
     dotenv_values_from_text,
@@ -969,9 +970,7 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
         for field in array_payload(body["fields"])
         if object_payload(field)["key"] == "PROMPT_ROUTER_MODEL"
     )
-    assert object_payload(prompt_model_field)["value"] == (
-        "nvidia_nim/perplexity-ai/pplx-decider-v1.3"
-    )
+    assert object_payload(prompt_model_field)["value"] == DEFAULT_PROMPT_ROUTER_MODEL
     classifier_routing_field = next(
         field
         for field in array_payload(body["fields"])

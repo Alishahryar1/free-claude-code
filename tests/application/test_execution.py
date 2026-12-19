@@ -21,6 +21,7 @@ from free_claude_code.application.routing import (
     RoutedResponsesRequest,
 )
 from free_claude_code.config.reasoning import ReasoningPreference
+from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import Message, MessagesRequest
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.async_iterators import AsyncCloseable
@@ -29,7 +30,10 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningCapability, ReasoningPolicy
-from free_claude_code.core.stream_delivery import current_stream_delivery
+from free_claude_code.core.stream_delivery import (
+    StreamDeliveryState,
+    bind_stream_delivery,
+)
 from free_claude_code.core.stream_output import StreamOutput
 from tests.assertions import record_extra, require_exception_info
 from tests.provider_calls import provider_call
@@ -429,6 +433,10 @@ def _executor_stream(
     executor = ProviderExecutor(
         AsyncMock(side_effect=resolve_provider),
         token_counter=lambda _messages, _system, _tools: 17,
+        settings=Settings(
+            auto_prompter_enabled=False,
+            auto_restarter_enabled=False,
+        ),
     )
     return executor.stream_messages(
         _routed_request(),
@@ -880,13 +888,12 @@ async def test_failure_after_first_frame_never_selects_fallback() -> None:
         raw_log_payload=dict,
         request_id="req_committed",
     )
-
-    assert await anext(stream) == StreamOutput(("first-frame",))
-    state = current_stream_delivery()
-    assert state is not None
-    state.release_content()
-    with pytest.raises(ExecutionFailure) as exc_info:
-        await anext(stream)
+    state = StreamDeliveryState()
+    with bind_stream_delivery(state):
+        assert await anext(stream) == StreamOutput(("first-frame",))
+        state.release_content()
+        with pytest.raises(ExecutionFailure) as exc_info:
+            await anext(stream)
 
     assert exc_info.value is primary_failure
     assert resolved_ids == ["provider"]

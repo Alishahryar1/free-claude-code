@@ -51,7 +51,7 @@ create()
 # Settings field exists
 grep "safety_classifier_bypass" src/free_claude_code/config/settings.py
 
-# Manifest field exists  
+# Manifest field exists
 grep "SAFETY_CLASSIFIER_BYPASS" src/free_claude_code/config/admin/manifest.py
 
 # Handler has both gate and method

@@ -3,6 +3,7 @@
 import math
 import random
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from loguru import logger
@@ -36,10 +37,14 @@ class AutoPrompterConfig:
     """Configuration for the Auto-Prompter behavior."""
 
     enabled: bool = False
+    restarter_enabled: bool = False
     model: str = DEFAULT_AUTO_PROMPTER_MODEL
     base_delay_seconds: float = 180.0
     max_delay_seconds: float = 360.0
     jitter: float = 1.0
+    plan_enabled: bool = False
+    plan_discovery_mode: str = "ask_model"
+    plan_max_iterations: int = 0
 
 
 def _poisson_sample(rng: random.Random, mean: float) -> int:
@@ -65,6 +70,8 @@ def _message_text(message: object) -> str:
 
     if not isinstance(message, dict):
         content = getattr(message, "content", None)
+        if isinstance(content, str):
+            return content.strip()
         blocks = content if isinstance(content, list) else []
     else:
         raw_content = message.get("content")
@@ -98,9 +105,13 @@ class AutoPrompter:
         self._plan_supervisor: PlanSupervisor | None = None
         self._config = AutoPrompterConfig(
             enabled=settings.auto_prompter_enabled,
+            restarter_enabled=settings.auto_restarter_enabled,
             model=settings.auto_prompter_model,
             base_delay_seconds=settings.auto_prompter_base_delay_seconds,
             max_delay_seconds=settings.auto_prompter_max_delay_seconds,
+            plan_enabled=settings.auto_prompter_plan_enabled,
+            plan_discovery_mode=settings.auto_prompter_plan_discovery_mode,
+            plan_max_iterations=settings.auto_prompter_plan_max_iterations,
         )
         self._last_pre_error_message: str | None = None
         self._original_user_request: str | None = None
@@ -122,7 +133,9 @@ class AutoPrompter:
     # State tracking for error -> recovery pipeline
     # ------------------------------------------------------------------
 
-    def record_error_start(self, request, delivery_state: StreamDeliveryState) -> None:
+    def record_error_start(
+        self, request: MessagesRequest, delivery_state: StreamDeliveryState
+    ) -> None:
         """Call when a 5xx error occurs pre-start (before any public chunk)."""
 
         delivery = current_stream_delivery()
@@ -134,7 +147,7 @@ class AutoPrompter:
             return
 
         # Store the original user request from the request messages
-        messages = getattr(request, "messages", None) or []
+        messages = request.messages
         self._original_user_request = self._extract_user_text(messages)
 
         # Store the last message before the error (the most recent user/assistant message
@@ -149,43 +162,29 @@ class AutoPrompter:
             self._last_pre_error_message[:60] if self._last_pre_error_message else None,
         )
 
-    def _extract_user_text(self, messages) -> str:
+    def _extract_user_text(self, messages: Sequence[Message]) -> str:
         """Extract the original user request text from request messages."""
         for message in reversed(messages):
-            if not (hasattr(message, "role") and message.role == "user"):
-                continue
-            if isinstance(message.content, str) and message.content.strip():
-                return message.content.strip()
-            text_parts = [
-                block.text
-                for block in (getattr(message, "content", None) or [])
-                if hasattr(block, "text") and block.text
-            ]
-            if text_parts:
-                return "\n".join(text_parts).strip()
+            if message.role == "user":
+                text = _message_text(message)
+                if text:
+                    return text
         return ""
 
-    def _extract_last_message_text(self, messages) -> str:
+    def _extract_last_message_text(self, messages: Sequence[Message]) -> str:
         """Extract the text of the last message before the error."""
         for message in reversed(messages):
-            if not hasattr(message, "role") or message.role == "user":
-                continue
-            if isinstance(message.content, str) and message.content.strip():
-                return message.content.strip()
-            text_parts = [
-                block.text
-                for block in (getattr(message, "content", None) or [])
-                if hasattr(block, "text") and block.text
-            ]
-            if text_parts:
-                return "\n".join(text_parts).strip()
+            if message.role != "user":
+                text = _message_text(message)
+                if text:
+                    return text
         return ""
 
     # ------------------------------------------------------------------
     # Recovery prompt generation
     # ------------------------------------------------------------------
 
-    async def generate_recovery_prompt(self, request) -> str | None:
+    async def generate_recovery_prompt(self, request: MessagesRequest) -> str | None:
         """Generate a recovery prompt using the configured auto-prompting model.
 
         Returns a continuation instruction string (<200 words) to append to the
@@ -199,7 +198,7 @@ class AutoPrompter:
         if delivery is None or delivery.content_released:
             return None
 
-        messages = getattr(request, "messages", None) or []
+        messages = request.messages
         original_user_request = self._extract_user_text(messages)
         last_pre_error_message = (
             self._extract_last_message_text(messages) or original_user_request
@@ -244,7 +243,7 @@ class AutoPrompter:
 
     async def _classify_with_model(
         self,
-        request,
+        request: MessagesRequest,
         *,
         model_ref: str,
         task_text: str,
@@ -347,7 +346,7 @@ class AutoPrompter:
             )
         return self._plan_supervisor
 
-    def _count_tokens(self, messages) -> int:
+    def _count_tokens(self, messages: Sequence[Message]) -> int:
         """Count tokens in messages using the token counter."""
         from free_claude_code.core.anthropic import get_token_count
 
@@ -412,12 +411,20 @@ def get_auto_prompter(
     global _auto_prompter
     desired_config = AutoPrompterConfig(
         enabled=settings.auto_prompter_enabled,
+        restarter_enabled=settings.auto_restarter_enabled,
         model=settings.auto_prompter_model,
         base_delay_seconds=settings.auto_prompter_base_delay_seconds,
         max_delay_seconds=settings.auto_prompter_max_delay_seconds,
+        plan_enabled=settings.auto_prompter_plan_enabled,
+        plan_discovery_mode=settings.auto_prompter_plan_discovery_mode,
+        plan_max_iterations=settings.auto_prompter_plan_max_iterations,
     )
     if _auto_prompter is None or _auto_prompter.config != desired_config:
         _auto_prompter = AutoPrompter(settings, provider_resolver, model_info_lookup)
+    else:
+        _auto_prompter._settings = settings
+        _auto_prompter._provider_resolver = provider_resolver
+        _auto_prompter._model_info_lookup = model_info_lookup
     return _auto_prompter
 
 

@@ -11,6 +11,11 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 
+from loguru import logger
+
+from free_claude_code.application.code_sessions.models import CodeItem
+from free_claude_code.core.json_types import load_json_value
+
 # ------------------------------------------------------------------
 # Plan action semantics decide_after_stop can return. These are also
 # included in the assessment JSON payload returned by the plan model.
@@ -20,11 +25,6 @@ PLAN_ACTION_CONTINUE = "continue"
 PLAN_ACTION_RETRY_DIFFERENT = "retry_different"
 PLAN_ACTION_FIX_ERRORS = "fix_errors"
 PLAN_ACTION_STOP = "stop"
-
-from loguru import logger
-
-from free_claude_code.application.code_sessions.models import CodeItem
-from free_claude_code.core.json_types import load_json_value
 
 _DONE_KEYWORDS = (
     "completed",
@@ -143,6 +143,7 @@ class PlanSupervisor:
         if existing is not None and not existing.complete:
             return existing
 
+        summary = self._build_session_summary(input)
         if self._discovery_mode == "ask_user":
             state = PlanState(
                 plan_id=input.session_id,
@@ -156,7 +157,6 @@ class PlanSupervisor:
                 ),
             )
         else:
-            summary = self._build_session_summary(input)
             if self._discovery_mode == "ask_model":
                 prompt = self._plan_discovery_prompt(input.title, summary)
                 text = await self._ask_model_text(prompt)
@@ -209,7 +209,7 @@ class PlanSupervisor:
         ):
             title = item.title or f"Milestone {index}"
             text = (item.title or "") + "\n" + (item.text or "")
-            done = bool(item.complete) or any(
+            done = item.complete or any(
                 keyword in text.lower() for keyword in _DONE_KEYWORDS
             )
             milestones.append(
@@ -326,12 +326,11 @@ class PlanSupervisor:
                 action=PLAN_ACTION_STOP,
             )
 
-        continuation = (
-            assessment.get("continuation")
-            if assessment and assessment.get("continuation")
-            else None
+        continuation = _string_value(
+            assessment.get("continuation") if assessment else None
         ) or self._default_continuation_message(plan)
-        action = assessment.get("action") if assessment else PLAN_ACTION_CONTINUE
+        action = _string_value(assessment.get("action") if assessment else None)
+        action = action or PLAN_ACTION_CONTINUE
         if isinstance(action, str) and action not in {
             PLAN_ACTION_CONTINUE,
             PLAN_ACTION_RETRY_DIFFERENT,
@@ -354,16 +353,10 @@ class PlanSupervisor:
         plan: PlanState,
         assessment: dict[str, object] | None,
     ) -> PlanState:
-        completed_milestone_ids: set[str] = {
-            str(item)
-            for item in (assessment or {}).get("completed_milestone_ids") or []
-            if item
-        }
-        completed_phase_ids: set[str] = {
-            str(item)
-            for item in (assessment or {}).get("completed_phase_ids") or []
-            if item
-        }
+        completed_milestone_ids = _string_set(
+            (assessment or {}).get("completed_milestone_ids")
+        )
+        completed_phase_ids = _string_set((assessment or {}).get("completed_phase_ids"))
 
         new_phases: list[PlanPhase] = []
         for phase in plan.phases:
@@ -513,13 +506,13 @@ def _parse_plan_state(
 
     phases: list[PlanPhase] = []
     for phase_index, phase in enumerate(
-        (payload.get("phases") or [])[:_MAX_PLAN_PHASES], start=1
+        _list_value(payload.get("phases"))[:_MAX_PLAN_PHASES], start=1
     ):
         if not isinstance(phase, dict):
             continue
         milestones: list[PlanMilestone] = []
         for milestone_index, milestone in enumerate(
-            (phase.get("milestones") or [])[:_MAX_MILESTONES_PER_PHASE], start=1
+            _list_value(phase.get("milestones"))[:_MAX_MILESTONES_PER_PHASE], start=1
         ):
             if not isinstance(milestone, dict):
                 continue
@@ -542,7 +535,7 @@ def _parse_plan_state(
         )
 
     if not phases:
-        phases = (
+        phases = [
             PlanPhase(
                 id="phase-1",
                 title="Active work",
@@ -555,7 +548,7 @@ def _parse_plan_state(
                     ),
                 ),
             ),
-        )
+        ]
 
     return PlanState(
         plan_id=session_id,
@@ -577,16 +570,28 @@ def _parse_plan_assessment(text: str | None) -> dict[str, object] | None:
         return None
 
     return {
-        "completed_milestone_ids": [
-            str(item) for item in (payload.get("completed_milestone_ids") or []) if item
-        ],
-        "completed_phase_ids": [
-            str(item) for item in (payload.get("completed_phase_ids") or []) if item
-        ],
+        "completed_milestone_ids": _string_list(payload.get("completed_milestone_ids")),
+        "completed_phase_ids": _string_list(payload.get("completed_phase_ids")),
         "plan_complete": bool(payload.get("plan_complete")),
-        "continuation": str(payload.get("continuation") or "").strip() or None,
-        "action": str(payload.get("action") or PLAN_ACTION_CONTINUE).strip() or PLAN_ACTION_CONTINUE,
+        "continuation": _string_value(payload.get("continuation")),
+        "action": _string_value(payload.get("action")) or PLAN_ACTION_CONTINUE,
     }
+
+
+def _list_value(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _string_list(value: object) -> list[str]:
+    return [str(item) for item in _list_value(value) if item]
+
+
+def _string_set(value: object) -> set[str]:
+    return set(_string_list(value))
+
+
+def _string_value(value: object) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def _all_phases_complete(plan: PlanState) -> bool:
