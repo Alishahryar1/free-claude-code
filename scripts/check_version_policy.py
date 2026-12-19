@@ -112,7 +112,8 @@ def check(base: str, head: str, title: str) -> None:
     base = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}")
     head = git("rev-parse", "--verify", "--end-of-options", f"{head}^{{commit}}")
     paths = changed_paths(git("merge-base", base, head), head)
-    print("Release changes: " + (", ".join(release_paths(paths)) or "none"))
+    changes = release_paths(paths)
+    print("Release changes: " + (", ".join(changes) if len(changes) > 0 else "none"))
     kind = release_kind(title, paths)
     check_packaging(head)
     print(

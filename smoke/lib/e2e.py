@@ -120,8 +120,12 @@ class ConversationDriver:
             payload.update(extra)
         turn = self.stream(payload, headers=headers)
         if append_assistant:
+            content = turn.assistant_content
             self.messages.append(
-                {"role": "assistant", "content": turn.assistant_content or turn.text}
+                {
+                    "role": "assistant",
+                    "content": content if len(content) > 0 else turn.text,
+                }
             )
         return turn
 

@@ -80,7 +80,7 @@ def test_failed_signed_continuation_stops_and_releases_attempt(
         response = client.post(path, json=request)
         events = parse_sse_text(response.text)
         assert any(
-            event.data.get("error") or event.event in {"error", "response.failed"}
+            bool(event.data.get("error")) or event.event in {"error", "response.failed"}
             for event in events
         ), response.text
         assert not any(

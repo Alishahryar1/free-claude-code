@@ -197,7 +197,7 @@ async def test_documented_probe_acceptance_and_rejection(
     assert len(requests) == 1
     assert all(client.is_closed for client in clients)
 
-    status = rejection or 401
+    status = rejection if rejection is not None else 401
     body = {"error": {"message": "secret-not-a-known-format"}}
     if provider_id == "gemini":
         body = {"error": {"details": [{"reason": "API_KEY_INVALID"}]}}

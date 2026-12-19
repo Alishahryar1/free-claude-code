@@ -68,7 +68,9 @@ def mutate(
         state,
         state.settings,
         CustomProviderMutation(
-            action=action, provider_id=provider_id, values=values or {}
+            action=action,
+            provider_id=provider_id,
+            values=values if values is not None else {},
         ),
         revision_key=b"test-revision-key",
     )

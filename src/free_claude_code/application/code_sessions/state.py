@@ -437,7 +437,8 @@ class SessionState:
                         "native_turn_id": turn.id,
                         "error": text_or(mapped[turn.id].error, turn.error),
                         "error_details": mapped[turn.id].error_details
-                        or turn.error_details,
+                        if len(mapped[turn.id].error_details) > 0
+                        else turn.error_details,
                     }
                 ),
             )

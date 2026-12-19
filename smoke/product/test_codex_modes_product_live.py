@@ -498,7 +498,7 @@ async def _exercise_child_review(
                 if value.get("session_id") == session_id:
                     prompt = object_payload(value.get("prompt", {}))
                     assert prompt.get("status") != "pending", value
-                    run = object_payload(value.get("run") or {})
+                    run = object_payload(value.get("run", {}))
                     assert run.get("status") not in {"failed", "interrupted"}, value
                     return value
 

@@ -339,7 +339,7 @@ async def test_interleaved_thinking_continuation_keeps_new_part_and_answer(
         for item in object_array(snapshot)
         if object_payload(item)["type"] == "reasoning"
         for field in ("content", "summary")
-        for part in object_array(object_payload(item).get(field) or [])
+        for part in object_array(object_payload(item).get(field, []))
         if bool(object_payload(part)["text"])
     ] == ["Plan", "Act", "Details"]
 
@@ -445,7 +445,7 @@ async def test_late_summary_alias_replays_only_thinking_delivered_after_overlap(
                 string_payload(object_payload(part)["text"])
                 for item in array_payload(saved)
                 if object_payload(item).get("type") == "reasoning"
-                for part in object_array(object_payload(item).get("content") or [])
+                for part in object_array(object_payload(item).get("content", []))
             )
         assert visible == "PlanAct"
         await delivered(
@@ -499,7 +499,7 @@ async def test_completed_alias_can_resume_as_typed_summary_without_repeating_it(
             )
             if object_payload(item).get("type") == "reasoning"
             for field in ("content", "summary")
-            for part in object_array(object_payload(item).get(field) or [])
+            for part in object_array(object_payload(item).get(field, []))
         )
         == "PlanExtra"
     )
@@ -570,7 +570,7 @@ async def test_equal_late_alias_records_held_by_tool_gate_keep_independent_range
                 string_payload(object_payload(part)["text"])
                 for item in array_payload(saved)
                 if object_payload(item).get("type") == "reasoning"
-                for part in object_array(object_payload(item).get("content") or [])
+                for part in object_array(object_payload(item).get("content", []))
             )
         assert visible == "PlanPlan"
         result = (

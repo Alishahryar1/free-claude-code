@@ -25,7 +25,7 @@ from free_claude_code.core.json_types import (
 from free_claude_code.core.replay_finalization import finalize_replay
 from free_claude_code.core.stream_output import StreamOutput, call_references
 from free_claude_code.core.stream_recovery import DeliveredPrefix
-from free_claude_code.core.text import text_or
+from free_claude_code.core.text import display_text, text_or
 
 from .classifier_projection import ClassifierProjection
 from .generation_paths import WireApi
@@ -149,7 +149,9 @@ class PacketPublication:
                 response["usage"] = None
                 error = response.get("error")
                 error = error if isinstance(error, dict) else {}
-                message = error.get("message") or "Provider response failed."
+                message = display_text(
+                    error.get("message"), "Provider response failed."
+                )
                 response["error"] = {
                     **error,
                     "message": f"{message}\n\nThe partial answer was already streamed. "

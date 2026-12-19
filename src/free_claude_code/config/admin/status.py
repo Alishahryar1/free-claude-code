@@ -7,6 +7,7 @@ from free_claude_code.config.provider_catalog import (
     ProviderAuthKind,
 )
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 
 from .manifest import FIELD_BY_KEY, FIELDS
 from .state import ConfigValueState
@@ -60,7 +61,9 @@ def provider_config_status(
                     "label": "Missing URL"
                     if len(missing_configuration_keys) > 0
                     else "Configured",
-                    "base_url": base_url or descriptor.default_base_url or "",
+                    "base_url": text_or(
+                        base_url, text_or(descriptor.default_base_url, "")
+                    ),
                     "configuration_keys": configuration_keys,
                     "missing_configuration_keys": missing_configuration_keys,
                     "settings_keys": settings_keys,

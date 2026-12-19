@@ -14,6 +14,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from free_claude_code.config.server_urls import same_proxy_url
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
 
 _IDENTITY = (
@@ -42,7 +43,7 @@ class PendingMigrationError(ValueError):
 def config_root() -> Path:
     home = Path.home()
     if sys.platform == "win32":
-        parent = Path(os.environ.get("LOCALAPPDATA") or home / "AppData/Local")
+        parent = Path(text_or(os.environ.get("LOCALAPPDATA"), home / "AppData/Local"))
     elif sys.platform == "darwin":
         parent = home / "Library/Application Support"
     else:
@@ -209,7 +210,8 @@ def _load(root: Path) -> _Library:
     library = _Library(root.resolve(), None, [], None, {})
     library.metadata = _read(library.metadata_path)
     library.profile = _read(library.profile_path)
-    library.mode = _read(library.mode_path) or {}
+    mode = _read(library.mode_path)
+    library.mode = mode if mode is not None else {}
     if library.metadata is not None:
         entries = library.metadata.get("entries")
         if not isinstance(entries, list) or len(entries) == 0:

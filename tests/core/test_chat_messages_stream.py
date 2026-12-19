@@ -73,7 +73,7 @@ def test_completed_thinking_replays_only_signed_state(signature: str | None) -> 
         for detail in array_payload(delta.get("reasoning_details", []))
     ]
     assert "".join(str(d.get("text", "")) for d in details) == "Find 17."
-    assert "".join(str(d.get("content") or "") for d in deltas) == "17"
+    assert "".join(str(d.get("content", "")) for d in deltas) == "17"
     assert sum(d["type"] == "reasoning.encrypted" for d in details) == int(
         signature is not None
     )

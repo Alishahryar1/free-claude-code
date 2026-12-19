@@ -452,7 +452,7 @@ def main() -> None:
     baseline = root / "baseline"
     if args.command == "prepare":
         original = prepare(run, baseline, GitHub(os.environ["GITHUB_REPOSITORY"]))
-        output("artifact_id", original or "")
+        output("artifact_id", original if original is not None else "")
         return
     input_id = int(os.environ["CI_TIMINGS_INPUT_ID"])
     manifest, maps = read_bundle(baseline)

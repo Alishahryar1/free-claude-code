@@ -16,6 +16,7 @@ from free_claude_code.core.request_outcomes import (
     record_request_exception,
     record_request_failure,
 )
+from free_claude_code.core.text import text_or
 
 from .generation_paths import generation_api
 
@@ -23,18 +24,18 @@ _FAILURE_EVENTS = frozenset({"error", "response.error", "response.failed"})
 
 
 def _observe_event(event: SSEEvent) -> None:
-    kind = (
-        event.event
-        or event.data.get("type")
-        or ("error" if "error" in event.data else None)
-    )
+    kind = text_or(event.event, event.data.get("type"))
+    if not bool(kind) and "error" in event.data:
+        kind = "error"
     if not isinstance(kind, str) or kind not in _FAILURE_EVENTS:
         return
     response = event.data.get("response")
     payload = response if isinstance(response, dict) else event.data
     error = payload.get("error")
     error = error if isinstance(error, dict) else payload
-    reason = error.get("code") or error.get("type")
+    reason = error.get("code")
+    if not bool(reason):
+        reason = error.get("type")
     record_request_failure(reason if isinstance(reason, str) else kind)
 
 

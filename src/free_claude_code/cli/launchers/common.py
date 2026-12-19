@@ -80,9 +80,13 @@ def _probe_proxy(proxy_root_url: str, *, deadline: float) -> ProxyProbe:
             if remaining <= 0:
                 return ProxyProbe(ProxyState.STARTING, str(reason))
             address = urlsplit(url)
+            port = address.port
             try:
                 with socket.create_connection(
-                    (text_or(address.hostname, "127.0.0.1"), address.port or 80),
+                    (
+                        text_or(address.hostname, "127.0.0.1"),
+                        port if port not in (None, 0) else 80,
+                    ),
                     timeout=min(PROXY_PREFLIGHT_TIMEOUT_SECONDS, remaining),
                 ):
                     pass

@@ -20,7 +20,7 @@ def settings_path() -> Path:
     """Locate the current user's standard native VS Code settings."""
     home = Path.home()
     if sys.platform == "win32":
-        root = Path(os.environ.get("APPDATA") or home / "AppData/Roaming")
+        root = Path(text_or(os.environ.get("APPDATA"), home / "AppData/Roaming"))
     elif sys.platform == "darwin":
         root = home / "Library/Application Support"
     else:

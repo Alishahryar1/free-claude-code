@@ -55,8 +55,9 @@ class CodexProtocol:
     def notification(self, method: str, params: JsonObject) -> HarnessEvent | None:
         thread_id = text_or(string_value(params.get("threadId")), None)
         turn = object_value(params.get("turn"))
-        turn_id = (
-            string_value(params.get("turnId")) or string_value(turn.get("id")) or None
+        turn_id = text_or(
+            string_value(params.get("turnId")),
+            text_or(string_value(turn.get("id")), None),
         )
         if method == "thread/tokenUsage/updated":
             used = object_value(object_value(params.get("tokenUsage")).get("last")).get(
@@ -160,7 +161,9 @@ class CodexProtocol:
                 ),
             )
         raw = object_value(params.get("item"))
-        item_id = string_value(params.get("itemId")) or string_value(raw.get("id"))
+        item_id = text_or(
+            string_value(params.get("itemId")), string_value(raw.get("id"))
+        )
         if item_id == "":
             return None
         if method not in {

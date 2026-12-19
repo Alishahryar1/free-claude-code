@@ -32,7 +32,8 @@ def catalog_payload(
 ) -> dict[str, object]:
     provider: dict[str, object] = {
         "models": models
-        or {
+        if models is not None
+        else {
             "chat-selector": {
                 "id": "chat-upstream",
                 "reasoning": False,

@@ -144,11 +144,12 @@ def sdk_chat_chunk(value: object) -> ChatCompletionChunk:
         _ = choice.setdefault("index", 0)
     if isinstance(usage := payload.get("usage"), dict):
         usage.update(object_payload(usage.pop("model_extra", {})))
-        _ = usage.setdefault(
-            "total_tokens",
-            int_payload(usage.get("prompt_tokens") or 0)
-            + int_payload(usage.get("completion_tokens") or 0),
-        )
+        if "total_tokens" not in usage:
+            prompt = usage.get("prompt_tokens")
+            completion = usage.get("completion_tokens")
+            usage["total_tokens"] = (
+                int_payload(prompt) if prompt is not None else 0
+            ) + (int_payload(completion) if completion is not None else 0)
     chunk = construct_type(value=payload, type_=ChatCompletionChunk)
     assert isinstance(chunk, ChatCompletionChunk)
     return chunk

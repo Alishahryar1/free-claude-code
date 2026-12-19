@@ -312,7 +312,7 @@ async def test_launch_fallback_is_stable_until_a_native_conversation_id_is_avail
             )
             assert response.status_code == 200, response.text
             assert requests[-1].headers["x-opencode-session"] == (
-                native_id or launch_id
+                native_id if native_id != "" else launch_id
             )
             assert "x-fcc-launch-id" not in requests[-1].headers
 

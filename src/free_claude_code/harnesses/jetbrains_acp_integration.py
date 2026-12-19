@@ -187,7 +187,8 @@ def _launch(previous: JsonObject) -> tuple[str, list[str]]:
             script = (package / bin_path).resolve()
             if not script.is_relative_to(package) or not script.is_file():
                 continue
-            required = (int(minimum[1]), int(minimum[2] or 0), int(minimum[3] or 0))
+            major, minor, patch = minimum.groups("0")
+            required = (int(major), int(minor), int(patch))
             node = _node(root, required, previous)
             if node is not None:
                 return str(node), [str(script), "--hide-claude-auth"]

@@ -191,7 +191,7 @@ def event_tool_names(event: SSEEvent) -> list[str]:
     items = [data.get("item")]
     response = data.get("response")
     if isinstance(response, dict):
-        items += array_payload(response.get("output") or [])
+        items += array_payload(response.get("output", []))
     return [
         string_payload(item["name"])
         for item in items

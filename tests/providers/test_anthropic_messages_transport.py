@@ -106,7 +106,8 @@ async def test_tolerant_classifier_corrects_required_reasoning(
         ]
     assert "<severity>0</severity>" in "".join(output)
     assert len(bodies) == 2
-    assert [body["max_tokens"] for body in bodies] == [cap or 8192, cap or 8192]
+    expected = cap if cap is not None else 8192
+    assert [body["max_tokens"] for body in bodies] == [expected, expected]
     assert "thinking" not in bodies[1]
 
 

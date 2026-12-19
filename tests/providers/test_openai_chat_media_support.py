@@ -38,7 +38,9 @@ def _status_error(
 
 def _in_stream(body: JsonObject) -> openai.APIError:
     message = body.get("message")
-    return openai.APIError(str(message or "error"), _REQUEST, body=body)
+    return openai.APIError(
+        str(message if bool(message) else "error"), _REQUEST, body=body
+    )
 
 
 @pytest.mark.parametrize(

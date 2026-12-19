@@ -985,7 +985,8 @@ def _resolve_import_from_base(
         del package_parts[-parents_to_remove:]
     if module is not None:
         package_parts.extend(module.split("."))
-    return ".".join(package_parts) or None
+    package = ".".join(package_parts)
+    return package if package != "" else None
 
 
 def _top_level_package(module: str) -> str | None:

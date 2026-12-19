@@ -66,7 +66,7 @@ class Candidate:
 
 
 def ok(*frames: str) -> Candidate:
-    return Candidate(frames=frames or ("ok",), release=True)
+    return Candidate(frames=frames if len(frames) > 0 else ("ok",), release=True)
 
 
 def open_fails(failure: ExecutionFailure) -> Candidate:

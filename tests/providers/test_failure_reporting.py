@@ -38,7 +38,7 @@ def _openai_status_error(
     return error_type(
         message,
         response=response,
-        body=body or {"error": {"message": message}},
+        body=body if body is not None else {"error": {"message": message}},
     )
 
 
@@ -60,7 +60,9 @@ def _http_status_error(
     response = httpx.Response(
         status_code,
         request=request,
-        json=body or {"error": {"message": message, "api_key": "SECRET"}},
+        json=body
+        if body is not None
+        else {"error": {"message": message, "api_key": "SECRET"}},
     )
     return httpx.HTTPStatusError(message, request=request, response=response)
 

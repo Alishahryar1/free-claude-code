@@ -426,10 +426,12 @@ async def list_models(
     """List the model ids this proxy advertises to compatible clients."""
     trace_event(stage="ingress", event="free_claude_code.api.models.list", source="api")
     snapshot = services.requests.catalog_snapshot()
+    if view is None:
+        view = x_fcc_model_view
     return build_models_list_response(
         snapshot.settings,
         snapshot,
-        view=view or x_fcc_model_view or ModelCatalogView.CLAUDE,
+        view=view if view is not None else ModelCatalogView.CLAUDE,
     )
 
 
@@ -461,7 +463,7 @@ async def stop_cli(
         logger.info("STOP_CLI: source={} cancelled_count=N/A", result.source)
         return {"status": "stopped", "source": result.source}
 
-    count = result.cancelled_count or 0
+    count = result.cancelled_count if result.cancelled_count is not None else 0
     trace_event(
         stage="ingress",
         event="free_claude_code.api.cli.stop_via_messaging_workflow",

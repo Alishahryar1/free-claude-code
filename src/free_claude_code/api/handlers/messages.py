@@ -333,7 +333,11 @@ class MessagesHandler:
         request = routed.request
         if stop_sequence_removed:
             request = request.model_copy(
-                update={"stop_sequences": remaining_stop_sequences or None}
+                update={
+                    "stop_sequences": None
+                    if remaining_stop_sequences == []
+                    else remaining_stop_sequences
+                }
             )
         return replace(
             routed,

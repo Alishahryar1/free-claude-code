@@ -258,7 +258,9 @@ def ingress_request(
     if wire == "gemini":
         method = "streamGenerateContent?alt=sse" if streaming else "generateContent"
         return f"/v1beta/models/public:{method}", {
-            "contents": history or [{"role": "user", "parts": [{"text": "hello"}]}],
+            "contents": history
+            if history is not None
+            else [{"role": "user", "parts": [{"text": "hello"}]}],
             "tools": [
                 {
                     "functionDeclarations": [
@@ -273,7 +275,8 @@ def ingress_request(
         "stream": streaming,
         "tools": tools,
         "input" if wire == "responses" else "messages": history
-        or [{"role": "user", "content": "hello"}],
+        if history is not None
+        else [{"role": "user", "content": "hello"}],
     }
     if wire == "messages":
         body["max_tokens"] = 100

@@ -108,7 +108,7 @@ async def test_continuation_timeout_retains_delivered_output(
         "".join(
             string_payload(object_payload(part).get("text", ""))
             for item in array_payload(object_payload(failure)["output"])
-            for part in object_array(object_payload(item).get("content") or [])
+            for part in object_array(object_payload(item).get("content", []))
         )
         == "Hello "
     )

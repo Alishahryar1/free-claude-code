@@ -62,7 +62,7 @@ def test_provider_configuration_envs_cover_multi_field_and_adc_providers() -> No
 
 def test_every_provider_declares_its_configuration_boundary() -> None:
     assert all(
-        descriptor.configuration_envs()
+        len(descriptor.configuration_envs()) > 0
         or descriptor.static_credential is not None
         or descriptor.auth_kind is ProviderAuthKind.CONNECTED_ACCOUNT
         for descriptor in PROVIDER_CATALOG.values()

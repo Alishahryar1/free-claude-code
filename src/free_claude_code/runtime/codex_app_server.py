@@ -734,15 +734,15 @@ class CodexHarnessFactory:
 def _model_option(entry: CodexModel) -> CodeModel:
     model = entry.model
     provider_id, model_name = split_provider_model_ref(model.provider_model_ref)
+    efforts = tuple(
+        "off" if effort == "none" else effort for effort in entry.reasoning_levels
+    )
     return CodeModel(
         id=model.provider_model_ref,
         display_name=model.display_name,
         provider_id=provider_id,
         model_name=model_name,
-        reasoning_efforts=tuple(
-            "off" if effort == "none" else effort for effort in entry.reasoning_levels
-        )
-        or ("off",),
+        reasoning_efforts=efforts if len(efforts) > 0 else ("off",),
         default_reasoning_effort=text_or(entry.default_reasoning_level, "off"),
         context_window_tokens=model.context_window_tokens,
     )

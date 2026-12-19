@@ -911,12 +911,9 @@ def test_latest_discovery_and_explicit_definitions_have_stable_precedence() -> N
         == "new"
     )
     explicit = request.model_copy(update={"tools": [SEARCH, declaration("current")]})
-    definitions = (
-        ResponsesToolAdapter(
-            explicit, ResponsesToolPolicy(client_tool_search=True)
-        ).request.tools
-        or []
-    )
+    definitions = ResponsesToolAdapter(
+        explicit, ResponsesToolPolicy(client_tool_search=True)
+    ).request.listed_tools
     assert (
         next(t for t in definitions if t.get("name") == "lookup")["description"]
         == "current"

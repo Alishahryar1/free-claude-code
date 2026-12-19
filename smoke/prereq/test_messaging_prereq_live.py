@@ -20,12 +20,10 @@ def test_telegram_bot_api_permissions(smoke_config: SmokeConfig) -> None:
     assert get_me.status_code == 200, get_me.text
     assert response_object(get_me)["ok"] is True
 
-    chat_id = os.getenv("FCC_SMOKE_TELEGRAM_CHAT_ID") or (
-        smoke_config.settings.allowed_telegram_user_id
-        if smoke_config.settings.allowed_telegram_user_id is not None
-        else ""
-    )
-    if chat_id == "":
+    chat_id = os.getenv("FCC_SMOKE_TELEGRAM_CHAT_ID")
+    if chat_id in (None, ""):
+        chat_id = smoke_config.settings.allowed_telegram_user_id
+    if chat_id in (None, ""):
         pytest.skip("FCC_SMOKE_TELEGRAM_CHAT_ID or ALLOWED_TELEGRAM_USER_ID required")
 
     marker = f"FCC smoke {int(time.time())}"

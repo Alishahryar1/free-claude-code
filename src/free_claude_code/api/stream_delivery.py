@@ -87,7 +87,8 @@ class PublicResponseStream(AsyncIterator[str]):
         except (Exception, BaseExceptionGroup) as exc:
             self._done = True
             self._publication.discard_held_starts()
-            failure = find_execution_failure(exc) or exc
+            match = find_execution_failure(exc)
+            failure = match if match is not None else exc
             if self._terminal_frame is None:
                 raise
             if self._terminal_failure_observer is not None:

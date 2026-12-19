@@ -31,7 +31,8 @@ def _routes_requests(key: str) -> bool:
 
 
 def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
-    config = Path(base_env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    directory = base_env.get("CLAUDE_CONFIG_DIR")
+    config = Path(directory) if directory not in (None, "") else Path.home() / ".claude"
     project = Path.cwd() / ".claude"
     found = []
     for path in dict.fromkeys(

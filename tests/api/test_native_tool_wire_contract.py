@@ -239,7 +239,7 @@ async def test_native_chat_never_releases_calls_without_unambiguous_ids(
     output = [event.data for event in parse_sse_text("".join(frames))]
     assert any("error" in event for event in output)
     assert not any(
-        (object_payload(object_payload(choice).get("delta") or {})).get("tool_calls")
+        (object_payload(object_payload(choice).get("delta", {}))).get("tool_calls")
         for event in output
         for choice in array_payload(event.get("choices", []))
     )

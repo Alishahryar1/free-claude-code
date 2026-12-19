@@ -175,9 +175,10 @@ def create_app(services: ApiServices) -> FastAPI:
         request: Request, exc: ApplicationError
     ) -> JSONResponse:
         """Serialize defensive application failures in the selected wire protocol."""
+        api = generation_api(request.url.path)
         return ordinary_application_error_response(
             exc,
-            wire_api=generation_api(request.url.path) or "messages",
+            wire_api=api if api is not None else "messages",
             request_id=get_request_id(request),
         )
 

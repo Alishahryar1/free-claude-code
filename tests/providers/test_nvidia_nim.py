@@ -807,7 +807,7 @@ async def test_stream_messages_retries_without_chat_template_kwargs_issue_993(
 
     assert "chat_template" not in first_extra
     assert first_extra["chat_template_kwargs"] == {"custom": "value"}
-    second_extra = second_kwargs.get("extra_body") or {}
+    second_extra: JsonObject = second_kwargs.get("extra_body", {})
     assert "chat_template" not in second_extra
     assert "chat_template_kwargs" not in second_extra
 

@@ -47,10 +47,14 @@ class FakeProvider:
         self.requests: list[MessagesRequest] = []
         self.responses_requests: list[OpenAIResponsesRequest] = []
         self.calls: list[ProviderCall] = []
-        self.events = events or [
-            'event: message_start\ndata: {"type":"message_start"}\n\n',
-            'event: message_stop\ndata: {"type":"message_stop"}\n\n',
-        ]
+        self.events = (
+            events
+            if events is not None
+            else [
+                'event: message_start\ndata: {"type":"message_start"}\n\n',
+                'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+            ]
+        )
 
     async def cleanup(self) -> None:
         return None

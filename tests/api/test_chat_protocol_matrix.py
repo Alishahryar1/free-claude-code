@@ -75,10 +75,7 @@ def test_chat_http_dispatch_preserves_controls_credentials_and_public_model(
             assert (
                 "".join(
                     string_payload(
-                        object_payload(object_payload(choice).get("delta", {})).get(
-                            "content"
-                        )
-                        or ""
+                        object_payload(choice.get("delta", {})).get("content", "")
                     )
                     for value in values
                     for choice in object_array(object_payload(value).get("choices", []))

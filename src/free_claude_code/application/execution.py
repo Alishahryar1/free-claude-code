@@ -65,7 +65,11 @@ class ProviderExecutor:
         model_info_lookup: ModelInfoLookup | None = None,
     ) -> None:
         self._provider_resolver = provider_resolver
-        self._model_info_lookup = model_info_lookup or (lambda _provider, _model: None)
+        self._model_info_lookup = (
+            model_info_lookup
+            if model_info_lookup is not None
+            else (lambda _provider, _model: None)
+        )
         self._token_counter = token_counter
         self._responses_token_counter = responses_token_counter
         self._generation_id = generation_id

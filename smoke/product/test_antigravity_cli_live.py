@@ -330,7 +330,7 @@ def test_native_launcher_session_tools_and_resume(
             )
         _ = (tmp_path / f"{phase}.stdout.txt").write_bytes(out)
         _ = (tmp_path / f"{phase}.stderr.txt").write_bytes(err)
-        assert process.returncode == 0, err.decode(errors="replace") or out.decode(
+        assert process.returncode == 0, (err if len(err) > 0 else out).decode(
             errors="replace"
         )
         assert token not in (out + err).decode(errors="replace")
