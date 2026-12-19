@@ -26,7 +26,7 @@ from tests.assertions import (
     cancel_pending,
 )
 from tests.mock_calls import keyword_arguments, positional_arguments
-from tests.providers.support import bound_controller
+from tests.providers.admission_support import capture_bindings
 from tests.runtime.catalog_support import (
     CatalogProvider,
     finish_discovery,
@@ -466,9 +466,12 @@ async def test_hot_replacement_shares_admission_and_retires_clients() -> None:
         client_closes.append(close)
         return MagicMock(close=close)
 
-    with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-        side_effect=create_client,
+    with (
+        patch(
+            "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
+            side_effect=create_client,
+        ),
+        capture_bindings("nvidia_nim") as bindings,
     ):
         manager = ProviderRuntimeManager(first_settings)
         old_lease = await manager.acquire()
@@ -484,9 +487,8 @@ async def test_hot_replacement_shares_admission_and_retires_clients() -> None:
             assert isinstance(old_provider, NvidiaNimProvider)
             assert isinstance(new_provider, NvidiaNimProvider)
             assert new_provider is not old_provider
-            assert bound_controller(new_provider._admission) is bound_controller(
-                old_provider._admission
-            )
+            first_binding, second_binding = bindings
+            assert first_binding.controller is second_binding.controller
             assert (await old_lease.resolve_provider("nvidia_nim")) is old_provider
             client_closes[0].assert_not_awaited()
 

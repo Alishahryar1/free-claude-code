@@ -13,6 +13,7 @@ import httpx
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import (
+    ProviderAdmission,
     ProviderAdmissionController,
     ProviderAttempt,
     ProviderExecution,
@@ -54,6 +55,30 @@ def capture_timers() -> Generator[list[ScheduledTimer]]:
 
     with patch.object(loop, "call_later", schedule):
         yield timers
+
+
+@dataclass(frozen=True)
+class ClientBinding:
+    controller: ProviderAdmissionController
+    admission: ProviderAdmission
+
+
+@contextmanager
+def capture_bindings(provider_id: str | None = None) -> Generator[list[ClientBinding]]:
+    """Record real credential bindings when the runtime assembles its clients."""
+    bindings: list[ClientBinding] = []
+    for_key = ProviderAdmissionController.for_key
+
+    def bind(
+        controller: ProviderAdmissionController, api_key_number: int
+    ) -> ProviderAdmission:
+        admission = for_key(controller, api_key_number)
+        if provider_id is None or controller.provider_name == provider_id:
+            bindings.append(ClientBinding(controller, admission))
+        return admission
+
+    with patch.object(ProviderAdmissionController, "for_key", bind):
+        yield bindings
 
 
 def admission_controller(

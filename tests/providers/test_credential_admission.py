@@ -14,7 +14,7 @@ from free_claude_code.providers.admission_registry import ProviderAdmissionRegis
 from free_claude_code.providers.groq import GroqProvider
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from free_claude_code.providers.runtime import ProviderRuntime
-from tests.providers.admission_support import capture_timers
+from tests.providers.admission_support import capture_bindings, capture_timers
 
 
 @pytest.mark.asyncio
@@ -38,20 +38,24 @@ async def test_models_and_credentials_share_capacity_and_limit_updates(
     pending = None
     first_attempt = second_attempt = None
     try:
-        first = await runtime.resolve_provider("groq", 1)
-        second = await runtime.resolve_provider("groq", second_key)
+        with capture_bindings("groq") as bindings:
+            first = await runtime.resolve_provider("groq", 1)
+            second = await runtime.resolve_provider("groq", second_key)
         assert isinstance(first, GroqProvider)
         assert isinstance(second, GroqProvider)
-        first_attempt = await first._admission.start_execution(
-            model="first"
-        ).open_attempt(ProviderOperationKind.GENERATION)
+        assert (first is second) == (second_key == 1)
+        assert len(bindings) == (1 if first is second else 2)
+        first_execution = bindings[0].admission.start_execution(model="first")
+        second_execution = bindings[-1].admission.start_execution(model="second")
+        assert second_execution.api_key_number == second_key
+        first_attempt = await first_execution.open_attempt(
+            ProviderOperationKind.GENERATION
+        )
         await first_attempt.accept()
         if protection == "rate":
             await first_attempt.aclose()
         pending = asyncio.create_task(
-            second._admission.start_execution(model="second").open_attempt(
-                ProviderOperationKind.GENERATION
-            )
+            second_execution.open_attempt(ProviderOperationKind.GENERATION)
         )
         await asyncio.sleep(0)
         assert not pending.done(), f"another model bypassed provider {protection}"
@@ -99,20 +103,27 @@ async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
     pending = None
     old_attempt = healthy_attempt = None
     try:
-        old_first = await old_runtime.resolve_provider("groq", 1)
-        healthy = await new_runtime.resolve_provider("groq", 1)
-        same_credential = await new_runtime.resolve_provider("groq", 2)
-        assert isinstance(old_first, GroqProvider)
-        assert isinstance(healthy, GroqProvider)
-        assert isinstance(same_credential, GroqProvider)
-        moved = same_credential._admission.start_execution(model="model")
+        with capture_bindings("groq") as bindings:
+            assert isinstance(
+                await old_runtime.resolve_provider("groq", 1), GroqProvider
+            )
+            assert isinstance(
+                await new_runtime.resolve_provider("groq", 1), GroqProvider
+            )
+            assert isinstance(
+                await new_runtime.resolve_provider("groq", 2), GroqProvider
+            )
+        old_first, healthy, same_credential = bindings
+        assert old_first.controller is same_credential.controller
+        assert old_first.controller is not healthy.controller
+        moved = same_credential.admission.start_execution(model="model")
         async with await moved.open_attempt(
             ProviderOperationKind.GENERATION
         ) as attempt:
             await attempt.accept()
         moved.succeed()
 
-        execution = old_first._admission.start_execution(model="model")
+        execution = old_first.admission.start_execution(model="model")
         old_attempt = await execution.open_attempt(ProviderOperationKind.GENERATION)
         response = httpx.Response(
             503,
@@ -136,7 +147,7 @@ async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
         (timer,) = timers
         await old_runtime.cleanup()
         assert not timer.handle.cancelled()
-        blocked = same_credential._admission.start_execution(model="model")
+        blocked = same_credential.admission.start_execution(model="model")
         same_route = blocked.open_attempt(ProviderOperationKind.GENERATION)
         if retry_after == "3600":
             with pytest.raises(ProviderRecoveryExhausted):
@@ -147,7 +158,7 @@ async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
             assert not pending.done(), "moving a credential bypassed its recovery"
         assert blocked.attempts_started == 0
         healthy_attempt = await asyncio.wait_for(
-            healthy._admission.start_execution(model="model").open_attempt(
+            healthy.admission.start_execution(model="model").open_attempt(
                 ProviderOperationKind.GENERATION
             ),
             1,

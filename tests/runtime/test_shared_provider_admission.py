@@ -21,6 +21,7 @@ from free_claude_code.runtime.provider_manager import (
 )
 from tests.assertions import cancel_pending
 from tests.providers.admission_support import (
+    capture_bindings,
     capture_timers,
     http_status_error,
     open_generation_attempt,
@@ -59,8 +60,10 @@ async def test_replacement_cannot_bypass_existing_protection(protection: str) ->
     pending = None
     old_attempt = None
     try:
-        old = await resolve_nim(old_lease)
-        old_attempt = await old._admission.start_execution(model="model").open_attempt(
+        with capture_bindings("nvidia_nim") as bindings:
+            _ = await resolve_nim(old_lease)
+        (old,) = bindings
+        old_attempt = await old.admission.start_execution(model="model").open_attempt(
             ProviderOperationKind.GENERATION
         )
         if protection == "recovery":
@@ -79,14 +82,16 @@ async def test_replacement_cannot_bypass_existing_protection(protection: str) ->
         if protection != "concurrency":
             await old_attempt.aclose()
 
-        await manager.replace(
-            settings.model_copy(update={"log_raw_sse_events": True}),
-            commit=AsyncMock(),
-        )
-        new_lease = await manager.acquire()
-        new = await resolve_nim(new_lease)
+        with capture_bindings("nvidia_nim") as bindings:
+            await manager.replace(
+                settings.model_copy(update={"log_raw_sse_events": True}),
+                commit=AsyncMock(),
+            )
+            new_lease = await manager.acquire()
+            _ = await resolve_nim(new_lease)
+        (new,) = bindings
         pending = asyncio.create_task(
-            new._admission.start_execution(model="model").open_attempt(
+            new.admission.start_execution(model="model").open_attempt(
                 ProviderOperationKind.GENERATION
             )
         )
@@ -199,24 +204,27 @@ async def test_old_lazy_construction_uses_current_limits_and_survives_retirement
     )
     manager = ProviderRuntimeManager(settings)
     old_lease = await manager.acquire()
-    await manager.replace(
-        settings.model_copy(update={"provider_max_concurrency": 2}),
-        commit=AsyncMock(),
-    )
-    old = await resolve_nim(old_lease)
-    new_lease = await manager.acquire()
-    new = await resolve_nim(new_lease)
-    first = await old._admission.start_execution(model="model").open_attempt(
+    with capture_bindings("nvidia_nim") as bindings:
+        await manager.replace(
+            settings.model_copy(update={"provider_max_concurrency": 2}),
+            commit=AsyncMock(),
+        )
+        new_lease = await manager.acquire()
+        _ = await resolve_nim(new_lease)
+        _ = await resolve_nim(old_lease)
+    new, old = bindings
+    assert new.controller is old.controller
+    first = await old.admission.start_execution(model="model").open_attempt(
         ProviderOperationKind.GENERATION
     )
     second = await asyncio.wait_for(
-        new._admission.start_execution(model="model").open_attempt(
+        new.admission.start_execution(model="model").open_attempt(
             ProviderOperationKind.GENERATION
         ),
         1,
     )
     blocked = asyncio.create_task(
-        new._admission.start_execution(model="model").open_attempt(
+        new.admission.start_execution(model="model").open_attempt(
             ProviderOperationKind.GENERATION
         )
     )
@@ -228,7 +236,7 @@ async def test_old_lazy_construction_uses_current_limits_and_survives_retirement
     await second.aclose()
     await old_lease.release()
     await asyncio.wait_for(
-        new._admission.start_execution(model="model").run_call(
+        new.admission.start_execution(model="model").run_call(
             AsyncMock(return_value="ok"),
             operation_kind=ProviderOperationKind.GENERATION,
         ),

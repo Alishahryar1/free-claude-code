@@ -86,7 +86,7 @@ from free_claude_code.providers.runtime import (
 )
 from free_claude_code.providers.vertex import VertexProvider
 from tests.assertions import cancel_and_assert_cancelled
-from tests.providers.support import bound_controller
+from tests.providers.admission_support import capture_bindings
 
 _BASE_ENV: dict[str, object] = {
     "MODEL": "nvidia_nim/meta/llama3",
@@ -1523,13 +1523,17 @@ async def test_provider_runtime_provider_owns_one_admission_controller() -> None
         ),
     )
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with (
+        patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"),
+        capture_bindings() as bindings,
+    ):
         first = await runtime.resolve_provider("nvidia_nim")
         second = await runtime.resolve_provider("nvidia_nim")
 
     assert isinstance(first, NvidiaNimProvider)
     assert isinstance(second, NvidiaNimProvider)
-    assert first._admission is second._admission
+    assert first is second
+    assert len(bindings) == 1
 
 
 @pytest.mark.asyncio
@@ -1547,14 +1551,18 @@ async def test_separate_provider_runtimes_never_share_admission_controllers() ->
         ),
     )
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with (
+        patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"),
+        capture_bindings() as bindings,
+    ):
         first = await first_runtime.resolve_provider("nvidia_nim")
         second = await second_runtime.resolve_provider("nvidia_nim")
 
     assert isinstance(first, NvidiaNimProvider)
     assert isinstance(second, NvidiaNimProvider)
     assert first is not second
-    assert bound_controller(first._admission) is not bound_controller(second._admission)
+    first_binding, second_binding = bindings
+    assert first_binding.controller is not second_binding.controller
 
 
 @pytest.mark.asyncio
@@ -1566,15 +1574,17 @@ async def test_different_providers_have_independent_admission_controllers() -> N
         ),
     )
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with (
+        patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"),
+        capture_bindings() as bindings,
+    ):
         nim = await runtime.resolve_provider("nvidia_nim")
         open_router = await runtime.resolve_provider("open_router")
 
     assert isinstance(nim, NvidiaNimProvider)
     assert isinstance(open_router, OpenRouterProvider)
-    assert bound_controller(nim._admission) is not bound_controller(
-        open_router._admission
-    )
+    nim_binding, router_binding = bindings
+    assert nim_binding.controller is not router_binding.controller
 
 
 @pytest.mark.asyncio

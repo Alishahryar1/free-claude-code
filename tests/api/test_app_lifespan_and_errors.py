@@ -35,7 +35,7 @@ from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.api.support import create_test_app
 from tests.assertions import record_extra
 from tests.mock_calls import positional_arguments
-from tests.providers.support import bound_controller
+from tests.providers.admission_support import capture_bindings
 from tests.wire_payload import object_payload, response_object
 
 
@@ -515,14 +515,14 @@ async def test_bootstrap_constructs_isolated_runtime_resource_graphs(
     first_lease = await first.runtime.provider_manager.acquire()
     second_lease = await second.runtime.provider_manager.acquire()
     try:
-        first_provider = await first_lease.resolve_provider("nvidia_nim")
-        second_provider = await second_lease.resolve_provider("nvidia_nim")
+        with capture_bindings("nvidia_nim") as bindings:
+            first_provider = await first_lease.resolve_provider("nvidia_nim")
+            second_provider = await second_lease.resolve_provider("nvidia_nim")
 
         assert isinstance(first_provider, NvidiaNimProvider)
         assert isinstance(second_provider, NvidiaNimProvider)
-        assert bound_controller(first_provider._admission) is not bound_controller(
-            second_provider._admission
-        )
+        first_binding, second_binding = bindings
+        assert first_binding.controller is not second_binding.controller
         assert messaging.call_count == 2
         for creation in messaging.call_args_list:
             assert creation.kwargs["transcriber"] is None

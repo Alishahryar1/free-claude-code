@@ -13,6 +13,7 @@ from free_claude_code.config.custom_providers import CustomProviderDefinition
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.groq import GroqProvider
@@ -24,7 +25,7 @@ from free_claude_code.providers.runtime.config import (
 )
 from tests.api.support import ApiTestRuntime
 from tests.factories import capture_instances
-from tests.providers.support import bound_controller
+from tests.providers.admission_support import capture_bindings, trace_events
 
 KEYS = ["synthetic-first", "synthetic-second", "synthetic-third"]
 
@@ -74,6 +75,7 @@ def clients() -> Generator[list[AsyncOpenAI]]:
 @pytest.mark.asyncio
 async def test_concurrent_resolutions_coalesce_by_provider_and_key(
     clients: list[AsyncOpenAI],
+    traces: list[TraceFields],
 ) -> None:
     settings = settings_from_env({"GROQ_API_KEY": KEYS})
     runtime = ProviderRuntime(
@@ -81,12 +83,13 @@ async def test_concurrent_resolutions_coalesce_by_provider_and_key(
         ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
     )
     try:
-        first, second, second_again, third = await asyncio.gather(
-            runtime.resolve_provider("groq", 1),
-            runtime.resolve_provider("groq", 2),
-            runtime.resolve_provider("groq", 2),
-            runtime.resolve_provider("groq", 3),
-        )
+        with capture_bindings("groq") as bindings:
+            first, second, second_again, third = await asyncio.gather(
+                runtime.resolve_provider("groq", 1),
+                runtime.resolve_provider("groq", 2),
+                runtime.resolve_provider("groq", 2),
+                runtime.resolve_provider("groq", 3),
+            )
         assert isinstance(first, GroqProvider)
         assert isinstance(second, GroqProvider)
         assert isinstance(third, GroqProvider)
@@ -110,9 +113,12 @@ async def test_concurrent_resolutions_coalesce_by_provider_and_key(
                 _ = await provider.list_model_infos()
         assert authorizations == [f"Bearer {key}" for key in KEYS]
         assert runtime.is_cached("groq") and runtime.is_cached("groq", 2)
-        assert (
-            len({bound_controller(p._admission) for p in (first, second, third)}) == 3
-        )
+        assert [
+            event["api_key_number"]
+            for event in trace_events(traces, "provider.attempt.started")
+        ] == [1, 2, 3]
+        assert len(bindings) == 3
+        assert len({binding.controller for binding in bindings}) == 3
     finally:
         await runtime.cleanup()
     assert not runtime.is_cached("groq")
