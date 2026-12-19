@@ -46,8 +46,8 @@ def _exercise_server_logging(
             begin_shutdown=lambda: None,
             close=AsyncMock(return_value=True),
         )
-        runtime.http_started.side_effect = lambda: ApplicationRuntime.http_started(
-            runtime
+        runtime.http_started = MagicMock(
+            side_effect=lambda: ApplicationRuntime.http_started(runtime)
         )
         return SimpleNamespace(runtime=runtime)
 

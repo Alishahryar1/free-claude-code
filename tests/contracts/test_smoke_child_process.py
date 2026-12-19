@@ -13,7 +13,7 @@ from free_claude_code.config import env_migrations, paths
 from free_claude_code.config.env_migrations import atomic_write_managed_config
 from free_claude_code.config.loader import ManagedConfigStore
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, is_wire_dict
 from smoke.lib import child_process
 from smoke.lib import e2e as smoke_e2e
 from smoke.lib import http as smoke_http
@@ -151,9 +151,8 @@ def test_start_server_disables_cli_admin_browser(
     with smoke_server.start_server(config):
         pass
 
-    env_obj = captured["env"]
-    assert isinstance(env_obj, dict)
-    env = {str(key): value for key, value in env_obj.items()}
+    env = captured["env"]
+    assert is_wire_dict(env)
     assert env["FCC_OPEN_BROWSER"] == "0"
     assert env["HOST"] == "127.0.0.1"
     assert env["PORT"] == "4567"

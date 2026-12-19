@@ -26,7 +26,7 @@ from free_claude_code.runtime.sqlite_database import (
     required_column,
 )
 from tests.assertions import require_present
-from tests.messaging.doubles import MockPlatform
+from tests.messaging.doubles import MockCliManager, MockPlatform
 from tests.wire_payload import object_payload
 
 pytestmark = pytest.mark.asyncio
@@ -906,7 +906,7 @@ async def test_shutdown_drains_workers_even_when_interruption_cannot_be_saved(
     storage: SQLiteMessagingStore, mock_platform: MockPlatform
 ) -> None:
     started, stopped = asyncio.Event(), asyncio.Event()
-    cli = AsyncMock()
+    cli = MockCliManager()
     workflow = MessagingWorkflow(mock_platform, cli, storage, platform_name="telegram")
 
     async def process(claim: NodeClaim) -> None:

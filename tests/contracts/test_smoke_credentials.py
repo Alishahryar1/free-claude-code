@@ -10,6 +10,7 @@ import pytest
 
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
+from free_claude_code.core.json_types import is_wire_dict
 from smoke.lib.config import SmokeConfig, redacted
 from smoke.product import test_codex_modes_product_live as codex_smoke
 
@@ -113,7 +114,7 @@ def test_live_codex_smoke_exports_first_key_as_subprocess_text(
 
     def capture(command: object, **kwargs: object) -> Never:
         env = kwargs["env"]
-        assert isinstance(env, dict)
+        assert is_wire_dict(env)
         assert env["OPENROUTER_API_KEY"] == "synthetic-first"
         assert all(isinstance(value, str) for value in env.values())
         raise CapturedLaunch

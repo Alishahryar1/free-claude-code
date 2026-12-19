@@ -257,8 +257,7 @@ async def test_codex_publication_failure_does_not_block_vscode(
 ) -> None:
     await runtime.integrations.connect_vscode_chat()
     await settle(runtime)
-    publisher = MagicMock()
-    publisher.publish.side_effect = PermissionError("denied")
+    publisher = MagicMock(publish=MagicMock(side_effect=PermissionError("denied")))
     runtime.provider_manager._model_catalog_publisher = publisher
     runtime.provider_manager.cache_model_infos(
         "nvidia_nim", (ProviderModelInfo("new"),)

@@ -110,7 +110,7 @@ def test_interrupt_kills_and_waits_for_registered_child_before_cleanup(
     launch_capture: LaunchCapture,
 ) -> None:
     process = Mock(pid=12345)
-    process.wait.side_effect = (KeyboardInterrupt(), 0)
+    process.wait = Mock(side_effect=(KeyboardInterrupt(), 0))
     events: list[str] = []
 
     def kill(pid: int) -> None:

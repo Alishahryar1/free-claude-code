@@ -1,10 +1,10 @@
 """Tests for streaming error handling in providers/nvidia_nim/client.py."""
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Never, override
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import httpx2
@@ -156,33 +156,20 @@ def _make_request(
 def _make_chunk(
     content: str | None = None,
     finish_reason: str | None = None,
-    tool_calls: Sequence[SimpleNamespace | MagicMock] | None = None,
+    tool_calls: list[JsonObject] | None = None,
     reasoning_content: str | None = None,
 ) -> ChatCompletionChunk:
     from openai._models import construct_type
     from openai.types.chat import ChatCompletionChunk
     from openai.types.chat.chat_completion_chunk import Choice
 
-    calls = [
-        tool
-        if isinstance(tool, dict)
-        else {
-            "index": tool.index,
-            "id": tool.id,
-            "function": {
-                "name": tool.function.name,
-                "arguments": tool.function.arguments,
-            },
-        }
-        for tool in tool_calls or []
-    ]
     choice = construct_type(
         type_=Choice,
         value={
             "index": 0,
             "delta": {
                 "content": content,
-                "tool_calls": calls or None,
+                "tool_calls": tool_calls,
                 "reasoning_content": reasoning_content,
             },
             "finish_reason": finish_reason,
@@ -237,13 +224,11 @@ def _make_tool_calls_chunk(
     *, name: str | None, arguments: str, tool_id: str | None, index: int = 0
 ) -> ChatCompletionChunk:
     """Single OpenAI-style tool_calls delta (starts a native streamed tool block)."""
-    tc = MagicMock()
-    tc.index = index
-    tc.id = tool_id
-    fn = MagicMock()
-    fn.name = name
-    fn.arguments = arguments
-    tc.function = fn
+    tc: JsonObject = {
+        "index": index,
+        "id": tool_id,
+        "function": {"name": name, "arguments": arguments},
+    }
     return _make_chunk(tool_calls=[tc])
 
 
@@ -1990,12 +1975,9 @@ async def test_openai_compat_stream_ends_with_contract_when_tool_name_never_arri
     """Nameless / incomplete tool-call buffer must not break Anthropic stream contract."""
     provider = _make_provider()
     request = _make_request()
-    tc0 = SimpleNamespace(
-        index=0,
-        id="call_inc",
-        function=SimpleNamespace(name=None, arguments="{}"),
+    stream_mock = AsyncStreamMock(
+        [_make_tool_calls_chunk(name=None, arguments="{}", tool_id="call_inc")]
     )
-    stream_mock = AsyncStreamMock([_make_chunk(tool_calls=[tc0])])
     with (
         patch.object(
             provider._client.chat.completions,

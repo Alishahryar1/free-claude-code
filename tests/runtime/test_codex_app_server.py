@@ -91,21 +91,26 @@ def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FactoryPeer
 
 @pytest.fixture
 def factory_runtime() -> MagicMock:
-    runtime = MagicMock(spec=RequestRuntimePort)
-    runtime.current_settings.return_value = Settings(
+    settings = Settings(
         model="nvidia_nim/default", port=8182, proxy_auth_token="factory-token"
     )
-    runtime.cached_model_info.return_value = None
-    runtime.cached_prefixed_model_infos.return_value = (
+    models = (
         ProviderModelInfo(
             "open_router/selected", supports_thinking=False, context_window_tokens=32000
         ),
     )
-    runtime.wait_for_model_catalog.return_value = ModelCatalogSnapshot(
-        runtime.current_settings(), runtime.cached_prefixed_model_infos()
+    return MagicMock(
+        spec_set=RequestRuntimePort,
+        current_settings=MagicMock(return_value=settings),
+        cached_model_info=MagicMock(return_value=None),
+        cached_prefixed_model_infos=MagicMock(return_value=models),
+        wait_for_model_catalog=AsyncMock(
+            return_value=ModelCatalogSnapshot(settings, models)
+        ),
+        acquire=AsyncMock(
+            side_effect=AssertionError("Setup must not acquire a provider")
+        ),
     )
-    runtime.acquire.side_effect = AssertionError("Setup must not acquire a provider")
-    return runtime
 
 
 @pytest.mark.asyncio

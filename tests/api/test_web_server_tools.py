@@ -2,6 +2,7 @@ import asyncio
 import json
 import socket
 from collections.abc import AsyncGenerator, AsyncIterator
+from types import SimpleNamespace
 from typing import Never, override
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -2014,7 +2015,7 @@ def _aiohttp_response(
     async def iter_chunked(_n: int) -> AsyncIterator[bytes]:
         yield body
 
-    r.content.iter_chunked = MagicMock(side_effect=iter_chunked)
+    r.content = SimpleNamespace(iter_chunked=iter_chunked)
     return r
 
 
@@ -2034,13 +2035,13 @@ def _aiohttp_client_session_patch(
         cm.__aexit__ = AsyncMock(return_value=None)
         return cm
 
-    session = MagicMock()
-    session.get = MagicMock(side_effect=get_side)
+    get = MagicMock(side_effect=get_side)
+    session = MagicMock(get=get)
 
     client_cm = MagicMock()
     client_cm.__aenter__ = AsyncMock(return_value=session)
     client_cm.__aexit__ = AsyncMock(return_value=None)
-    return client_cm, session
+    return client_cm, get
 
 
 @pytest.mark.asyncio
@@ -2073,10 +2074,9 @@ async def test_web_fetch_pins_validated_addresses_for_every_redirect(
     connectors = []
 
     def connector(**kwargs: object) -> MagicMock:
-        value = MagicMock()
-        value.close = AsyncMock()
-        connectors.append((kwargs["resolver"], value))
-        return value
+        close = AsyncMock()
+        connectors.append((kwargs["resolver"], close))
+        return MagicMock(close=close)
 
     with (
         patch(
@@ -2094,13 +2094,13 @@ async def test_web_fetch_pins_validated_addresses_for_every_redirect(
 
     assert result.data == "done"
     assert resolved_hosts == ["first.example", "next.example"]
-    for (resolver, value), expected in zip(
+    for (resolver, close), expected in zip(
         connectors, ["8.8.8.8", "1.1.1.1"], strict=True
     ):
         assert isinstance(resolver, AbstractResolver)
         pinned = await resolver.resolve("ignored.example", 443)
         assert [row["host"] for row in pinned] == [expected]
-        value.close.assert_awaited_once()
+        close.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -2109,7 +2109,7 @@ async def test_run_web_fetch_follows_redirect_when_each_hop_is_allowed() -> None
         302, url="http://8.8.8.8/start", location="/final", body=b""
     )
     res_ok = _aiohttp_response(200, url="http://8.8.8.8/final", body=b"hello world")
-    client_cm, session = _aiohttp_client_session_patch(res_redirect, res_ok)
+    client_cm, get = _aiohttp_client_session_patch(res_redirect, res_ok)
     with patch(
         "free_claude_code.runtime.web_tools.client.ClientSession",
         return_value=client_cm,
@@ -2119,7 +2119,7 @@ async def test_run_web_fetch_follows_redirect_when_each_hop_is_allowed() -> None
         )
 
     assert out.data == "hello world"
-    assert session.get.call_count == 2
+    assert get.call_count == 2
 
 
 @pytest.mark.asyncio
@@ -2150,7 +2150,7 @@ async def test_run_web_fetch_redirect_to_blocked_host_raises() -> None:
         location="http://127.0.0.1/secret",
         body=b"",
     )
-    client_cm, session = _aiohttp_client_session_patch(res_redirect)
+    client_cm, get = _aiohttp_client_session_patch(res_redirect)
     with (
         patch(
             "free_claude_code.runtime.web_tools.client.ClientSession",
@@ -2160,7 +2160,7 @@ async def test_run_web_fetch_redirect_to_blocked_host_raises() -> None:
     ):
         await HTTPWebToolsClient().fetch("http://8.8.8.8/start", egress=_STRICT_EGRESS)
 
-    session.get.assert_called_once()
+    get.assert_called_once()
 
 
 @pytest.mark.asyncio

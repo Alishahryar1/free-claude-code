@@ -21,7 +21,13 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.async_iterators import AsyncCloseable
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    is_list_or_tuple,
+    is_wire_dict,
+    json_text,
+)
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
@@ -111,9 +117,9 @@ def sdk_chat_chunk(value: object) -> ChatCompletionChunk:
         if isinstance(item, BaseModel):
             data: JsonObject = item.model_dump(mode="json")
             return data
-        if isinstance(item, dict):
-            return {key: plain(value) for key, value in item.items()}
-        if isinstance(item, (list, tuple)):
+        if is_wire_dict(item):
+            return {json_text(key): plain(value) for key, value in item.items()}
+        if is_list_or_tuple(item):
             return [plain(value) for value in item]
         assert item is None or isinstance(item, (str, int, float, bool)), type(item)
         return item

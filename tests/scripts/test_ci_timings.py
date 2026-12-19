@@ -11,7 +11,7 @@ from typing import Never, override
 
 import pytest
 
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonValue, is_wire_dict
 from scripts import ci_timings as timing
 from scripts.ci_shards import RUNNERS, matrix
 from scripts.ci_timings import Run
@@ -48,11 +48,12 @@ class FakeGitHub(timing.GitHub):
         runs: Sequence[timing._WorkflowRun] = (),
         artifacts: dict[int, list[timing._Artifact]] | None = None,
         blobs: dict[int, bytes] | None = None,
-    ):
+    ) -> None:
+        super().__init__("owner/repo")
         self.runs = list(runs)
         self.by_run = artifacts or {}
         self.blobs = blobs or {}
-        self.downloaded = []
+        self.downloaded: list[int] = []
         self.queried_history = False
 
     @override
@@ -186,8 +187,8 @@ def test_rerun_rejects_unusable_existing_input(
         manifest["sha"] = "b" * 40
     if problem == "matrix":
         matrices = manifest["matrices"]
-        assert isinstance(matrices, dict)
-        matrices["pytest"] = matrix(dict.fromkeys(RUNNERS, 1))
+        assert is_wire_dict(matrices)
+        manifest["matrices"] = {**matrices, "pytest": matrix(dict.fromkeys(RUNNERS, 1))}
     github = FakeGitHub(
         artifacts={
             100: [artifact(42, timing.INPUT_NAME)]
@@ -353,7 +354,7 @@ def test_commands_copy_record_and_merge_real_files_with_same_input_on_partial_re
     baseline = root / "baseline"
     timing.write_bundle(baseline, run.manifest("input"), maps())
     matrices = run.matrices
-    assert isinstance(matrices, dict)
+    assert is_wire_dict(matrices)
     env = {
         "GITHUB_RUN_ID": str(run.run_id),
         "GITHUB_RUN_ATTEMPT": "1",
@@ -362,8 +363,8 @@ def test_commands_copy_record_and_merge_real_files_with_same_input_on_partial_re
         "CI_TIMINGS_INPUT_ID": "42",
         "GITHUB_OUTPUT": str(tmp_path / "output"),
         **{
-            f"CI_{suite.upper()}_MATRIX": json.dumps(value)
-            for suite, value in matrices.items()
+            f"CI_{suite.upper()}_MATRIX": json.dumps(matrices[suite])
+            for suite in timing.SUITES
         },
     }
     for key, value in env.items():

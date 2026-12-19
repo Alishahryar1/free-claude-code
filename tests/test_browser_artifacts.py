@@ -39,26 +39,24 @@ def test_artifact_retention(
         "--full-page-screenshot": True,
         "--video": "off",
     }
-    config = Mock()
-    config.getoption.side_effect = options.__getitem__
+    config = Mock(getoption=Mock(side_effect=options.__getitem__))
     node = SimpleNamespace(nodeid="example")
     if outcome in {"passed", "failed"}:
         node.rep_call = SimpleNamespace(passed=outcome == "passed")
     request = Mock(config=config, node=node)
     output = tmp_path / "output"
-    context = Mock()
-    page = Mock()
-    context.pages = [page]
 
     def save_trace(*, path: Path | None = None) -> None:
         if path is not None:
             Path(path).write_bytes(b"trace")
 
-    def save_screenshot(*, path: Path, **_kwargs) -> None:
+    def save_screenshot(*, path: Path, **_kwargs: object) -> None:
         Path(path).write_bytes(b"screenshot")
 
-    context.tracing.stop.side_effect = save_trace
-    page.screenshot.side_effect = save_screenshot
+    stop_trace = Mock(side_effect=save_trace)
+    screenshot_page = Mock(side_effect=save_screenshot)
+    page = Mock(screenshot=screenshot_page)
+    context = Mock(tracing=Mock(stop=stop_trace), pages=[page])
     staging = TemporaryDirectory(dir=tmp_path)
     with staging:
         recorder = ArtifactsRecorder(config, request, str(output), Mock(), staging)
@@ -71,5 +69,5 @@ def test_artifact_retention(
         assert len(list(output.glob("*.png"))) == png_count
         assert list(Path(staging.name).iterdir()) == []
         if outcome == "passed" and tracing != "on" and screenshot != "on":
-            context.tracing.stop.assert_called_once_with()
-            page.screenshot.assert_not_called()
+            stop_trace.assert_called_once_with()
+            screenshot_page.assert_not_called()

@@ -34,9 +34,10 @@ def _fake_riva_client(
             )
         ]
     )
-    asr_service = MagicMock()
-    asr_service.offline_recognize.return_value = response
-    auth = MagicMock()
+    recognize = MagicMock(return_value=response)
+    close_channel = MagicMock()
+    auth = SimpleNamespace(channel=SimpleNamespace(close=close_channel))
+    asr_service = SimpleNamespace(offline_recognize=recognize)
 
     client = _RivaClient(
         Auth=MagicMock(return_value=auth),
@@ -44,7 +45,7 @@ def _fake_riva_client(
         RecognitionConfig=MagicMock(return_value=_RECOGNITION_CONFIG),
     )
     riva = SimpleNamespace(__path__=[], client=client)
-    return riva, client, asr_service, auth
+    return riva, client, recognize, close_channel
 
 
 @pytest.mark.asyncio
@@ -57,7 +58,7 @@ async def test_nvidia_nim_transcriber_calls_riva_with_owned_configuration(
         model="openai/whisper-large-v3",
         api_key=" test-nim-key ",
     )
-    riva, client, asr_service, auth = _fake_riva_client(" hello from NIM ")
+    riva, client, recognize, close_channel = _fake_riva_client(" hello from NIM ")
 
     with patch.dict(
         "sys.modules",
@@ -79,11 +80,11 @@ async def test_nvidia_nim_transcriber_calls_riva_with_owned_configuration(
         max_alternatives=1,
         verbatim_transcripts=True,
     )
-    asr_service.offline_recognize.assert_called_once_with(
+    recognize.assert_called_once_with(
         b"audio bytes",
         _RECOGNITION_CONFIG,
     )
-    auth.channel.close.assert_called_once_with()
+    close_channel.assert_called_once_with()
 
 
 @pytest.mark.asyncio
@@ -96,8 +97,8 @@ async def test_nvidia_nim_transcriber_closes_channel_when_recognition_fails(
         model="openai/whisper-large-v3",
         api_key="test-nim-key",
     )
-    riva, client, asr_service, auth = _fake_riva_client("")
-    asr_service.offline_recognize.side_effect = RuntimeError("recognition failed")
+    riva, client, recognize, close_channel = _fake_riva_client("")
+    recognize.side_effect = RuntimeError("recognition failed")
 
     with (
         patch.dict(
@@ -108,7 +109,7 @@ async def test_nvidia_nim_transcriber_closes_channel_when_recognition_fails(
     ):
         await transcriber.transcribe(wav)
 
-    auth.channel.close.assert_called_once_with()
+    close_channel.assert_called_once_with()
 
 
 @pytest.mark.asyncio

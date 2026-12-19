@@ -429,6 +429,7 @@ def test_bootstrap_app_transparently_exposes_fastapi_interface() -> None:
 
 def test_bootstrap_wires_the_codex_catalog_publisher() -> None:
     publisher = MagicMock()
+    publisher.publish = MagicMock()
 
     with (
         patch("free_claude_code.runtime.bootstrap.configure_logging"),

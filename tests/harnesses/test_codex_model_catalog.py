@@ -1,11 +1,9 @@
-from collections.abc import Mapping
-from typing import cast
-
 from free_claude_code.cli.launchers.catalog_http import catalog_models_from_response
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.harnesses.codex_model_catalog import (
     build_codex_model_catalog,
 )
+from tests.wire_payload import object_array, string_payload
 
 
 def _models_payload(*model_ids: str) -> JsonObject:
@@ -23,23 +21,12 @@ def _models_payload(*model_ids: str) -> JsonObject:
     }
 
 
-def _catalog_models(catalog: Mapping[str, object]) -> list[Mapping[str, object]]:
-    models = catalog["models"]
-    assert isinstance(models, list)
-    catalog_models: list[Mapping[str, object]] = []
-    for model in models:
-        assert isinstance(model, Mapping)
-        catalog_models.append(cast(Mapping[str, object], model))
-    return catalog_models
+def _catalog_models(catalog: JsonObject) -> list[JsonObject]:
+    return object_array(catalog["models"])
 
 
-def _slugs(catalog: Mapping[str, object]) -> list[str]:
-    slugs: list[str] = []
-    for model in _catalog_models(catalog):
-        slug = model["slug"]
-        assert isinstance(slug, str)
-        slugs.append(slug)
-    return slugs
+def _slugs(catalog: JsonObject) -> list[str]:
+    return [string_payload(model["slug"]) for model in _catalog_models(catalog)]
 
 
 def test_codex_catalog_uses_direct_configured_and_cached_model_slugs() -> None:
@@ -187,7 +174,7 @@ def test_codex_catalog_projects_known_capabilities_and_preserves_unknown_default
     vision, text_only, unknown = _catalog_models(catalog)
     assert vision["input_modalities"] == ["text", "image"]
     assert vision["default_reasoning_level"] == "medium"
-    assert vision["supported_reasoning_levels"]
+    assert len(object_array(vision["supported_reasoning_levels"])) > 0
     assert vision["supports_reasoning_summaries"] is True
     assert vision["default_reasoning_summary"] == "none"
     assert vision["context_window"] == 131072
@@ -203,7 +190,7 @@ def test_codex_catalog_projects_known_capabilities_and_preserves_unknown_default
 
     assert unknown["input_modalities"] == ["text"]
     assert unknown["default_reasoning_level"] == "medium"
-    assert unknown["supported_reasoning_levels"]
+    assert len(object_array(unknown["supported_reasoning_levels"])) > 0
     assert unknown["supports_reasoning_summaries"] is True
     assert unknown["default_reasoning_summary"] == "none"
     assert unknown["context_window"] == 200000

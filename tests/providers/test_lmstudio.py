@@ -714,15 +714,16 @@ async def test_validate_context_budget_rejects_request_over_90_percent(
 async def test_loaded_context_length_reads_max_across_loaded_models(
     lmstudio_provider: LMStudioProvider,
 ) -> None:
-    response = MagicMock()
-    response.raise_for_status = MagicMock()
-    response.json.return_value = {
-        "data": [
-            {"state": "loaded", "loaded_context_length": 40960},
-            {"state": "loaded", "loaded_context_length": 8192},
-            {"state": "not-loaded", "loaded_context_length": 999999},
-        ]
-    }
+    response = httpx2.Response(
+        200,
+        json={
+            "data": [
+                {"state": "loaded", "loaded_context_length": 40960},
+                {"state": "loaded", "loaded_context_length": 8192},
+                {"state": "not-loaded", "loaded_context_length": 999999},
+            ]
+        },
+    )
     with patch.object(
         lmstudio_provider._client, "get", return_value=response
     ) as mock_get:
@@ -749,11 +750,7 @@ async def test_loaded_context_length_fails_open_on_error(
 async def test_loaded_context_length_is_cached_within_ttl(
     lmstudio_provider: LMStudioProvider,
 ) -> None:
-    response = MagicMock()
-    response.raise_for_status = MagicMock()
-    response.json.return_value = {
-        "data": [{"state": "loaded", "loaded_context_length": 40960}]
-    }
+    response = metadata_response(40960)
     with patch.object(
         lmstudio_provider._client, "get", return_value=response
     ) as mock_get:

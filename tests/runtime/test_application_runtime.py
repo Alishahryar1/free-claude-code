@@ -660,7 +660,14 @@ async def test_close_retries_connected_account_without_reclosing_providers() -> 
         runtime_factory=factory,
     )
     account = MagicMock()
-    account.status.return_value = MagicMock(revision=0)
+    account.status = MagicMock(
+        return_value=ConnectedAccountStatus(
+            provider_id="openai",
+            state=ConnectedAccountState.DISCONNECTED,
+            connected=False,
+            revision=0,
+        )
+    )
     account.close = AsyncMock(side_effect=[RuntimeError("auth cleanup failed"), None])
     runtime = ApplicationRuntime(
         manager,
@@ -682,13 +689,15 @@ async def test_close_retries_connected_account_without_reclosing_providers() -> 
 @pytest.mark.asyncio
 async def test_connected_account_status_reports_cached_model_count() -> None:
     account = MagicMock()
-    account.is_connected.return_value = True
-    account.status.return_value = ConnectedAccountStatus(
-        provider_id="openai",
-        state=ConnectedAccountState.CONNECTED,
-        connected=True,
-        revision=1,
-        email="person@example.com",
+    account.is_connected = MagicMock(return_value=True)
+    account.status = MagicMock(
+        return_value=ConnectedAccountStatus(
+            provider_id="openai",
+            state=ConnectedAccountState.CONNECTED,
+            connected=True,
+            revision=1,
+            email="person@example.com",
+        )
     )
     account.close = AsyncMock()
     manager = ProviderRuntimeManager(

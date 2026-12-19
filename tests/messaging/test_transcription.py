@@ -51,19 +51,17 @@ def _fake_optional_modules(
     )
 
     model = MagicMock()
-    model.to.return_value = model
-    model_loader = MagicMock()
-    model_loader.from_pretrained.return_value = model
+    model.to = MagicMock(return_value=model)
+    load_model = MagicMock(return_value=model)
     processor = SimpleNamespace(tokenizer=object(), feature_extractor=object())
-    processor_loader = MagicMock()
-    processor_loader.from_pretrained.return_value = processor
+    load_processor = MagicMock(return_value=processor)
 
     transformers = _Transformers(
-        AutoModelForSpeechSeq2Seq=model_loader,
-        AutoProcessor=processor_loader,
+        AutoModelForSpeechSeq2Seq=MagicMock(from_pretrained=load_model),
+        AutoProcessor=MagicMock(from_pretrained=load_processor),
         pipeline=MagicMock(return_value=pipeline),
     )
-    return torch, transformers, model_loader, processor_loader
+    return torch, transformers, load_model, load_processor
 
 
 @pytest.mark.asyncio
@@ -73,9 +71,7 @@ async def test_transcription_service_transcribes_and_reuses_its_pipeline(
     audio_path = tmp_path / "voice.ogg"
     audio_path.write_bytes(b"voice")
     pipeline = MagicMock(return_value={"text": " Hello world "})
-    torch, transformers, model_loader, processor_loader = _fake_optional_modules(
-        pipeline
-    )
+    torch, transformers, load_model, load_processor = _fake_optional_modules(pipeline)
     fake_audio = {"array": [0.0], "sampling_rate": 16000}
     service = _service(api_key="hf-provider-key")
 
@@ -96,14 +92,14 @@ async def test_transcription_service_transcribes_and_reuses_its_pipeline(
     assert second == "Hello world"
     assert transformers.pipeline.call_count == 1
     assert pipeline.call_count == 2
-    model_loader.from_pretrained.assert_called_once_with(
+    load_model.assert_called_once_with(
         "openai/whisper-base",
         dtype=torch.float32,
         low_cpu_mem_usage=True,
         attn_implementation="sdpa",
         token="hf-provider-key",
     )
-    processor_loader.from_pretrained.assert_called_once_with(
+    load_processor.assert_called_once_with(
         "openai/whisper-base",
         token="hf-provider-key",
     )
