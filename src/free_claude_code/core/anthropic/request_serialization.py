@@ -5,6 +5,7 @@ from collections.abc import Mapping
 
 from ..json_types import JsonObject
 from .models import MessagesRequest
+from .tool_results import document_text
 
 _MESSAGES_REQUEST_FIELDS = (
     "model",
@@ -50,6 +51,8 @@ def serialize_tool_result_content(content: object) -> str:
         for item in content:
             if isinstance(item, dict) and item.get("type") == "text":
                 parts.append(str(item.get("text", "")))
+            elif isinstance(item, dict) and item.get("type") == "document":
+                parts.append(document_text(item))
             elif isinstance(item, dict):
                 parts.append(json.dumps(item, ensure_ascii=False))
             else:

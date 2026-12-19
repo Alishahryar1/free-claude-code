@@ -1881,3 +1881,69 @@ def test_convert_hosted_tool_history_preserves_results_and_rejects_active_calls(
     else:
         result = AnthropicToOpenAIConverter.convert_messages(messages)
         assert "[Earlier tool record]" in result[0]["content"]
+
+
+PDF_DOCUMENT: JsonObject = {
+    "type": "document",
+    "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0x"},
+}
+
+
+def test_convert_user_documents_become_text_without_raw_bytes() -> None:
+    request = MessagesRequest.model_validate(
+        {
+            "model": "m",
+            "max_tokens": 10,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "summarize"},
+                        PDF_DOCUMENT,
+                        {
+                            "type": "document",
+                            "source": {
+                                "type": "text",
+                                "media_type": "text/plain",
+                                "data": "plain notes",
+                            },
+                        },
+                    ],
+                }
+            ],
+        }
+    )
+
+    assert build_base_request_body(request)["messages"] == [
+        {
+            "role": "user",
+            "content": "summarize\n[document omitted: application/pdf]\nplain notes",
+        }
+    ]
+
+
+def test_convert_tool_result_document_does_not_dump_base64() -> None:
+    messages = [
+        MockMessage(
+            "assistant",
+            [MockBlock(type="tool_use", id="t1", name="Read", input={"p": "a.pdf"})],
+        ),
+        MockMessage(
+            "user",
+            [
+                MockBlock(
+                    type="tool_result",
+                    tool_use_id="t1",
+                    content=[{"type": "text", "text": "PDF:"}, PDF_DOCUMENT],
+                )
+            ],
+        ),
+    ]
+
+    result = AnthropicToOpenAIConverter.convert_messages(messages)
+
+    assert result[-1] == {
+        "role": "tool",
+        "tool_call_id": "t1",
+        "content": "PDF:\n[document omitted: application/pdf]",
+    }
