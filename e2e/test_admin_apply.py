@@ -87,10 +87,10 @@ def test_key_rejection_retains_edits_and_restores_focus(
         expect(page.locator("#messageArea")).to_have_text("Checking API keys…")
         expect(page.locator("#view-providers")).to_have_attribute("inert", "")
         expect(page.locator("#applyButton")).to_be_disabled()
-        submitted = route.request.post_data_json
-        assert isinstance(submitted, dict)
-        assert set(submitted["values"]) == {"MISTRAL_API_KEY"}
-        assert submitted["values"]["MISTRAL_API_KEY"]["entries"] == [
+        submitted = object_payload(route.request.post_data_json)
+        values = object_payload(submitted["values"])
+        assert set(values) == {"MISTRAL_API_KEY"}
+        assert object_payload(values["MISTRAL_API_KEY"])["entries"] == [
             {"value": "bad-key"}
         ]
         route.fulfill(
@@ -285,9 +285,7 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     submissions: list[JsonObject] = []
 
     def apply_result(route: Route) -> None:
-        payload = route.request.post_data_json
-        assert isinstance(payload, dict)
-        submissions.append(payload)
+        submissions.append(object_payload(route.request.post_data_json))
         route.fulfill(
             json={
                 "applied": True,

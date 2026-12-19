@@ -3,6 +3,7 @@ from typing import Protocol
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
 
+from free_claude_code.core.json_types import is_list_or_tuple
 from tests.wire_payload import object_payload, response_object
 
 
@@ -31,7 +32,7 @@ type Notice = tuple[str, Locator, Locator, ObserveNotice]
 )
 def notice(page: Page, admin_base_url: str, request: pytest.FixtureRequest) -> Notice:
     param: object = getattr(request, "param", None)
-    assert isinstance(param, tuple) and len(param) == 3
+    assert is_list_or_tuple(param) and len(param) == 3
     integration, button_id, message_id = param
     assert (
         isinstance(integration, str)

@@ -12,7 +12,7 @@ from free_claude_code.application.connected_accounts import (
     ConnectedAccountStatus,
 )
 from free_claude_code.core.json_types import JsonObject
-from tests.wire_payload import object_payload, response_object
+from tests.wire_payload import object_payload, response_object, string_payload
 
 
 def _status(provider_id: str, *, connected: bool = False) -> JsonObject:
@@ -130,10 +130,8 @@ class _Accounts:
                 self.pending_status.append(route)
                 return
         elif request.url.endswith("/login"):
-            payload = request.post_data_json
-            assert isinstance(payload, dict)
-            mode = payload["mode"]
-            assert isinstance(mode, str)
+            payload = object_payload(request.post_data_json)
+            mode = string_payload(payload["mode"])
             self.login_requests.append((provider_id, mode))
             status = _status(
                 provider_id, connected=bool(self.statuses[provider_id]["connected"])

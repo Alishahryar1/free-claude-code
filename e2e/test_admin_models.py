@@ -92,15 +92,14 @@ def test_model_routing_saves_independent_model_and_effort_choices(
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
-    payload = saved.value.request.post_data_json
-    assert isinstance(payload, dict)
-    values = payload["values"]
+    payload = object_payload(saved.value.request.post_data_json)
+    values = object_payload(payload["values"])
     assert values["REASONING_POLICY"] == "medium"
     assert values["REASONING_OPUS"] == "high"
     assert "MODEL_OPUS" not in values
     assert values["MODEL_SONNET"] == "open_router/vendor/model-b"
     assert values["REASONING_SONNET"] == "low"
-    assert json.loads(values["MODEL_FALLBACKS"]) == [
+    assert load_json_value(string_payload(values["MODEL_FALLBACKS"])) == [
         {"model": "open_router/vendor/model-a", "reasoning": "off", "api_key_number": 1}
     ]
     expect(page.locator("#dirtyState")).to_have_text("No changes")

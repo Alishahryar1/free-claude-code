@@ -191,9 +191,7 @@ def test_modal_save_applies_only_its_changes_and_preserves_other_page_edits(
     submissions: list[JsonObject] = []
 
     def save(route: Route) -> None:
-        payload = route.request.post_data_json
-        assert isinstance(payload, dict)
-        submissions.append(payload)
+        submissions.append(object_payload(route.request.post_data_json))
         route.fulfill(
             json={
                 "applied": True,

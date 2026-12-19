@@ -1,7 +1,8 @@
 """Explicit barriers for Code browser tests, on the application's own loop."""
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,10 +22,8 @@ class CodeControl:
         self.harness = FakeHarness()
         self.folder_picker = FolderPickerControl()
         self.database = SQLiteDatabase(directory / "fcc.db", directory / "code.lock")
-        self.service = CodeService(
-            SQLiteCodeStore(self.database),
-            self.harness,
-        )
+        self.store = SQLiteCodeStore(self.database)
+        self.service = CodeService(self.store, self.harness)
         self.loop: asyncio.AbstractEventLoop | None = None
 
     def run[T](self, work: Awaitable[T]) -> T:
@@ -41,22 +40,23 @@ class CodeControl:
         self.run(self.harness.started.wait())
         return self.harness.connections[-1]
 
-    async def hold_send(self) -> None:
-        self.admission = asyncio.Event()
-        original = self.service._store.admit_run
+    @contextmanager
+    def hold_send(self) -> Generator[None]:
+        assert self.loop is not None
+        admission = asyncio.Event()
+        original = self.store.admit_run
 
         async def admit(
             session: CodeSession, run: CodeRun, item: CodeItem, expected_revision: int
         ) -> tuple[CodeSession, CodeRun]:
-            await self.admission.wait()
+            await admission.wait()
             return await original(session, run, item, expected_revision)
 
-        self.admission_patch = patch.object(self.service._store, "admit_run", admit)
-        self.admission_patch.start()
-
-    async def release_send(self) -> None:
-        self.admission.set()
-        self.admission_patch.stop()
+        with patch.object(self.store, "admit_run", admit):
+            try:
+                yield
+            finally:
+                self.loop.call_soon_threadsafe(admission.set)
 
 
 type FolderSelection = tuple[str | None, asyncio.Future[str | None], asyncio.Event]

@@ -1362,10 +1362,9 @@ def test_competing_tabs_keep_the_rejected_draft(
         first_input.fill("First tab")
         other_input.fill("Second tab draft")
         expect(second.get_by_role("button", name="Send", exact=True)).to_be_enabled()
-        code_control.run(code_control.hold_send())
-        page.get_by_role("button", name="Send", exact=True).click()
-        second.get_by_role("button", name="Send", exact=True).click()
-        code_control.run(code_control.release_send())
+        with code_control.hold_send():
+            page.get_by_role("button", name="Send", exact=True).click()
+            second.get_by_role("button", name="Send", exact=True).click()
         expect(page.get_by_role("button", name="Stop", exact=True)).to_be_visible()
         expect(second.get_by_role("button", name="Stop", exact=True)).to_be_visible()
         expect(first_input).to_have_value("")
@@ -1383,7 +1382,6 @@ def test_competing_tabs_keep_the_rejected_draft(
             == 1
         )
     finally:
-        code_control.run(code_control.release_send())
         second.close()
 
 

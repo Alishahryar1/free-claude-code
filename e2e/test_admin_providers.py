@@ -4,6 +4,7 @@ import pytest
 from playwright.sync_api import ConsoleMessage, Page, Route, ViewportSize, expect
 
 from e2e.provider_support import api_key_input, close_provider, open_provider
+from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import object_payload, response_object, response_payload
 
 
@@ -567,10 +568,10 @@ def test_xkiro_uses_standard_provider_configuration(
 def test_anthropic_standard_modal_groups_key_workspace_and_proxy(
     page: Page, admin_base_url: str
 ) -> None:
-    submissions = []
+    submissions: list[JsonObject] = []
 
     def save(route: Route) -> None:
-        submissions.append(route.request.post_data_json)
+        submissions.append(object_payload(route.request.post_data_json))
         route.fulfill(
             json={
                 "applied": True,
@@ -594,13 +595,12 @@ def test_anthropic_standard_modal_groups_key_workspace_and_proxy(
     dialog.get_by_role("button", name="Save", exact=True).click()
     expect(dialog).not_to_be_visible()
     assert len(submissions) == 1
-    submitted = submissions[0]
-    assert isinstance(submitted, dict)
-    assert set(submitted["values"]) == {
+    values = object_payload(submissions[0]["values"])
+    assert set(values) == {
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_WORKSPACE_ID",
     }
-    assert submitted["values"]["ANTHROPIC_API_KEY"]["entries"] == [
+    assert object_payload(values["ANTHROPIC_API_KEY"])["entries"] == [
         {"value": "test-api-key"}
     ]
-    assert submitted["values"]["ANTHROPIC_WORKSPACE_ID"] == "wrkspc_test"
+    assert values["ANTHROPIC_WORKSPACE_ID"] == "wrkspc_test"
