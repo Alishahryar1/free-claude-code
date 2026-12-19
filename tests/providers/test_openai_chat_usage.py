@@ -94,7 +94,7 @@ def _chunk(
     content: str | None = None,
     finish_reason: str | None = None,
     usage: CompletionUsage | None = None,
-):
+) -> ChatCompletionChunk:
     if content is None and finish_reason is None:
         return sdk_chat_chunk(SimpleNamespace(choices=[], usage=usage))
     return sdk_chat_chunk(

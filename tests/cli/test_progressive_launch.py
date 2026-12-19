@@ -174,7 +174,7 @@ def test_browser_warning_retains_owning_instance_after_server_exit(
     entered, release = threading.Event(), threading.Event()
     instances: list[str] = []
 
-    def build(*args: object, **kwargs: object):
+    def build(*args: object, **kwargs: object) -> SimpleNamespace:
         instance_id = f"instance-{len(instances)}"
         instances.append(instance_id)
         return SimpleNamespace(
@@ -187,7 +187,7 @@ def test_browser_warning_retains_owning_instance_after_server_exit(
             )
         )
 
-    def browser(url: object):
+    def browser(url: object) -> bool:
         entered.set()
         assert release.wait(5)
         if raises:
@@ -417,7 +417,7 @@ def _run_browser_shutdown_probe(
             close=AsyncMock(return_value=True),
         )
 
-        def replace_build_asgi_app(*a: object, **kw: object):
+        def replace_build_asgi_app(*a: object, **kw: object) -> SimpleNamespace:
             return SimpleNamespace(runtime=runtime)
 
         patcher.setattr(

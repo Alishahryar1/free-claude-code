@@ -138,7 +138,7 @@ async def test_cache_restoration_uses_actual_connection_for_every_ingress(
 ) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return chat_response(
             [
@@ -206,12 +206,12 @@ async def test_renewable_callback_is_resolved_once_per_attempt_and_pins_provenan
     resolutions = 0
     sent = []
 
-    async def credential():
+    async def credential() -> str:
         nonlocal resolutions
         resolutions += 1
         return f"synthetic-{resolutions}"
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(request.headers["authorization"])
         return chat_response(
             [
@@ -263,7 +263,7 @@ async def test_renewable_callback_is_resolved_once_per_attempt_and_pins_provenan
 @pytest.mark.asyncio
 async def test_endpoint_snapshot_precedes_renewable_callback() -> None:
     class Endpoint:
-        async def endpoint(self, *, force_refresh: object = False):
+        async def endpoint(self, *, force_refresh: object = False) -> HttpEndpoint:
             return HttpEndpoint(
                 "https://endpoint.invalid/v1", {}, "endpoint-key", "stable-account"
             )
@@ -273,7 +273,7 @@ async def test_endpoint_snapshot_precedes_renewable_callback() -> None:
 
     requests = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         return chat_response([{"content": "answer"}])
 
@@ -327,7 +327,7 @@ async def test_concurrent_attempts_record_their_own_origin() -> None:
     barrier = asyncio.Event()
     arrivals = 0
 
-    async def reply(request: httpx2.Request):
+    async def reply(request: httpx2.Request) -> httpx2.Response:
         nonlocal arrivals
         arrivals += 1
         if arrivals == 2:
@@ -383,12 +383,12 @@ async def test_buffered_recovery_metadata_uses_replacement_credentials() -> None
     resolutions = 0
     requests = []
 
-    async def credential():
+    async def credential() -> str:
         nonlocal resolutions
         resolutions += 1
         return f"key-{resolutions}"
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         requests.append(request.headers["authorization"])
         if len(requests) == 1:
             return chat_response(

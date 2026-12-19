@@ -41,7 +41,7 @@ class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
 
 
 @pytest.fixture
-def minimax_provider():
+def minimax_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "minimax",
         make_provider_config(
@@ -57,7 +57,7 @@ def _chunk(
     content: str | None = None,
     reasoning_content: str | None = None,
     finish_reason: str | None = None,
-):
+) -> ChatCompletionChunk:
     delta = SimpleNamespace(
         content=content,
         reasoning_content=reasoning_content,

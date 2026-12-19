@@ -138,7 +138,7 @@ def test_carriers_metadata_and_generation_controls_are_not_model_text() -> None:
 def test_image_cost_uses_size_without_tokenizing_pixels(
     monkeypatch: pytest.MonkeyPatch, url: str, cost: int
 ) -> None:
-    def no_pixels(text: str):
+    def no_pixels(text: str) -> int:
         assert "AAAA" not in text
         return 0
 

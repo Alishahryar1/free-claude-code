@@ -35,7 +35,7 @@ from tests.wire_payload import (
 )
 
 
-def origin(protocol: HistoryProtocol = "chat"):
+def origin(protocol: HistoryProtocol = "chat") -> ReplayOrigin:
     return ReplayOrigin("provider", protocol, "https://test.invalid", "key", "model")
 
 

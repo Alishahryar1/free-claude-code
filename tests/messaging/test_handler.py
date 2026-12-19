@@ -2265,7 +2265,7 @@ async def test_global_clear_invalidates_inflight_prompt_without_waiting_for_stat
     status_send_started = asyncio.Event()
     release_status_send = asyncio.Event()
 
-    async def block_status_send(*args: object, **kwargs: object):
+    async def block_status_send(*args: object, **kwargs: object) -> str:
         status_send_started.set()
         await release_status_send.wait()
         return "status-new"

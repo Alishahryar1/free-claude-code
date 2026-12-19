@@ -1,9 +1,10 @@
 """Tests for the local and Cloud Ollama OpenAI-compatible providers."""
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import (
     OLLAMA_CLOUD_DEFAULT_BASE,
@@ -192,7 +193,7 @@ async def test_stream_messages_uses_shared_openai_chat_provider() -> None:
     ]
     chunk.usage = MagicMock(prompt_tokens=8, completion_tokens=4)
 
-    async def stream():
+    async def stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(chunk)
 
     with patch.object(
@@ -233,7 +234,7 @@ async def test_cloud_stream_maps_ollama_reasoning_delta_to_anthropic_thinking() 
     ]
     chunk.usage = MagicMock(prompt_tokens=8, completion_tokens=4)
 
-    async def stream():
+    async def stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(chunk)
 
     with patch.object(

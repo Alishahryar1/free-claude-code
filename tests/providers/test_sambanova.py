@@ -1,11 +1,14 @@
 """Tests for SambaNova Cloud (OpenAI-compatible) provider."""
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import SAMBANOVA_DEFAULT_BASE
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
@@ -21,12 +24,12 @@ from tests.providers.support import (
 from tests.wire_payload import array_payload, object_payload
 
 
-def make_request(**overrides: object):
+def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("Meta-Llama-3.3-70B-Instruct", **overrides)
 
 
 @pytest.fixture
-def sambanova_config():
+def sambanova_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_sambanova_key",
         base_url=SAMBANOVA_DEFAULT_BASE,
@@ -34,7 +37,7 @@ def sambanova_config():
 
 
 @pytest.fixture
-def sambanova_provider(sambanova_config: ProviderConfig):
+def sambanova_provider(sambanova_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "sambanova", sambanova_config, admission=immediate_admission()
     )
@@ -131,7 +134,7 @@ async def test_stream_messages_text(sambanova_provider: OpenAIChatProvider) -> N
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -172,7 +175,7 @@ async def test_stream_messages_tool_call(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -214,7 +217,7 @@ async def test_stream_messages_reasoning_content(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(

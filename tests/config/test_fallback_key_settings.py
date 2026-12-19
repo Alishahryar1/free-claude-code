@@ -22,7 +22,9 @@ REVISION_KEY = b"test-fallback-revision"
 CUSTOM_ID = "custom_" + "a" * 32
 
 
-def snapshot(managed: dict[str, str], process: dict[str, str] | None = None):
+def snapshot(
+    managed: dict[str, str], process: dict[str, str] | None = None
+) -> ManagedConfigSnapshot:
     process = process or {}
     effective = compose_settings_snapshot(managed, process)
     return ManagedConfigSnapshot(

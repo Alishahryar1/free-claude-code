@@ -1,10 +1,12 @@
 """NVIDIA Cloud Function deployment failures use provider-owned retry semantics."""
 
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import httpx2
 import openai
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
@@ -98,7 +100,7 @@ def _context_window_error(
     return openai.BadRequestError("Bad Request", response=response, body=body)
 
 
-def _successful_stream(text: str = "Recovered"):
+def _successful_stream(text: str = "Recovered") -> SDKStreamDouble[ChatCompletionChunk]:
     chunk = MagicMock()
     chunk.choices = [
         MagicMock(
@@ -108,7 +110,7 @@ def _successful_stream(text: str = "Recovered"):
     ]
     chunk.usage = None
 
-    async def stream():
+    async def stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(chunk)
 
     return SDKStreamDouble(stream())

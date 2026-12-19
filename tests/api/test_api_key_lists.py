@@ -26,7 +26,7 @@ from tests.wire_payload import (
 )
 
 
-def client_for(app: FastAPI):
+def client_for(app: FastAPI) -> TestClient:
     return TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
 
 

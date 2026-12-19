@@ -325,7 +325,7 @@ def continuation_seed(text: str = "", thinking: str = ""):
     return ContinuationSeed("messages", tuple(items))
 
 
-def assistant_history_text(rows: JsonValue):
+def assistant_history_text(rows: JsonValue) -> str:
     """Read actual assistant answer text across both upstream request formats."""
     parts = []
     for row in object_array(rows):

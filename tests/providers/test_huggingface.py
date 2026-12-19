@@ -1,14 +1,17 @@
 """Tests for Hugging Face Inference Providers."""
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import HUGGINGFACE_DEFAULT_BASE
 from free_claude_code.core.anthropic import ReasoningReplayMode
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.base import ProviderConfig
@@ -25,12 +28,12 @@ from tests.providers.support import (
 from tests.wire_payload import array_payload, object_payload
 
 
-def make_request(**overrides: object):
+def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("openai/gpt-oss-120b:fastest", **overrides)
 
 
 @pytest.fixture
-def huggingface_config():
+def huggingface_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_hf_key",
         base_url=HUGGINGFACE_DEFAULT_BASE,
@@ -38,7 +41,7 @@ def huggingface_config():
 
 
 @pytest.fixture
-def huggingface_provider(huggingface_config: ProviderConfig):
+def huggingface_provider(huggingface_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "huggingface", huggingface_config, admission=immediate_admission()
     )
@@ -283,7 +286,7 @@ async def test_stream_messages_text(huggingface_provider: OpenAIChatProvider) ->
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -322,7 +325,7 @@ async def test_stream_messages_reasoning_content(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(

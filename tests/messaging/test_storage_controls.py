@@ -55,7 +55,7 @@ async def test_delayed_prompt_is_invalidated_only_by_committed_control(
     workflow._tree_queue = manager
     await manager.admit(message("existing"), "status-existing")
 
-    async def send(*args: object, **kwargs: object):
+    async def send(*args: object, **kwargs: object) -> str:
         status_started.set()
         await status_release.wait()
         return "status-new"
@@ -111,7 +111,7 @@ async def test_failed_clear_preserves_delayed_startup_notice(
     )
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def send(*args: object, **kwargs: object):
+    async def send(*args: object, **kwargs: object) -> str:
         started.set()
         await release.wait()
         return "notice"
@@ -353,7 +353,7 @@ async def test_committed_barrier_survives_postcommit_failure(
     assert root.claim is not None
     await manager.admit(message("child"), "status-child", parent_reference_id="root")
 
-    async def send(*args: object, **kwargs: object):
+    async def send(*args: object, **kwargs: object) -> str:
         status_started.set()
         await status_release.wait()
         return "status-new"
@@ -404,7 +404,7 @@ async def test_successful_empty_control_still_invalidates_delayed_admission(
     workflow = MessagingWorkflow(mock_platform, mock_cli_manager, storage)
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def send(*args: object, **kwargs: object):
+    async def send(*args: object, **kwargs: object) -> str:
         started.set()
         await release.wait()
         return "status-new"

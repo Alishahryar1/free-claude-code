@@ -152,12 +152,12 @@ class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
         self.closed = True
 
 
-def make_request(**overrides: object):
+def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("moonshotai/kimi-k2.6:free", **overrides)
 
 
 @pytest.fixture
-def open_router_provider():
+def open_router_provider() -> OpenRouterProvider:
     return OpenRouterProvider(
         make_provider_config(
             api_key="test_openrouter_key",
@@ -173,7 +173,7 @@ def _chunk(
     reasoning_content: str | None = None,
     reasoning_details: Sequence[Mapping[str, JsonValue]] | None = None,
     finish_reason: str | None = None,
-):
+) -> ChatCompletionChunk:
     delta = SimpleNamespace(
         content=content,
         reasoning_content=reasoning_content,

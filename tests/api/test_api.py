@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from typing import Never, override
 from unittest.mock import MagicMock, patch
 
@@ -63,7 +64,7 @@ def test_retired_model_ingress_calls_replacement(
 
 
 @pytest.fixture
-def app():
+def app() -> FastAPI:
     return create_test_app(Settings())
 
 
@@ -74,7 +75,9 @@ mock_provider = MagicMock(spec=NvidiaNimProvider)
 _stream_messages_calls: list[tuple[MessagesRequest, ProviderCall]] = []
 
 
-async def _mock_stream_messages(request: MessagesRequest, call: ProviderCall):
+async def _mock_stream_messages(
+    request: MessagesRequest, call: ProviderCall
+) -> AsyncIterator[StreamOutput]:
     """Minimal async generator for streaming tests."""
     _stream_messages_calls.append((request, call))
     yield StreamOutput(
@@ -89,7 +92,9 @@ async def _mock_stream_messages(request: MessagesRequest, call: ProviderCall):
     )
 
 
-async def _mock_pre_start_rate_limit(request: MessagesRequest, call: ProviderCall):
+async def _mock_pre_start_rate_limit(
+    request: MessagesRequest, call: ProviderCall
+) -> AsyncIterator[StreamOutput]:
     """Provider stream that fails before any downstream-visible SSE chunk."""
     _stream_messages_calls.append((request, call))
     raise ExecutionFailure(
@@ -101,7 +106,9 @@ async def _mock_pre_start_rate_limit(request: MessagesRequest, call: ProviderCal
     yield StreamOutput(("unreachable",))
 
 
-async def _mock_empty_stream(request: MessagesRequest, call: ProviderCall):
+async def _mock_empty_stream(
+    request: MessagesRequest, call: ProviderCall
+) -> AsyncIterator[StreamOutput]:
     """Provider stream that completes without a protocol frame."""
     _stream_messages_calls.append((request, call))
     if False:
@@ -632,7 +639,7 @@ def test_generic_stream_exception_empty_message_returns_non_empty_error(
 
     class SilentError(RuntimeError):
         @override
-        def __str__(self):
+        def __str__(self) -> str:
             return ""
 
     def _raise_silent(*args: object, **kwargs: object) -> Never:

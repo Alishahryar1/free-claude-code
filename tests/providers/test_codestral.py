@@ -1,11 +1,14 @@
 """Tests for Mistral Codestral provider."""
 
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import CODESTRAL_DEFAULT_BASE
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.base import ProviderConfig
@@ -22,12 +25,12 @@ from tests.providers.support import (
 from tests.wire_payload import array_payload, object_payload
 
 
-def make_request(**overrides: object):
+def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("devstral-small-latest", **overrides)
 
 
 @pytest.fixture
-def codestral_config():
+def codestral_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_codestral_key",
         base_url=CODESTRAL_DEFAULT_BASE,
@@ -35,7 +38,7 @@ def codestral_config():
 
 
 @pytest.fixture
-def codestral_provider(codestral_config: ProviderConfig):
+def codestral_provider(codestral_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "mistral_codestral", codestral_config, admission=immediate_admission()
     )
@@ -181,7 +184,7 @@ async def test_stream_messages_text(codestral_provider: OpenAIChatProvider) -> N
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -222,7 +225,7 @@ async def test_stream_messages_reasoning_content(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(

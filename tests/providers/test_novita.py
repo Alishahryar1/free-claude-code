@@ -22,7 +22,7 @@ from tests.wire_payload import object_payload
 
 
 @pytest.fixture
-def novita_provider():
+def novita_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "novita",
         make_provider_config(

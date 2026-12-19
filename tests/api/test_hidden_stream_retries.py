@@ -219,7 +219,7 @@ async def test_raw_native_unicode_metadata_keeps_hidden_retry_eligible(
         await p.cleanup()
 
 
-def _nim_factory():
+def _nim_factory() -> NvidiaNimProvider:
     return NvidiaNimProvider(
         make_provider_config("test", "https://provider.invalid/v1"),
         admission=immediate_admission(max_attempts=3),
@@ -853,7 +853,7 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
         closes = 0
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             events = partial_tool("messages")
             yield _sse(events[0])
             yield _sse(*events[1:])

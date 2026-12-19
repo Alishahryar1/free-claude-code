@@ -12,6 +12,7 @@ import httpx
 import httpx2
 import pytest
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor
@@ -56,12 +57,12 @@ from tests.providers.support import (
 from tests.wire_payload import array_payload, object_array, object_payload
 
 
-def make_request(**overrides: object):
+def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("lmstudio-community/qwen2.5-7b-instruct", **overrides)
 
 
 @pytest.fixture
-def lmstudio_config():
+def lmstudio_config() -> ProviderConfig:
     return make_provider_config(
         api_key="lm-studio",
         base_url=LMSTUDIO_DEFAULT_BASE,
@@ -143,7 +144,7 @@ class GatedBody(httpx2.AsyncByteStream):
         self.close_count = 0
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         if self.prefix:
             yield self.prefix
         self.started.set()
@@ -573,7 +574,7 @@ async def test_stream_messages_text(lmstudio_provider: LMStudioProvider) -> None
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -613,7 +614,7 @@ async def test_stream_messages_passes_exact_reasoning_budget_via_extra_body(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=1, prompt_tokens=1)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(

@@ -33,7 +33,7 @@ def _exercise_server_logging(
     settings = Settings(host="127.0.0.1", port=8082, log_level=level)
     instances = []
 
-    def build_app(settings: Settings, restart_callback: object):
+    def build_app(settings: Settings, restart_callback: object) -> SimpleNamespace:
         instances.append(f"instance-{len(instances) + 1}")
         configure_logging(path, level=settings.log_level)
         runtime = MagicMock(

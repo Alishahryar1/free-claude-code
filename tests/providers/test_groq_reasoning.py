@@ -1,12 +1,14 @@
 """Groq model-agnostic reasoning-vocabulary negotiation tests."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import openai
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import GROQ_DEFAULT_BASE
@@ -73,7 +75,7 @@ def _provider(*, max_attempts: int = 5) -> GroqProvider:
     )
 
 
-def _request(model: str = _MODEL):
+def _request(model: str = _MODEL) -> MessagesRequest:
     return make_messages_request(model)
 
 
@@ -89,7 +91,9 @@ def _vocabulary_error(
     )
 
 
-def _chunk(*, content: str | None = None, finish_reason: str | None = None):
+def _chunk(
+    *, content: str | None = None, finish_reason: str | None = None
+) -> ChatCompletionChunk:
     delta = MagicMock(
         content=content,
         reasoning_content=None,
@@ -103,7 +107,9 @@ def _chunk(*, content: str | None = None, finish_reason: str | None = None):
     )
 
 
-async def _successful_stream(text: str = "visible"):
+async def _successful_stream(
+    text: str = "visible",
+) -> AsyncIterator[ChatCompletionChunk]:
     yield _chunk(content=text)
     yield _chunk(finish_reason="stop")
 
@@ -142,7 +148,7 @@ async def test_classifier_correction_does_not_change_later_requests(
     provider = _provider()
     sent = []
 
-    async def create(**body: object):
+    async def create(**body: object) -> SDKStreamDouble[ChatCompletionChunk]:
         sent.append(body)
         if len(sent) == 1:
             raise _BadRequest(message, body={"message": message})
@@ -555,7 +561,7 @@ async def test_concurrent_first_requests_can_learn_without_state_corruption() ->
     release_initial_errors = asyncio.Event()
     sent_efforts: list[str | None] = []
 
-    async def create(**kwargs: object):
+    async def create(**kwargs: object) -> SDKStreamDouble[ChatCompletionChunk]:
         nonlocal initial_calls
         effort = kwargs.get("reasoning_effort")
         sent_efforts.append(effort if isinstance(effort, str) else None)

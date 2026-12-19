@@ -1,7 +1,7 @@
 """The Chat SDK must be able to send its own streamed answer back to FCC."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
 
@@ -21,7 +21,7 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.response import ChatOutput
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_delivery import current_stream_delivery
-from free_claude_code.core.stream_output import completed_output
+from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_four_protocol_matrix import (
     GEMINI_PARTS,
@@ -322,7 +322,7 @@ def test_gemini_replays_parallel_results_in_call_order(native_ids: bool) -> None
 
 @pytest.mark.asyncio
 async def test_chat_detail_positions_follow_visible_runs_after_overlap() -> None:
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         first = ChatOutput("public")
@@ -366,7 +366,7 @@ async def test_chat_detail_positions_follow_visible_runs_after_overlap() -> None
 
 @pytest.mark.asyncio
 async def test_hidden_chat_start_and_mixed_continuation_publish_one_role() -> None:
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         yield completed_output(ChatOutput("discarded").start())

@@ -23,7 +23,7 @@ async def _no_provider(_provider_id, _api_key_number) -> Never:
     pytest.fail("This request must not resolve a provider")
 
 
-def callback(*_: object):
+def callback(*_: object) -> int:
     return 5
 
 

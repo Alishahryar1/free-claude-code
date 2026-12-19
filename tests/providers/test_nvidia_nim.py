@@ -1,5 +1,5 @@
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
@@ -67,12 +67,12 @@ def block(**fields: object):
     return fields
 
 
-def make_request(model: str = "test-model", **overrides: object):
+def make_request(model: str = "test-model", **overrides: object) -> MessagesRequest:
     overrides.setdefault("stop_sequences", ["STOP"])
     return make_messages_request(model, **overrides)
 
 
-def _alias_provider():
+def _alias_provider() -> NvidiaNimProvider:
     return NvidiaNimProvider(
         make_provider_config(api_key="a", base_url="https://provider.invalid/v1"),
         admission=immediate_admission(max_attempts=4),
@@ -329,7 +329,7 @@ def _tool_call_chunk(
     tool_id: str = "call_1",
     index: int = 0,
     finish_reason: str | None = None,
-):
+) -> ChatCompletionChunk:
     mock_tc = MagicMock()
     mock_tc.index = index
     mock_tc.id = tool_id
@@ -351,7 +351,7 @@ def _content_chunk(
     *,
     finish_reason: str | None = None,
     reasoning_content: str | None = None,
-):
+) -> ChatCompletionChunk:
     mock_chunk = MagicMock()
     mock_chunk.choices = [
         MagicMock(
@@ -664,7 +664,7 @@ async def test_stream_messages_text(nim_provider: NvidiaNimProvider) -> None:
     ]
     mock_chunk2.usage = MagicMock(completion_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk1)
         yield sdk_chat_chunk(mock_chunk2)
 
@@ -720,7 +720,7 @@ async def test_stream_messages_thinking_reasoning_content(
     ]
     stop_chunk.usage = None
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
         yield sdk_chat_chunk(stop_chunk)
 
@@ -768,7 +768,7 @@ async def test_stream_messages_suppresses_thinking_when_disabled(
     ]
     mock_chunk.usage = None
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -819,7 +819,7 @@ async def test_stream_messages_retries_without_chat_template(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     first_error = _make_bad_request_error(
@@ -881,7 +881,7 @@ async def test_stream_messages_retries_without_chat_template_kwargs_issue_993(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     first_error = _make_bad_request_error(
@@ -963,7 +963,7 @@ async def test_tool_call_stream(nim_provider: NvidiaNimProvider) -> None:
     ]
     mock_chunk.usage = None
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
         yield _content_chunk(None, finish_reason="tool_calls")
@@ -1209,7 +1209,7 @@ async def test_stream_messages_restores_aliased_tool_arguments(
         arguments=json.dumps({"pattern": "needle", "-A": 2, "_fcc_arg_type": "py"}),
     )
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
         yield _content_chunk(None, finish_reason="tool_calls")
@@ -1330,7 +1330,7 @@ async def test_stream_messages_restores_nested_aliased_tool_arguments(
         ),
     )
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
         yield _content_chunk(None, finish_reason="tool_calls")
@@ -1386,7 +1386,7 @@ async def test_stream_messages_task_tool_preserves_background_true(
         tool_id="call_task",
     )
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
         yield _content_chunk(None, finish_reason="tool_calls")
@@ -1448,7 +1448,7 @@ async def test_stream_messages_retries_without_reasoning_content(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     error = _make_bad_request_error("Unsupported field: reasoning_content")

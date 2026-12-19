@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -52,7 +53,9 @@ def fixture_provider():
     provider.list_model_infos = AsyncMock(return_value=frozenset())
     calls = []
 
-    async def stream(request: GeminiRequest, call: ProviderCall):
+    async def stream(
+        request: GeminiRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
         calls.append((request, call))
         for part in ({"text": "Hello "}, {"text": "world"}):
             yield (

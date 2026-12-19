@@ -1,6 +1,7 @@
 """Attempt completion and public publication share one response lifecycle."""
 
 import gc
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from weakref import ref
 
@@ -15,7 +16,7 @@ from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     current_stream_delivery,
 )
-from free_claude_code.core.stream_output import completed_output
+from free_claude_code.core.stream_output import StreamOutput, completed_output
 from free_claude_code.providers.request_correction import (
     Correction,
     RequestCorrector,
@@ -40,7 +41,7 @@ from tests.wire_payload import (
     "consume", [False, True], ids=["before-first-packet", "after-commit"]
 )
 async def test_retained_prefix_does_not_keep_stream_alive(consume: bool) -> None:
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         for event in text_events("responses", "Hello"):
             yield completed_output(_frames("responses", [(event["type"], event)]))
 
@@ -70,7 +71,7 @@ async def test_retained_prefix_does_not_keep_stream_alive(consume: bool) -> None
 async def test_completion_proof_survives_replay_hold_until_later_text() -> None:
     observed = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         for value in text_events("responses", "Hello ", complete=False):
@@ -211,7 +212,7 @@ async def test_released_tool_packet_is_complete_before_upstream_resumes() -> Non
     resumed = []
     states = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         states.append(state)
@@ -255,7 +256,7 @@ async def test_public_transform_failure_preserves_returned_packets_and_emits_err
 
     monkeypatch.setattr(ContinuationStream, "prepare", prepare)
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         nonlocal delivery
         delivery = current_stream_delivery()
         assert delivery is not None
@@ -389,7 +390,7 @@ async def test_attempt_resets_are_atomic_and_old_closures_do_not_commit_new_atte
 ):
     attempts = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         state.begin_attempt()

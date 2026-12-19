@@ -431,7 +431,7 @@ def test_probe_caps_both_connections_to_remaining_time(
         clock.now = 0.8
         raise TimeoutError("loading")
 
-    def tcp(_address, *, timeout: float):
+    def tcp(_address, *, timeout: float) -> MagicMock:
         assert timeout == pytest.approx(0.2)
         return MagicMock()
 
@@ -733,7 +733,7 @@ def test_startup_budget_starts_after_the_lock_is_acquired(
 ) -> None:
     lock = MagicMock(spec=InterprocessFileLock)
 
-    def acquire(**_kwargs):
+    def acquire(**_kwargs) -> bool:
         # Waiting for the previous launcher exceeds our one-second startup budget.
         clock.now += 2.0
         return True

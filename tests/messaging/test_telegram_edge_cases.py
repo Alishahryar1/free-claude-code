@@ -279,7 +279,7 @@ async def test_with_retry_retries_network_error_then_succeeds(
 
         calls = {"n": 0}
 
-        async def _f(_parse_mode: str | None = None):
+        async def _f(_parse_mode: str | None = None) -> str:
             calls["n"] += 1
             if calls["n"] == 1:
                 raise NetworkError("temporary")
@@ -302,7 +302,7 @@ async def test_with_retry_honors_retry_after_timedelta(
 
         calls = {"n": 0}
 
-        async def _f(_parse_mode: str | None = None):
+        async def _f(_parse_mode: str | None = None) -> str:
             calls["n"] += 1
             if calls["n"] == 1:
                 raise RetryAfter(retry_after=timedelta(seconds=0.01))
@@ -321,7 +321,7 @@ async def test_with_retry_drops_parse_mode_on_markdown_entity_error() -> None:
 
         calls = []
 
-        async def _f(parse_mode: str | None = None):
+        async def _f(parse_mode: str | None = None) -> str:
             calls.append(parse_mode)
             if len(calls) == 1:
                 raise TelegramError("Can't parse entities: bad markdown")

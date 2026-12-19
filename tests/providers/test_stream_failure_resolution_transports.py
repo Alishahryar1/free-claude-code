@@ -42,7 +42,7 @@ class _TimedOut(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         self._timeout = httpx.ReadTimeout if module is httpx else httpx2.ReadTimeout
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         raise self._timeout("upstream went quiet")
         yield b""
 

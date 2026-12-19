@@ -1,7 +1,7 @@
 """Outbound request, parsing, and resource ownership with no network access."""
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from typing import override
 from urllib.parse import quote
 
@@ -107,7 +107,7 @@ async def test_search_cancellation_closes_client_and_open_response(
         closed = False
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             entered.set()
             await asyncio.Event().wait()
             yield b""

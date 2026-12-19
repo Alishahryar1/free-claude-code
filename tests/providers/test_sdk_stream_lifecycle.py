@@ -123,7 +123,7 @@ class ResponseBody(httpx2.AsyncByteStream):
         self.close_count = 0
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         if self.prefix:
             yield self.prefix
         self.read_started.set()
@@ -436,7 +436,7 @@ async def test_cancelled_retry_cleanup_releases_recovery_ownership(
         admission,
     ):
 
-        async def consume():
+        async def consume() -> str:
             return "".join(
                 [
                     frame

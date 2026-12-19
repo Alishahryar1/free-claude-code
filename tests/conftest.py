@@ -136,7 +136,7 @@ def _isolate_managed_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 
 @pytest.fixture
-def provider_config():
+def provider_config() -> ProviderConfig:
 
     return make_provider_config(
         api_key="test_key",

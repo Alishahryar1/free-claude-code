@@ -39,7 +39,7 @@ async def test_native_fallback_field_and_computation_policy(
     )
     details = [{"type": "reasoning.encrypted", "data": "signed", "index": 0}]
 
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response(
             [
                 {
@@ -89,7 +89,7 @@ async def test_mixed_native_and_structured_reasoning_retains_distinct_text(
 ) -> None:
     profile = replace(_PROFILE, structured_reasoning_details=True)
 
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response(
             [
                 {"reasoning_content": native},
@@ -144,7 +144,7 @@ async def test_mixed_native_and_structured_reasoning_retains_distinct_text(
 async def test_equal_independent_groups_are_not_deduplicated(structured: bool) -> None:
     profile = replace(_PROFILE, structured_reasoning_details=structured)
 
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response(
             [
                 {"reasoning_content": "same thought"},
@@ -178,7 +178,7 @@ async def test_equal_independent_groups_are_not_deduplicated(structured: bool) -
 
 @pytest.mark.asyncio
 async def test_parsed_think_tags_do_not_become_native_reasoning_fields() -> None:
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response([{"content": "<think>parsed thought</think>answer"}])
 
     async with AsyncOpenAI(
@@ -207,7 +207,7 @@ async def test_abandoned_invisible_attempt_does_not_publish_its_reasoning(
 ) -> None:
     calls = 0
 
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         nonlocal calls
         calls += 1
         prefix = "discarded" if calls == 1 else "winning"

@@ -1,9 +1,11 @@
 """Tests for the llama.cpp OpenAI-compatible provider."""
 
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx2 import Timeout
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic.sse import parse_sse_text
@@ -137,7 +139,7 @@ async def test_stream_messages_uses_shared_openai_chat_provider(
     ]
     chunk.usage = MagicMock(prompt_tokens=8, completion_tokens=4)
 
-    async def stream():
+    async def stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(chunk)
 
     with patch.object(

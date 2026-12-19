@@ -1,7 +1,7 @@
 """Incomplete or unretainable signed continuations must never report success."""
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import override
 
 import httpx
@@ -32,7 +32,7 @@ def test_failed_signed_continuation_stops_and_releases_attempt(
             self.events = events
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             for event in self.events:
                 yield ("data: " + json.dumps(event) + "\n\n").encode()
 

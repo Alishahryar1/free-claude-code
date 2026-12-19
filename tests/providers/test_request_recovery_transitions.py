@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from typing import override
@@ -67,7 +67,7 @@ class Endpoint:
         self.calls = []
         self.token = "original"
 
-    async def endpoint(self, *, force_refresh: bool = False):
+    async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
         self.calls.append(force_refresh)
         if force_refresh:
             self.token = "fresh"
@@ -80,7 +80,7 @@ class Wire(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         self.close_calls = 0
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         yield self.content
 
     @override

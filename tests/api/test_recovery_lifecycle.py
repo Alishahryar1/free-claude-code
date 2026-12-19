@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from copy import deepcopy
 from typing import Any, override
 
@@ -36,7 +36,7 @@ async def test_partial_closure_with_delayed_source_frames(
             self.raw = raw
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             first, _, rest = self.raw.partition(b"\n\n")
             yield first + b"\n\n"
             await asyncio.sleep(0.8)

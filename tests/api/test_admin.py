@@ -49,7 +49,7 @@ from tests.wire_payload import (
 )
 
 
-def _local_client(app: FastAPI):
+def _local_client(app: FastAPI) -> TestClient:
     return TestClient(
         app,
         base_url="http://127.0.0.1",

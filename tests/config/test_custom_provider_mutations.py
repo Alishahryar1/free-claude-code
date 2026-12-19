@@ -21,7 +21,7 @@ from tests.wire_payload import object_payload
 
 def snapshot(
     values: Mapping[str, str] | None = None, process: dict[str, str] | None = None
-):
+) -> ManagedConfigSnapshot:
     values, process = values or {}, process or {}
     result = compose_settings_snapshot(values, process)
     return ManagedConfigSnapshot(

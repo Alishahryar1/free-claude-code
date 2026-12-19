@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 from typing import Never, override
 
@@ -422,7 +422,7 @@ async def test_cancelled_read_closes_response_without_retry(streaming: bool) -> 
 
     class BlockingWire(httpx.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             reading.set()
             await asyncio.Event().wait()
             yield b""

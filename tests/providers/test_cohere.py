@@ -1,12 +1,15 @@
 """Tests for Cohere Compatibility API provider."""
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.provider_catalog import COHERE_DEFAULT_BASE
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
@@ -22,12 +25,12 @@ from tests.providers.support import (
 from tests.wire_payload import array_payload, object_payload
 
 
-def make_request(**overrides: object):
+def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("command-a-plus-05-2026", **overrides)
 
 
 @pytest.fixture
-def cohere_config():
+def cohere_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_cohere_key",
         base_url=COHERE_DEFAULT_BASE,
@@ -35,7 +38,7 @@ def cohere_config():
 
 
 @pytest.fixture
-def cohere_provider(cohere_config: ProviderConfig):
+def cohere_provider(cohere_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider("cohere", cohere_config, admission=immediate_admission())
 
 
@@ -211,7 +214,7 @@ async def test_stream_messages_text(cohere_provider: OpenAIChatProvider) -> None
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -250,7 +253,7 @@ async def test_stream_messages_tool_call(cohere_provider: OpenAIChatProvider) ->
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -291,7 +294,7 @@ async def test_stream_messages_reasoning_content(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(

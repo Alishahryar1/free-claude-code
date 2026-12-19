@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterable, Callable
+from collections.abc import AsyncIterable, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import override
 
@@ -59,7 +59,7 @@ class Heartbeats(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         self.reads = 0
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         if self.prefix:
             yield self.prefix
         while True:
@@ -318,7 +318,7 @@ class Frames(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         self.closed = False
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         for chunk in self.chunks:
             yield chunk
 

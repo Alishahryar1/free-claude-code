@@ -28,7 +28,7 @@ from tests.api.test_web_server_tools import (
 from tests.wire_payload import object_payload
 
 
-async def drained(body: AsyncIterator[StreamOutput], wire: str):
+async def drained(body: AsyncIterator[StreamOutput], wire: str) -> str:
     response = await _response(wire, body)
     try:
         return "".join([str(chunk) async for chunk in response.body_iterator])
@@ -49,7 +49,7 @@ async def test_messages_start_is_published_only_with_committed_activity(
         'event: future\ndata: {"type":"future","extension":0.1234567890123456789}\n\n'
     )
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         yield completed_output((start,))
         yield completed_output((harmless,))
         if ending == "activity":
@@ -93,7 +93,7 @@ async def test_messages_deferral_preserves_duplicate_starts_within_one_attempt()
         _frames("messages", [_start("messages"), _start("messages"), *_end("messages")])
     )
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         yield completed_output((raw,))
 
     assert await drained(source(), "messages") == raw
@@ -113,7 +113,7 @@ async def test_unicode_metadata_preserves_bytes_and_retry_eligibility(
     raw = _frames(wire, [start])[0].replace("\n", ending)
     released = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         yield completed_output((raw,))
@@ -135,7 +135,7 @@ async def test_unicode_comment_does_not_release_content(separator: str) -> None:
     raw = ": before" + separator + "after\r\n\r\n"
     released = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         yield completed_output((raw,))
@@ -155,7 +155,7 @@ async def test_unicode_meaningful_frame_still_releases_content(separator: str) -
     raw += 'event: future\ndata: {"type":"future","text":"a' + separator + 'b"}\n\n'
     released = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         yield completed_output((raw,))
@@ -185,7 +185,7 @@ async def test_opaque_frame_closes_eligibility_and_preserves_payload_fields(
     raw += "event: future\ndata: " + json.dumps(payload) + "\n\n"
     seen = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         seen.append(current_stream_delivery())
         yield completed_output((raw,))
 
@@ -200,7 +200,7 @@ async def test_opaque_frame_closes_eligibility_and_preserves_payload_fields(
 async def test_public_sequence_preserves_decimal_extensions_and_call_ids(
     separator: str,
 ) -> None:
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         state.begin_attempt()
@@ -245,7 +245,7 @@ async def test_public_sequence_preserves_decimal_extensions_and_call_ids(
 
 @pytest.mark.asyncio
 async def test_classifier_resets_projection_when_hidden_attempt_is_replaced() -> None:
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         state.begin_attempt()
@@ -288,7 +288,7 @@ async def test_prefetch_read_and_close_can_migrate_tasks_without_context_leak() 
     seen = []
     closed = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         seen.append(state)
         try:
@@ -352,7 +352,7 @@ async def test_concurrent_responses_do_not_share_delivery_or_call_aliases() -> N
     both = asyncio.Event()
     other_done = asyncio.Event()
 
-    async def source(label: str):
+    async def source(label: str) -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         states[label] = state

@@ -80,7 +80,7 @@ class TestMessagingRateLimiter:
 
         edits = []
 
-        async def mock_edit(msg_id: str, content: str):
+        async def mock_edit(msg_id: str, content: str) -> str:
             edits.append((msg_id, content))
             return f"done_{content}"
 
@@ -104,7 +104,7 @@ class TestMessagingRateLimiter:
         call_counts = {}
         msg_id = "test_msg_hang"
 
-        async def mock_edit(mid: str, content: str):
+        async def mock_edit(mid: str, content: str) -> str:
             call_counts[mid] = call_counts.get(mid, 0) + 1
             return f"result_{content}"
 
@@ -136,7 +136,7 @@ class TestMessagingRateLimiter:
             call_count += 1
             raise PlatformRateLimited(1)
 
-        async def mock_success():
+        async def mock_success() -> str:
             nonlocal call_count
             call_count += 1
             return "success"
@@ -215,7 +215,7 @@ class TestMessagingRateLimiter:
         """When compacted task's last func fails, all futures get the exception."""
         limiter = self.create_limiter(rate_limit=1, rate_window=1.0)
 
-        async def ok_task():
+        async def ok_task() -> str:
             return "ok"
 
         async def fail_task() -> Never:

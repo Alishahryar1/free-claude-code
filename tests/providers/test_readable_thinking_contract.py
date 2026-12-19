@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from typing import override
 from unittest.mock import Mock
@@ -116,7 +117,7 @@ async def test_unsigned_thinking_has_only_client_native_history(
                 for frame in chunk.frames
             ]
 
-            async def replay():
+            async def replay() -> AsyncIterator[StreamOutput]:
                 for chunk in chunks:
                     yield StreamOutput((chunk,))
 
@@ -313,7 +314,7 @@ async def test_owned_thinking_and_answer_stream_before_late_signature(
 
     class Gated(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             for event in prefix:
                 yield f"data: {json.dumps(event)}\n\n".encode()
             await asyncio.wait_for(delivered.wait(), 2)

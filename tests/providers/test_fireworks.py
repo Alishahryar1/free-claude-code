@@ -20,7 +20,7 @@ from tests.wire_payload import array_payload, object_payload
 
 
 @pytest.fixture
-def fireworks_provider():
+def fireworks_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "fireworks",
         make_provider_config(

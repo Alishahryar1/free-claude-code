@@ -318,7 +318,7 @@ def test_previous_ide_is_preferred_and_system_node_is_fallback(
     system.touch()
     node.unlink()
 
-    def replace_which(_: object):
+    def replace_which(_: object) -> str:
         return str(system)
 
     monkeypatch.setattr(jb.shutil, "which", replace_which)

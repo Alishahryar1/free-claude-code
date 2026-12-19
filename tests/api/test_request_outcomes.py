@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -56,7 +56,7 @@ class OutcomeProvider:
         async for chunk in self._stream("responses"):
             yield chunk
 
-    async def _stream(self, wire_api: str):
+    async def _stream(self, wire_api: str) -> AsyncIterator[StreamOutput]:
         failure = ExecutionFailure(
             FailureKind.RATE_LIMIT, 429, "private error text", True
         )

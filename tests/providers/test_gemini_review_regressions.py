@@ -67,7 +67,7 @@ async def test_plain_reasoning_survives_gemini_round_trip(
 ) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return chat_response(
             [
@@ -144,7 +144,7 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
         "extra_content": {"google": {"thought_signature": "account-a-signature"}},
     }
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return chat_response([{"tool_calls": [call]}], finish="tool_calls")
 

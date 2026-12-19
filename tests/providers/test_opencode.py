@@ -34,6 +34,7 @@ from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
     ReasoningCapability,
 )
+from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.opencode import (
     OpenCodeProvider,
@@ -66,7 +67,7 @@ from tests.wire_payload import (
 )
 
 
-def _config():
+def _config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_opencode_key",
         base_url="https://opencode.ai/zen/v1",

@@ -14,7 +14,7 @@ from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import decode_object, int_payload
 
 
-def pid_alive(pid: int):
+def pid_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

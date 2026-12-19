@@ -1,10 +1,13 @@
 """Tests for Cerebras Inference (OpenAI-compatible) provider."""
 
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import CEREBRAS_DEFAULT_BASE
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
@@ -21,7 +24,7 @@ from tests.providers.support import (
 from tests.wire_payload import array_payload, object_payload
 
 
-def make_request(model: str = "llama3.1-8b", **overrides: object):
+def make_request(model: str = "llama3.1-8b", **overrides: object) -> MessagesRequest:
     return make_messages_request(model, **overrides)
 
 
@@ -58,7 +61,7 @@ def make_reasoning_tool_history_request():
 
 
 @pytest.fixture
-def cerebras_config():
+def cerebras_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_cerebras_key",
         base_url=CEREBRAS_DEFAULT_BASE,
@@ -66,7 +69,7 @@ def cerebras_config():
 
 
 @pytest.fixture
-def cerebras_provider(cerebras_config: ProviderConfig):
+def cerebras_provider(cerebras_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "cerebras", cerebras_config, admission=immediate_admission()
     )
@@ -230,7 +233,7 @@ async def test_stream_messages_text(cerebras_provider: OpenAIChatProvider) -> No
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -269,7 +272,7 @@ async def test_stream_messages_reasoning(cerebras_provider: OpenAIChatProvider) 
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(

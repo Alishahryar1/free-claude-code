@@ -37,7 +37,7 @@ from tests.fixture_types import DatabaseFactory, ProgressChanges
 from tests.wire_payload import array_payload, object_payload
 
 
-def new_id():
+def new_id() -> str:
     return str(uuid.uuid4())
 
 

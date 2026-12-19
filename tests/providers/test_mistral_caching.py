@@ -1,11 +1,13 @@
 """Tests for Mistral prompt-cache affinity (x-affinity header) wiring."""
 
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import openai
 import pytest
 from httpx2 import Request, Response
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import (
     MISTRAL_DEFAULT_BASE,
@@ -36,7 +38,7 @@ SESSION_HEADERS = {"x-opencode-session": "sess-123"}
 
 
 @pytest.fixture
-def mistral_config():
+def mistral_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_mistral_key",
         base_url=MISTRAL_DEFAULT_BASE,
@@ -48,7 +50,7 @@ def mistral_provider(mistral_config: ProviderConfig):
     return MistralProvider(mistral_config, admission=immediate_admission())
 
 
-def _text_chunk(text: str = "Hello back!"):
+def _text_chunk(text: str = "Hello back!") -> ChatCompletionChunk:
     chunk = MagicMock()
     chunk.choices = [
         MagicMock(
@@ -327,7 +329,7 @@ async def test_stream_messages_maps_cached_usage_to_anthropic_fields(
 ) -> None:
     req = make_messages_request("devstral-small-latest")
 
-    async def fake_stream():
+    async def fake_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(
             SimpleNamespace(
                 choices=[

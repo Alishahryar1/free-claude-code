@@ -1,5 +1,6 @@
 """Independent candidate execution with request-local delivery evidence."""
 
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -117,7 +118,7 @@ async def test_interleaved_sequences_use_their_own_latest_delivered_prefix() -> 
     closed = []
 
     def opener(label: str):
-        async def body(index: int):
+        async def body(index: int) -> AsyncIterator[StreamOutput]:
             try:
                 yield StreamOutput((f"{label}-{index}",))
                 if index < 2:

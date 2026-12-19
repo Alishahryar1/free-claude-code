@@ -452,7 +452,7 @@ def test_version_probe_failure_is_bounded_and_sanitized(
     failure: OSError | subprocess.TimeoutExpired,
     status: str,
 ) -> None:
-    def replace_which(binary: object):
+    def replace_which(binary: object) -> str:
         return "stub"
 
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)
@@ -490,7 +490,7 @@ def test_probe_returns_only_version(
     stderr: str,
     expected: str | None,
 ) -> None:
-    def replace_which(binary: object):
+    def replace_which(binary: object) -> str:
         return "stub"
 
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)

@@ -1,9 +1,12 @@
 """Google compatibility signature behavior retained by Vertex."""
 
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.google_openai import (
@@ -30,12 +33,12 @@ from tests.wire_payload import (
 )
 
 
-def make_request(**overrides: object):
+def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("models/gemini-3.1-flash-lite", **overrides)
 
 
 @pytest.fixture
-def gemini_provider():
+def gemini_provider() -> GoogleOpenAIProvider:
     return GoogleOpenAIProvider(
         make_provider_config(api_key="test", base_url="https://google.invalid/v1"),
         profile=_PROFILE,
@@ -215,7 +218,7 @@ async def test_stream_messages_text(gemini_provider: GoogleOpenAIProvider) -> No
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -274,7 +277,7 @@ async def test_stream_messages_preserves_tool_call_extra_content(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -357,7 +360,7 @@ async def test_colliding_stream_tool_id_rekeys_cached_thought_signature(
     ]
     chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(chunk)
 
     with patch.object(
@@ -450,7 +453,7 @@ async def test_stream_messages_reasoning_content(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(

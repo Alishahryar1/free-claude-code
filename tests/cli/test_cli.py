@@ -515,7 +515,7 @@ class TestManagedClaudeSession:
         mock_process.returncode = None
 
         # First wait times out
-        async def wait_side_effect():
+        async def wait_side_effect() -> int:
             if not mock_process.kill.called:
                 await asyncio.sleep(6)  # Should be > 5.0 timeout
             return 0

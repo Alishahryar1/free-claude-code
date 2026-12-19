@@ -286,7 +286,7 @@ def test_google_compat_unresolvable_calls_cannot_complete(
         assert isinstance(response_object(response).get("error"), dict)
 
 
-def completed_arguments(events: list[SSEEvent], wire: str):
+def completed_arguments(events: list[SSEEvent], wire: str) -> str:
     if wire == "messages":
         return "".join(
             string_payload(object_payload(event.data["delta"])["partial_json"])
@@ -523,7 +523,7 @@ async def test_google_compat_metadata_replays_under_each_public_id(
         chat_chunk({}, "tool_calls"),
     ]
 
-    def gemini():
+    def gemini() -> GoogleOpenAIProvider:
         return GoogleOpenAIProvider(
             make_provider_config("fixture", "https://provider.invalid/v1"),
             profile=GOOGLE_PROFILE,

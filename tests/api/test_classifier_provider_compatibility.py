@@ -1,6 +1,7 @@
 """Claude Auto mode exercises the real handler/provider request boundary."""
 
 import json
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -48,7 +49,7 @@ class ClassifierStream(SDKStreamDouble[ChatCompletionChunk]):
         self.closed = False
         super().__init__(self._iterate(), close=self.aclose)
 
-    async def _iterate(self):
+    async def _iterate(self) -> AsyncIterator[ChatCompletionChunk]:
         if self.error is not None:
             raise self.error
         for text, reasoning, finish in (

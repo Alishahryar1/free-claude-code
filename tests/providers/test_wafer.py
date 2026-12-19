@@ -23,7 +23,7 @@ from tests.wire_payload import array_payload, object_payload
 
 
 @pytest.fixture
-def wafer_config():
+def wafer_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test-wafer-key",
         base_url=WAFER_DEFAULT_BASE,
@@ -31,7 +31,7 @@ def wafer_config():
 
 
 @pytest.fixture
-def wafer_provider(wafer_config: ProviderConfig):
+def wafer_provider(wafer_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "wafer",
         wafer_config,

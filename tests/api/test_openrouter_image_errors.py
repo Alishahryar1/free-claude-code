@@ -1,10 +1,11 @@
 import asyncio
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, _Call, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.open_router import OpenRouterProvider
@@ -63,7 +64,7 @@ def sent_parts(call: _Call):
     ]
 
 
-async def answered():
+async def answered() -> AsyncIterator[ChatCompletionChunk]:
     for content, finish_reason in (("I cannot see the image.", None), (None, "stop")):
         yield sdk_chat_chunk(
             SimpleNamespace(
@@ -97,7 +98,7 @@ def post(
         asyncio.run(provider.cleanup())
 
 
-def openrouter():
+def openrouter() -> OpenRouterProvider:
     return OpenRouterProvider(
         make_provider_config("test-key", "https://openrouter.ai/api/v1"),
         admission=immediate_admission(),

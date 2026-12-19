@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import httpx
@@ -22,7 +23,7 @@ from free_claude_code.core.gemini.response import GeminiOutput, gemini_parts
 from free_claude_code.core.history_replay import readable_reasoning
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
-from free_claude_code.core.stream_output import completed_output
+from free_claude_code.core.stream_output import StreamOutput, completed_output
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
@@ -291,7 +292,7 @@ async def test_public_continuation_uses_delivered_thinking_without_native_copies
 async def test_large_delivered_reasoning_prevents_unsafe_public_continuation() -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return chat_response(
             [
@@ -629,7 +630,7 @@ async def test_gemini_cancel_closes_source_before_releasing_lease(phase: str) ->
     entered, closed = asyncio.Event(), asyncio.Event()
     release = AsyncMock()
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         try:
             output = GeminiOutput("cancel", "model", include_thoughts=False)
             if phase != "prefetch":

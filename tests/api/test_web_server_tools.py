@@ -692,7 +692,7 @@ async def test_service_rejects_forced_server_tool_when_local_handler_is_disabled
     settings = Settings.model_validate({"ENABLE_WEB_SERVER_TOOLS": False})
     assert settings.enable_web_server_tools is False
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> MagicMock:
         return MagicMock()
 
     service = MessagesHandler(
@@ -2677,7 +2677,7 @@ async def test_service_rejects_listed_server_tools_for_every_provider(
 ) -> None:
     settings = Settings.model_validate({"ENABLE_WEB_SERVER_TOOLS": False})
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> MagicMock:
         return MagicMock()
 
     service = MessagesHandler(

@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import override
 
 import httpx
@@ -54,7 +54,7 @@ class GatedBody(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         self.close_count = 0
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         yield self.prefix
         self.waiting.set()
         try:

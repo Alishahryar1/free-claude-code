@@ -355,7 +355,7 @@ def provider(
     )
 
 
-def event(name: str, data: JsonObject):
+def event(name: str, data: JsonObject) -> str:
     return f"event: {name}\ndata: {json.dumps(data)}\n\n"
 
 

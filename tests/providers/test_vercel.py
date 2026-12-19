@@ -1,13 +1,16 @@
 """Tests for Vercel AI Gateway provider."""
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import VERCEL_AI_GATEWAY_DEFAULT_BASE
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
@@ -23,12 +26,12 @@ from tests.providers.support import (
 from tests.wire_payload import array_payload, object_payload
 
 
-def make_request(**overrides: object):
+def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("openai/gpt-5.5", **overrides)
 
 
 @pytest.fixture
-def vercel_config():
+def vercel_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_vercel_key",
         base_url=VERCEL_AI_GATEWAY_DEFAULT_BASE,
@@ -36,7 +39,7 @@ def vercel_config():
 
 
 @pytest.fixture
-def vercel_provider(vercel_config: ProviderConfig):
+def vercel_provider(vercel_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "vercel",
         vercel_config,
@@ -170,7 +173,7 @@ async def test_stream_messages_text(vercel_provider: OpenAIChatProvider) -> None
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
@@ -208,7 +211,7 @@ async def test_stream_messages_reasoning_content(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=2, prompt_tokens=10)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(

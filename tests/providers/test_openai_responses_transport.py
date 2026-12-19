@@ -3,7 +3,7 @@
 import asyncio
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from copy import deepcopy
 from typing import Any, override
 
@@ -371,7 +371,7 @@ async def test_concurrent_requests_do_not_share_tool_identities() -> None:
             self.content = content
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             await asyncio.wait_for(both_started.wait(), timeout=5)
             yield self.content.encode()
 
@@ -1469,7 +1469,7 @@ async def test_sdk_stream_interruptions_retry_before_commit(
 ) -> None:
     class InterruptedBody(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             if buffered:
                 yield _sse(
                     {
@@ -1570,7 +1570,7 @@ class _BlockingBody(httpx2.AsyncByteStream):
         self.closed = asyncio.Event()
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         self.entered.set()
         await asyncio.Event().wait()
         yield b""

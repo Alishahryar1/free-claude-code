@@ -376,7 +376,9 @@ def test_serve_supervisor_refuses_restart_after_incomplete_shutdown() -> None:
     servers: list[object] = []
     restart_callbacks: list[Callable[[], None]] = []
 
-    def build_asgi_app(_settings: Settings, restart_callback: Callable[[], None]):
+    def build_asgi_app(
+        _settings: Settings, restart_callback: Callable[[], None]
+    ) -> SimpleNamespace:
         restart_callbacks.append(restart_callback)
         return SimpleNamespace(
             runtime=SimpleNamespace(
@@ -408,7 +410,7 @@ def test_serve_supervisor_refuses_restart_after_incomplete_shutdown() -> None:
             restart_callbacks[-1]()
             assert self.should_exit is True
 
-    def fake_config(app: SimpleNamespace, **kwargs: object):
+    def fake_config(app: SimpleNamespace, **kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(app=app, kwargs=kwargs)
 
     with (

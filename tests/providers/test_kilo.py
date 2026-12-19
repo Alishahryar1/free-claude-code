@@ -34,7 +34,7 @@ from tests.wire_payload import array_payload, object_payload
 
 
 @pytest.fixture
-def kilo_config():
+def kilo_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_kilo_key",
         base_url=KILO_DEFAULT_BASE,
@@ -69,7 +69,7 @@ def _chunk(
     reasoning: str | None = None,
     reasoning_details: Sequence[Mapping[str, JsonValue]] | None = None,
     finish_reason: str | None = None,
-):
+) -> ChatCompletionChunk:
     delta = SimpleNamespace(
         content=content,
         reasoning=reasoning,

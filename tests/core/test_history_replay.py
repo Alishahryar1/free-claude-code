@@ -28,7 +28,7 @@ def _origin(
     protocol: HistoryProtocol = "responses",
     connection: str = "connection-a",
     model: str = "arbitrary",
-):
+) -> ReplayOrigin:
     return ReplayOrigin(provider, protocol, "https://example.org/v1", connection, model)
 
 

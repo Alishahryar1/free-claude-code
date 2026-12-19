@@ -2,13 +2,14 @@
 
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
 from openai import BadRequestError
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -45,7 +46,7 @@ from tests.wire_payload import (
 
 
 @pytest.fixture
-def deepseek_config():
+def deepseek_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_deepseek_key",
         base_url=DEEPSEEK_DEFAULT_BASE,
@@ -1241,7 +1242,7 @@ async def test_stream_uses_chat_completions_and_maps_cache_usage(
         messages=[Message(role="user", content="hi")],
     )
 
-    async def fake_stream():
+    async def fake_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(
             SimpleNamespace(
                 choices=[
@@ -1314,7 +1315,7 @@ async def test_responses_stream_maps_deepseek_cache_usage(
 ) -> None:
     request = OpenAIResponsesRequest(model="m", input="hi")
 
-    async def fake_stream():
+    async def fake_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(
             SimpleNamespace(
                 choices=[
@@ -2132,7 +2133,7 @@ async def test_upstream_image_rejection_replaces_image_with_a_note(
         },
     )
 
-    async def answered():
+    async def answered() -> AsyncIterator[ChatCompletionChunk]:
         for delta, finish_reason in (("I cannot see the image.", None), (None, "stop")):
             yield sdk_chat_chunk(
                 SimpleNamespace(

@@ -11,7 +11,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from tests.wire_payload import string_payload
 
 
-def wire(payloads: Sequence[Mapping[str, JsonValue]]):
+def wire(payloads: Sequence[Mapping[str, JsonValue]]) -> str:
     return "".join(
         format_sse_event(string_payload(payload["type"]), dict(payload))
         for payload in payloads

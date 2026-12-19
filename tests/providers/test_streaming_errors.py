@@ -113,7 +113,7 @@ class BlockingClosableAsyncStreamMock(SDKStreamDouble[None]):
             raise self._close_error
 
 
-def _make_provider():
+def _make_provider() -> NvidiaNimProvider:
     """Create a provider instance for testing."""
     config = make_provider_config(
         api_key="test_key",
@@ -133,7 +133,9 @@ def _make_anthropic_output() -> AnthropicChatStreamOutput:
     )
 
 
-def _make_request(model: str = "test-model", stream: bool = True, **overrides: object):
+def _make_request(
+    model: str = "test-model", stream: bool = True, **overrides: object
+) -> MessagesRequest:
     """Create a concrete request matching the original streaming-test defaults."""
     request_overrides: dict[str, object] = {
         "messages": [],

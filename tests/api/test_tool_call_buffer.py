@@ -173,7 +173,7 @@ async def test_complete_packet_is_released_before_response_terminal(wire: str) -
     continue_stream = asyncio.Event()
     closed = []
 
-    async def body():
+    async def body() -> AsyncIterator[StreamOutput]:
         try:
             yield StreamOutput(tuple(_frames(wire, [_start(wire)])))
             yield completed_output(_frames(wire, _call(wire)))
@@ -220,7 +220,7 @@ async def test_late_packet_projection_failure_releases_no_call(
 
     monkeypatch.setattr(PacketPublication, "_finalize_frame", fail_on_call_delta)
 
-    async def body():
+    async def body() -> AsyncIterator[StreamOutput]:
         yield StreamOutput(tuple(_frames(wire, [_start(wire)])))
         yield completed_output(_frames(wire, _call(wire)))
 
@@ -241,7 +241,7 @@ async def test_late_packet_projection_failure_releases_no_call(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_wire_stop_alone_is_not_source_completion_evidence(wire: str) -> None:
-    async def body():
+    async def body() -> AsyncIterator[StreamOutput]:
         yield StreamOutput(tuple(_frames(wire, [_start(wire)])))
         yield StreamOutput(tuple(_frames(wire, _call(wire))))
 

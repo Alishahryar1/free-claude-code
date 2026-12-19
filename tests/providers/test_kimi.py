@@ -21,7 +21,7 @@ from tests.wire_payload import object_payload
 
 
 @pytest.fixture
-def kimi_provider():
+def kimi_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "kimi",
         make_provider_config(

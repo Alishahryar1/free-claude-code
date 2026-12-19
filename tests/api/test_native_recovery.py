@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import override
 from unittest.mock import patch
 
@@ -162,7 +163,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
         closed = False
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             entered.set()
             yield _sse({"type": "ping"})
             if disconnect:
@@ -242,7 +243,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
         with bind_stream_delivery(StreamDeliveryState()):
             execution = p._admission.start_execution()
 
-        async def next_call():
+        async def next_call() -> str:
             return "released"
 
         assert (

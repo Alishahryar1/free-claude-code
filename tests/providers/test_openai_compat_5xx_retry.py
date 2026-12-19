@@ -1,11 +1,13 @@
 """OpenAI-chat providers route upstream 5xx and 429 through the same retry path."""
 
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import openai
 import pytest
 from httpx2 import Request, Response
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.failures import ExecutionFailure
@@ -61,7 +63,7 @@ async def test_nim_stream_retries_on_openai_5xx_then_streams(status_code: int) -
     ]
     mock_chunk.usage = None
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with (
@@ -109,7 +111,7 @@ async def test_nim_stream_retries_on_pre_stream_connection_error_then_streams() 
     ]
     mock_chunk.usage = None
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     with (

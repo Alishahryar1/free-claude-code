@@ -10,6 +10,7 @@ from unittest.mock import patch
 import httpx
 import httpx2
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
@@ -151,7 +152,7 @@ def matrix_app(
     sdk_reply: MockHandler[httpx2.Request] | None = None,
     max_attempts: int = 2,
     model_fallbacks: list[ModelFallback] | None = None,
-):
+) -> FastAPI:
     if protocol in {"gemini", "messages"}:
         if native_reply is None:
             raise ValueError(f"{protocol} requires native_reply")

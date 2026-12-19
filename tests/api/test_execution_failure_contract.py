@@ -271,7 +271,7 @@ def test_retired_progress_value_does_not_interrupt_slow_response(
 
     class SlowStream(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             chunks = [
                 ("data: " + json.dumps(event) + "\n\n").encode()
                 for event in text_events("chat", "Hello")

@@ -17,7 +17,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from tests.wire_payload import object_array
 
 
-def origin(protocol: HistoryProtocol = "chat"):
+def origin(protocol: HistoryProtocol = "chat") -> ReplayOrigin:
     return ReplayOrigin(
         "provider", protocol, "https://provider.test/v1", "key", "model"
     )

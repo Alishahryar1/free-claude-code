@@ -1,7 +1,7 @@
 """Mistral affinity reaches upstream requests through both public APIs."""
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import override
 from unittest.mock import patch
@@ -117,7 +117,7 @@ async def test_affinity_for_existing_harness_identity(
 
 class InterruptedStream(httpx2.AsyncByteStream):
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         event = {
             "id": "chatcmpl-test",
             "object": "chat.completion.chunk",

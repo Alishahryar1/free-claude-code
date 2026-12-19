@@ -1,6 +1,7 @@
 """Continuation replay is independent of how source text is represented."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from itertools import pairwise
 
@@ -10,7 +11,7 @@ from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.stream_delivery import current_stream_delivery
-from free_claude_code.core.stream_output import completed_output
+from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_tool_call_buffer import _frames, _response
@@ -115,7 +116,7 @@ def responses_parts(
     ]
 
 
-def response_text(event: SSEEvent):
+def response_text(event: SSEEvent) -> str:
     return "".join(
         string_payload(object_payload(part).get("text", ""))
         for item in array_payload(object_payload(event.data["response"])["output"])
@@ -331,7 +332,7 @@ async def test_overflow_preserves_public_prefix_and_closes_the_source(
     closed = []
     attempts = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         try:
@@ -376,7 +377,7 @@ async def test_overlap_release_records_each_packet_only_when_returned() -> None:
     states = []
     resumed = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         states.append(state)
@@ -428,7 +429,7 @@ async def test_overlap_release_records_each_packet_only_when_returned() -> None:
 async def test_hidden_attempt_replacement_discards_queued_replay() -> None:
     unpublished = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         state.begin_attempt()
@@ -468,7 +469,7 @@ async def test_cancellation_drops_ambiguous_replay_and_closes_the_source() -> No
     closed = []
     states = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         states.append(state)

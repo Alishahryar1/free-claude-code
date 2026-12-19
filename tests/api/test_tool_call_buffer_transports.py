@@ -137,7 +137,7 @@ async def test_real_transport_cutoff_cannot_complete_partial_tool(
             },
         ]
 
-    def chat_provider():
+    def chat_provider() -> OpenRouterProvider:
         return OpenRouterProvider(
             make_provider_config(api_key="key", base_url="https://provider.invalid/v1"),
             admission=immediate_admission(max_attempts=1),

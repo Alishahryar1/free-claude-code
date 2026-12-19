@@ -1,6 +1,7 @@
 """Request failures stay fixed while shared recovery continues."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import override
 
@@ -30,7 +31,7 @@ class DelayedResponseClose(httpx.AsyncByteStream):
         self.release = release
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         # The bounded error reader leaves the response open for the attempt scope.
         yield b"x" * (ERROR_DETAIL_DISPLAY_CAP_BYTES + 1)
 

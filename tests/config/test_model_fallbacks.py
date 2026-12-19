@@ -21,7 +21,7 @@ from free_claude_code.core.json_types import JsonValue
 
 def _snapshot(
     managed: dict[str, str] | None = None, process: dict[str, str] | None = None
-):
+) -> ManagedConfigSnapshot:
     managed, process = managed or {}, process or {}
     result = compose_settings_snapshot(managed, process)
     return ManagedConfigSnapshot(

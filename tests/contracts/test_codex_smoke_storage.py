@@ -46,7 +46,7 @@ def test_child_review_smoke_reads_canonical_database_without_creating_files(
         replace_canned_provider,
     )
 
-    def replace_SmokeServerDriver(*args: object, **kwargs: object):
+    def replace_SmokeServerDriver(*args: object, **kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(
             run=lambda: nullcontext(SimpleNamespace(base_url="http://server.invalid"))
         )
@@ -57,7 +57,7 @@ def test_child_review_smoke_reads_canonical_database_without_creating_files(
         replace_SmokeServerDriver,
     )
 
-    async def completed_review(*_):
+    async def completed_review(*_) -> str:
         return "session"
 
     monkeypatch.setattr(smoke, "_exercise_child_review", completed_review)

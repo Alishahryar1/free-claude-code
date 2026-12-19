@@ -25,7 +25,7 @@ def test_posix_dialog_replaces_helper_without_spawning_child(
     monkeypatch.setattr(native.os, "execve", exec_command)
     monkeypatch.setattr(subprocess, "run", nested_child)
 
-    def replace_which(_: object):
+    def replace_which(_: object) -> str:
         return "/usr/bin/zenity"
 
     monkeypatch.setattr(native.shutil, "which", replace_which)
@@ -86,7 +86,7 @@ def test_linux_uses_installed_tool_arguments_and_environment(
     monkeypatch.setenv("ZENITY_CANCEL", "42")
     monkeypatch.setattr(native.os, "execve", execve)
 
-    def replace_which(_: object):
+    def replace_which(_: object) -> str:
         return "/usr/bin/zenity"
 
     monkeypatch.setattr(native.shutil, "which", replace_which)

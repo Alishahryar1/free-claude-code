@@ -164,7 +164,7 @@ def test_collect_message_stream_explicitly_requests_sse(
 ) -> None:
     captured: dict[str, object] = {}
 
-    def fake_stream(_method: str, _url: str, **kwargs: object):
+    def fake_stream(_method: str, _url: str, **kwargs: object) -> _FakeStreamResponse:
         captured.update(kwargs)
         return _FakeStreamResponse()
 
@@ -188,7 +188,7 @@ def test_conversation_driver_explicitly_requests_sse(
 ) -> None:
     captured: dict[str, object] = {}
 
-    def fake_stream(_method: str, _url: str, **kwargs: object):
+    def fake_stream(_method: str, _url: str, **kwargs: object) -> _FakeStreamResponse:
         captured.update(kwargs)
         return _FakeStreamResponse()
 
@@ -213,7 +213,7 @@ def test_smoke_conversation_identity_survives_turns_and_tool_results(
 
     def fake_stream(
         _method: str, _url: str, *, headers: Mapping[str, str], **kwargs: object
-    ):
+    ) -> _FakeStreamResponse:
         captured.append(httpx.Headers(headers))
         return _FakeStreamResponse()
 
@@ -254,7 +254,9 @@ def test_standalone_smoke_requests_identify_themselves_without_changing_auth(
 ) -> None:
     captured = []
 
-    def capture(*args: object, headers: Mapping[str, str], **kwargs: object):
+    def capture(
+        *args: object, headers: Mapping[str, str], **kwargs: object
+    ) -> _FakeStreamResponse:
         captured.append(httpx.Headers(headers))
         return _FakeStreamResponse()
 
@@ -330,7 +332,9 @@ def test_disconnect_smoke_reuses_identity_for_followup(
 ) -> None:
     captured = []
 
-    def capture(*args: object, headers: Mapping[str, str], **kwargs: object):
+    def capture(
+        *args: object, headers: Mapping[str, str], **kwargs: object
+    ) -> _FakeStreamResponse:
         captured.append(httpx.Headers(headers))
         return _FakeStreamResponse()
 

@@ -1,6 +1,7 @@
 """Recovery extends one public response after content has been delivered."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from itertools import pairwise
 from typing import override
@@ -154,7 +155,7 @@ def text_events(protocol: str, text: str, *, complete: bool = True) -> list[Json
     return [{**event, "sequence_number": index} for index, event in enumerate(events)]
 
 
-def public_text(events: list[SSEEvent], wire: str):
+def public_text(events: list[SSEEvent], wire: str) -> str:
     if wire == "messages":
         return "".join(
             string_payload(object_payload(event.data.get("delta", {})).get("text", ""))
@@ -696,7 +697,7 @@ async def test_cancellation_during_continuation_closes_both_attempts() -> None:
         closes = 0
 
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             yield _sse(*text_events("messages", "second ", complete=False))
             entered.set()
             await asyncio.Event().wait()

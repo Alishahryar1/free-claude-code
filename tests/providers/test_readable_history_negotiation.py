@@ -289,7 +289,7 @@ async def test_equivalent_current_and_none_are_not_sent_twice(protocol: str) -> 
         assert len(bodies) == 2
 
 
-def cache_origin():
+def cache_origin() -> ReplayOrigin:
     return ReplayOrigin(
         "provider", "chat", "https://provider.test/v1", "private-credential", "model"
     )
@@ -360,7 +360,7 @@ async def test_auth_refresh_uses_new_endpoint_mode_with_same_attempt_budget(
     class Endpoint:
         fresh = False
 
-        async def endpoint(self, *, force_refresh: bool = False):
+        async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
             self.fresh |= force_refresh
             return HttpEndpoint(
                 "https://new.test/v1" if self.fresh else "https://old.test/v1",

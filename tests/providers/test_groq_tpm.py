@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx2
 import openai
 import pytest
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import GROQ_DEFAULT_BASE
 from free_claude_code.core.anthropic.sse import parse_sse_text
@@ -122,7 +123,9 @@ def _provider(*, max_attempts: int = 5) -> GroqProvider:
     )
 
 
-def _chunk(*, content: str | None = None, finish_reason: str | None = None):
+def _chunk(
+    *, content: str | None = None, finish_reason: str | None = None
+) -> ChatCompletionChunk:
     return sdk_chat_chunk(
         MagicMock(
             choices=[

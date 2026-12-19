@@ -73,7 +73,7 @@ def test_live_codex_smoke_exports_first_key_as_subprocess_text(
 ) -> None:
     monkeypatch.setenv("FCC_SMOKE_CODEX_FREE_MODEL", "open_router/synthetic/free:free")
 
-    def replace_which(name: object):
+    def replace_which(name: object) -> str:
         return str(tmp_path / "bin" / "codex")
 
     monkeypatch.setattr(codex_smoke.shutil, "which", replace_which)

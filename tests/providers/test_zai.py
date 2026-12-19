@@ -28,7 +28,7 @@ _ZAI_BASES = {
 
 
 @pytest.fixture(params=tuple(_ZAI_BASES))
-def zai_provider(request: pytest.FixtureRequest):
+def zai_provider(request: pytest.FixtureRequest) -> OpenAIChatProvider:
     provider_id: str = fixture_parameter(request, str)
     return profiled_provider(
         provider_id,

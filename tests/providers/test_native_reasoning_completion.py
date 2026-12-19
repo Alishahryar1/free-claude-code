@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from copy import deepcopy
 from typing import override
 
@@ -217,7 +217,7 @@ async def test_google_message_signature_round_trips_in_its_native_field(
         upstream[0]["choices"][0]["finish_reason"] = "stop"
         upstream.reverse()
 
-    def factory():
+    def factory() -> GoogleOpenAIProvider:
         return GoogleOpenAIProvider(
             make_provider_config(
                 api_key="test-key", base_url="https://provider.invalid/v1"
@@ -274,11 +274,11 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
 
     class Cutoff(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             yield ("data: " + json.dumps(first[0]) + "\n\n").encode()
             await asyncio.sleep(0.9)
 
-    def factory():
+    def factory() -> GoogleOpenAIProvider:
         return GoogleOpenAIProvider(
             make_provider_config(
                 api_key="test-key", base_url="https://provider.invalid/v1"
@@ -336,7 +336,7 @@ async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
         ]
     )
 
-    def factory():
+    def factory() -> GoogleOpenAIProvider:
         return GoogleOpenAIProvider(
             make_provider_config(
                 api_key="test-key", base_url="https://provider.invalid/v1"
@@ -697,7 +697,7 @@ async def test_hidden_readable_only_cutoff_retries_without_delivered_content() -
 
     class Cutoff(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             yield ("data: " + json.dumps(first[0]) + "\n\n").encode()
             await asyncio.sleep(0.9)
 
@@ -763,7 +763,7 @@ async def test_completed_full_reasoning_survives_streamed_summary(
             for frame in frame.frames
         ]
 
-        async def saved_frames():
+        async def saved_frames() -> AsyncIterator[StreamOutput]:
             for frame in frames:
                 yield StreamOutput((frame,))
 

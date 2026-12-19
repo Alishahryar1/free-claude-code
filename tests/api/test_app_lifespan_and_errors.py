@@ -246,7 +246,7 @@ async def test_runtime_asgi_app_starts_and_closes_owner_once(
     runtime.settings = _settings()
     runtime.start = AsyncMock(side_effect=lambda: logger.info("lifespan starting"))
 
-    async def close():
+    async def close() -> bool:
         logger.info("lifespan closing")
         return True
 

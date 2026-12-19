@@ -208,7 +208,7 @@ async def test_stopped_messages_cannot_close_another_executions_recovery(
 
     class ConcurrentWire(Wire):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             assert leader is not None
             await leader.fail(_status_error(503))
             await leader.aclose()

@@ -19,7 +19,7 @@ def test_failed_acquisition_closes_handle_and_allows_retry(
     opened = []
     failure = error_type("acquisition interrupted")
 
-    def try_lock(handle: BinaryIO):
+    def try_lock(handle: BinaryIO) -> bool:
         opened.append(handle)
         if stage == "acquire":
             raise failure

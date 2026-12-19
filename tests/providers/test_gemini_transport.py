@@ -145,7 +145,7 @@ async def collect(stream: AsyncIterator[StreamOutput]):
 async def test_chat_gemini_stream_preserves_text_identity_and_reported_usage() -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return chat_response(
             [{"content": "hello "}, {"content": "world"}],
@@ -185,7 +185,7 @@ async def test_chat_gemini_stream_preserves_text_identity_and_reported_usage() -
 async def test_chat_gemini_never_releases_invalid_executable_arguments(
     arguments: str,
 ) -> None:
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response(
             [
                 {
@@ -509,7 +509,7 @@ async def test_google_replay_survives_client_replacement_and_preserves_edited_ar
     sent = []
     opaque = {"google": {"thought_signature": "native-signed-bytes"}}
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         if len(sent) > 1:
             return chat_response([{"content": "continued"}])
