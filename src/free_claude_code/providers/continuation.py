@@ -66,7 +66,7 @@ class SourceRecoveryState:
     def snapshot(
         self,
         *,
-        body: dict[str, Any],
+        body: Mapping[str, JsonValue],
         protocol: UpstreamProtocol,
         normal_stop_seen: bool,
         for_model_fallback: bool = False,
@@ -264,7 +264,7 @@ def public_stream_failure(
     failure: ExecutionFailure,
     *,
     source: SourceRecoveryState,
-    body: dict[str, Any],
+    body: Mapping[str, JsonValue],
     protocol: UpstreamProtocol,
     normal_stop_seen: bool,
     responses_failure_payload: JsonObject | None = None,
@@ -319,7 +319,7 @@ def _structured_output(
 def public_recovery(
     execution: ProviderExecution,
     *,
-    body: dict[str, Any],
+    body: JsonObject,
     request: ContinuationRequest,
     retryable: bool,
     normal_stop_seen: bool,

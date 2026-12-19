@@ -4,8 +4,6 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any, Literal, cast
 
-from free_claude_code.core.json_types import json_objects, json_text, load_json_value
-
 from .anthropic.content import streamed_tool_arguments
 from .anthropic.conversion import AnthropicToOpenAIConverter, ReasoningReplayMode
 from .anthropic.models import Message, MessagesRequest
@@ -22,7 +20,15 @@ from .gemini.request import (
     build_gemini_responses_request,
 )
 from .history_replay import HistoryPath
-from .json_types import DecimalJsonValue, JsonObject, JsonValue
+from .json_types import (
+    DecimalJsonValue,
+    JsonObject,
+    JsonValue,
+    json_array,
+    json_objects,
+    json_text,
+    load_json_value,
+)
 from .openai_responses import (
     OpenAIResponsesRequest,
     build_responses_chat_request,
@@ -107,16 +113,15 @@ class ContinuationRequest:
                 return items
             request = ChatRequest.model_validate({"model": model, "messages": items})
             if self.protocol == "messages":
-                return cast(list[Any], chat_messages_body(request)["messages"])
+                return json_array(chat_messages_body(request)["messages"])
             if self.protocol == "responses":
-                return cast(list[Any], chat_responses_body(request)["input"])
+                return json_array(chat_responses_body(request)["input"])
             from .gemini.native_request import chat_to_gemini
 
-            return cast(
-                list[Any],
+            return json_array(
                 chat_to_gemini(request, allow_pending_calls=allow_pending_calls)[
                     "contents"
-                ],
+                ]
             )
         if self.protocol == "gemini":
             from .gemini.native_request import messages_to_gemini, responses_to_gemini
@@ -137,8 +142,7 @@ class ContinuationRequest:
                                 json_text(item.pop("partial_json")), item.get("input")
                             )
                         )
-                return cast(
-                    list[Any],
+                return json_array(
                     messages_to_gemini(
                         MessagesRequest(
                             model=model,
@@ -149,16 +153,15 @@ class ContinuationRequest:
                             ],
                         ),
                         allow_pending_calls=allow_pending_calls,
-                    )["contents"],
+                    )["contents"]
                 )
-            return cast(
-                list[Any],
+            return json_array(
                 responses_to_gemini(
                     OpenAIResponsesRequest.model_validate(
                         {"model": model, "input": items}
                     ),
                     allow_pending_calls=allow_pending_calls,
-                )["contents"],
+                )["contents"]
             )
         if seed.wire_api == "messages":
             if self.protocol == "messages":
@@ -181,11 +184,10 @@ class ContinuationRequest:
                     messages, structured_reasoning_details=True
                 )
             request = MessagesRequest(model=model, messages=messages)
-            return cast(
-                list[Any],
+            return json_array(
                 build_responses_provider_request(request, reasoning=ReasoningPolicy())[
                     "input"
-                ],
+                ]
             )
         if seed.wire_api == "responses":
             # A partially published item is local context, not a stored item lookup.
@@ -210,13 +212,12 @@ class ContinuationRequest:
                 {"model": model, "input": items}
             )
             if self.protocol == "chat":
-                return cast(
-                    list[Any],
+                return json_array(
                     build_responses_chat_request(
                         request,
                         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
                         structured_reasoning_details=True,
-                    ).body["messages"],
+                    ).body["messages"]
                 )
             return build_responses_messages_suffix(cast(list[JsonValue], items))
         request = GeminiRequest.model_validate(
@@ -228,9 +229,8 @@ class ContinuationRequest:
             prepared = build_gemini_messages_request(request, options)
         else:
             prepared = build_gemini_responses_request(request, ReasoningPolicy())
-        return cast(
-            list[Any],
-            prepared.body["input" if self.protocol == "responses" else "messages"],
+        return json_array(
+            prepared.body["input" if self.protocol == "responses" else "messages"]
         )
 
     def sent_context(
