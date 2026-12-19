@@ -99,7 +99,7 @@ def test_settings_text_fields_opt_out_of_autofill(
         page.get_by_role("button", name=title, exact=True).click()
         assert_autofill_opt_out(page)
     page.get_by_role("button", name="Providers", exact=True).click()
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     assert_autofill_opt_out(page)
     key = api_key_input(page, "NVIDIA_NIM_API_KEY")
     expect(key).to_have_value("")
@@ -130,16 +130,16 @@ def test_selected_admin_tab_survives_refresh_and_browser_navigation(
         expect(page.get_by_role("button", name=title, exact=True)).to_have_attribute(
             "aria-current", "page"
         )
-    page.go_back()
+    _ = page.go_back()
     expect(page.locator("#pageTitle")).to_have_text("Integrations")
-    page.go_forward()
+    _ = page.go_forward()
     expect(page.locator("#pageTitle")).to_have_text("Providers")
 
 
 def test_admin_removes_chat_drafts_and_preserves_other_storage(
     page: Page, admin_base_url: str
 ) -> None:
-    page.add_init_script("""(() => {
+    _ = page.add_init_script("""(() => {
       for (let index = 0; index < 16; index++) {
         sessionStorage.setItem(`fcc.chat.draft.${index}`, `old draft ${index}`);
       }
@@ -181,7 +181,7 @@ def test_admin_storage_denial_keeps_admin_usable(
             warnings.append(message.text) if message.type == "warning" else None
         ),
     )
-    page.add_init_script("""Object.defineProperty(window, 'sessionStorage', {
+    _ = page.add_init_script("""Object.defineProperty(window, 'sessionStorage', {
       get() { throw new DOMException('Storage is denied', 'SecurityError'); }
     });""")
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))

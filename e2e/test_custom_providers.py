@@ -67,7 +67,7 @@ def test_custom_provider_sorting_selection_and_blocked_removal(
     page: Page, admin_base_url: str
 ) -> None:
     assert_page_loaded(page.goto(admin_base_url + "/admin"))
-    add_provider(page, "Zulu gateway")
+    _ = add_provider(page, "Zulu gateway")
     selected = add_provider(page, "Alpha gateway")
     expect(page.locator("#providers-custom .provider-title")).to_have_text(
         ["Alpha gateway", "Zulu gateway"]
@@ -115,7 +115,7 @@ def test_duplicate_custom_provider_keeps_failed_save_draft(
     page: Page, admin_base_url: str
 ) -> None:
     assert_page_loaded(page.goto(admin_base_url + "/admin"))
-    add_provider(page, "Gateway")
+    _ = add_provider(page, "Gateway")
     page.get_by_role("button", name="Add provider", exact=True).click()
     dialog = page.locator("#providerDialog")
     dialog.get_by_label("Name", exact=True).fill("Gateway")

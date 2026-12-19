@@ -62,8 +62,8 @@ def notice(page: Page, admin_base_url: str, request: pytest.FixtureRequest) -> N
             }
         )
 
-    page.route("**/admin/api/status", startup)
-    page.route(f"**/admin/api/integrations/{integration}", status)
+    _ = page.route("**/admin/api/status", startup)
+    _ = page.route(f"**/admin/api/integrations/{integration}", status)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator(f"#{button_id}")
     message = page.locator(f"#{message_id}")
@@ -135,35 +135,34 @@ def test_settled_poll_after_mutation_preserves_next_action(
         route.fulfill(status=503, json={"detail": "Status unavailable"})
 
     endpoint = f"**/admin/api/integrations/{integration}"
-    page.route(endpoint, fail_status)
-    dialog = page.get_by_role("dialog")
-    connect_label = "Connect"
-    for action, connected in [("Disconnect", False), (connect_label, True)]:
-        operation = "connect" if connected else "disconnect"
-        page.route(
-            f"{endpoint}/{operation}",
-            lambda route: route.fulfill(
-                json={
-                    "connected": route.request.url.endswith("/connect"),
-                    "configured": route.request.url.endswith("/connect"),
-                    "disconnect_pending": False,
-                    "paths": None,
-                }
-            ),
-        )
-        button.click()
-        dialog.get_by_role("button", name=action, exact=True).click()
-        expect(dialog).not_to_be_visible()
-        next_action = "Disconnect" if connected else connect_label
-        expect(button).to_have_text(next_action)
-        button.click()
-        observe("ready")
-        expect(
-            dialog.get_by_role("button", name=next_action, exact=True)
-        ).to_be_enabled()
-        assert unexpected_reads == []
-        dialog.get_by_role("button", name="Close", exact=True).click()
-    page.unroute(endpoint, fail_status)
+    with page.route(endpoint, fail_status):
+        dialog = page.get_by_role("dialog")
+        connect_label = "Connect"
+        for action, connected in [("Disconnect", False), (connect_label, True)]:
+            operation = "connect" if connected else "disconnect"
+            _ = page.route(
+                f"{endpoint}/{operation}",
+                lambda route: route.fulfill(
+                    json={
+                        "connected": route.request.url.endswith("/connect"),
+                        "configured": route.request.url.endswith("/connect"),
+                        "disconnect_pending": False,
+                        "paths": None,
+                    }
+                ),
+            )
+            button.click()
+            dialog.get_by_role("button", name=action, exact=True).click()
+            expect(dialog).not_to_be_visible()
+            next_action = "Disconnect" if connected else connect_label
+            expect(button).to_have_text(next_action)
+            button.click()
+            observe("ready")
+            expect(
+                dialog.get_by_role("button", name=next_action, exact=True)
+            ).to_be_enabled()
+            assert unexpected_reads == []
+            dialog.get_by_role("button", name="Close", exact=True).click()
     observe("failed")
     expect(message).to_have_text("Update failed")
     observe("ready")
@@ -203,21 +202,20 @@ def test_busy_status_recovery_preserves_notice_without_replaying_it(
         pending.append(route)
         page.evaluate("window.integrationStatusIntercepted = true")
 
-    page.route(f"**/admin/api/integrations/{integration}", hold_status)
-    page.get_by_role("button", name="Providers", exact=True).click()
-    with page.expect_request(f"**/admin/api/integrations/{integration}"):
-        page.get_by_role("button", name="Integrations", exact=True).click()
-    page.wait_for_function("window.integrationStatusIntercepted === true").dispose()
-    observe("ready", changed=True)
-    expect(message).to_be_visible()
-    if revisit_while_busy:
+    with page.route(f"**/admin/api/integrations/{integration}", hold_status):
         page.get_by_role("button", name="Providers", exact=True).click()
-        page.get_by_role("button", name="Integrations", exact=True).click()
-        expect(message).to_be_hidden()
-    # Release a stale read after the completion poll. The subsequent recovery GET
-    # must restore the button without erasing or replaying the completion notice.
-    page.unroute(f"**/admin/api/integrations/{integration}")
-    page.route(
+        with page.expect_request(f"**/admin/api/integrations/{integration}"):
+            page.get_by_role("button", name="Integrations", exact=True).click()
+        page.wait_for_function("window.integrationStatusIntercepted === true").dispose()
+        observe("ready", changed=True)
+        expect(message).to_be_visible()
+        if revisit_while_busy:
+            page.get_by_role("button", name="Providers", exact=True).click()
+            page.get_by_role("button", name="Integrations", exact=True).click()
+            expect(message).to_be_hidden()
+        # Release a stale read after the completion poll. The subsequent recovery GET
+        # must restore the button without erasing or replaying the completion notice.
+    _ = page.route(
         f"**/admin/api/integrations/{integration}",
         lambda route: route.fulfill(
             json={
@@ -272,17 +270,16 @@ def test_missed_transition_during_status_read_is_reconciled(
         pending.append(route)
 
     pattern = f"**/admin/api/integrations/{integration}"
-    page.route(pattern, hold_status)
-    page.get_by_role("button", name="Providers", exact=True).click()
-    with page.expect_request(pattern):
-        page.get_by_role("button", name="Integrations", exact=True).click()
-    expect(button).to_be_disabled()
-    page.wait_for_function(
-        "!state.startupRequest && state.startupTimer === null"
-    ).dispose()
-    observe("failed")
-    assert len(pending) == 1
-    page.unroute(pattern, hold_status)
+    with page.route(pattern, hold_status):
+        page.get_by_role("button", name="Providers", exact=True).click()
+        with page.expect_request(pattern):
+            page.get_by_role("button", name="Integrations", exact=True).click()
+        expect(button).to_be_disabled()
+        page.wait_for_function(
+            "!state.startupRequest && state.startupTimer === null"
+        ).dispose()
+        observe("failed")
+        assert len(pending) == 1
     pending[0].fulfill(
         json={
             "connected": True,

@@ -109,14 +109,14 @@ def test_key_rejection_retains_edits_and_restores_focus(
             }
         )
 
-    page.route("**/admin/api/config/apply", reject_key)
+    _ = page.route("**/admin/api/config/apply", reject_key)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.get_by_role("button", name="Model Config", exact=True).click()
     other = page.locator("#field-MODEL_SONNET")
     other.fill("open_router/other-edit")
     page.get_by_role("button", name="Providers", exact=True).click()
-    open_provider(page, "mistral")
+    _ = open_provider(page, "mistral")
     key = api_key_input(page, "MISTRAL_API_KEY")
     key.fill("bad-key")
     with page.expect_response("**/admin/api/config/apply"):
@@ -134,7 +134,7 @@ def test_key_rejection_retains_edits_and_restores_focus(
     expect(page.locator("#field-MISTRAL_API_KEY-1-result")).to_be_hidden()
     expect(page.locator("#saveProvider")).to_be_enabled()
     close_provider(page)
-    open_provider(page, "open_router")
+    _ = open_provider(page, "open_router")
     expect(page.locator("#field-OPENROUTER_API_KEY")).to_be_disabled()
 
 
@@ -143,11 +143,11 @@ def test_unverified_warning_survives_apply(
     page: Page, admin_base_url: str, restart: bool
 ) -> None:
     availability: list[Route] = []
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: availability.append(route),
     )
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={
@@ -169,7 +169,7 @@ def test_unverified_warning_survives_apply(
             }
         ),
     )
-    page.route(
+    _ = page.route(
         "**/admin/api/status",
         lambda route: route.fulfill(
             json={"status": "running", "instance_id": "new-server"}
@@ -177,7 +177,7 @@ def test_unverified_warning_survives_apply(
     )
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator("#messageArea")).to_contain_text(
@@ -218,10 +218,10 @@ def test_unverified_warning_survives_apply(
 def test_apply_network_error_unlocks_form_and_keeps_edits(
     page: Page, admin_base_url: str
 ) -> None:
-    page.route("**/admin/api/config/apply", lambda route: route.abort())
+    _ = page.route("**/admin/api/config/apply", lambda route: route.abort())
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     key = api_key_input(page, "NVIDIA_NIM_API_KEY")
     key.fill("unsaved-key")
     page.get_by_role("button", name="Save", exact=True).click()
@@ -236,7 +236,7 @@ def test_restart_waits_for_a_new_running_server(
 ) -> None:
     status = {"status": "running", "instance_id": "old-server"}
     status_url = f"{admin_base_url}/admin/api/status"
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={
@@ -255,8 +255,8 @@ def test_restart_waits_for_a_new_running_server(
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
-    page.route(status_url, lambda route: route.fulfill(json=status))
-    open_provider(page, "nvidia_nim")
+    _ = page.route(status_url, lambda route: route.fulfill(json=status))
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     with page.expect_request("**/admin/api/status"):
         page.get_by_role("button", name="Save", exact=True).click()
@@ -314,12 +314,12 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
         else:
             route.abort()
 
-    page.route("**/admin/api/config/apply", apply_result)
-    page.route("**/admin/api/status", status_result)
+    _ = page.route("**/admin/api/config/apply", apply_result)
+    _ = page.route("**/admin/api/status", status_result)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.clock.install()
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     with page.expect_request("**/admin/api/status"):
         page.get_by_role("button", name="Save", exact=True).click()
@@ -349,7 +349,7 @@ def test_restart_to_another_local_origin_keeps_the_warning(
     page: Page, admin_base_url: str
 ) -> None:
     target = admin_base_url.replace("127.0.0.1", "localhost") + "/admin"
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={
@@ -372,7 +372,7 @@ def test_restart_to_another_local_origin_keeps_the_warning(
             }
         ),
     )
-    page.route(
+    _ = page.route(
         "**/admin/api/status",
         lambda route: route.fulfill(
             headers={"Access-Control-Allow-Origin": admin_base_url},
@@ -381,7 +381,7 @@ def test_restart_to_another_local_origin_keeps_the_warning(
     )
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     page.get_by_role("button", name="Save", exact=True).click()
     page.wait_for_url(target)

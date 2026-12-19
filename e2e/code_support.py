@@ -37,7 +37,7 @@ class CodeControl:
         )
 
     def connection(self) -> FakeConnection:
-        self.run(self.harness.started.wait())
+        _ = self.run(self.harness.started.wait())
         return self.harness.connections[-1]
 
     @contextmanager

@@ -73,7 +73,7 @@ def test_numbered_rows_edit_reorder_save_and_reopen(
     expect(editor.get_by_label("API key for groq/model-b", exact=True)).to_have_value(
         "2"
     )
-    page.screenshot(path="untracked/fallback-api-key-controls.png", full_page=True)
+    _ = page.screenshot(path="untracked/fallback-api-key-controls.png", full_page=True)
 
 
 @pytest.mark.parametrize(

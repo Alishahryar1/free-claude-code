@@ -37,7 +37,7 @@ def test_real_disconnect_failure_keeps_retry_after_reload(
         opener.click()
         endpoint = "**/admin/api/integrations/claude-desktop"
         if status_failure == "read":
-            page.route(
+            _ = page.route(
                 endpoint,
                 lambda route: route.fulfill(
                     status=503, json={"detail": "Status unavailable"}
@@ -64,8 +64,8 @@ def test_real_disconnect_failure_keeps_retry_after_reload(
                     ] = failed
                 route.fulfill(response=result, json=body)
 
-            page.route(endpoint, failed_update)
-            page.route("**/admin/api/status", failed_startup)
+            _ = page.route(endpoint, failed_update)
+            _ = page.route("**/admin/api/status", failed_startup)
         dialog.get_by_role("button", name="Disconnect", exact=True).click()
         expect(
             dialog.get_by_role(
@@ -117,7 +117,7 @@ def test_desktop_connect_disconnect_and_retry(
         expect(opener).to_be_focused()
     assert not profile.exists()
     opener.click()
-    page.screenshot(path=str(tmp_path / "claude-desktop-connect.png"))
+    _ = page.screenshot(path=str(tmp_path / "claude-desktop-connect.png"))
     action = dialog.get_by_role("button", name="Connect", exact=True)
     action.click()
     expect(dialog).not_to_be_visible()
@@ -126,20 +126,21 @@ def test_desktop_connect_disconnect_and_retry(
     assert json.loads(profile.read_text())["inferenceProvider"] == "gateway"
     assert_page_loaded(page.reload())
     expect(opener).to_have_text("Disconnect")
-    page.screenshot(path=str(tmp_path / "claude-desktop-connected.png"))
+    _ = page.screenshot(path=str(tmp_path / "claude-desktop-connected.png"))
     opener.click()
     endpoint = "**/admin/api/integrations/claude-desktop/disconnect"
-    page.route(
+    with page.route(
         endpoint,
         lambda route: route.fulfill(
             status=503, json={"detail": "File is busy; retry."}
         ),
-    )
-    dialog.get_by_role("button", name="Disconnect", exact=True).click()
-    expect(dialog).to_be_visible()
-    expect(dialog.get_by_role("alert")).to_contain_text("retry")
-    expect(dialog.get_by_role("button", name="Disconnect", exact=True)).to_be_enabled()
-    page.unroute(endpoint)
+    ):
+        dialog.get_by_role("button", name="Disconnect", exact=True).click()
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_role("alert")).to_contain_text("retry")
+        expect(
+            dialog.get_by_role("button", name="Disconnect", exact=True)
+        ).to_be_enabled()
     dialog.get_by_role("button", name="Disconnect", exact=True).click()
     expect(dialog).not_to_be_visible()
     expect(opener).to_have_text("Connect")

@@ -88,9 +88,9 @@ def test_failed_update_has_actionable_retry(
         route.fulfill(json={"update": dict(progress)})
 
     try:
-        page.route("**/admin/api/status", startup)
-        page.route("**/admin/api/integrations/vscode-chat", status)
-        page.route("**/admin/api/integrations/vscode-chat/refresh", retry)
+        _ = page.route("**/admin/api/status", startup)
+        _ = page.route("**/admin/api/integrations/vscode-chat", status)
+        _ = page.route("**/admin/api/integrations/vscode-chat/refresh", retry)
         assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
         # Startup reconciliation can temporarily disable Retry during the click.
         # Wait for this integration without waiting for unrelated startup work.

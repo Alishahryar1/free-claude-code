@@ -161,14 +161,14 @@ class _Accounts:
 @pytest.fixture
 def accounts(page: Page, admin_base_url: str) -> _Accounts:
     result = _Accounts(admin_base_url)
-    page.route("**/admin/api/config", result.config)
-    page.route("**/admin/api/status", result.startup)
-    page.route("**/admin/api/providers/*/auth**", result.auth)
-    page.context.route(
+    _ = page.route("**/admin/api/config", result.config)
+    _ = page.route("**/admin/api/status", result.startup)
+    _ = page.route("**/admin/api/providers/*/auth**", result.auth)
+    _ = page.context.route(
         "**/account-test-sign-in",
         lambda route: route.fulfill(content_type="text/html", body="Test sign-in"),
     )
-    page.add_init_script(
+    _ = page.add_init_script(
         """Object.defineProperty(navigator, 'clipboard', {
           value: { writeText: async (text) => { window.copiedDeviceCode = text; } }
         });"""
@@ -283,7 +283,7 @@ def test_connected_counts_and_modes_survive_apply_and_disconnect_independently(
         provider_id: _status(provider_id, connected=True)
         for provider_id in accounts.statuses
     }
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={
@@ -299,7 +299,7 @@ def test_connected_counts_and_modes_survive_apply_and_disconnect_independently(
         ),
     )
     _open(page, admin_base_url)
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("unused-test-key")
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator("#providerDialog")).not_to_be_visible()
@@ -372,7 +372,7 @@ def test_oauth_card_follows_model_discovery_without_replacing_settings(
         )[provider_id]
         route.fulfill(json=data)
 
-    page.route("**/admin/api/status", status)
+    _ = page.route("**/admin/api/status", status)
     _open(page, admin_base_url)
     card = page.locator(f'[data-provider="{provider_id}"]')
     other = page.locator('[data-provider-check-result="open_router"]')
@@ -416,7 +416,7 @@ def test_late_account_response_cannot_replace_discovered_model_count(
         object_payload(data["cached_models"])["openai"] = ["model-a", "model-b"]
         route.fulfill(json=data)
 
-    page.route("**/admin/api/status", status)
+    _ = page.route("**/admin/api/status", status)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     page.wait_for_function(
         "state.startup?.startup?.providers?.openai === 'ready'"
@@ -459,7 +459,7 @@ def test_slow_initial_account_check_does_not_erase_a_later_save_warning(
     page: Page, admin_base_url: str, accounts: _Accounts
 ) -> None:
     accounts.hold_status.add("github_copilot")
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={

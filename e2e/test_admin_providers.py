@@ -150,7 +150,7 @@ def test_startup_model_count_handles_empty_and_single_model_catalogs(
         object_payload(data["cached_models"])["open_router"] = models
         route.fulfill(json=data)
 
-    page.route("**/admin/api/status", status)
+    _ = page.route("**/admin/api/status", status)
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
     expect(page.locator('[data-provider-check-result="open_router"]')).to_have_text(
         "1 model available" if len(models) > 0 else "0 models available"
@@ -180,8 +180,8 @@ def test_delayed_startup_status_does_not_replace_a_manual_provider_check(
         manual.append(route)
         page.evaluate("window.manualRequests = (window.manualRequests || 0) + 1")
 
-    page.route("**/admin/api/status", hold_first_status)
-    page.route("**/admin/api/providers/open_router/test", hold_manual)
+    _ = page.route("**/admin/api/status", hold_first_status)
+    _ = page.route("**/admin/api/providers/open_router/test", hold_manual)
     page.evaluate("void refreshStartup()")
     page.wait_for_function("window.startupRequests >= 1").dispose()
     dialog = open_provider(page, "open_router")
@@ -233,8 +233,8 @@ def test_local_model_discovery_takes_precedence_over_reachability(
         else:
             startup.append(route)
 
-    page.route("**/admin/api/status", status)
-    page.route(
+    _ = page.route("**/admin/api/status", status)
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: availability.append(route),
     )
@@ -350,9 +350,9 @@ def test_admin_loading_finishes_before_local_availability_checks(
         pending.append(route)
         page.evaluate("window.localChecks = (window.localChecks || 0) + 1")
 
-    page.route("**/admin/api/providers/*/local-status", hold)
+    _ = page.route("**/admin/api/providers/*/local-status", hold)
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     key = api_key_input(page, "NVIDIA_NIM_API_KEY")
     key.fill("unsaved-key")
     expect(page.locator("#dirtyState")).to_have_text("No changes")
@@ -390,13 +390,13 @@ def test_local_availability_failure_does_not_fail_admin_loading(
     pending: list[Route] = []
     errors: list[str] = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: pending.append(route),
     )
     with page.expect_request("**/admin/api/providers/lmstudio/local-status"):
         assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     expect(api_key_input(page, "NVIDIA_NIM_API_KEY")).to_be_editable()
     close_provider(page)
     if failure == "http":
@@ -475,7 +475,7 @@ def test_local_provider_diagnostics_are_visible_on_cards_and_in_the_dialog(
         provider_id = route.request.url.split("/")[-2]
         route.fulfill(json=results[provider_id])
 
-    page.route("**/admin/api/providers/*/local-status", reply)
+    _ = page.route("**/admin/api/providers/*/local-status", reply)
     _open_admin(page, admin_base_url, viewport)
 
     expect(page.locator('[data-provider-availability-result="lmstudio"]')).to_have_text(
@@ -502,11 +502,11 @@ def test_manual_provider_test_takes_precedence_over_automatic_availability(
 ) -> None:
     availability: list[Route] = []
     manual: list[Route] = []
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: availability.append(route),
     )
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/test", lambda route: manual.append(route)
     )
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
@@ -583,7 +583,7 @@ def test_anthropic_standard_modal_groups_key_workspace_and_proxy(
             }
         )
 
-    page.route("**/admin/api/config/apply", save)
+    _ = page.route("**/admin/api/config/apply", save)
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
     card = page.locator('[data-provider="anthropic"]')
     expect(card.get_by_role("button", name="Configure", exact=True)).to_be_visible()

@@ -533,7 +533,7 @@ def test_editable_fallbacks_keep_focus_and_live_model_suggestions(
             effort,
         )
     model.fill("new-model")
-    page.route(
+    _ = page.route(
         "**/admin/api/models",
         lambda route: route.fulfill(
             json={"models": ["open_router/new-model"], "failed_providers": []}
@@ -588,46 +588,45 @@ def test_model_suggestions_keep_server_order_after_provider_check_and_late_respo
         "alpha/z",
         "alpha-2/model",
     ]
-    page.route(
+    with page.route(
         "**/admin/api/models",
         lambda route: route.fulfill(json={"models": models, "failed_providers": []}),
-    )
-    open_models(page, admin_base_url)
-    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
-    field = page.locator('.field[data-key="MODEL_SONNET"]')
-    field.locator("input").fill("")
-    expect(field.get_by_role("option")).to_have_text(["None", *models])
-    field.locator("input").fill("open_router/custom-unsaved")
-    field.locator("input").press("Tab")
+    ):
+        open_models(page, admin_base_url)
+        page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
+        field = page.locator('.field[data-key="MODEL_SONNET"]')
+        field.locator("input").fill("")
+        expect(field.get_by_role("option")).to_have_text(["None", *models])
+        field.locator("input").fill("open_router/custom-unsaved")
+        field.locator("input").press("Tab")
 
-    models.append("open_router/new-model")
-    page.route(
-        "**/admin/api/providers/open_router/test",
-        lambda route: route.fulfill(json={"ok": True, "models": ["new-model"]}),
-    )
-    page.get_by_role("button", name="Providers", exact=True).click()
-    dialog = open_provider(page, "open_router")
-    with page.expect_request("**/admin/api/models"):
-        dialog.get_by_role("button", name="Refresh models", exact=True).click()
-    close_provider(page)
-    page.get_by_role("button", name="Model Config", exact=True).click()
-    expect(field.locator("input")).to_have_value("open_router/custom-unsaved")
-    field.locator("input").fill("")
-    expect(field.get_by_role("option")).to_have_text(["None", *models])
-    field.locator("input").press("Escape")
-    optional = page.locator('.field[data-key="MODEL_OPUS"]')
-    optional.locator("input").fill("")
-    expect(optional.get_by_role("option")).to_have_text(["None", *models])
+        models.append("open_router/new-model")
+        _ = page.route(
+            "**/admin/api/providers/open_router/test",
+            lambda route: route.fulfill(json={"ok": True, "models": ["new-model"]}),
+        )
+        page.get_by_role("button", name="Providers", exact=True).click()
+        dialog = open_provider(page, "open_router")
+        with page.expect_request("**/admin/api/models"):
+            dialog.get_by_role("button", name="Refresh models", exact=True).click()
+        close_provider(page)
+        page.get_by_role("button", name="Model Config", exact=True).click()
+        expect(field.locator("input")).to_have_value("open_router/custom-unsaved")
+        field.locator("input").fill("")
+        expect(field.get_by_role("option")).to_have_text(["None", *models])
+        field.locator("input").press("Escape")
+        optional = page.locator('.field[data-key="MODEL_OPUS"]')
+        optional.locator("input").fill("")
+        expect(optional.get_by_role("option")).to_have_text(["None", *models])
 
-    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
-    page.unroute("**/admin/api/models")
+        page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     pending = []
 
     def hold_catalog(route: Route) -> None:
         pending.append(route)
         page.evaluate("count => { window.heldCatalogLoads = count; }", len(pending))
 
-    page.route("**/admin/api/models", hold_catalog)
+    _ = page.route("**/admin/api/models", hold_catalog)
     for _ in range(2):
         with page.expect_request("**/admin/api/models"):
             page.evaluate("void hydrateModelOptions()")

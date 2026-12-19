@@ -38,7 +38,7 @@ def test_connect_retry_disconnect_and_modal_dismissal(
     expect(page.locator("#jetBrainsIntegrationDialogMessage")).to_be_visible()
     expect(action).to_be_enabled()
     assert not jb.config_path().exists()
-    install(jb.registry_path(), jb.system_root())
+    _ = install(jb.registry_path(), jb.system_root())
 
     def node_version(
         args: Sequence[str], **options: object

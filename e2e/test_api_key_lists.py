@@ -217,18 +217,17 @@ def test_conflict_preserves_draft_and_reopening_loads_fresh_references(
     assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "stale-draft")
-    page.route(
+    with page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             status=409, json={"detail": "Configuration changed. Reopen the modal."}
         ),
-    )
-    dialog.get_by_role("button", name="Save", exact=True).click()
-    expect(dialog.locator("#providerMessage")).to_contain_text("Reopen")
-    expect(dialog.locator(".api-key-row input")).to_have_value("stale-draft")
-    expect(page.locator("#saveProvider")).to_be_disabled()
-    close_provider(page)
-    page.unroute("**/admin/api/config/apply")
+    ):
+        dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(dialog.locator("#providerMessage")).to_contain_text("Reopen")
+        expect(dialog.locator(".api-key-row input")).to_have_value("stale-draft")
+        expect(page.locator("#saveProvider")).to_be_disabled()
+        close_provider(page)
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "fresh-draft")
     dialog.get_by_role("button", name="Save", exact=True).click()
@@ -375,20 +374,19 @@ def test_saved_warning_followed_by_reload_failure_requires_fresh_masks(
     assert_page_loaded(page.goto(admin_base_url + "/admin"))
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "saved-before-reload-failed")
-    page.route(
+    with page.route(
         "**/admin/api/config",
         lambda route: route.fulfill(status=503, json={"detail": "Reload unavailable"}),
-    )
-    dialog.get_by_role("button", name="Save", exact=True).click()
-    expect(dialog.locator("#providerMessage")).to_contain_text(
-        "could not reload settings"
-    )
-    expect(page.locator("#saveProvider")).to_be_disabled()
-    expect(dialog.locator(".api-key-row input")).to_have_value(
-        "saved-before-reload-failed"
-    )
-    close_provider(page)
-    page.unroute("**/admin/api/config")
+    ):
+        dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(dialog.locator("#providerMessage")).to_contain_text(
+            "could not reload settings"
+        )
+        expect(page.locator("#saveProvider")).to_be_disabled()
+        expect(dialog.locator(".api-key-row input")).to_have_value(
+            "saved-before-reload-failed"
+        )
+        close_provider(page)
     dialog = open_provider(page, "nvidia_nim")
     expect(dialog.locator(".api-key-row input")).to_have_count(1)
     expect(dialog.locator(".api-key-row input")).to_have_value("")

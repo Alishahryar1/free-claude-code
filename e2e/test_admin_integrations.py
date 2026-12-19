@@ -36,7 +36,7 @@ def test_connection_check_uses_disabled_loading_button(
         pending.append(route)
         page.evaluate("window.integrationChecks = (window.integrationChecks || 0) + 1")
 
-    page.route(f"**/admin/api/integrations/{integration}", hold_check)
+    _ = page.route(f"**/admin/api/integrations/{integration}", hold_check)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator(f"#{button_id}")
     for visit in range(2):
@@ -244,13 +244,13 @@ def test_manual_setup_and_revisit_read_the_file(
 ) -> None:
     path = tmp_path / "vscode" / "settings.json"
     status = response_object(page.request.get(f"{admin_base_url}/admin/api/status"))
-    claude_integration.configure(
+    _ = claude_integration.configure(
         path,
         f"http://localhost:{status['port']}/",
         "e2e-proxy-token",
         True,
     )
-    claude_onboarding.complete(tmp_path / ".claude.json")
+    _ = claude_onboarding.complete(tmp_path / ".claude.json")
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
     (tmp_path / ".claude.json").unlink()
@@ -297,7 +297,7 @@ def test_save_pending_and_failure_stay_in_modal(
         requests.append(route)
         page.evaluate("window.integrationSaveIntercepted = true")
 
-    page.route(
+    _ = page.route(
         "**/admin/api/integrations/claude-vscode/connect",
         hold_save,
     )
@@ -347,7 +347,7 @@ def test_codex_save_pending_and_failure_stay_in_modal(
         expect(page.locator("#openCodexIntegration")).to_be_disabled()
         route.fulfill(status=503, json={"detail": "Could not save settings."})
 
-    page.route("**/admin/api/integrations/codex/connect", reject_save)
+    _ = page.route("**/admin/api/integrations/codex/connect", reject_save)
     action.click()
     expect(page.locator("#codexIntegrationDialogMessage")).to_have_text(
         "Could not save settings."
@@ -388,9 +388,9 @@ def test_background_update_spinner_failure_retry_and_completion(
         progress.update(state="starting", changed=False, message=None)
         route.fulfill(json={"update": dict(progress)})
 
-    page.route("**/admin/api/status", startup)
-    page.route(f"**/admin/api/integrations/{integration}", status)
-    page.route(f"**/admin/api/integrations/{integration}/refresh", retry)
+    _ = page.route("**/admin/api/status", startup)
+    _ = page.route(f"**/admin/api/integrations/{integration}", status)
+    _ = page.route(f"**/admin/api/integrations/{integration}/refresh", retry)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator(f"#open{prefix}Integration")
     confirm = page.locator(f"#confirm{prefix}Integration")
@@ -472,7 +472,7 @@ def test_startup_updates_before_opening_integrations(
     )
     assert not (tmp_path / ".claude.json").exists()
     expect(page.locator("#openClaudeOnboarding")).to_have_text("Complete onboarding")
-    page.screenshot(path=str(tmp_path / "integration-updated.png"), full_page=True)
+    _ = page.screenshot(path=str(tmp_path / "integration-updated.png"), full_page=True)
     button.click()
     page.locator("#confirmClaudeIntegration").click()
     expect(button).to_have_text("Connect")
@@ -529,7 +529,7 @@ def test_onboarding_status_uses_loading_and_completed_button(
         pending.append(route)
         page.evaluate("window.onboardingStatusIntercepted = true")
 
-    page.route("**/admin/api/integrations/claude-onboarding", hold)
+    _ = page.route("**/admin/api/integrations/claude-onboarding", hold)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openClaudeOnboarding")
     expect(button).to_have_text("Loading…")
@@ -581,16 +581,15 @@ def test_onboarding_errors_retry_independently(
         route.fulfill(status=503, json={"detail": "Could not access .claude.json."})
 
     endpoint = "**/admin/api/integrations/claude-onboarding/complete"
-    page.route(endpoint, reject)
-    button.click()
-    action = page.locator("#confirmClaudeOnboarding")
-    action.click()
-    expect(page.locator("#claudeOnboardingDialogMessage")).to_contain_text(
-        "Could not access"
-    )
-    expect(action).to_be_enabled()
-    expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
-    page.unroute(endpoint, reject)
+    with page.route(endpoint, reject):
+        button.click()
+        action = page.locator("#confirmClaudeOnboarding")
+        action.click()
+        expect(page.locator("#claudeOnboardingDialogMessage")).to_contain_text(
+            "Could not access"
+        )
+        expect(action).to_be_enabled()
+        expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
     action.click()
     expect(button).to_have_text("Completed")
 
@@ -638,7 +637,7 @@ def test_late_onboarding_status_cannot_undo_connect_result(
             route.continue_()
 
     endpoint = "**/admin/api/integrations/claude-onboarding"
-    page.route(endpoint, hold_first)
+    _ = page.route(endpoint, hold_first)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openClaudeOnboarding")
     expect(button).to_have_text("Loading…")
@@ -672,7 +671,7 @@ def test_connect_reconciles_after_pending_onboarding_save(
         pending.append(route)
 
     endpoint = "**/admin/api/integrations/claude-onboarding/complete"
-    page.route(endpoint, hold)
+    _ = page.route(endpoint, hold)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openClaudeOnboarding")
     expect(button).to_have_text("Complete onboarding")

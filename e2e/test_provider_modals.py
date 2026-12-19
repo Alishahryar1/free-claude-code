@@ -81,7 +81,7 @@ def test_provider_titles_link_to_websites_and_every_logo_loads(
 def test_provider_website_opens_in_new_tab_and_preserves_pending_settings(
     page: Page, admin_base_url: str
 ) -> None:
-    page.context.route(
+    _ = page.context.route(
         "https://build.nvidia.com/**",
         lambda route: route.fulfill(content_type="text/html", body="Provider website"),
     )
@@ -208,9 +208,9 @@ def test_modal_save_applies_only_its_changes_and_preserves_other_page_edits(
             }
         )
 
-    page.route("**/admin/api/config/apply", save)
+    _ = page.route("**/admin/api/config/apply", save)
     if restart:
-        page.route(
+        _ = page.route(
             "**/admin/api/status",
             lambda route: route.fulfill(
                 json={"status": "running", "instance_id": "after"}

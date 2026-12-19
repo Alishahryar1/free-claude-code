@@ -44,7 +44,7 @@ def timeout_probe(provider_id: str) -> JsonObject:
 def test_optional_local_absence_is_neutral_and_manual_test_reports_error(
     page: Page, admin_base_url: str, provider_id: str
 ) -> None:
-    page.route(
+    _ = page.route(
         f"**/admin/api/providers/{provider_id}/local-status",
         lambda route: route.fulfill(json=timeout_probe(provider_id)),
     )
@@ -80,7 +80,7 @@ def test_optional_local_absence_is_neutral_and_manual_test_reports_error(
 def test_selected_local_provider_keeps_endpoint_diagnostics_and_manual_ownership(
     page: Page, admin_base_url: str, provider_id: str
 ) -> None:
-    page.route(
+    _ = page.route(
         f"**/admin/api/providers/{provider_id}/local-status",
         lambda route: route.fulfill(json=timeout_probe(provider_id)),
     )
@@ -98,7 +98,7 @@ def test_selected_local_provider_keeps_endpoint_diagnostics_and_manual_ownership
     assert "private-provider-error" not in page.locator("body").inner_text()
 
     manual: list[Route] = []
-    page.route(
+    _ = page.route(
         f"**/admin/api/providers/{provider_id}/test", lambda route: manual.append(route)
     )
     with page.expect_request(f"**/admin/api/providers/{provider_id}/test"):
@@ -118,7 +118,7 @@ def test_selected_local_provider_keeps_endpoint_diagnostics_and_manual_ownership
 def test_availability_detail_clears_on_dialog_switch_and_configuration_reload(
     page: Page, admin_base_url: str
 ) -> None:
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: route.fulfill(json=timeout_probe("lmstudio")),
     )
@@ -131,7 +131,7 @@ def test_availability_detail_clears_on_dialog_switch_and_configuration_reload(
     dialog = open_provider(page, "open_router")
     expect(dialog.locator("#providerDialogAvailability")).to_be_hidden()
     close_provider(page)
-    open_provider(page, "lmstudio")
+    _ = open_provider(page, "lmstudio")
     expect(dialog.locator("#providerDialogAvailability")).to_be_visible()
     close_provider(page)
     page.locator("#addCustomProvider").click()
@@ -139,7 +139,7 @@ def test_availability_detail_clears_on_dialog_switch_and_configuration_reload(
     close_provider(page)
 
     pending: list[Route] = []
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: pending.append(route),
     )

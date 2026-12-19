@@ -34,8 +34,8 @@ def test_discovery_error_is_visible_in_provider_card_and_refresh_result(
         }
         route.fulfill(json=data)
 
-    page.route("**/admin/api/status", status)
-    page.route(
+    _ = page.route("**/admin/api/status", status)
+    _ = page.route(
         "**/admin/api/providers/nvidia_nim/test",
         lambda route: route.fulfill(
             json={"provider_id": "nvidia_nim", "ok": False, "message": http_message}
@@ -80,7 +80,7 @@ def test_provider_and_messaging_progress_preserve_settings(
         }
         route.fulfill(json=data)
 
-    page.route("**/admin/api/status", status)
+    _ = page.route("**/admin/api/status", status)
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     dialog = open_provider(page, "open_router")
     test = dialog.get_by_role("button", name="Refresh models", exact=True)
@@ -97,7 +97,7 @@ def test_provider_and_messaging_progress_preserve_settings(
         "startup-message startup-spinner"
     )
     page.get_by_role("button", name="Providers", exact=True).click()
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     key = api_key_input(page, "NVIDIA_NIM_API_KEY")
     key.fill("unsaved-key")
     starting = False
@@ -130,7 +130,7 @@ def test_codex_connect_waits_for_catalog_and_recovers_from_publication_error(
         object_payload(data["startup"])["catalog_file"] = phase
         route.fulfill(json=data)
 
-    page.route("**/admin/api/status", status)
+    _ = page.route("**/admin/api/status", status)
     with (
         page.expect_response(
             "**/admin/api/integrations/claude-vscode"
@@ -179,9 +179,9 @@ def test_initial_code_catalog_wait_keeps_history_and_draft(
             object_payload(data["startup"])["catalog"] = "starting"
         route.fulfill(json=data)
 
-    page.route("**/admin/api/code/bootstrap", bootstrap)
-    page.route("**/admin/api/status", status)
-    create_session(page, admin_base_url, tmp_path)
+    _ = page.route("**/admin/api/code/bootstrap", bootstrap)
+    _ = page.route("**/admin/api/status", status)
+    _ = create_session(page, admin_base_url, tmp_path)
     assert page.evaluate("window.CodeSessions.refresh()") is True
     composer = page.locator("#codeComposer")
     composer.fill("Keep my draft")
@@ -198,19 +198,19 @@ def test_initial_code_catalog_wait_keeps_history_and_draft(
 def test_failed_catalog_refresh_preserves_synchronized_session(
     page: Page, admin_base_url: str, tmp_path: Path
 ) -> None:
-    page.add_init_script("""{
+    _ = page.add_init_script("""{
       const Feed = window.EventSource;
       window.codeFeedCount = 0;
       window.EventSource = class extends Feed {
         constructor(...args) { super(...args); window.codeFeedCount++; }
       };
     }""")
-    create_session(page, admin_base_url, tmp_path)
+    _ = create_session(page, admin_base_url, tmp_path)
     composer = page.locator("#codeComposer")
     composer.fill("Keep the draft during a failed catalog read")
     expect(page.locator("#codeSend")).to_be_enabled()
     feeds: int = page.evaluate("window.codeFeedCount")
-    page.route(
+    _ = page.route(
         "**/admin/api/code/bootstrap",
         lambda route: route.fulfill(status=503, json={"detail": "Catalog unavailable"}),
     )
@@ -223,7 +223,7 @@ def test_failed_catalog_refresh_preserves_synchronized_session(
 def test_code_catalog_cannot_roll_back_after_a_newer_startup_status(
     page: Page, admin_base_url: str, tmp_path: Path
 ) -> None:
-    create_session(page, admin_base_url, tmp_path)
+    _ = create_session(page, admin_base_url, tmp_path)
     composer = page.locator("#codeComposer")
     composer.fill("Preserve my selected model")
     expect(page.locator("#codeSend")).to_be_enabled()
@@ -238,15 +238,19 @@ def test_code_catalog_cannot_roll_back_after_a_newer_startup_status(
         "startup": object_payload(data["startup"])
         | {"generation_id": 9, "catalog_revision": 9},
     }
-    page.route("**/admin/api/code/bootstrap", lambda route: route.fulfill(json=stale))
-    assert (
-        page.evaluate("status => window.CodeSessions.refresh(status)", status) is False
+    with page.route(
+        "**/admin/api/code/bootstrap", lambda route: route.fulfill(json=stale)
+    ):
+        assert (
+            page.evaluate("status => window.CodeSessions.refresh(status)", status)
+            is False
+        )
+        expect(composer).to_have_value("Preserve my selected model")
+        expect(page.locator("#codeSend")).to_be_enabled()
+        object_payload(data["startup"]).update(generation_id=10, catalog_revision=10)
+    _ = page.route(
+        "**/admin/api/code/bootstrap", lambda route: route.fulfill(json=data)
     )
-    expect(composer).to_have_value("Preserve my selected model")
-    expect(page.locator("#codeSend")).to_be_enabled()
-    object_payload(data["startup"]).update(generation_id=10, catalog_revision=10)
-    page.unroute("**/admin/api/code/bootstrap")
-    page.route("**/admin/api/code/bootstrap", lambda route: route.fulfill(json=data))
     assert (
         page.evaluate("status => window.CodeSessions.refresh(status)", status) is True
     )
@@ -256,7 +260,7 @@ def test_code_catalog_cannot_roll_back_after_a_newer_startup_status(
 def test_code_catalog_coalesces_notifications_and_catches_up_to_latest_version(
     page: Page, admin_base_url: str, tmp_path: Path
 ) -> None:
-    create_session(page, admin_base_url, tmp_path)
+    _ = create_session(page, admin_base_url, tmp_path)
     page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     assert page.evaluate("window.CodeSessions.refresh()") is True
     data = response_object(
@@ -290,7 +294,7 @@ def test_code_catalog_coalesces_notifications_and_catches_up_to_latest_version(
         else:
             route.fulfill(json=latest)
 
-    page.route("**/admin/api/code/bootstrap", bootstrap)
+    _ = page.route("**/admin/api/code/bootstrap", bootstrap)
     page.evaluate("status => { void window.CodeSessions.refresh(status); }", status)
     page.wait_for_function("window.heldCatalogVersion === true").dispose()
     for revision in range(2, 6):
