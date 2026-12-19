@@ -17,14 +17,15 @@ from free_claude_code.config.env_migrations import (
 )
 from free_claude_code.config.loader import ManagedConfigStore, get_settings
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import JsonObject
 from smoke.lib.child_process import cmd_fcc_server
 from smoke.lib.config import SmokeConfig
 from smoke.lib.server import RunningServer, start_server
+from tests.wire_payload import decode_object, string_payload
 
 
 @pytest.fixture
-def smoke_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def smoke_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SmokeConfig:
     home = tmp_path / "user-home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
@@ -54,7 +55,7 @@ def smoke_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
 
 
-def probe_command():
+def probe_command() -> list[str]:
     # Execute the normal smoke command against a local owner/HTTP probe. This
     # exercises its actual child bootstrap without contacting model providers.
     probe = textwrap.dedent("""
@@ -96,8 +97,8 @@ def probe_command():
     return [sys.executable, "-c", probe + "\n" + cmd_fcc_server()[-1]]
 
 
-def snapshot(server: RunningServer):
-    return load_json_value(server.log_path.read_text().splitlines()[0])
+def snapshot(server: RunningServer) -> JsonObject:
+    return decode_object(server.log_path.read_text().splitlines()[0])
 
 
 def test_smoke_servers_isolate_runtime_and_share_original_auth(
@@ -138,8 +139,8 @@ def test_smoke_servers_isolate_runtime_and_share_original_auth(
                     assert state["auth_lock"] == str(paths.openai_auth_lock_path())
                     assert state["copilot"] == str(paths.github_copilot_auth_path())
                     assert state["home"] == str(source.parent)
-        assert not Path(one["config"]).exists()
-        assert not Path(two["config"]).exists()
+        assert not Path(string_payload(one["config"])).exists()
+        assert not Path(string_payload(two["config"])).exists()
     assert paths.managed_env_path().read_bytes() == original
     assert first.log_path.is_file() and second.log_path.is_file()
 

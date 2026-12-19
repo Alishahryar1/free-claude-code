@@ -11,11 +11,11 @@ import pytest
 
 from free_claude_code.core.json_types import load_json_value
 from scripts.ci_timings import effective_durations
-from tests.wire_payload import decode_object
+from tests.wire_payload import array_payload, decode_object, string_payload
 
 
 @pytest.fixture
-def suite(tmp_path: Path):
+def suite(tmp_path: Path) -> Path:
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (tmp_path / "conftest.py").write_text(
         "import json\n"
@@ -42,7 +42,7 @@ def suite(tmp_path: Path):
     return tmp_path
 
 
-def run_pytest(suite: Path, *args: str):
+def run_pytest(suite: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             sys.executable,
@@ -63,13 +63,14 @@ def run_pytest(suite: Path, *args: str):
     )
 
 
-def collect(suite: Path, *args: str):
+def collect(suite: Path, *args: str) -> list[str]:
     result = run_pytest(suite, "--collect-only", "-q", *args)
     assert result.returncode == 0, result.stdout + result.stderr
-    return load_json_value((suite / "items.json").read_text())
+    items = load_json_value((suite / "items.json").read_text())
+    return [string_payload(item) for item in array_payload(items)]
 
 
-def split_args(count: int, group: int):
+def split_args(count: int, group: int) -> list[str]:
     return [
         "--splits",
         str(count),

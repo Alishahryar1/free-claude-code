@@ -46,7 +46,7 @@ from tests.wire_payload import (
 )
 
 
-def partial_tool(protocol: str):
+def partial_tool(protocol: str) -> list[JsonObject]:
     events = tool_events(protocol, '{"path":"old"}')
     events = events[:2] if protocol == "chat" else events[:3]
     if protocol == "chat":
@@ -61,11 +61,13 @@ def partial_tool(protocol: str):
         object_payload(events[2]["delta"])["partial_json"] = '{"path":"abandoned'
     else:
         events[2]["delta"] = '{"path":"abandoned'
-    return load_json_value(
-        json.dumps(events)
-        .replace("call_probe", "call_abandoned")
-        .replace("resp_probe", "resp_abandoned")
-        .replace("fc_probe", "fc_abandoned")
+    return object_array(
+        load_json_value(
+            json.dumps(events)
+            .replace("call_probe", "call_abandoned")
+            .replace("resp_probe", "resp_abandoned")
+            .replace("fc_probe", "fc_abandoned")
+        )
     )
 
 
@@ -182,7 +184,7 @@ async def test_raw_native_unicode_metadata_keeps_hidden_retry_eligible(
     separator: str,
 ) -> None:
     abandoned = partial_tool("messages")
-    abandoned[0]["message"]["extension"] = "a" + separator + "b"
+    object_payload(abandoned[0]["message"])["extension"] = "a" + separator + "b"
     first = Wire([_sse(*abandoned)])
     winner = tool_events("messages", '{"path":"winning"}')
     object_payload(winner[0]["message"])["extension"] = "winner" + separator + "b"
@@ -766,7 +768,7 @@ async def test_raw_native_retry_uses_winning_initial_usage_and_final_overrides(
     cache_details: str,
 ) -> None:
     first = partial_tool("messages")
-    first[0]["message"]["usage"] = {
+    object_payload(first[0]["message"])["usage"] = {
         "input_tokens": 1,
         "cache_read_input_tokens": 0,
         "cache_creation_input_tokens": 70,

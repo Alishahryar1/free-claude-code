@@ -8,13 +8,18 @@ import pytest
 
 from free_claude_code.config.paths import claude_desktop_disconnect_path
 from free_claude_code.core.gateway_model_ids import desktop_model_id
-from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.harnesses import claude_desktop_integration as desktop
 from free_claude_code.harnesses.claude_desktop_integration import (
     check_unmanaged,
     config_root,
 )
-from tests.wire_payload import array_payload, decode_object, object_payload
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_array,
+    object_payload,
+)
 
 URL = "http://127.0.0.1:8000"
 TOKEN = "desktop-test-token"
@@ -108,9 +113,9 @@ def test_platform_config_root(
 
 @pytest.mark.parametrize("state", ["absent", "empty", "policy", "unreadable"])
 def test_windows_policy_boundary(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
-    opened = []
+    opened: list[tuple[int, str]] = []
 
-    def open_key(hive: int, path: str):
+    def open_key(hive: int, path: str) -> nullcontext[str]:
         opened.append((hive, path))
         if state == "absent":
             raise FileNotFoundError
@@ -120,7 +125,7 @@ def test_windows_policy_boundary(monkeypatch: pytest.MonkeyPatch, state: str) ->
 
     monkeypatch.setattr(desktop.sys, "platform", "win32")
 
-    def callback(key: object):
+    def callback(key: object) -> tuple[int, int, int]:
         return (0, int(state == "policy"), 0)
 
     monkeypatch.setitem(
@@ -144,8 +149,8 @@ def test_windows_policy_boundary(monkeypatch: pytest.MonkeyPatch, state: str) ->
         ]
 
 
-def read(path: Path):
-    return load_json_value(path.read_text())
+def read(path: Path) -> JsonObject:
+    return decode_object(path.read_text())
 
 
 def write(path: Path, value: JsonValue) -> None:
@@ -153,19 +158,19 @@ def write(path: Path, value: JsonValue) -> None:
     path.write_text(json.dumps(value))
 
 
-def profile(root: Path):
+def profile(root: Path) -> Path:
     return root / "configLibrary" / f"{desktop.FCC_ID}.json"
 
 
-def meta(root: Path):
+def meta(root: Path) -> Path:
     return root / "configLibrary" / "_meta.json"
 
 
-def mode(root: Path):
+def mode(root: Path) -> Path:
     return root / "claude_desktop_config.json"
 
 
-def token_record():
+def token_record() -> Path:
     return claude_desktop_disconnect_path().with_name("claude-desktop-token.json")
 
 
@@ -420,7 +425,7 @@ def test_disconnect_recovers_every_failure_boundary(
             raise PermissionError("test")
         atomic(path, content)
 
-    def fail_unlink(path: Path, missing_ok: bool = False):
+    def fail_unlink(path: Path, missing_ok: bool = False) -> None:
         if (failure == "profile" and path == profile(tmp_path)) or (
             failure == "record" and path == record
         ):
@@ -473,14 +478,15 @@ def test_other_profiles_and_unknown_settings_are_preserved(tmp_path: Path) -> No
     )
     config = read(profile(tmp_path))
     config["keep"] = True
-    config["inferenceCustomHeaders"]["X-Other"] = "value"
+    object_payload(config["inferenceCustomHeaders"])["X-Other"] = "value"
     config["inferenceModels"] = ["old-model"]
     write(profile(tmp_path), config)
     desktop.refresh_connected(
         tmp_path, URL, TOKEN, disconnect_path=claude_desktop_disconnect_path()
     )
     assert read(profile(tmp_path))["keep"] is True
-    assert read(profile(tmp_path))["inferenceCustomHeaders"]["X-Other"] == "value"
+    headers = object_payload(read(profile(tmp_path))["inferenceCustomHeaders"])
+    assert headers["X-Other"] == "value"
     assert read(profile(tmp_path))["inferenceModels"] == config["inferenceModels"]
     metadata = read(meta(tmp_path))
     metadata["appliedId"] = other
@@ -499,11 +505,11 @@ def test_other_profiles_and_unknown_settings_are_preserved(tmp_path: Path) -> No
     assert other_path.read_bytes() == before
 
 
-def callback(root: Path):
+def callback(root: Path) -> Path:
     return root / "configLibrary" / f"{desktop.DEFAULT_ID}.json"
 
 
-def callback_2(root: object):
+def callback_2(root: object) -> Path:
     return token_record()
 
 
@@ -556,7 +562,7 @@ def test_disconnect_recovers_orphan_after_delete_failure(
         write(profile(tmp_path), config)
     unlink = Path.unlink
 
-    def fail(path: Path, missing_ok: bool = False):
+    def fail(path: Path, missing_ok: bool = False) -> None:
         if path == profile(tmp_path):
             raise PermissionError("test")
         return unlink(path, missing_ok=missing_ok)
@@ -682,7 +688,7 @@ def test_unlink_failure_remains_retryable_after_status_reload(
     )
     unlink = Path.unlink
 
-    def fail(path: Path, missing_ok: bool = False):
+    def fail(path: Path, missing_ok: bool = False) -> None:
         if path == profile(tmp_path):
             raise PermissionError("busy")
         return unlink(path, missing_ok=missing_ok)
@@ -730,7 +736,7 @@ def test_retry_preserves_a_later_external_choice(
             tmp_path / "configLibrary" / f"{other}.json",
             {"inferenceProvider": "gateway"},
         )
-        metadata["entries"].append({"id": other, "name": "Other"})
+        object_array(metadata["entries"]).append({"id": other, "name": "Other"})
         metadata["appliedId"] = other
     elif change == "hybrid":
         metadata["hybridPointer"] = {"bootstrapUrl": "https://example.test"}
@@ -747,7 +753,9 @@ def test_retry_preserves_a_later_external_choice(
     }
     desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)
     expected = metadata | {
-        "entries": [e for e in metadata["entries"] if e["id"] != desktop.FCC_ID]
+        "entries": [
+            e for e in object_array(metadata["entries"]) if e["id"] != desktop.FCC_ID
+        ]
     }
     assert read(meta(tmp_path)) == expected
     assert all(p.read_bytes() == content for p, content in before.items())
@@ -899,7 +907,7 @@ def test_unrelated_invalid_profile_is_not_read_on_disconnect(tmp_path: Path) -> 
     other_path = tmp_path / "configLibrary" / f"{other}.json"
     other_path.write_text("not json", encoding="utf-8")
     metadata = read(meta(tmp_path))
-    metadata["entries"].insert(0, {"id": other, "name": "Other"})
+    object_array(metadata["entries"]).insert(0, {"id": other, "name": "Other"})
     write(meta(tmp_path), metadata)
     desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)
     assert other_path.read_text(encoding="utf-8") == "not json"
