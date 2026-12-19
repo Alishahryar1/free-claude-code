@@ -131,8 +131,7 @@ def main() -> int:
     parser.add_argument("--head", required=True)
     parser.add_argument("--title")
     parser.add_argument("--pr-json", type=Path)
-    args = _Arguments()
-    parser.parse_args(namespace=args)
+    args = parser.parse_args(namespace=_Arguments())
     try:
         if args.pr_json is not None:
             pr: _PullRequest = json.loads(args.pr_json.read_text(encoding="utf-8"))

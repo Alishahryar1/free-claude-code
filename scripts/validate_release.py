@@ -132,8 +132,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--version", required=True)
-    args = _Arguments()
-    parser.parse_args(namespace=args)
+    args = parser.parse_args(namespace=_Arguments())
     try:
         validate(args.directory, args.version)
     except (

@@ -55,16 +55,25 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def load_json(raw: str | bytes) -> object:
-    return json.loads(raw, object_pairs_hook=unique_object)
+# The decoder guarantees string keys. Each consumer validates its nested values.
+_JsonDocument = dict[str, object] | list[object] | str | int | float | bool | None
+
+
+def load_json(raw: str | bytes) -> _JsonDocument:
+    document: _JsonDocument = json.loads(raw, object_pairs_hook=unique_object)
+    return document
 
 
 def _is_record(value: object) -> TypeGuard[Mapping[object, object]]:
     return isinstance(value, dict)
 
 
+def _is_array(value: object) -> TypeGuard[Sequence[object]]:
+    return isinstance(value, list)
+
+
 def _is_rows(value: object) -> TypeGuard[Sequence[Mapping[object, object]]]:
-    return isinstance(value, list) and all(isinstance(row, dict) for row in value)
+    return _is_array(value) and all(_is_record(row) for row in value)
 
 
 def durations(value: object) -> dict[str, float]:
@@ -429,8 +438,7 @@ class _Arguments(argparse.Namespace):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("prepare", "start", "record", "merge"))
-    args = _Arguments()
-    parser.parse_args(namespace=args)
+    args = parser.parse_args(namespace=_Arguments())
     run = Run(
         int(os.environ["GITHUB_RUN_ID"]),
         int(os.environ["GITHUB_RUN_ATTEMPT"]),

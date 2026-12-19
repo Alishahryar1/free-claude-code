@@ -269,8 +269,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--commit", required=True)
-    args = _Arguments()
-    parser.parse_args(namespace=args)
+    args = parser.parse_args(namespace=_Arguments())
     try:
         Publisher(args.repository).publish(args.commit)
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:

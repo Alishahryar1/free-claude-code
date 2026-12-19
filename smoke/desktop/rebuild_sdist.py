@@ -38,6 +38,5 @@ class _BuildArgs(argparse.Namespace):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    arguments = _BuildArgs()
-    parser.parse_args(namespace=arguments)
+    arguments = parser.parse_args(namespace=_BuildArgs())
     check(arguments.directory)
