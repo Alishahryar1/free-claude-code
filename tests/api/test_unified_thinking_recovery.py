@@ -50,7 +50,7 @@ def interrupted():
     return followed_by_text(reasoning_events(field="content", closed=False), "Hello ")
 
 
-def assert_modes(bodies: list[JsonObject]):
+def assert_modes(bodies: list[JsonObject]) -> None:
     assert [
         ("Old thought" in str(body), "Find 17." in str(body)) for body in bodies
     ] == [(True, True), (False, True), (False, False)]
@@ -174,7 +174,7 @@ async def test_matched_thinking_releases_answer_before_upstream_completes(
     visible = asyncio.Event()
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         data: bytes = message.get("body", b"")
         sent.append(data)
         if b"world." in data:
@@ -186,7 +186,7 @@ async def test_matched_thinking_releases_answer_before_upstream_completes(
         max_attempts=2,
     ) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
             response = await _response(wire, executed(source, wire))
             await _serve(response, send=capture)

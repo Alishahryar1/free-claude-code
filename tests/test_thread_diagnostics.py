@@ -60,11 +60,11 @@ class DiagnosticOutput(io.StringIO):
         self.flushed = threading.Event()
 
     @override
-    def flush(self):
+    def flush(self) -> None:
         self.flushed.set()
 
 
-def _diagnostic_probe():
+def _diagnostic_probe() -> None:
     """Trace the real helper in a child the parent can always kill and reap."""
     from e2e import thread_diagnostics
 
@@ -81,7 +81,7 @@ def _diagnostic_probe():
         print("diagnostic: acquired frames", flush=True)
         return frames
 
-    def traced_stack(frame: FrameType, *, file: TextIO):
+    def traced_stack(frame: FrameType, *, file: TextIO) -> None:
         print("diagnostic: formatting stack", flush=True)
         print_stack(frame, file=file)
         print("diagnostic: formatted stack", flush=True)

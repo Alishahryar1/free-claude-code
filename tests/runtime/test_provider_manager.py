@@ -192,7 +192,7 @@ async def test_custom_tail_edit_preserves_metadata_and_first_key_change_evicts_i
             }
         )
 
-    async def held_models():
+    async def held_models() -> None:
         await asyncio.Event().wait()
 
     def factory(config: Settings, registry: object, history_cache: object = None):
@@ -757,7 +757,7 @@ async def test_concurrent_replacements_are_serialized_in_call_order() -> None:
     first_entered = asyncio.Event()
     release_first = asyncio.Event()
 
-    async def first_commit():
+    async def first_commit() -> None:
         first_entered.set()
         await release_first.wait()
 

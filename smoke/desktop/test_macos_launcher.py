@@ -74,7 +74,7 @@ def observed_launches(installed_desktop: InstalledDesktop) -> LaunchReports:
 
 def test_finder_launch_keeps_fcc_bundle_identity(
     installed_desktop: InstalledDesktop, observed_launches: LaunchReports
-):
+) -> None:
     _terminal, legacy, actual = observed_launches
     assert legacy["bundle_id"] != "io.github.alishahryar1.free-claude-code"
     assert actual["bundle_id"] == "io.github.alishahryar1.free-claude-code"
@@ -96,7 +96,9 @@ def test_finder_launch_keeps_fcc_bundle_identity(
     ]
 
 
-def test_finder_status_item_is_placed_on_screen(observed_launches: LaunchReports):
+def test_finder_status_item_is_placed_on_screen(
+    observed_launches: LaunchReports,
+) -> None:
     terminal, _legacy, actual = observed_launches
     assert terminal["intersects_screen"], terminal
     assert actual["visible"] and not actual["button_hidden"], actual

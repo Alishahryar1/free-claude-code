@@ -33,7 +33,7 @@ def read(path: Path) -> YamlValue:
     return value
 
 
-def write(path: Path, value: YamlValue):
+def write(path: Path, value: YamlValue) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as stream:
         YAML(typ="rt").dump(value, stream)

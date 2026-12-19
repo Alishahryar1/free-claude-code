@@ -336,7 +336,7 @@ def test_serve_supervisor_restarts_when_app_requests_restart() -> None:
             self.should_exit = False
             servers.append(self)
 
-        def run(self, sockets: object = None):
+        def run(self, sockets: object = None) -> None:
             self.on_started()
             if len(servers) == 1:
                 restart_callbacks[-1]()
@@ -403,7 +403,7 @@ def test_serve_supervisor_refuses_restart_after_incomplete_shutdown() -> None:
             self.should_exit = False
             servers.append(self)
 
-        def run(self, sockets: object = None):
+        def run(self, sockets: object = None) -> None:
             self.on_started()
             restart_callbacks[-1]()
             assert self.should_exit is True

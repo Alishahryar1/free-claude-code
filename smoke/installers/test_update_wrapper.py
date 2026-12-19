@@ -26,7 +26,7 @@ def installer_server(body: str, status: int, latest: str):
     requests = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
+        def do_GET(self) -> None:
             requests.append(self.path)
             base = f"http://127.0.0.1:{server.server_port}"
             payload = (
@@ -53,7 +53,7 @@ def installer_server(body: str, status: int, latest: str):
             self.wfile.write(payload)
 
         @override
-        def log_message(self, format: object, *args: object):
+        def log_message(self, format: object, *args: object) -> None:
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -109,7 +109,7 @@ def fixture_wheel(area: Path, url: str):
 )
 def test_installed_update_delegates_and_survives_replacement(
     tmp_path: Path, outcome: str, powershell_module_paths: dict[str, str]
-):
+) -> None:
     uv = shutil.which("uv")
     if uv is None:
         pytest.skip("uv is required for native script lifecycle coverage")

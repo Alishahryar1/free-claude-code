@@ -41,7 +41,7 @@ class CodeControl:
         self.run(self.harness.started.wait())
         return self.harness.connections[-1]
 
-    async def hold_send(self):
+    async def hold_send(self) -> None:
         self.admission = asyncio.Event()
         original = self.service._store.admit_run
 
@@ -54,7 +54,7 @@ class CodeControl:
         self.admission_patch = patch.object(self.service._store, "admit_run", admit)
         self.admission_patch.start()
 
-    async def release_send(self):
+    async def release_send(self) -> None:
         self.admission.set()
         self.admission_patch.stop()
 
@@ -81,10 +81,10 @@ class FolderPickerControl:
             await asyncio.gather(stopped, return_exceptions=True)
             closed.set()
 
-    async def finish(self, call: FolderSelection, path: str | None):
+    async def finish(self, call: FolderSelection, path: str | None) -> None:
         call[1].set_result(path)
         await call[2].wait()
 
-    async def fail(self, call: FolderSelection):
+    async def fail(self, call: FolderSelection) -> None:
         call[1].set_exception(RuntimeError("No desktop available"))
         await call[2].wait()

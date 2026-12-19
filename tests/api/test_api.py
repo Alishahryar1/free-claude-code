@@ -1,4 +1,4 @@
-from typing import override
+from typing import Never, override
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -540,7 +540,7 @@ def test_provider_execution_errors_preserve_status_and_type(
         "stream": True,
     }
 
-    def _raise_provider_error(*args: object, **kwargs: object):
+    def _raise_provider_error(*args: object, **kwargs: object) -> Never:
         raise failure
 
     try:
@@ -577,7 +577,7 @@ def test_empty_provider_stream_returns_terminal_json(client: TestClient) -> None
 def test_generic_stream_exception_returns_terminal_json(client: TestClient) -> None:
     """Unexpected provider execution failures return detailed terminal JSON."""
 
-    def _raise_runtime(*args: object, **kwargs: object):
+    def _raise_runtime(*args: object, **kwargs: object) -> Never:
         raise RuntimeError("unexpected crash")
 
     mock_provider.stream_messages = _raise_runtime
@@ -606,7 +606,7 @@ def test_generic_stream_exception_with_status_code_returns_terminal_json(
             super().__init__(msg)
             self.status_code = status_code
 
-    def _raise_with_status(*args: object, **kwargs: object):
+    def _raise_with_status(*args: object, **kwargs: object) -> Never:
         raise ExceptionWithStatus("bad gateway", 502)
 
     mock_provider.stream_messages = _raise_with_status
@@ -635,7 +635,7 @@ def test_generic_stream_exception_empty_message_returns_non_empty_error(
         def __str__(self):
             return ""
 
-    def _raise_silent(*args: object, **kwargs: object):
+    def _raise_silent(*args: object, **kwargs: object) -> Never:
         raise SilentError()
 
     mock_provider.stream_messages = _raise_silent

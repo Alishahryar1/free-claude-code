@@ -17,7 +17,9 @@ CUSTOM_ID = "custom_" + "a" * 32
     [{"GROQ_API_KEY": '["first","second","third"]'}],
     indirect=True,
 )
-def test_numbered_rows_edit_reorder_save_and_reopen(page: Page, admin_base_url: str):
+def test_numbered_rows_edit_reorder_save_and_reopen(
+    page: Page, admin_base_url: str
+) -> None:
     page.set_viewport_size({"width": 1280, "height": 1200})
     _open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
@@ -96,7 +98,7 @@ def test_numbered_rows_edit_reorder_save_and_reopen(page: Page, admin_base_url: 
 )
 def test_options_follow_shared_custom_and_default_authentication(
     page: Page, admin_base_url: str
-):
+) -> None:
     _open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     model = editor.locator("#field-MODEL_FALLBACKS-add")
@@ -128,7 +130,7 @@ def test_options_follow_shared_custom_and_default_authentication(
 )
 def test_changed_provider_resets_key_without_resetting_reasoning(
     page: Page, admin_base_url: str
-):
+) -> None:
     _open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     add = editor.locator("#field-MODEL_FALLBACKS-add")
@@ -163,7 +165,7 @@ def test_changed_provider_resets_key_without_resetting_reasoning(
     ],
     indirect=True,
 )
-def test_process_owned_key_selector_is_locked(page: Page, admin_base_url: str):
+def test_process_owned_key_selector_is_locked(page: Page, admin_base_url: str) -> None:
     _open_models(page, admin_base_url)
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     expect(editor.get_by_label("Fallback API key", exact=True)).to_be_disabled()
@@ -175,7 +177,7 @@ def test_process_owned_key_selector_is_locked(page: Page, admin_base_url: str):
 
 def test_provider_reload_keeps_draft_and_marks_removed_number_unavailable(
     page: Page, admin_base_url: str
-):
+) -> None:
     _open_models(page, admin_base_url)
     page.get_by_role("button", name="Providers", exact=True).click()
     dialog = open_provider(page, "nvidia_nim")

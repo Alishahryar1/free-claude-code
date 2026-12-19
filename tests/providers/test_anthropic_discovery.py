@@ -78,7 +78,7 @@ async def test_malformed_refresh_never_publishes_a_partial_catalog(
     refresh = False
     calls = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         assert request.headers["authorization"] == "Bearer upstream-secret"
         assert request.headers["anthropic-workspace-id"] == "wrkspc_test"
@@ -104,7 +104,7 @@ async def test_malformed_refresh_never_publishes_a_partial_catalog(
 
 @pytest.mark.asyncio
 async def test_valid_empty_catalog_is_published_without_fabricated_models() -> None:
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(200, json={"data": [], "has_more": False})
 
     p = provider(callback)
@@ -118,7 +118,7 @@ async def test_valid_empty_catalog_is_published_without_fabricated_models() -> N
 async def test_concurrent_alias_lookup_is_cached_and_uses_same_credentials() -> None:
     calls = []
 
-    async def handle(request: httpx.Request):
+    async def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         await asyncio.sleep(0)
         assert request.url.path == "/v1/models/latest-alias"
@@ -142,7 +142,7 @@ async def test_concurrent_alias_lookup_is_cached_and_uses_same_credentials() -> 
 async def test_concurrent_models_use_independent_conversion_capabilities() -> None:
     sent = []
 
-    async def handle(request: httpx.Request):
+    async def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(
                 200,
@@ -214,7 +214,7 @@ async def test_refresh_does_not_mutate_an_inflight_model_record() -> None:
     refresh = False
     sent = []
 
-    async def handle(request: httpx.Request):
+    async def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(
                 200,
@@ -272,7 +272,7 @@ async def test_refresh_does_not_mutate_an_inflight_model_record() -> None:
 async def test_fresh_owner_does_not_trust_stale_generic_capabilities() -> None:
     calls = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         assert request.method == "GET"
         return httpx.Response(404, json={"error": {"type": "not_found_error"}})

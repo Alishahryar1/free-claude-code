@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import Never
 
 import pytest
 
@@ -183,13 +184,13 @@ def test_failed_smoke_start_cleans_private_state(
             raise OSError("spawn failed")
         return object()
 
-    def unhealthy(_server, **_kwargs):
+    def unhealthy(_server, **_kwargs) -> Never:
         raise OSError("health failed")
 
     monkeypatch.setattr(smoke_server.subprocess, "Popen", popen)
     monkeypatch.setattr(smoke_server, "_wait_for_health", unhealthy)
 
-    def replace_stop_process(_process: object):
+    def replace_stop_process(_process: object) -> None:
         return None
 
     monkeypatch.setattr(smoke_server, "_stop_process", replace_stop_process)
@@ -215,7 +216,7 @@ def test_smoke_cleanup_waits_for_windows_handle_release(
     cleanup = server_runtime.TemporaryDirectory.cleanup
     attempts = []
 
-    def sharing_violation_once(directory: TemporaryDirectory[str]):
+    def sharing_violation_once(directory: TemporaryDirectory[str]) -> None:
         attempts.append(directory.name)
         if len(attempts) == 1:
             error = WindowsPermissionError("file is still held by terminating child")
@@ -242,7 +243,7 @@ def test_smoke_cleanup_does_not_hide_permanent_failures(
     cleanup = server_runtime.TemporaryDirectory.cleanup
     retained = []
 
-    def fail(directory: TemporaryDirectory[str]):
+    def fail(directory: TemporaryDirectory[str]) -> Never:
         retained.append(directory)
         error = WindowsPermissionError("cleanup failed")
         error.winerror = winerror

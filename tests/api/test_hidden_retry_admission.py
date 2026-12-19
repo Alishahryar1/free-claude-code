@@ -59,7 +59,7 @@ async def _messages_path(
     wires = []
     admission = _controller(max_attempts=max_attempts, max_concurrency=2)
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         status, payload = respond(len(bodies))
         wire = (

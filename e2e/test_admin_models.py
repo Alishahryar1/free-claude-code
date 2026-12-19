@@ -631,7 +631,7 @@ def test_model_suggestions_keep_server_order_after_provider_check_and_late_respo
     page.unroute("**/admin/api/models")
     pending = []
 
-    def hold_catalog(route: Route):
+    def hold_catalog(route: Route) -> None:
         pending.append(route)
         page.evaluate("count => { window.heldCatalogLoads = count; }", len(pending))
 

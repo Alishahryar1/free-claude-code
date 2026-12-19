@@ -77,7 +77,7 @@ async def test_tolerant_classifier_corrects_required_reasoning(
 ) -> None:
     bodies = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         bodies.append(body)
         if object_payload(body.get("reasoning", {})).get("effort") == "none":
@@ -1625,7 +1625,7 @@ async def test_startup_rejects_fields_responses_cannot_represent() -> None:
 async def test_claude_artifact_pattern_is_portable_on_the_sdk_wire() -> None:
     captured = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         captured.append(body)
         return httpx2.Response(

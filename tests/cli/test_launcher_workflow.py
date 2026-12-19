@@ -68,7 +68,7 @@ def test_launch_default_is_server_selection_not_first_row_or_local_settings(
         ],
     }
 
-    def inspect(command: list[str], env: Mapping[str, str]):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         if name == "agy":
             assert command[command.index("--model") + 1] == selected
         elif name in {"aider", "muse"}:
@@ -216,7 +216,7 @@ def test_codex_cli_catalog_is_private_and_does_not_replace_external_catalog(
     stable.write_text('{"external":"unchanged"}')
     private_paths: list[Path] = []
 
-    def inspect(command: list[str], env: object):
+    def inspect(command: list[str], env: object) -> None:
         settings = tomllib.loads(
             "\n".join(
                 command[index + 1] for index, arg in enumerate(command) if arg == "-c"

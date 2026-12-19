@@ -3,6 +3,7 @@
 import asyncio
 import socket
 from collections.abc import Awaitable, Callable
+from typing import Never
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -142,7 +143,7 @@ async def test_shutdown_cancels_owned_local_probes_and_cleans_providers() -> Non
     ready = asyncio.Event()
 
     def held(name: str):
-        async def list_models():
+        async def list_models() -> None:
             started.add(name)
             if started == set(LOCAL_IDS):
                 ready.set()
@@ -177,7 +178,7 @@ async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_read
     all_started = asyncio.Event()
 
     def held(name: str):
-        async def list_models():
+        async def list_models() -> None:
             entered.add(name)
             if len(entered) == len(LOCAL_IDS):
                 all_started.set()
@@ -219,7 +220,7 @@ async def test_optional_absence_is_quiet_but_shared_manual_test_keeps_failure(
 ) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def fail():
+    async def fail() -> Never:
         entered.set()
         await release.wait()
         raise failure
@@ -368,7 +369,7 @@ async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_
         jitter=0,
     )
 
-    async def offline():
+    async def offline() -> Never:
         raise httpx.ConnectError("private-address")
 
     async def list_models():
@@ -427,7 +428,7 @@ async def test_local_deadline_preserves_actual_failure_during_admission_backoff(
         jitter=0,
     )
 
-    async def broken():
+    async def broken() -> Never:
         if isinstance(failure, socket.gaierror):
             raise httpx.ConnectError("private-host") from failure
         raise failure

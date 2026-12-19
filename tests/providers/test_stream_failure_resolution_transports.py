@@ -283,7 +283,7 @@ async def test_gemini_exhausted_undelivered_stream_traces(
 ) -> None:
     calls = 0
 
-    def reply(request: object):
+    def reply(request: object) -> httpx.Response:
         nonlocal calls
         calls += 1
         return httpx.Response(

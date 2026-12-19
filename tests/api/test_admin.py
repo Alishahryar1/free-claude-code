@@ -3,6 +3,7 @@ import mimetypes
 import os
 from dataclasses import replace
 from pathlib import Path
+from typing import Never
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -178,7 +179,7 @@ def test_admin_super_migration_preview_apply_and_runtime_agree(
 
 
 @pytest.fixture(autouse=True)
-def _offline_credential_checks(monkeypatch: pytest.MonkeyPatch):
+def _offline_credential_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests exercise config persistence; probe HTTP has its own suite."""
     monkeypatch.setattr(
         "free_claude_code.runtime.application.check_credentials",
@@ -2559,10 +2560,10 @@ def test_admin_local_provider_status_reports_reachable(
         async def __aenter__(self):
             return self
 
-        async def __aexit__(self, *args: object):
+        async def __aexit__(self, *args: object) -> None:
             return None
 
-        async def get(self, url: str):
+        async def get(self, url: str) -> httpx.Response:
             return httpx.Response(200, json={"data": []})
 
     with patch("free_claude_code.api.admin_routes.httpx.AsyncClient", FakeAsyncClient):
@@ -2590,10 +2591,10 @@ def test_admin_local_provider_status_checks_only_requested_provider(
         async def __aenter__(self):
             return self
 
-        async def __aexit__(self, *args: object):
+        async def __aexit__(self, *args: object) -> None:
             return None
 
-        async def get(self, url: str):
+        async def get(self, url: str) -> httpx.Response:
             nonlocal calls
             calls += 1
             return httpx.Response(200, json={"data": []})
@@ -2644,10 +2645,10 @@ def test_admin_local_provider_failure_does_not_return_exception_text(
         async def __aenter__(self):
             return self
 
-        async def __aexit__(self, *args: object):
+        async def __aexit__(self, *args: object) -> None:
             return None
 
-        async def get(self, url: str):
+        async def get(self, url: str) -> Never:
             raise RuntimeError(
                 "Provider rejected credential CREDENTIAL[unrecognized-format-987654321]"
             )

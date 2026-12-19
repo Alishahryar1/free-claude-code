@@ -259,7 +259,7 @@ async def test_native_messages_repeated_continuation_replaces_only_private_tail(
         for index, text in enumerate(["Hello ", "world ", "again."])
     ]
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         assert all(wire.closed for wire in wires[: len(bodies)])
         bodies.append(decode_object(request.content))
         return httpx.Response(

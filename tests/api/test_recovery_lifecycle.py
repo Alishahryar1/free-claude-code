@@ -43,7 +43,7 @@ async def test_partial_closure_with_delayed_source_frames(
             yield rest
 
     def transport(handler: Callable[[httpx2.Request], httpx2.Response]):
-        async def handle(request: httpx2.Request):
+        async def handle(request: httpx2.Request) -> httpx2.Response:
             response = handler(request)
             raw = await response.aread()
             await response.aclose()

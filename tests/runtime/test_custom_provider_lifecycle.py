@@ -29,7 +29,7 @@ def settings(**changes: object):
     return Settings(custom_providers=(definition,))
 
 
-async def commit():
+async def commit() -> None:
     pass
 
 

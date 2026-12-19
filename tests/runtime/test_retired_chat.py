@@ -21,8 +21,8 @@ from free_claude_code.runtime.retired_chat import remove_retired_chat_history
 
 
 @pytest.fixture(autouse=True)
-def _offline_discovery(monkeypatch: pytest.MonkeyPatch):
-    def replace_start_model_list_refresh(_: object):
+def _offline_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    def replace_start_model_list_refresh(_: object) -> None:
         return None
 
     monkeypatch.setattr(
@@ -56,7 +56,7 @@ def _runtime():
     )
 
 
-async def _start_and_close(runtime: ApplicationRuntime | None = None):
+async def _start_and_close(runtime: ApplicationRuntime | None = None) -> None:
     runtime = runtime or _runtime()
     try:
         await runtime.start()
@@ -264,7 +264,7 @@ def test_concurrent_cleanups_leave_no_history() -> None:
     directory, owned = _history()
     ready = threading.Barrier(4)
 
-    def cleanup(_):
+    def cleanup(_) -> None:
         ready.wait(timeout=5)
         remove_retired_chat_history()
 

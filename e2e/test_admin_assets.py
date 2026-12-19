@@ -23,12 +23,12 @@ class _Measurements(TypedDict):
 @pytest.mark.parametrize("width", [1280, 900, 390])
 def test_admin_page_spacing_matches_visible_action_bar(
     page: Page, admin_base_url: str, width: int
-):
+) -> None:
     page.set_viewport_size({"width": width, "height": 720})
     page.goto(f"{admin_base_url}/admin")
     expect(page.locator("#messageArea")).to_have_text("")
 
-    def assert_spacing():
+    def assert_spacing() -> None:
         page.wait_for_function("""() => !document.querySelector('.action-bar')
           .getAnimations({subtree: true}).some(animation => animation.playState === 'running')""")
         # Wait for layout/ResizeObserver delivery, then inspect rendered geometry.
@@ -89,7 +89,9 @@ def test_admin_page_spacing_matches_visible_action_bar(
     assert_spacing()
 
 
-def test_settings_text_fields_opt_out_of_autofill(page: Page, admin_base_url: str):
+def test_settings_text_fields_opt_out_of_autofill(
+    page: Page, admin_base_url: str
+) -> None:
     page.goto(f"{admin_base_url}/admin")
     expect(page.locator("#messageArea")).to_have_text("")
     for title in ("Providers", "Model Config", "Messaging", "Integrations"):
@@ -112,7 +114,7 @@ def test_settings_text_fields_opt_out_of_autofill(page: Page, admin_base_url: st
 
 def test_selected_admin_tab_survives_refresh_and_browser_navigation(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.goto(f"{admin_base_url}/admin")
     for title, path in (
         ("Model Config", "/admin/model_config"),
@@ -135,7 +137,7 @@ def test_selected_admin_tab_survives_refresh_and_browser_navigation(
 
 def test_admin_removes_chat_drafts_and_preserves_other_storage(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.add_init_script("""(() => {
       for (let index = 0; index < 16; index++) {
         sessionStorage.setItem(`fcc.chat.draft.${index}`, `old draft ${index}`);
@@ -166,7 +168,9 @@ def test_admin_removes_chat_drafts_and_preserves_other_storage(
     ).to_be_enabled()
 
 
-def test_admin_storage_denial_keeps_admin_usable(page: Page, admin_base_url: str):
+def test_admin_storage_denial_keeps_admin_usable(
+    page: Page, admin_base_url: str
+) -> None:
     errors = []
     warnings = []
     page.on("pageerror", lambda error: errors.append(str(error)))

@@ -24,7 +24,7 @@ from tests.runtime.test_integration_startup import runtime as runtime
 from tests.wire_payload import object_array, object_payload
 
 
-def install():
+def install() -> None:
     profile = desktop.config_home() / "profiles/desktop"
     profile.mkdir(parents=True)
     (profile / "package.json").write_text(
@@ -49,7 +49,7 @@ def route() -> JsonObject:
     return object_payload(providers["free-claude-code"])
 
 
-async def settle(runtime: ApplicationRuntime):
+async def settle(runtime: ApplicationRuntime) -> None:
     await finish_discovery(runtime.provider_manager)
     task = runtime.integrations._dsh_update.task
     if task:

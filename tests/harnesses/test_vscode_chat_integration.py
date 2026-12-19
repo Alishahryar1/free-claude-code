@@ -3,6 +3,7 @@ import os
 import stat
 from dataclasses import replace
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -308,7 +309,7 @@ def test_unchanged_permission_repair_failure_is_not_reported_as_success(
     vscode.configure(path, URL, "secret", (MODEL,))
     before = path.read_bytes()
 
-    def fail(_path):
+    def fail(_path) -> Never:
         raise PermissionError("permission repair failed")
 
     monkeypatch.setattr(vscode, "ensure_private_permissions", fail)

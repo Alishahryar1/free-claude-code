@@ -123,7 +123,7 @@ def response_text(event: SSEEvent):
     )
 
 
-def assert_completion_text_agrees(events: list[SSEEvent]):
+def assert_completion_text_agrees(events: list[SSEEvent]) -> None:
     final = {
         object_payload(item)["id"]: item
         for item in array_payload(object_payload(events[-1].data["response"])["output"])
@@ -491,7 +491,7 @@ async def test_cancellation_drops_ambiguous_replay_and_closes_the_source() -> No
     response = await _response("responses", source())
     returned = []
 
-    async def consume():
+    async def consume() -> None:
         async for chunk in response.body_iterator:
             returned.extend(parse_sse_text(str(chunk)))
 

@@ -5,6 +5,7 @@ import gc
 import weakref
 from contextvars import ContextVar
 from types import SimpleNamespace
+from typing import Never
 
 import pytest
 
@@ -28,7 +29,7 @@ class Payload:
 async def exhaust(controller: ProviderAdmissionController, model: str):
     payload = Payload()
 
-    async def request():
+    async def request() -> Never:
         assert payload is not None
         raise TimeoutError("upstream unavailable")
 
@@ -70,11 +71,11 @@ async def test_cancel_between_resolved_attempts_releases_leader() -> None:
     entered = asyncio.Event()
 
     class ClosingResource:
-        async def aclose(self):
+        async def aclose(self) -> None:
             entered.set()
             await asyncio.Event().wait()
 
-    async def request():
+    async def request() -> None:
         execution = controller.start_execution(model="a")
         scope = ProviderAttemptScope(
             await _open(execution), provider_name="TEST", request_id=None

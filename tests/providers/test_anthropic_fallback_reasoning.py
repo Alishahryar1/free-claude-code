@@ -48,7 +48,7 @@ async def test_native_override_replaces_controls_and_preserves_extensions(
     received = []
     lookups = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             lookups.append(request.url.path)
             return httpx.Response(200, json=model_metadata(adaptive=adaptive))
@@ -138,7 +138,7 @@ async def test_native_override_replaces_controls_and_preserves_extensions(
 async def test_native_override_uses_existing_capability_validation(case: str) -> None:
     sent = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             if case == "unknown":
                 return httpx.Response(404, json={"error": "unknown"})
@@ -171,7 +171,7 @@ async def test_native_override_uses_existing_capability_validation(case: str) ->
 async def test_native_inherit_preserves_unknown_controls_without_metadata() -> None:
     sent = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
         sent.append(decode_object(request.content))
         return httpx.Response(

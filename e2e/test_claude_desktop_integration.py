@@ -15,7 +15,7 @@ def test_real_disconnect_failure_keeps_retry_after_reload(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     status_failure: str,
-):
+) -> None:
     profile = tmp_path / "Claude-3p/configLibrary" / f"{desktop.FCC_ID}.json"
     page.goto(admin_base_url + "/admin/integrations")
     opener = page.locator("#openClaudeDesktopIntegration")
@@ -46,7 +46,7 @@ def test_real_disconnect_failure_keeps_retry_after_reload(
             marker = tmp_path / ".fcc/claude-desktop-disconnect.json"
             failed = {"state": "failed", "message": "Startup check failed"}
 
-            def failed_update(route: Route):
+            def failed_update(route: Route) -> None:
                 result = route.fetch()
                 body = response_object(result)
                 if marker.exists():
@@ -54,7 +54,7 @@ def test_real_disconnect_failure_keeps_retry_after_reload(
                     body["update"] = failed
                 route.fulfill(response=result, json=body)
 
-            def failed_startup(route: Route):
+            def failed_startup(route: Route) -> None:
                 result = route.fetch()
                 body = response_object(result)
                 if marker.exists():
@@ -90,7 +90,7 @@ def test_real_disconnect_failure_keeps_retry_after_reload(
 
 def test_desktop_connect_disconnect_and_retry(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     page.set_viewport_size({"width": 1440, "height": 1000})
     page.goto(admin_base_url + "/admin/integrations")
     opener = page.locator("#openClaudeDesktopIntegration")

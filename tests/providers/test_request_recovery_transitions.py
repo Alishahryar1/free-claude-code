@@ -84,7 +84,7 @@ class Wire(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         yield self.content
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_calls += 1
 
 

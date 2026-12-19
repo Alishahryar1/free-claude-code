@@ -34,7 +34,7 @@ from tests.wire_payload import (
 )
 
 
-def assert_unavailable_snapshot(events: list[SSEEvent]):
+def assert_unavailable_snapshot(events: list[SSEEvent]) -> None:
     assert events[-1].event == "response.failed"
     assert events[-1].data["type"] == "response.failed"
     assert sum(event.event == "response.failed" for event in events) == 1

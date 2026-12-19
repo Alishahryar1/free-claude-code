@@ -69,7 +69,7 @@ class Heartbeats(httpx.AsyncByteStream, httpx2.AsyncByteStream):
             yield self.frame
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.closed = True
 
 
@@ -92,7 +92,7 @@ async def upstream(
         jitter=0,
     )
 
-    def reply(request: object):
+    def reply(request: object) -> httpx.Response:
         body = body_factory()
         assert isinstance(body, httpx.AsyncByteStream)
         return httpx.Response(
@@ -106,7 +106,7 @@ async def upstream(
     transport = None
     if egress in {"chat", "responses"}:
 
-        def sdk_reply(request: object):
+        def sdk_reply(request: object) -> httpx2.Response:
             body = body_factory()
             assert isinstance(body, httpx2.AsyncByteStream)
             return httpx2.Response(
@@ -323,7 +323,7 @@ class Frames(httpx.AsyncByteStream, httpx2.AsyncByteStream):
             yield chunk
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.closed = True
 
 

@@ -19,7 +19,7 @@ def test_hermes_uses_native_defaults_and_keeps_user_commands(
 ) -> None:
     launch_ids = []
 
-    def inspect(command: object, env: Mapping[str, str]):
+    def inspect(command: object, env: Mapping[str, str]) -> None:
         config = decode_object(
             (Path(env["HERMES_MANAGED_DIR"]) / "config.yaml").read_text()
         )

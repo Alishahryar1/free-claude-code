@@ -41,7 +41,7 @@ def _httpx_clients(
 async def test_search_request_parsing_limit_and_client_closure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         assert str(request.url).startswith("https://lite.duckduckgo.com/lite/")
         assert request.url.params["q"] == "query & details"
         assert "free-claude-code/" in request.headers["User-Agent"]
@@ -72,7 +72,7 @@ async def test_search_decodes_result_urls_and_titles_once(
         "https://example.com/caf%C3%A9",
     ]
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         links = [
             f'<a href="/l/?uddg={quote(url, safe="")}&amp;rut=x">Title {index}</a>'
             for index, url in enumerate(targets)
@@ -113,12 +113,12 @@ async def test_search_cancellation_closes_client_and_open_response(
             yield b""
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             self.closed = True
 
     body = Body()
 
-    async def handle(request: object):
+    async def handle(request: object) -> httpx.Response:
         if not cancel_during_body:
             entered.set()
             await asyncio.Event().wait()

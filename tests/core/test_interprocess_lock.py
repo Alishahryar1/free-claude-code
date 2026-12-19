@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Never
 
 import pytest
 
@@ -25,7 +25,7 @@ def test_failed_acquisition_closes_handle_and_allows_retry(
             raise failure
         return False
 
-    def sleep(_):
+    def sleep(_) -> Never:
         raise failure
 
     try:

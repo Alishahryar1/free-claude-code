@@ -118,7 +118,7 @@ def test_chat_function_strictness_survives_upstream_translation(
 ) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return httpx2.Response(
             200, text=completion(wire), headers={"content-type": "text/event-stream"}
@@ -202,7 +202,7 @@ def test_native_chat_null_tool_delta_preserves_text_and_later_calls(
         deltas.append({"tool_calls": [{**call, "function": None}]})
     deltas.append({"tool_calls": [call] if with_tool else None})
 
-    def reply(_):
+    def reply(_) -> httpx2.Response:
         events = [
             {
                 "id": "chatcmpl-a",
@@ -331,7 +331,7 @@ def test_native_chat_nullable_fields_accumulate_later_values(
 ) -> None:
     from tests.api.test_four_protocol_matrix import matrix_app, response_value
 
-    def reply(_):
+    def reply(_) -> httpx2.Response:
         deltas = [
             {"role": "assistant", field: None},
             *[{field: value} for value in updates],
@@ -543,7 +543,7 @@ def test_native_custom_tool_fragments_survive_public_chat_response(
         {"index": 0, "custom": {"input": "1)"}},
     ]
 
-    def reply(_):
+    def reply(_) -> httpx2.Response:
         events: list[dict[str, Any]] = [
             {
                 "id": "chatcmpl-a",

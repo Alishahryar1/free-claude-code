@@ -35,7 +35,7 @@ def add_provider(page: Page, name: str) -> str:
 
 def test_custom_provider_save_rename_and_remove_preserve_unrelated_draft(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     expect(page.locator("#messageArea")).to_have_text("")
     page.locator("#field-HTTP_READ_TIMEOUT").fill("181")
@@ -61,7 +61,7 @@ def test_custom_provider_save_rename_and_remove_preserve_unrelated_draft(
 
 def test_custom_provider_sorting_selection_and_blocked_removal(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     add_provider(page, "Zulu gateway")
     selected = add_provider(page, "Alpha gateway")
@@ -84,7 +84,9 @@ def test_custom_provider_sorting_selection_and_blocked_removal(
     expect(page.locator("#providerDialog")).to_be_visible()
 
 
-def test_custom_dialog_cancel_and_format_changes(page: Page, admin_base_url: str):
+def test_custom_dialog_cancel_and_format_changes(
+    page: Page, admin_base_url: str
+) -> None:
     page.goto(admin_base_url + "/admin")
     page.get_by_role("button", name="Add provider", exact=True).click()
     dialog = page.locator("#providerDialog")
@@ -107,7 +109,7 @@ def test_custom_dialog_cancel_and_format_changes(page: Page, admin_base_url: str
 
 def test_duplicate_custom_provider_keeps_failed_save_draft(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     add_provider(page, "Gateway")
     page.get_by_role("button", name="Add provider", exact=True).click()
@@ -126,7 +128,7 @@ def test_duplicate_custom_provider_keeps_failed_save_draft(
 
 def test_saved_nonchat_format_opens_clean_and_can_switch_to_native_chat_fields(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     provider_id = add_provider(page, "Protocol gateway")
     card = page.locator(f'[data-provider="{provider_id}"]')

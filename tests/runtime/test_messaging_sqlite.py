@@ -247,7 +247,9 @@ async def test_failed_import_transaction_keeps_source_and_allows_retry(
         json.dumps({"trees": [tree().to_json(), tree(root="second").to_json()]})
     )
 
-    def fail_second_tree(connection: sqlite3.Connection, snapshot: TreeSnapshot):
+    def fail_second_tree(
+        connection: sqlite3.Connection, snapshot: TreeSnapshot
+    ) -> None:
         write_tree(connection, snapshot)
         if snapshot.root_id == "second":
             raise sqlite3.OperationalError("disk failure")
@@ -665,7 +667,7 @@ async def test_failed_clear_restores_runtime_prompts_queue_and_claim(
     started, release = asyncio.Event(), asyncio.Event()
     prompts = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         prompts.append(claim.prompt)
         started.set()
         await release.wait()
@@ -829,7 +831,7 @@ async def test_worker_write_failure_interrupts_queue_and_new_reply_recovers(
     processed: list[str] = []
     interrupted: list[FailureResult] = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         processed.append(claim.node.node_id)
         if claim.node.node_id == "root":
             started.set()
@@ -892,7 +894,7 @@ async def test_shutdown_drains_workers_even_when_interruption_cannot_be_saved(
     cli = AsyncMock()
     workflow = MessagingWorkflow(mock_platform, cli, storage, platform_name="telegram")
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         started.set()
         try:
             await asyncio.Event().wait()
@@ -941,7 +943,7 @@ async def test_persistent_failure_has_no_retries_and_failed_recovery_keeps_histo
     # An outbound failure must not prevent task retirement.
     notify = Mock(side_effect=RuntimeError("platform unavailable"))
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         processed.append(claim.node.node_id)
         started.set()
         await release.wait()
@@ -1003,7 +1005,7 @@ async def test_gated_tree_can_be_cleared_and_replaced_before_old_cleanup_finishe
     claims = []
     notifications = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         claims.append(claim)
         if len(claims) == 1:
             try:

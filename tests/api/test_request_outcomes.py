@@ -271,7 +271,7 @@ async def test_disconnect_logs_cancellation_after_cleanup(
     await frames.put({"type": "http.request", "body": json.dumps(payload).encode()})
     sent = []
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     with patch("free_claude_code.api.routes.resolve_provider", return_value=provider):
@@ -310,7 +310,7 @@ async def test_disconnect_logs_cancellation_after_cleanup(
 async def test_other_endpoints_do_not_emit_inference_outcomes(
     outcomes: list[Record], path: str, method: str
 ) -> None:
-    async def app(scope: object, receive: object, send: Send):
+    async def app(scope: object, receive: object, send: Send) -> None:
         assert current_request_outcome.get() is None
         await send({"type": "http.response.start", "status": 200})
         await send({"type": "http.response.body", "body": b"{}"})
@@ -318,7 +318,7 @@ async def test_other_endpoints_do_not_emit_inference_outcomes(
     async def receive():
         return {"type": "http.disconnect"}
 
-    async def send(message: object):
+    async def send(message: object) -> None:
         pass
 
     await RequestOutcomeMiddleware(app)(_http_scope(path, method=method), receive, send)
@@ -332,7 +332,7 @@ async def test_other_endpoints_do_not_emit_inference_outcomes(
 async def test_delivery_outcomes_preserve_control_flow(
     outcomes: list[Record], ending: str
 ) -> None:
-    async def app(scope: object, receive: Receive, send: Send):
+    async def app(scope: object, receive: Receive, send: Send) -> None:
         if ending == "exception":
             raise ValueError("private exception message")
         if ending == "cancelled":
@@ -344,7 +344,7 @@ async def test_delivery_outcomes_preserve_control_flow(
     async def receive():
         return {"type": "http.disconnect"}
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         if ending == "send_failure" and message["type"] == "http.response.body":
             raise OSError("connection closed")
 
@@ -388,7 +388,7 @@ async def test_wire_observation_preserves_split_utf8_body(
     chunks = [frame[index : index + 2] for index in range(0, len(frame), 2)]
     sent = []
 
-    async def app(scope: object, receive: object, send: Send):
+    async def app(scope: object, receive: object, send: Send) -> None:
         await send(
             {
                 "type": "http.response.start",
@@ -403,7 +403,7 @@ async def test_wire_observation_preserves_split_utf8_body(
     async def receive():
         return {"type": "http.disconnect"}
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     await RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))(
@@ -425,7 +425,7 @@ async def test_successful_named_events_skip_json_decoding(
         b'event: response.completed\ndata: {"type":"response.completed","response":{"output":[]}}\n\n'
     )
 
-    async def app(scope: object, receive: object, send: Send):
+    async def app(scope: object, receive: object, send: Send) -> None:
         await send(
             {
                 "type": "http.response.start",
@@ -438,7 +438,7 @@ async def test_successful_named_events_skip_json_decoding(
     async def receive():
         return {"type": "http.disconnect"}
 
-    async def send(message: object):
+    async def send(message: object) -> None:
         pass
 
     with patch(
@@ -459,7 +459,7 @@ async def test_overlapping_requests_keep_separate_outcomes(
     ready = asyncio.Event()
     count = 0
 
-    async def app(scope: Scope, receive: object, send: Send):
+    async def app(scope: Scope, receive: object, send: Send) -> None:
         nonlocal count
         query_string: bytes = scope["query_string"]
         name = query_string.decode()
@@ -475,7 +475,7 @@ async def test_overlapping_requests_keep_separate_outcomes(
         await asyncio.Event().wait()
         return {"type": "http.disconnect"}
 
-    async def send(message: object):
+    async def send(message: object) -> None:
         pass
 
     middleware = RequestCorrelationMiddleware(RequestOutcomeMiddleware(app))

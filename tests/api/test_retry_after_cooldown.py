@@ -145,7 +145,7 @@ async def test_automatic_websearch_preserves_continuation_cooldown(
     partial = "Partial answer" if with_backup else "a" * 66_000
     calls = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         calls.append(body)
         if body["model"] == "backup":

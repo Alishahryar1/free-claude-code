@@ -122,7 +122,7 @@ async def test_awaitable_restart_callback_is_not_executed_under_apply_lock(
     configuration.commit.return_value = prepared.applied_response()
     callback_tasks = []
 
-    async def close_on_restart():
+    async def close_on_restart() -> None:
         task = asyncio.current_task()
         assert task is not None
         callback_tasks.append(task)
@@ -333,13 +333,13 @@ async def test_worker_commit_retains_ownership_against_queued_apply(
 
     def blocked_commit(
         values: Mapping[str, str], expected: ManagedConfigSnapshot | None = None
-    ):
+    ) -> None:
         entered.set()
         assert release.wait(5)
         writes.append(values["LOG_LEVEL"])
         original(values, expected)
 
-    async def wait_for_commit():
+    async def wait_for_commit() -> None:
         while not entered.is_set():
             await asyncio.sleep(0)
 

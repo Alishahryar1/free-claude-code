@@ -35,7 +35,7 @@ async def test_failed_history_decode_cannot_leak_snapshot_to_next_reader(
         CodeSession(id="s", cwd="/work", model="provider/model", title="before")
     )
 
-    def seed(connection: sqlite3.Connection):
+    def seed(connection: sqlite3.Connection) -> None:
         for index in range(2):
             code_store_module._insert(
                 connection,
@@ -86,7 +86,7 @@ async def test_cancelled_initialization_drains_thread_before_releasing_owner_loc
 
     class GatedDatabase(SQLiteDatabase):
         @override
-        def _initialize(self):
+        def _initialize(self) -> None:
             entered.set()
             assert release.wait(5)
             super()._initialize()
@@ -340,14 +340,16 @@ async def test_cancelled_code_write_delivers_outcome_before_database_close(
     insert = code_store_module._insert
     session = CodeSession(id="new", cwd="/work", model="provider/model")
 
-    def blocked(connection: sqlite3.Connection, table: str, record: CodeSession):
+    def blocked(
+        connection: sqlite3.Connection, table: str, record: CodeSession
+    ) -> None:
         insert(connection, table, record)
         entered.set()
         assert release.wait(5)
         if fail:
             raise sqlite3.OperationalError("injected write failure")
 
-    async def close_database():
+    async def close_database() -> None:
         closing_started.set()
         await store.database.close()
 
@@ -1067,7 +1069,7 @@ async def test_failed_prompt_migration_rolls_back_items_schema_and_version(
     ) + len(prompts)
 
 
-def drop_messaging_schema(connection: sqlite3.Connection):
+def drop_messaging_schema(connection: sqlite3.Connection) -> None:
     for table in (
         "messaging_references",
         "messaging_nodes",

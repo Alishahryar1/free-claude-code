@@ -8,7 +8,7 @@ import threading
 from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
-from typing import Protocol, override
+from typing import Never, Protocol, override
 
 import httpx
 import pytest
@@ -164,11 +164,11 @@ async def test_reader_leases_are_bounded_and_can_move_between_threads(
     # Force two different worker threads to reuse the single writer connection.
     seen = []
 
-    def cross_threads():
+    def cross_threads() -> None:
         errors = []
         finished, release_thread = threading.Event(), threading.Event()
 
-        def execute(wait: bool):
+        def execute(wait: bool) -> None:
             try:
                 database.execute(lambda c: seen.append(c))
             except BaseException as exc:
@@ -212,18 +212,18 @@ async def test_failed_transactions_discard_the_connection(
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
-    def configure(connection: sqlite3.Connection):
+    def configure(connection: sqlite3.Connection) -> None:
         observed.append(connection)
         connection.set_authorizer(authorize)
 
     # Configure before BEGIN without wrapping/replacing sqlite3's transaction logic.
-    def configure_lease():
+    def configure_lease() -> None:
         with closing(require_present(database._writer).connect()) as lease:
             configure(require_present(lease.driver_connection))
 
     await database.work(configure_lease)
 
-    def fail(connection: sqlite3.Connection):
+    def fail(connection: sqlite3.Connection) -> None:
         connection.execute("INSERT INTO code_deleted VALUES ('failed')").close()
         if failure == "closed":
             connection.close()
@@ -242,7 +242,7 @@ async def test_failed_transactions_discard_the_connection(
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         observed[0].execute("SELECT 1")
 
-    def verify(connection: sqlite3.Connection):
+    def verify(connection: sqlite3.Connection) -> None:
         assert connection is not observed[0]
         assert (
             connection.execute("SELECT count(*) FROM code_deleted").fetchone()[0] == 0
@@ -259,7 +259,7 @@ async def test_checkout_timeout_uses_sqlite_error_contract(
     database = database_factory(tmp_path / "fcc.db", tmp_path / "fcc.lock")
     await database.start()
 
-    def timeout():
+    def timeout() -> Never:
         raise PoolTimeoutError("injected capacity timeout")
 
     monkeypatch.setattr(database._writer, "connect", timeout)
@@ -279,7 +279,7 @@ async def test_startup_failure_disposes_connections_before_releasing_owner(
 
     class GatedDatabase(sqlite_database.SQLiteDatabase):
         @override
-        def _initialize(self):
+        def _initialize(self) -> None:
             super()._initialize()
             self.execute(lambda c: observed.append(c))
             entered.set()
@@ -417,7 +417,7 @@ async def test_disposal_failure_retains_owner_and_can_be_retried(
     writer = database._writer
     dispose = require_present(writer).dispose
 
-    def fail():
+    def fail() -> Never:
         raise RuntimeError("injected disposal failure")
 
     monkeypatch.setattr(writer, "dispose", fail)
@@ -638,7 +638,7 @@ def test_failed_rename_preserves_source_and_can_retry(
     before = snapshot(old)
     with monkeypatch.context() as patch:
 
-        def fail_rename(self: object, target: object):
+        def fail_rename(self: object, target: object) -> Never:
             raise PermissionError("move blocked")
 
         patch.setattr(Path, "rename", fail_rename)
@@ -659,7 +659,7 @@ def test_migration_failure_after_move_rolls_back_and_retries_at_destination(
     migrations = sqlite_database.MIGRATIONS
     original = migrations[failing_version - 1][1]
 
-    def fail_upgrade(connection: sqlite3.Connection):
+    def fail_upgrade(connection: sqlite3.Connection) -> Never:
         original(connection)
         connection.execute("CREATE TABLE must_rollback(id)")
         raise sqlite3.DatabaseError("injected migration failure")
@@ -702,7 +702,7 @@ def test_fresh_schema_failure_rolls_back_all_ddl(
     target = tmp_path / "fcc.db"
     original = sqlite_database.MIGRATIONS[0][1]
 
-    def fail_upgrade(connection: sqlite3.Connection):
+    def fail_upgrade(connection: sqlite3.Connection) -> Never:
         original(connection)
         raise sqlite3.DatabaseError("injected fresh failure")
 
@@ -724,7 +724,7 @@ def test_current_schema_does_not_execute_historical_migrations(
     historical_database(target, 3)
     initialize_database(target)
 
-    def already_applied(connection: object):
+    def already_applied(connection: object) -> Never:
         pytest.fail("An applied migration was executed again")
 
     monkeypatch.setattr(
@@ -743,7 +743,7 @@ def test_messaging_schema_failure_rolls_back_without_changing_code_history(
     before = snapshot(target)
     migrations = sqlite_database.MIGRATIONS
 
-    def fail(connection: sqlite3.Connection):
+    def fail(connection: sqlite3.Connection) -> Never:
         migrations[3][1](connection)
         raise sqlite3.DatabaseError("interrupted messaging schema")
 
@@ -908,7 +908,7 @@ async def test_production_startup_keeps_http_available_and_chat_cleanup_independ
     assert chat_lock.acquire()
     entered, release = threading.Event(), threading.Event()
 
-    def gated_migration(*args: Path):
+    def gated_migration(*args: Path) -> None:
         entered.set()
         assert release.wait(10)
         if fail_migration:
@@ -917,12 +917,12 @@ async def test_production_startup_keeps_http_available_and_chat_cleanup_independ
 
     monkeypatch.setattr(sqlite_database, "initialize_database", gated_migration)
 
-    def replace_configure_logging(*args: object, **kwargs: object):
+    def replace_configure_logging(*args: object, **kwargs: object) -> None:
         return None
 
     monkeypatch.setattr(bootstrap, "configure_logging", replace_configure_logging)
 
-    def replace_start_model_list_refresh(_: object):
+    def replace_start_model_list_refresh(_: object) -> None:
         return None
 
     monkeypatch.setattr(

@@ -75,7 +75,7 @@ async def test_key_one_authenticates_discovery_and_failure_never_tries_later_key
 ) -> None:
     requests = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if request.url.path == "/v1/models":
             return httpx2.Response(

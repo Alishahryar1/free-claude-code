@@ -3,6 +3,7 @@
 import asyncio
 import sqlite3
 from collections.abc import Callable
+from typing import Never
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -45,7 +46,7 @@ async def test_delayed_prompt_is_invalidated_only_by_committed_control(
     release, status_started, status_release = (asyncio.Event() for _ in range(3))
     processed = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         processed.append(claim.node.node_id)
         await release.wait()
         await manager.complete_claim(claim, "native")
@@ -161,7 +162,7 @@ async def interrupted_workflow(
     cancelled: set[str] = set()
     notifications: list[FailureResult] = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         node = claim.node.node_id
         if node == "root":
             await fail_now.wait()
@@ -331,11 +332,11 @@ async def test_committed_barrier_survives_postcommit_failure(
     )
     processed = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         processed.append(claim.node.node_id)
         await asyncio.Event().wait()
 
-    async def fail_effect(*_args):
+    async def fail_effect(*_args) -> Never:
         effect_started.set()
         await effect_release.wait()
         if failure == "callback":

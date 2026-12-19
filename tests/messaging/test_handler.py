@@ -2050,7 +2050,7 @@ async def test_reply_clear_status_preserves_prompt_and_persists_remaining_tree(
 
     async def capture_delete(
         chat_id: object, message_ids: list[str], fire_and_forget: object = True
-    ):
+    ) -> None:
         deleted_ids.extend(message_ids)
 
     mock_platform.queue_delete_messages.side_effect = capture_delete
@@ -2125,7 +2125,7 @@ async def test_reply_clear_root_removes_tree_snapshot(
 
     async def capture_delete(
         chat_id: object, message_ids: list[str], fire_and_forget: object = True
-    ):
+    ) -> None:
         deleted_ids.extend(message_ids)
 
     mock_platform.queue_delete_messages.side_effect = capture_delete
@@ -2327,7 +2327,7 @@ async def test_reply_clear_pending_voice_cancels_and_reports(
 
     async def capture_delete(
         chat_id: object, message_ids: list[str], fire_and_forget: object = True
-    ):
+    ) -> None:
         deleted_ids.extend(message_ids)
 
     mock_platform.queue_delete_messages.side_effect = capture_delete
@@ -2362,7 +2362,7 @@ async def test_reply_clear_deletes_owned_result_ids(
 
     async def capture_delete(
         _chat_id, message_ids: list[str], fire_and_forget: object = True
-    ):
+    ) -> None:
         deleted_ids.extend(message_ids)
 
     mock_platform.queue_delete_messages.side_effect = capture_delete

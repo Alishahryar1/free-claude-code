@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from copy import deepcopy
+from typing import Never
 
 import httpx
 import pytest
@@ -39,7 +40,7 @@ from tests.wire_payload import (
 async def public_frames(body: AsyncIterator[StreamOutput], wire: str):
     if wire == "chat":
 
-        def fail(error: BaseException):
+        def fail(error: BaseException) -> Never:
             raise error
 
         response = await chat_sse_streaming_response(
@@ -90,7 +91,7 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
 
     if passthrough:
 
-        def callback(_: object):
+        def callback(_: object) -> httpx.Response:
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
@@ -258,7 +259,7 @@ async def test_native_complete_calls_require_execution_identity(
     if protocol == "messages":
         object_payload(events[1]["content_block"]).pop(field)
 
-        def callback(_: object):
+        def callback(_: object) -> httpx.Response:
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
@@ -313,7 +314,7 @@ async def test_native_json_messages_validate_the_same_complete_call_identity(
     else:
         block.pop(invalid)
 
-    def callback(_: object):
+    def callback(_: object) -> httpx.Response:
         return httpx.Response(
             200, json={"type": "message", "stop_reason": "tool_use", "content": content}
         )

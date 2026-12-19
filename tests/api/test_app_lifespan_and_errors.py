@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import cast
+from typing import Never, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -43,7 +43,7 @@ def _settings(**updates: object) -> Settings:
 
 
 @pytest.fixture(autouse=True)
-def _redirect_fcc_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def _redirect_fcc_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
@@ -104,7 +104,7 @@ def test_generation_http_errors_convert_structured_details_to_text(path: str) ->
     detail = {"reason": "invalid request"}
 
     @app.delete(path)
-    async def _raise_http_exception():
+    async def _raise_http_exception() -> Never:
         raise HTTPException(400, detail=detail)
 
     response = TestClient(app).delete(path)
@@ -117,7 +117,7 @@ def test_create_app_application_error_handler_returns_anthropic_format() -> None
     app = create_test_app(_settings(log_api_error_tracebacks=False))
 
     @app.get("/raise_application")
-    async def _raise_application():
+    async def _raise_application() -> Never:
         raise InvalidRequestError("bad request")
 
     response = TestClient(app).get("/raise_application")
@@ -135,7 +135,7 @@ def test_application_error_handler_does_not_log_error_message() -> None:
     secret = "provider-upstream-secret-detail"
 
     @app.get("/raise_application_secret")
-    async def _raise_application_secret():
+    async def _raise_application_secret() -> Never:
         raise InvalidRequestError(secret)
 
     with patch("free_claude_code.api.app.logger.error") as log_error:
@@ -155,7 +155,7 @@ def test_create_app_general_exception_handler_returns_correlated_500() -> None:
     app = create_test_app(_settings(log_api_error_tracebacks=False))
 
     @app.get("/raise_general")
-    async def _raise_general():
+    async def _raise_general() -> Never:
         raise RuntimeError("boom")
 
     response = TestClient(app, raise_server_exceptions=False).get("/raise_general")
@@ -172,7 +172,7 @@ def test_general_exception_default_log_excludes_exception_message() -> None:
     secret = "user-provided-secret-token-xyzzy"
 
     @app.get("/raise_secret")
-    async def _raise_secret():
+    async def _raise_secret() -> Never:
         raise ValueError(secret)
 
     with patch("free_claude_code.api.app.logger.error") as log_error:
@@ -263,7 +263,7 @@ async def test_runtime_asgi_app_starts_and_closes_owner_once(
     async def receive():
         return next(received)
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     await app({"type": "lifespan"}, receive, send)
@@ -289,11 +289,11 @@ async def test_asgi_log_context_isolated_across_runtimes_tasks_and_workers(
     release = asyncio.Event()
     jobs = []
 
-    async def background(path: str):
+    async def background(path: str) -> None:
         await release.wait()
         logger.info("background {}", path)
 
-    async def app(scope: Scope, receive: object, send: object):
+    async def app(scope: Scope, receive: object, send: object) -> None:
         path: str = scope["path"]
         logger.info("request {}", path)
         jobs.append(asyncio.create_task(background(path)))
@@ -301,7 +301,7 @@ async def test_asgi_log_context_isolated_across_runtimes_tasks_and_workers(
         if failure is not None:
             raise failure()
 
-    async def request(name: str):
+    async def request(name: str) -> None:
         runtime = MagicMock(spec=ApplicationRuntime, instance_id=name)
         wrapped = RuntimeASGIApp(RequestCorrelationMiddleware(app), runtime)
         try:
@@ -355,7 +355,7 @@ async def test_runtime_asgi_app_reports_incomplete_owned_shutdown() -> None:
     async def receive():
         return next(received)
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     await app({"type": "lifespan"}, receive, send)
@@ -378,7 +378,7 @@ async def test_runtime_asgi_app_reports_concise_startup_failure() -> None:
     async def receive():
         return {"type": "lifespan.startup"}
 
-    async def send(message: Message):
+    async def send(message: Message) -> None:
         sent.append(message)
 
     await app({"type": "lifespan"}, receive, send)

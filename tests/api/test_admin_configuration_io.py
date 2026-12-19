@@ -32,7 +32,7 @@ async def test_admin_storage_wait_allows_health_and_authenticated_requests(
         base_url="http://127.0.0.1",
     ) as client:
 
-        async def health_during_read():
+        async def health_during_read() -> None:
             while not entered.is_set():
                 await asyncio.sleep(0)
             try:

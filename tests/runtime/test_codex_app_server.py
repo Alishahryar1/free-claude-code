@@ -180,7 +180,7 @@ async def test_factory_initialization_failure_reaps_before_catalog_cleanup(
     initialized = asyncio.Event()
     write = CodexAppServer._write
 
-    async def observe_write(native: CodexAppServer, message: JsonObject):
+    async def observe_write(native: CodexAppServer, message: JsonObject) -> None:
         await write(native, message)
         if message.get("method") == "initialize":
             initialized.set()
@@ -249,7 +249,7 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
             release = tmp_path / f"release-{len(connections)}"
             releases.append(release)
 
-            async def receive(event: HarnessEvent):
+            async def receive(event: HarnessEvent) -> None:
                 await sink(event)
                 if event.kind == "notice" and event.thread_id == "child":
                     warning.set()
@@ -411,7 +411,7 @@ async def connect(tmp_path: Path, mode: str):
     completed = asyncio.Event()
     prompted = asyncio.Event()
 
-    async def receive(event: HarnessEvent):
+    async def receive(event: HarnessEvent) -> None:
         events.append(event)
         if event.kind == "turn_completed":
             completed.set()
@@ -439,7 +439,7 @@ async def test_jsonl_sink_preserves_usage_before_turn_completion(
     release_usage = asyncio.Event()
     completed = asyncio.Event()
 
-    async def receive(event: HarnessEvent):
+    async def receive(event: HarnessEvent) -> None:
         events.append(event.kind)
         if event.kind == "context_usage":
             usage_received.set()
@@ -544,7 +544,7 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
 
     async def reject_terminal(
         session: CodeSession, revision: int, **values: Unpack[ProgressChanges]
-    ):
+    ) -> None:
         run = values.get("run")
         if run is not None and run.status == "completed":
             rejected.append(run)
@@ -639,7 +639,7 @@ async def test_malformed_frame_reports_closed_only_after_process_termination(
     closed = asyncio.Event()
     returncodes = []
 
-    async def receive(event: HarnessEvent):
+    async def receive(event: HarnessEvent) -> None:
         if event.kind == "closed":
             returncodes.append(native.process.returncode)
             closed.set()
@@ -696,7 +696,7 @@ async def test_spawned_agent_prompt_is_visible_in_its_registered_root_session(
 async def test_turn_start_resets_sticky_effort_and_preserves_client_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reasoning: bool
 ) -> None:
-    async def receive(event: object):
+    async def receive(event: object) -> None:
         pass
 
     native = CodexAppServer(

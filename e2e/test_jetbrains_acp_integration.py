@@ -11,7 +11,7 @@ from tests.harnesses.test_jetbrains_acp_integration import install
 
 def test_connect_retry_disconnect_and_modal_dismissal(
     page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     page.goto(f"{admin_base_url}/admin/integrations")
     opener = page.locator("#openJetBrainsIntegration")
     dialog = page.locator("#jetBrainsIntegrationDialog")
@@ -72,7 +72,7 @@ def test_connect_retry_disconnect_and_modal_dismissal(
     assert json.loads(jb.config_path().read_text()) == {"agent_servers": {}}
 
 
-def test_unreadable_config_can_be_retried(page: Page, admin_base_url: str):
+def test_unreadable_config_can_be_retried(page: Page, admin_base_url: str) -> None:
     path = jb.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{")

@@ -36,7 +36,7 @@ class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
         for chunk in self._chunks:
             yield chunk
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.closed = True
 
 

@@ -289,7 +289,7 @@ def test_retired_progress_value_does_not_interrupt_slow_response(
             yield b"data: [DONE]\n\n"
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             closed.append(True)
 
     sdk = AsyncOpenAI(

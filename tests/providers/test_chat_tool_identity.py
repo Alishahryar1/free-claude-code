@@ -38,7 +38,7 @@ def call(
 def call_consumer():
     buffer = ChatToolCallBuffer()
 
-    def add(delta: JsonObject):
+    def add(delta: JsonObject) -> None:
         assert buffer.feed(event([delta])) == []
 
     def completed():

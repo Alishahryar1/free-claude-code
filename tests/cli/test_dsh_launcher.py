@@ -77,7 +77,7 @@ from tests.cli.test_launcher_workflow import launch
 def test_dsh_attaches_patch_without_overriding_native_profile(
     args: list[str], expected: list[str], launch_capture: LaunchCapture
 ) -> None:
-    def inspect(command: list[str], env: Mapping[str, str]):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         path = Path(command[command.index("--patch") + 1])
         patch = load_json_value(path.read_text())
         serialized = json.dumps(patch)

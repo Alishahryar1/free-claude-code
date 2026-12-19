@@ -4,6 +4,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Never
 
 import httpx
 import pytest
@@ -21,8 +22,8 @@ from tests.wire_payload import decode_object, object_payload
 
 
 @pytest.fixture(autouse=True)
-def offline_discovery_status(monkeypatch: pytest.MonkeyPatch):
-    def unavailable(*args: object, **kwargs: object):
+def offline_discovery_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unavailable(*args: object, **kwargs: object) -> Never:
         raise httpx.ConnectError("private-canary")
 
     monkeypatch.setattr(httpx, "get", unavailable)
@@ -34,7 +35,7 @@ def test_live_discovery_report_projects_only_safe_current_errors(
     requests = []
     message = "The network proxy rejected or failed the connection. Check your proxy settings."
 
-    def get(url: str, **kwargs: object):
+    def get(url: str, **kwargs: object) -> httpx.Response:
         requests.append((url, kwargs))
         return httpx.Response(
             200,
@@ -93,7 +94,7 @@ def test_live_discovery_report_projects_only_safe_current_errors(
 def test_missing_or_incompatible_live_status_is_unavailable(
     monkeypatch: pytest.MonkeyPatch, payload: JsonValue
 ) -> None:
-    def replace_get(url: str, **kwargs: object):
+    def replace_get(url: str, **kwargs: object) -> httpx.Response:
         return httpx.Response(200, request=httpx.Request("GET", url), json=payload)
 
     monkeypatch.setattr(
@@ -116,7 +117,7 @@ def test_missing_or_incompatible_live_status_is_unavailable(
 def test_doctor_does_not_trust_arbitrary_server_failure_text(
     monkeypatch: pytest.MonkeyPatch, message: JsonValue
 ) -> None:
-    def replace_get(url: str, **kwargs: object):
+    def replace_get(url: str, **kwargs: object) -> httpx.Response:
         return httpx.Response(
             200,
             request=httpx.Request("GET", url),
@@ -149,7 +150,7 @@ def test_doctor_does_not_trust_arbitrary_server_failure_text(
 def test_unusable_local_http_response_is_unavailable(
     monkeypatch: pytest.MonkeyPatch, status: int, body: str
 ) -> None:
-    def replace_get(url: str, **kwargs: object):
+    def replace_get(url: str, **kwargs: object) -> httpx.Response:
         return httpx.Response(
             status,
             request=httpx.Request("GET", url),
@@ -172,7 +173,7 @@ def test_discovery_status_failure_does_not_expose_exception_or_contact_remote_ho
 ) -> None:
     assert diagnostics.model_discovery_report(Settings())["status"] == "unavailable"
 
-    def forbidden(*args: object, **kwargs: object):
+    def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail("doctor must only contact the local server")
 
     monkeypatch.setattr(httpx, "get", forbidden)
@@ -192,7 +193,7 @@ def test_malformed_host_still_produces_a_doctor_report(
     monkeypatch.setenv("HOST", host)
 
     # Exercise real URL validation without connecting to a user-owned server.
-    def validate_url(url: str, **kwargs: object):
+    def validate_url(url: str, **kwargs: object) -> Never:
         httpx.Request("GET", url)
         raise httpx.ConnectError("unavailable")
 
@@ -259,7 +260,7 @@ def test_collection_does_not_initialize_or_expose_validation_input(
     store.path.parent.mkdir(parents=True)
     store.path.write_text("FCC_CONFIG_SCHEMA=invalid\nOPENAI_API_KEY=secret-value\n")
 
-    def forbidden(*args: object, **kwargs: object):
+    def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail("doctor must not initialize configuration")
 
     monkeypatch.setattr(ManagedConfigStore, "initialize", forbidden)
@@ -303,13 +304,13 @@ def test_complete_report_reads_real_files_without_mutation(
     )
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 
-    def forbidden(*args: object, **kwargs: object):
+    def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail("diagnostics must not initialize config or construct HTTP clients")
 
     monkeypatch.setattr(ManagedConfigStore, "initialize", forbidden)
     monkeypatch.setattr(openai_auth.httpx, "AsyncClient", forbidden)
 
-    def replace_which(binary: object):
+    def replace_which(binary: object) -> None:
         return None
 
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)
@@ -376,7 +377,7 @@ def test_one_unreadable_integration_does_not_hide_other_sections(
     codex_path.parent.mkdir(parents=True)
     codex_path.write_text("not valid toml private-content")
 
-    def replace_which(binary: object):
+    def replace_which(binary: object) -> None:
         return None
 
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)
@@ -429,7 +430,7 @@ def test_clipboard_failure_leaves_valid_stdout(
 ) -> None:
     monkeypatch.setattr(doctor, "collect_report", lambda: {"version": "1.2.3"})
 
-    def unavailable(text: object):
+    def unavailable(text: object) -> Never:
         raise doctor.ClipboardUnavailable
 
     monkeypatch.setattr(doctor, "copy_text", unavailable)
@@ -456,7 +457,7 @@ def test_version_probe_failure_is_bounded_and_sanitized(
 
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)
 
-    def run(args: object, **kwargs: object):
+    def run(args: object, **kwargs: object) -> Never:
         assert kwargs["timeout"] == 5
         assert kwargs["stdin"] == subprocess.DEVNULL
         raise failure
@@ -510,7 +511,7 @@ def test_clipboard_adapter_maps_backend_failure(
 ) -> None:
     from free_claude_code.cli import clipboard
 
-    def unavailable(text: object):
+    def unavailable(text: object) -> Never:
         raise clipboard.pyperclip.PyperclipException("no desktop")
 
     monkeypatch.setattr(clipboard.pyperclip, "copy", unavailable)
@@ -523,7 +524,7 @@ def test_doctor_version_does_not_collect_or_copy(
 ) -> None:
     from free_claude_code.cli import entrypoints
 
-    def forbidden():
+    def forbidden() -> Never:
         pytest.fail("version must not collect or copy a report")
 
     monkeypatch.setattr(doctor, "collect_report", forbidden)
@@ -564,7 +565,7 @@ def test_disconnect_mode_does_not_collect_or_copy_diagnostics(
         lambda: calls.append("disconnect"),
     )
 
-    def forbidden(*args: object):
+    def forbidden(*args: object) -> Never:
         pytest.fail("cleanup must not collect diagnostics or use the clipboard")
 
     monkeypatch.setattr(doctor, "collect_report", forbidden)
@@ -582,7 +583,7 @@ def test_disconnect_mode_reports_failure_and_nonzero_exit(
 ) -> None:
     from free_claude_code.harnesses import integration_cleanup
 
-    def fail():
+    def fail() -> Never:
         raise integration_cleanup.IntegrationCleanupError("Could not disconnect Codex.")
 
     monkeypatch.setattr(integration_cleanup, "disconnect_integrations", fail)

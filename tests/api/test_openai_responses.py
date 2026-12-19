@@ -50,7 +50,7 @@ _RESPONSE_ID = "resp_test"
 def test_responses_route_carries_generation_model_limit_to_messages_egress() -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,

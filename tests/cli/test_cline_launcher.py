@@ -147,7 +147,7 @@ def test_cline_native_configuration_is_available_to_child(
     launch_ids = []
     hub_paths = []
 
-    def inspect(command: list[str], env: Mapping[str, str]):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         providers_path = Path(env["CLINE_PROVIDER_SETTINGS_PATH"])
         providers = decode_object(providers_path.read_text())
         models = decode_object(providers_path.with_name("models.json").read_text())
@@ -196,7 +196,7 @@ def test_cline_hub_discovery_path_overrides_stale_inherited_value(
     monkeypatch.setenv("CLINE_HUB_DISCOVERY_PATH", "stale-user-hub-discovery.json")
     dir_existed_at_start = []
 
-    def inspect(command: object, env: Mapping[str, str]):
+    def inspect(command: object, env: Mapping[str, str]) -> None:
         hub_dir = Path(env["CLINE_HUB_DISCOVERY_PATH"]).parent
         dir_existed_at_start.append(hub_dir.is_dir())
 

@@ -239,11 +239,11 @@ async def test_native_count_retains_generation_while_waiting_for_encoder(
     entered = asyncio.Event()
     proceed = asyncio.Event()
 
-    async def wait(lease: object):
+    async def wait(lease: object) -> None:
         entered.set()
         await proceed.wait()
 
-    async def commit():
+    async def commit() -> None:
         pass
 
     app = create_test_app(Settings(MODEL="anthropic/selected"))

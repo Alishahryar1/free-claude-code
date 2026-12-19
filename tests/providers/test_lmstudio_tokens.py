@@ -1,6 +1,6 @@
 """Estimate final model input without omitting large tails or counting carriers."""
 
-from typing import override
+from typing import Never, override
 
 import pytest
 
@@ -90,7 +90,7 @@ def test_counting_stops_once_budget_is_exceeded(
 
     class UnexpectedTools(list[JsonValue]):
         @override
-        def __iter__(self):
+        def __iter__(self) -> Never:
             raise AssertionError(
                 "Tool schemas must not be counted after exceeding the budget"
             )

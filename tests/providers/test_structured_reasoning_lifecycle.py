@@ -260,7 +260,7 @@ def _readable(
     )
 
 
-def _assert_indexed(events: list[SSEEvent]):
+def _assert_indexed(events: list[SSEEvent]) -> None:
     active = set()
     seen = set()
     for event in events:

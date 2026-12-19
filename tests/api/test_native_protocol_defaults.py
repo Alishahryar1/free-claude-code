@@ -96,7 +96,7 @@ def test_signed_no_argument_call_can_be_echoed(
 def test_native_chat_allows_documented_allowed_tools_choice() -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         event = {
             "id": "chatcmpl-test",

@@ -1,6 +1,7 @@
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Never
 
 import pytest
 
@@ -13,11 +14,11 @@ def test_posix_dialog_replaces_helper_without_spawning_child(
 ) -> None:
     calls = []
 
-    def exec_command(path: str, arguments: list[str], *env: object):
+    def exec_command(path: str, arguments: list[str], *env: object) -> Never:
         calls.append((path, arguments, env))
         raise SystemExit(0)
 
-    def nested_child(*args: object, **kwargs: object):
+    def nested_child(*args: object, **kwargs: object) -> Never:
         pytest.fail("Native dialog must replace the owned helper process")
 
     monkeypatch.setattr(native.os, "execv", exec_command)
@@ -106,7 +107,7 @@ def test_linux_uses_installed_tool_arguments_and_environment(
     assert calls[1][0] == "/usr/bin/kdialog"
     assert calls[1][1][-2:] == ["--getexistingdirectory", "/tmp"]
 
-    def replace_which_3(_: object):
+    def replace_which_3(_: object) -> None:
         return None
 
     monkeypatch.setattr(native.shutil, "which", replace_which_3)
@@ -143,7 +144,7 @@ def test_helper_setup_failure_cannot_be_mistaken_for_cancel(
         replace_which,
     )
 
-    def fail(*args: object):
+    def fail(*args: object) -> Never:
         raise FileNotFoundError("Native executable disappeared")
 
     monkeypatch.setattr(native.os, "execve", fail)
@@ -163,7 +164,7 @@ def test_windows_destroys_hidden_parent_after_selection(
     calls = []
     monkeypatch.setattr(native, "enable_dpi_awareness", lambda: calls.append("scaling"))
 
-    def callback(*_args: object):
+    def callback(*_args: object) -> None:
         return None
 
     root = SimpleNamespace(

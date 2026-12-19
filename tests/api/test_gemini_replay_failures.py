@@ -37,10 +37,10 @@ def test_failed_signed_continuation_stops_and_releases_attempt(
                 yield ("data: " + json.dumps(event) + "\n\n").encode()
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             closed.append(True)
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(decode_object(request.content))
         if len(calls) == 1:
             events = [native("prefix ")]

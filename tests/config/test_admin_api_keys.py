@@ -42,7 +42,7 @@ async def key_edit(service: ConfigurationService, key: str, entries: list[JsonOb
     }
 
 
-async def save_keys(service: ConfigurationService, values: list[str]):
+async def save_keys(service: ConfigurationService, values: list[str]) -> None:
     edit = await key_edit(
         service, "OPENAI_API_KEY", [{"value": value} for value in values]
     )

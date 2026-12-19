@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from pathlib import Path
+from typing import Never
 
 import httpx
 import pytest
@@ -309,7 +310,7 @@ async def test_folder_picker_errors_use_admin_detail(
 ) -> None:
     client, _, _, _, app = code_api
 
-    async def pick(_initial_path):
+    async def pick(_initial_path) -> Never:
         raise ApplicationUnavailableError("A folder picker is already open")
 
     monkeypatch.setattr(app_services(app).admin, "pick_folder", pick)
@@ -325,7 +326,7 @@ async def test_folder_picker_only_opens_on_an_authorized_explicit_post(
 ) -> None:
     client, _, _, _, app = code_api
 
-    async def unexpected(_initial_path):
+    async def unexpected(_initial_path) -> Never:
         pytest.fail("Unauthorized or passive request opened a dialog")
 
     monkeypatch.setattr(app_services(app).admin, "pick_folder", unexpected)

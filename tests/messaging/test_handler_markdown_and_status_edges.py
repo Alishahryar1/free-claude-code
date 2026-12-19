@@ -544,7 +544,7 @@ async def test_terminal_status_waits_for_its_durable_outcome(
     entered, release = asyncio.Event(), asyncio.Event()
     ui = AsyncMock()
 
-    async def save(*_args):
+    async def save(*_args) -> None:
         entered.set()
         await release.wait()
         if save_fails:

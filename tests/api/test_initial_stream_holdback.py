@@ -65,7 +65,7 @@ class GatedBody(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         yield self.suffix
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_count += 1
 
 
@@ -84,7 +84,7 @@ async def test_initial_text_reaches_http_without_another_upstream_event(
     visible = asyncio.Event()
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         data: bytes = message.get("body", b"")
         sent.append(data)
         if b"buffered text" in data:
@@ -92,7 +92,7 @@ async def test_initial_text_reaches_http_without_another_upstream_event(
 
     async with _harness(protocol, lambda _: (200, body)) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
             response = await _response(wire, executed(source, wire))
             await _serve(response, send=capture)
@@ -156,13 +156,13 @@ async def test_cutoff_continues_already_released_text(
 
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         body: bytes = message.get("body", b"")
         sent.append(body)
 
     async with _harness(protocol, reply) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
             response = await _response(wire, executed(source, wire))
             await _serve(response, send=capture)
@@ -199,7 +199,7 @@ async def test_failure_after_immediate_release_continues_the_visible_answer(
     visible = asyncio.Event()
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         data: bytes = message.get("body", b"")
         sent.append(data)
         if b"Hello " in data:
@@ -213,7 +213,7 @@ async def test_failure_after_immediate_release_continues_the_visible_answer(
         ),
     ) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
             response = await _response(wire, executed(source, wire))
             await _serve(response, send=capture)
@@ -252,13 +252,13 @@ async def test_cancellation_drains_the_read_before_closing_its_http_body(
     )
     visible = asyncio.Event()
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         if b"visible" in message.get("body", b""):
             visible.set()
 
     async with _harness(protocol, lambda _: (200, body)) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(
                 wire, [{"role": "user", "content": "hello"}], tools=_tools(wire)
             )
@@ -296,7 +296,7 @@ async def test_closing_prefetched_response_closes_without_starting_another_read(
     )
     released = []
 
-    async def release():
+    async def release() -> None:
         released.append("released")
 
     async with _harness(protocol, lambda _: (200, body)) as (send, bodies, _):
@@ -327,7 +327,7 @@ async def test_immediate_delivery_keeps_incomplete_tools_hidden_and_retryable(
     started = asyncio.Event()
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         if message["type"] == "http.response.start":
             started.set()
         body: bytes = message.get("body", b"")
@@ -341,7 +341,7 @@ async def test_immediate_delivery_keeps_incomplete_tools_hidden_and_retryable(
         ),
     ) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(
                 wire, [{"role": "user", "content": "read"}], tools=_tools(wire)
             )
@@ -372,7 +372,7 @@ async def test_immediate_delivery_keeps_projected_reasoning_hidden_and_retryable
     started = asyncio.Event()
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         if message["type"] == "http.response.start":
             started.set()
         body: bytes = message.get("body", b"")
@@ -386,7 +386,7 @@ async def test_immediate_delivery_keeps_projected_reasoning_hidden_and_retryable
         ),
     ) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send("messages", [{"role": "user", "content": "hello"}])
             response = await anthropic_sse_streaming_response(
                 executed(source, "messages"),

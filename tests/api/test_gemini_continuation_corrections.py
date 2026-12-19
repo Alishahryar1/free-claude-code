@@ -27,7 +27,7 @@ def test_corrected_continuation_and_followup_preserve_actual_context(
     completed_context = None
     completed_native = None
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         nonlocal completed_context, completed_native
         value = decode_object(request.content)
         sent.append(deepcopy(value))

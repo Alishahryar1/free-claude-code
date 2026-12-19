@@ -153,7 +153,7 @@ async def test_correction_revalidates_the_exact_prepared_body(wire: str) -> None
         original_check = provider._chat._validate_prepared_body
         assert original_check is not None
 
-        async def validate(body: Mapping[str, JsonValue]):
+        async def validate(body: Mapping[str, JsonValue]) -> None:
             before = deepcopy(dict(body))
             await original_check(body)
             assert body == before
@@ -200,7 +200,7 @@ async def test_local_rejection_abandons_probe_without_upstream_rejection(
         original_check = provider._chat._validate_prepared_body
         assert original_check is not None
 
-        async def validate(body: Mapping[str, JsonValue]):
+        async def validate(body: Mapping[str, JsonValue]) -> None:
             nonlocal checks
             checks += 1
             if checks == 2:
@@ -248,7 +248,7 @@ async def test_internal_continuation_is_rechecked_before_another_inference() -> 
         original_check = provider._chat._validate_prepared_body
         assert original_check is not None
 
-        async def validate(body: Mapping[str, JsonValue]):
+        async def validate(body: Mapping[str, JsonValue]) -> None:
             checked.append(deepcopy(dict(body)))
             await original_check(body)
 

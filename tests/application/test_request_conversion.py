@@ -166,7 +166,7 @@ async def test_executor_converts_selected_opencode_route_once(
 async def test_executor_converts_subscription_request_once(wire: str) -> None:
     generation = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         generation.append(request)
         return httpx2.Response(
             200,

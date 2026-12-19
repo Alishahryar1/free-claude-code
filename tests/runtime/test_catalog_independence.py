@@ -299,7 +299,7 @@ async def test_slow_file_publication_does_not_delay_catalog_notifications(
     notified = asyncio.Event()
 
     class Publisher:
-        def publish(self, runtime: object):
+        def publish(self, runtime: object) -> None:
             entered.set()
             assert release.wait(5)
 
@@ -327,7 +327,7 @@ async def test_file_publication_coalesces_changes_and_tracks_written_version(
     snapshots = []
 
     class Publisher:
-        def publish(self, runtime: ModelCatalogPort):
+        def publish(self, runtime: ModelCatalogPort) -> None:
             snapshots.append(runtime)
             if len(snapshots) == 1:
                 entered.set()
@@ -367,7 +367,7 @@ async def test_file_waiter_follows_publication_started_after_previous_write(
     snapshots: list[ModelCatalogPort] = []
 
     class Publisher:
-        def publish(self, runtime: ModelCatalogPort):
+        def publish(self, runtime: ModelCatalogPort) -> None:
             index = len(snapshots)
             snapshots.append(runtime)
             entered[index].set()
@@ -420,7 +420,7 @@ async def test_file_waiter_exit_preserves_owned_publication(
     entered, release = threading.Event(), threading.Event()
 
     class Publisher:
-        def publish(self, runtime: object):
+        def publish(self, runtime: object) -> None:
             entered.set()
             assert release.wait(5)
 

@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import replace
-from typing import Any
+from typing import Any, Never
 
 import httpx2
 import pytest
@@ -268,7 +268,7 @@ async def test_endpoint_snapshot_precedes_renewable_callback() -> None:
                 "https://endpoint.invalid/v1", {}, "endpoint-key", "stable-account"
             )
 
-    async def unexpected_callback():
+    async def unexpected_callback() -> Never:
         raise AssertionError("explicit endpoint owns credentials")
 
     requests = []

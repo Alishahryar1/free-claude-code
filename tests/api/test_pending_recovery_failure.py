@@ -52,7 +52,7 @@ async def test_continuation_timeout_retains_delivered_output(
             raise module.ReadTimeout("Continuation read timed out")
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             closed.append(True)
 
     def reply(bodies: list[JsonObject]):

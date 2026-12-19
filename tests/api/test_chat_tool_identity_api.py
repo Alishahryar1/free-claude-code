@@ -60,7 +60,7 @@ def google_compat_api_response(
         + "data: [DONE]\n\n"
     )
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return httpx2.Response(
             200, headers={"content-type": "text/event-stream"}, content=upstream

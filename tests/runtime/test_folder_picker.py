@@ -6,6 +6,7 @@ import subprocess
 import sys
 from contextlib import suppress
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -13,7 +14,7 @@ from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.runtime.folder_picker import NativeFolderPicker
 
 
-async def _retained_handle_probe(directory: str, cancel: bool):
+async def _retained_handle_probe(directory: str, cancel: bool) -> None:
     root = Path(directory)
     ready = root / "descendant.pid"
     child_script = (
@@ -129,7 +130,7 @@ class DialogProcess:
         return self.process
 
 
-async def _exec_identity_probe(directory: str, after_exec: bool):
+async def _exec_identity_probe(directory: str, after_exec: bool) -> None:
     root = Path(directory)
     helper_ready, exec_ready, proceed = (
         root / name for name in ("helper.pid", "exec.pid", "proceed")
@@ -245,7 +246,7 @@ async def test_spawn_and_result_failures_close_captures_before_unregister(
             raise FileNotFoundError("Native executable disappeared")
         return await child.spawn(initial, stdout, stderr)
 
-    def unregister(pid: int):
+    def unregister(pid: int) -> None:
         assert child.process.returncode is not None
         for capture in captures:
             with pytest.raises(OSError):
@@ -272,7 +273,7 @@ async def test_selection_failure_racing_shutdown_is_reported_to_request(
     picker = NativeFolderPicker()
     started = asyncio.Event()
 
-    async def spawn(_initial, stdout: object, stderr: object):
+    async def spawn(_initial, stdout: object, stderr: object) -> Never:
         started.set()
         await picker._stop.wait()
         raise FileNotFoundError("Native picker disappeared while shutdown started")

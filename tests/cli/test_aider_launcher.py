@@ -24,7 +24,7 @@ def test_aider_receives_native_files_and_a_private_credential_reference(
     key_names: list[str] = []
     launch_ids: list[str] = []
 
-    def inspect(command: list[str], env: Mapping[str, str]):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         settings_path = Path(env["AIDER_MODEL_SETTINGS_FILE"])
         metadata_path = Path(env["AIDER_MODEL_METADATA_FILE"])
         settings = object_array(load_json_value(settings_path.read_text()))

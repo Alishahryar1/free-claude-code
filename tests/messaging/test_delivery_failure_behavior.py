@@ -9,6 +9,7 @@ import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Never
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -199,7 +200,7 @@ async def _queue_pause(error: Exception) -> float:
     limiter.start()
     try:
 
-        async def fail():
+        async def fail() -> Never:
             raise error
 
         with pytest.raises(type(error)):
@@ -243,7 +244,7 @@ def _bulk_messenger(bulk_outcomes: Sequence[TelegramError]):
     """A messenger whose bot fails bulk deletes as scripted and logs single ones."""
     bulk = iter(bulk_outcomes)
 
-    async def delete_messages(*, chat_id: object, message_ids: object):
+    async def delete_messages(*, chat_id: object, message_ids: object) -> None:
         outcome = next(bulk)
         if isinstance(outcome, BaseException):
             raise outcome

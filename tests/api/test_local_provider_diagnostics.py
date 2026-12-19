@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Protocol
+from typing import Never, Protocol
 from unittest.mock import patch
 
 import httpx
@@ -90,7 +90,7 @@ def test_local_probe_requests_the_endpoint_model_discovery_uses(
 ) -> None:
     monkeypatch.setenv(env_key, provider_url)
 
-    def callback(_: object):
+    def callback(_: object) -> httpx.Response:
         return httpx.Response(200)
 
     response, requests = local_probe(callback, provider_id)
@@ -137,7 +137,7 @@ def test_local_probe_preserves_http_status_without_returning_response_content(
 ) -> None:
     private = "private-response-credential-marker"
 
-    def callback(_: object):
+    def callback(_: object) -> httpx.Response:
         return httpx.Response(
             status_code, text=private, headers={"x-private-token": private}
         )
@@ -173,7 +173,7 @@ def test_local_probe_returns_safe_failure_categories(
 ) -> None:
     private = "CREDENTIAL[unrecognized-format-987654321]"
 
-    def fail(_request):
+    def fail(_request) -> Never:
         raise failure(f"Request failed with {private}")
 
     response, requests = local_probe(fail)

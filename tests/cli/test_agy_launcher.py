@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -74,7 +75,7 @@ def test_old_connection_is_retired_before_native_start(
     path, state = antigravity.config_path(), antigravity.state_path()
     original = write_previous_connection(path, state)
 
-    def inspect(command: object, env: object):
+    def inspect(command: object, env: object) -> None:
         assert json.loads(path.read_text()) == original
         assert not state.exists()
 
@@ -115,7 +116,7 @@ def test_native_start_failure_removes_temporary_settings(
 ) -> None:
     files = []
 
-    def fail(command: list[str], env: object):
+    def fail(command: list[str], env: object) -> Never:
         path = Path(command[command.index("--settings") + 1])
         assert path.exists()
         files.append(path)

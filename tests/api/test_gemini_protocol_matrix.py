@@ -2,6 +2,7 @@
 
 import base64
 import json
+from typing import Never
 
 import httpx
 import httpx2
@@ -37,7 +38,7 @@ def test_caller_native_signature_is_rejected_before_inference(
 ) -> None:
     sent = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(request: httpx.Request | httpx2.Request) -> Never:
         sent.append(request)
         raise AssertionError("Unsupported history must be rejected before inference")
 

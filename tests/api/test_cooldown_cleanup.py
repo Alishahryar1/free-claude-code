@@ -62,7 +62,7 @@ async def test_active_request_keeps_failure_through_response_close(
     release_first = asyncio.Event()
     detail = "longer upstream cooldown"
 
-    async def upstream(request: object):
+    async def upstream(request: object) -> httpx.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -122,7 +122,7 @@ async def test_cooldown_during_retry_cleanup_reaches_wire(
     release = asyncio.Event()
     detail = "shared upstream cooldown"
 
-    async def upstream(request: object):
+    async def upstream(request: object) -> httpx.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -206,13 +206,13 @@ async def test_owned_client_close_preserves_captured_failure(
     original_close = OpenAIRequestClient.aclose
     calls = 0
 
-    async def gated_close(self: OpenAIRequestClient):
+    async def gated_close(self: OpenAIRequestClient) -> None:
         if not closing.is_set():
             closing.set()
             await release.wait()
         await original_close(self)
 
-    async def upstream(request: object):
+    async def upstream(request: object) -> httpx2.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -269,7 +269,7 @@ async def test_ordinary_terminal_failure_survives_cooldown_promotion(
     leader_done, late_closing, release_late = (asyncio.Event() for _ in range(3))
     calls = 0
 
-    async def upstream(request: object):
+    async def upstream(request: object) -> httpx.Response:
         nonlocal calls
         calls += 1
         if calls == 1:

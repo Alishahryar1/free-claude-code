@@ -22,7 +22,7 @@ class _Timer(Protocol):
 _installed = False
 
 
-def _spawned_child(queue: Queue[dict[str, str | None]]):
+def _spawned_child(queue: Queue[dict[str, str | None]]) -> None:
     import free_claude_code
 
     queue.put(
@@ -60,7 +60,7 @@ def subprocess_checks() -> JsonObject:
     return {"folder": selected, "child": result}
 
 
-def install():
+def install() -> None:
     global _installed
     case = os.environ.get("FCC_NATIVE_CASE")
     if not case or _installed:
@@ -101,13 +101,13 @@ def install():
         ProviderRuntimeManager, "start_model_list_refresh", skip_refresh
     ).start()
 
-    async def no_integrations(service: IntegrationService):
+    async def no_integrations(service: IntegrationService) -> None:
         return None
 
     patch.object(IntegrationService, "start", no_integrations).start()
     original_run = PystrayDesktopTray.run
 
-    def observed_run(self: PystrayDesktopTray, setup: Callable[[], None]):
+    def observed_run(self: PystrayDesktopTray, setup: Callable[[], None]) -> None:
         output = Path(os.environ["FCC_MACOS_PROBE_OUTPUT"])
         control = output.with_suffix(".command")
         process_report: Callable[[], JsonObject] | None = getattr(

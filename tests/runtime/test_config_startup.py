@@ -41,7 +41,7 @@ async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool) -
         finally:
             finished.set()
 
-    async def wait_for_worker():
+    async def wait_for_worker() -> None:
         while not entered.is_set():
             await asyncio.sleep(0)
 

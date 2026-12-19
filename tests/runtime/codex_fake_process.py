@@ -8,7 +8,7 @@ from pathlib import Path
 from free_claude_code.core.json_types import JsonValue, json_object, load_json_value
 
 
-def emit(value: JsonValue):
+def emit(value: JsonValue) -> None:
     encoded = (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8")
     # Exercise framing across both large messages and UTF-8 boundaries.
     for start in range(0, len(encoded), 32767):

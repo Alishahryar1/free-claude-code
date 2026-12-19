@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -387,7 +388,7 @@ class TestDiscordRuntime:
         platform = _discord_runtime(bot_token="token")
         completed = asyncio.Event()
 
-        async def _task():
+        async def _task() -> None:
             completed.set()
 
         platform.outbound.fire_and_forget(_task())
@@ -414,7 +415,7 @@ class TestDiscordRuntime:
         platform = _discord_runtime(bot_token="token", limiter=limiter)
         keep_running = asyncio.Event()
 
-        async def _fake_start(_token):
+        async def _fake_start(_token) -> None:
             platform._mark_connected()
             await keep_running.wait()
 
@@ -438,7 +439,7 @@ class TestDiscordRuntime:
         platform = _discord_runtime(bot_token="token", limiter=limiter)
         fail_client = asyncio.Event()
 
-        async def _fake_start(_token):
+        async def _fake_start(_token) -> Never:
             platform._mark_connected()
             await fail_client.wait()
             raise RuntimeError("connection lost")

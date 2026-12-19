@@ -88,7 +88,7 @@ async def delivered(body: AsyncIterator[StreamOutput], wire: WireProtocol):
     return b"".join(message.get("body", b"") for message in messages).decode()
 
 
-def assert_winning_tool(result: str, wire: WireProtocol):
+def assert_winning_tool(result: str, wire: WireProtocol) -> None:
     events = parse_sse_text(result)
     assert "call_abandoned" not in result
     if wire == "messages":
@@ -148,7 +148,7 @@ async def test_raw_native_messages_hidden_cutoff_retries_and_closes_first() -> N
     first = Wire([_sse(*partial_tool("messages"))])
     second = Wire([_sse(*tool_events("messages", '{"path":"winning"}'))])
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) == 2:
             assert first.closed
@@ -189,7 +189,7 @@ async def test_raw_native_unicode_metadata_keeps_hidden_retry_eligible(
     second = Wire([_sse(*winner)])
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) == 2:
             assert first.closed
@@ -250,12 +250,12 @@ class _FaultingNormalizedStream:
                     raise RetryableProviderProtocolError("invalid normalized chunk")
             return chunk
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         await self.source.aclose()
 
 
 @pytest.fixture
-def failing_normalizer(monkeypatch: pytest.MonkeyPatch):
+def failing_normalizer(monkeypatch: pytest.MonkeyPatch) -> None:
     def replace_normalize_stream(
         self: object, stream: OpenAIStreamAdapter[ChatCompletionChunk], body: object
     ):
@@ -736,7 +736,7 @@ async def test_raw_native_published_activity_prevents_clean_retry(kind: str) -> 
     )
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -799,7 +799,7 @@ async def test_raw_native_retry_uses_winning_initial_usage_and_final_overrides(
     winner[-2]["usage"] = {"input_tokens": 25, "output_tokens": 10}
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -861,18 +861,18 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
             await asyncio.Event().wait()
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             self.closes += 1
 
     wire = BlockingWire()
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
         )
 
-    async def release():
+    async def release() -> None:
         releases.append(True)
 
     p = provider(reply)

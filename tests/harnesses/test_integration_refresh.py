@@ -102,7 +102,7 @@ def test_refresh_claude_retry_finishes_partial_write(
     before = settings.read_bytes()
     write = claude_integration.atomic_write_text
 
-    def fail_settings(path: Path, content: str):
+    def fail_settings(path: Path, content: str) -> None:
         if path == settings:
             raise PermissionError("denied")
         write(path, content)

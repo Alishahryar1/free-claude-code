@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -356,7 +357,7 @@ def test_failed_replace_preserves_original_and_removes_tempfile(
     if readonly:
         path.chmod(0o444)
 
-    def fail_replace(self: object, target: object):
+    def fail_replace(self: object, target: object) -> Never:
         raise PermissionError("test write failure")
 
     monkeypatch.setattr(Path, "replace", fail_replace)

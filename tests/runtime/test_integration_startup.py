@@ -4,6 +4,7 @@ import subprocess
 import threading
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Never
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -148,7 +149,7 @@ async def test_jetbrains_startup_refresh_and_failed_discovery_allow_disconnect(
         await runtime.close()
 
 
-async def finish(runtime: ApplicationRuntime):
+async def finish(runtime: ApplicationRuntime) -> None:
     await asyncio.wait_for(
         asyncio.gather(
             require_present(runtime.integrations._claude_update.task),
@@ -492,7 +493,7 @@ async def test_desktop_startup_rotates_selected_profile_and_disconnect_stays_off
 async def test_desktop_failure_does_not_block_other_startup(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(*args: object, **kwargs: object):
+    def fail(*args: object, **kwargs: object) -> Never:
         raise ValueError("private-invalid-file")
 
     monkeypatch.setattr(desktop, "refresh_connected", fail)

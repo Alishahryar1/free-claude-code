@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import override
+from typing import Never, override
 
 import httpx
 import pytest
@@ -55,7 +55,7 @@ async def collect(
 async def test_native_omissions_helpers_controls_and_cookie_isolation() -> None:
     received = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         received.append(request)
         return httpx.Response(
             200,
@@ -126,7 +126,7 @@ async def test_native_omissions_helpers_controls_and_cookie_isolation() -> None:
     ],
 )
 async def test_helpers_cannot_override_transport_ownership(helper: JsonObject) -> None:
-    def handle(request: object):
+    def handle(request: object) -> Never:
         raise AssertionError("Invalid helpers reached upstream")
 
     p = provider(handle)
@@ -186,7 +186,7 @@ async def test_hosted_tool_stream_preserves_signatures_usage_and_pause_turn() ->
     ]
     wire = Wire([_sse(*events)])
 
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
         )
@@ -212,7 +212,7 @@ async def test_http_failure_status_evidence_and_bounded_recovery(
 ) -> None:
     wires = []
 
-    def handle(request: object):
+    def handle(request: object) -> httpx.Response:
         wire = Wire(
             [
                 json.dumps(
@@ -261,7 +261,7 @@ async def test_connection_recovery_before_output_closes_failed_response(
     )
     wires = iter([first, second])
 
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(
             200,
             stream=next(wires),
@@ -292,7 +292,7 @@ async def test_connect_timeout_before_acceptance_uses_admission_retry(
         ]
     )
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -330,7 +330,7 @@ async def test_leading_ping_does_not_accept_attempt_or_prevent_retry(
     second = Wire([_sse({"type": "ping"}, *events)])
     wires = iter([first, second])
 
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=next(wires)
         )
@@ -363,7 +363,7 @@ async def test_malformed_or_incomplete_stream_after_output_never_replays(
     calls = []
     wire = Wire([_sse(_events()[0]), bad_tail])
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
@@ -392,7 +392,7 @@ async def test_malformed_or_incomplete_stream_after_output_never_replays(
 async def test_early_consumer_exit_releases_admission_and_response() -> None:
     wire = Wire([_sse(*_events())])
 
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
         )
@@ -428,10 +428,10 @@ async def test_cancelled_read_closes_response_without_retry(streaming: bool) -> 
             yield b""
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             closed.set()
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=BlockingWire()
@@ -456,7 +456,7 @@ async def test_native_history_restores_matching_fcc_carriers_and_rejects_foreign
 ):
     received = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         received.append(decode_object(request.content))
         return httpx.Response(
             200, json={"stop_reason": "end_turn", "type": "message", "content": []}

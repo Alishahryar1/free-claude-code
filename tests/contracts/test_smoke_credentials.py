@@ -3,6 +3,7 @@
 import json
 import subprocess
 from pathlib import Path
+from typing import Never
 
 import httpx
 import pytest
@@ -108,7 +109,7 @@ def test_live_codex_smoke_exports_first_key_as_subprocess_text(
     class CapturedLaunch(Exception):
         pass
 
-    def capture(command: object, **kwargs: object):
+    def capture(command: object, **kwargs: object) -> Never:
         env = kwargs["env"]
         assert isinstance(env, dict)
         assert env["OPENROUTER_API_KEY"] == "synthetic-first"

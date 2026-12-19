@@ -2,7 +2,7 @@ import asyncio
 import json
 import socket
 from collections.abc import AsyncGenerator, AsyncIterator
-from typing import Any, override
+from typing import Any, Never, override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -157,7 +157,7 @@ def _local_tool_body(
         }
     )
 
-    async def unexpected_provider(_provider_id: str, _api_key_number: int):
+    async def unexpected_provider(_provider_id: str, _api_key_number: int) -> Never:
         pytest.fail("Forced local tools must not resolve a provider")
 
     service = WebToolService(
@@ -2728,7 +2728,7 @@ async def test_local_tool_start_precedes_outbound_and_cancellation_closes_operat
 ) -> None:
     entered, closed = asyncio.Event(), asyncio.Event()
 
-    async def blocked(*_args, **_kwargs):
+    async def blocked(*_args, **_kwargs) -> None:
         entered.set()
         try:
             await asyncio.Event().wait()
@@ -2784,7 +2784,7 @@ async def test_local_tool_start_precedes_outbound_and_cancellation_closes_operat
 async def test_local_failures_remain_completed_tool_results(
     monkeypatch: pytest.MonkeyPatch, tool_name: str, automatic: bool, stream: bool
 ) -> None:
-    async def fail(*_args, **_kwargs):
+    async def fail(*_args, **_kwargs) -> Never:
         raise OSError("private upstream detail")
 
     monkeypatch.setattr(

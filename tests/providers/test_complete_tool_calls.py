@@ -1,6 +1,7 @@
 """Source completion, rather than name guesses, owns public tool calls."""
 
 from copy import deepcopy
+from typing import Never
 
 import pytest
 
@@ -211,7 +212,7 @@ async def test_completed_response_call_survives_an_earlier_unfinished_call(
                 )
                 wrap = gemini_sse_streaming_response
 
-            def unexpected(error: BaseException):
+            def unexpected(error: BaseException) -> Never:
                 raise error
 
             response = await wrap(

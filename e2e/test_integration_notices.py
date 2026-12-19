@@ -41,7 +41,7 @@ def notice(page: Page, admin_base_url: str, request: pytest.FixtureRequest) -> N
     progress = {"state": "ready", "changed": True, "message": None}
     server = {"instance_id": "first"}
 
-    def startup(route: Route):
+    def startup(route: Route) -> None:
         response = route.fetch()
         payload = response_object(response)
         payload["instance_id"] = server["instance_id"]
@@ -50,7 +50,7 @@ def notice(page: Page, admin_base_url: str, request: pytest.FixtureRequest) -> N
         ] = dict(progress)
         route.fulfill(response=response, json=payload)
 
-    def status(route: Route):
+    def status(route: Route) -> None:
         route.fulfill(
             json={
                 "connected": True,
@@ -68,7 +68,7 @@ def notice(page: Page, admin_base_url: str, request: pytest.FixtureRequest) -> N
     # Initial page readiness can exceed five seconds on shared Windows runners.
     expect(button).to_have_text("Disconnect", timeout=10_000)
 
-    def observe(phase: str, changed: bool = False, instance: str = "first"):
+    def observe(phase: str, changed: bool = False, instance: str = "first") -> None:
         progress.update(
             state=phase,
             changed=changed,
@@ -84,7 +84,7 @@ def notice(page: Page, admin_base_url: str, request: pytest.FixtureRequest) -> N
     return integration, button, message, observe
 
 
-def test_notices_require_a_live_changed_completion(page: Page, notice: Notice):
+def test_notices_require_a_live_changed_completion(page: Page, notice: Notice) -> None:
     integration, button, message, observe = notice
     expect(message).to_be_hidden()
     observe("starting")
@@ -118,13 +118,15 @@ def test_notices_require_a_live_changed_completion(page: Page, notice: Notice):
     expect(message).not_to_have_text("Update failed")
 
 
-def test_settled_poll_after_mutation_preserves_next_action(page: Page, notice: Notice):
+def test_settled_poll_after_mutation_preserves_next_action(
+    page: Page, notice: Notice
+) -> None:
     integration, button, message, observe = notice
     observe("ready")
     page.wait_for_function("!state.startupRequest && state.startupTimer === null")
     unexpected_reads = []
 
-    def fail_status(route: Route):
+    def fail_status(route: Route) -> None:
         unexpected_reads.append(route.request)
         route.fulfill(status=503, json={"detail": "Status unavailable"})
 
@@ -166,7 +168,7 @@ def test_settled_poll_after_mutation_preserves_next_action(page: Page, notice: N
 
 def test_missed_starting_state_still_reconciles_failure_and_recovery(
     page: Page, notice: Notice
-):
+) -> None:
     integration, button, message, observe = notice
     expect(message).to_be_hidden()
     observe("failed")
@@ -188,12 +190,12 @@ def test_missed_starting_state_still_reconciles_failure_and_recovery(
 @pytest.mark.parametrize("revisit_while_busy", [False, True])
 def test_busy_status_recovery_preserves_notice_without_replaying_it(
     page: Page, notice: Notice, revisit_while_busy: bool
-):
+) -> None:
     integration, button, message, observe = notice
     observe("starting")
     pending = []
 
-    def hold_status(route: Route):
+    def hold_status(route: Route) -> None:
         pending.append(route)
         page.evaluate("window.integrationStatusIntercepted = true")
 
@@ -240,7 +242,9 @@ def test_busy_status_recovery_preserves_notice_without_replaying_it(
     expect(message).to_be_hidden()
 
 
-def test_new_server_and_off_page_completions_stay_quiet(page: Page, notice: Notice):
+def test_new_server_and_off_page_completions_stay_quiet(
+    page: Page, notice: Notice
+) -> None:
     _, button, message, observe = notice
     observe("starting")
     observe("ready", changed=True, instance="second")
@@ -254,11 +258,13 @@ def test_new_server_and_off_page_completions_stay_quiet(page: Page, notice: Noti
     expect(message).to_be_hidden()
 
 
-def test_missed_transition_during_status_read_is_reconciled(page: Page, notice: Notice):
+def test_missed_transition_during_status_read_is_reconciled(
+    page: Page, notice: Notice
+) -> None:
     integration, button, message, observe = notice
     pending = []
 
-    def hold_status(route: Route):
+    def hold_status(route: Route) -> None:
         pending.append(route)
 
     pattern = f"**/admin/api/integrations/{integration}"

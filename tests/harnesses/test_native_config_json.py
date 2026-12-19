@@ -1,6 +1,7 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -50,7 +51,7 @@ def test_standard_json_does_not_use_json5(
     path = tmp_path / "native.json"
     path.write_text("\ufeff" + json.dumps(expected), encoding="utf-8")
 
-    def slow_decoder(*args: object, **kwargs: object):
+    def slow_decoder(*args: object, **kwargs: object) -> Never:
         raise AssertionError("Standard JSON must not enter the JSON5 parser")
 
     monkeypatch.setattr("json5.loads", slow_decoder)

@@ -1,6 +1,7 @@
 """Safe default logging tests for the application runtime owner."""
 
 import logging
+from typing import Never
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -48,7 +49,7 @@ async def test_messaging_start_failure_default_logs_exclude_traceback(
 async def test_best_effort_default_logs_exclude_exception_text(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    async def boom():
+    async def boom() -> Never:
         raise ValueError("SECRET_SHUTDOWN")
 
     with caplog.at_level(logging.WARNING):
@@ -63,7 +64,7 @@ async def test_best_effort_default_logs_exclude_exception_text(
 async def test_best_effort_verbose_includes_exception_text(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    async def boom():
+    async def boom() -> Never:
         raise ValueError("VISIBLE_SHUTDOWN")
 
     with caplog.at_level(logging.WARNING):

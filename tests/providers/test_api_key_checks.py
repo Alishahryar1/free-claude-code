@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from typing import Never
 
 import httpx
 import pytest
@@ -41,7 +42,7 @@ async def test_all_rows_use_their_own_credential_and_keep_result_order(
 ) -> None:
     seen = []
 
-    async def respond(request: httpx.Request):
+    async def respond(request: httpx.Request) -> httpx.Response:
         credential = request.headers["Authorization"].removeprefix("Bearer ")
         seen.append(credential)
         if credential == "key-0":
@@ -74,7 +75,7 @@ async def test_queued_rows_each_get_an_attempt_and_timeout(
     active = peak = 0
     seen = []
 
-    async def respond(request: httpx.Request):
+    async def respond(request: httpx.Request) -> Never:
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
@@ -105,7 +106,7 @@ async def test_queued_rows_each_get_an_attempt_and_timeout(
 async def test_custom_keys_get_individual_unverified_rows_without_public_probe(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def unexpected(request: object):
+    def unexpected(request: object) -> Never:
         pytest.fail("A custom public model list cannot verify a key")
 
     mock_http(monkeypatch, unexpected)
@@ -128,7 +129,7 @@ async def test_cancelled_batch_closes_every_active_probe(
 ) -> None:
     started = asyncio.Event()
 
-    async def respond(request: object):
+    async def respond(request: object) -> Never:
         started.set()
         await asyncio.Event().wait()
         raise AssertionError("The request should be cancelled")

@@ -19,11 +19,11 @@ from tests.wire_payload import (
 )
 def test_discovery_error_is_visible_in_provider_card_and_refresh_result(
     page: Page, admin_base_url: str
-):
+) -> None:
     proxy_message = "The network proxy rejected or failed the connection. Check your proxy settings."
     http_message = "The model-list request returned HTTP 403."
 
-    def status(route: Route):
+    def status(route: Route) -> None:
         data = response_object(route.fetch())
         object_payload(object_payload(data["startup"])["providers"])["nvidia_nim"] = (
             "failed"
@@ -57,7 +57,7 @@ def test_discovery_error_is_visible_in_provider_card_and_refresh_result(
 
 def test_provider_and_messaging_progress_preserve_settings(
     page: Page, admin_base_url: str
-):
+) -> None:
     starting = True
     provider_tests = []
     page.on(
@@ -69,7 +69,7 @@ def test_provider_and_messaging_progress_preserve_settings(
         ),
     )
 
-    def status(route: Route):
+    def status(route: Route) -> None:
         data = response_object(route.fetch())
         object_payload(object_payload(data["startup"])["providers"])["open_router"] = (
             "starting" if starting else "ready"
@@ -119,10 +119,10 @@ def test_provider_and_messaging_progress_preserve_settings(
 
 def test_codex_connect_waits_for_catalog_and_recovers_from_publication_error(
     page: Page, admin_base_url: str
-):
+) -> None:
     phase = "starting"
 
-    def status(route: Route):
+    def status(route: Route) -> None:
         data = response_object(route.fetch())
         object_payload(data["startup"])["catalog_file"] = phase
         route.fulfill(json=data)
@@ -155,10 +155,10 @@ def test_codex_connect_waits_for_catalog_and_recovers_from_publication_error(
 
 def test_initial_code_catalog_wait_keeps_history_and_draft(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     starting = True
 
-    def bootstrap(route: Route):
+    def bootstrap(route: Route) -> None:
         data = response_object(route.fetch())
         if starting:
             data["models"] = list[JsonValue]()
@@ -168,7 +168,7 @@ def test_initial_code_catalog_wait_keeps_history_and_draft(
             )
         route.fulfill(json=data)
 
-    def status(route: Route):
+    def status(route: Route) -> None:
         data = response_object(route.fetch())
         if starting:
             object_payload(data["startup"])["catalog"] = "starting"
@@ -192,7 +192,7 @@ def test_initial_code_catalog_wait_keeps_history_and_draft(
 
 def test_failed_catalog_refresh_preserves_synchronized_session(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     page.add_init_script("""{
       const Feed = window.EventSource;
       window.codeFeedCount = 0;
@@ -217,7 +217,7 @@ def test_failed_catalog_refresh_preserves_synchronized_session(
 
 def test_code_catalog_cannot_roll_back_after_a_newer_startup_status(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     create_session(page, admin_base_url, tmp_path)
     composer = page.locator("#codeComposer")
     composer.fill("Preserve my selected model")
@@ -250,7 +250,7 @@ def test_code_catalog_cannot_roll_back_after_a_newer_startup_status(
 
 def test_code_catalog_coalesces_notifications_and_catches_up_to_latest_version(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     create_session(page, admin_base_url, tmp_path)
     page.wait_for_function("!state.startupRequest && !state.startupTimer")
     assert page.evaluate("window.CodeSessions.refresh()") is True
@@ -276,7 +276,7 @@ def test_code_catalog_coalesces_notifications_and_catches_up_to_latest_version(
     pending = []
     calls = 0
 
-    def bootstrap(route: Route):
+    def bootstrap(route: Route) -> None:
         nonlocal calls
         calls += 1
         if calls == 1:

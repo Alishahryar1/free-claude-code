@@ -21,7 +21,7 @@ async def test_strict_window_allows_burst_then_blocks() -> None:
 async def test_strict_window_async_context_manager() -> None:
     lim = StrictSlidingWindowLimiter(rate_limit=1, rate_window=0.15)
 
-    async def run():
+    async def run() -> None:
         async with lim:
             pass
 

@@ -21,7 +21,7 @@ from tests.wire_payload import array_payload, object_payload, string_payload
 
 
 @pytest.fixture(autouse=True)
-def public_responses(monkeypatch: pytest.MonkeyPatch):
+def public_responses(monkeypatch: pytest.MonkeyPatch) -> None:
     async def response(wire: str, body: AsyncIterator[StreamOutput]):
         assert wire == "responses"
         return await openai_responses_sse_streaming_response(

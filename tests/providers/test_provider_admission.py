@@ -795,7 +795,7 @@ async def test_cancelled_probe_close_releases_slot_and_transfers_leadership() ->
     closing = asyncio.Event()
 
     class Resource:
-        async def aclose(self):
+        async def aclose(self) -> None:
             closing.set()
             await asyncio.Event().wait()
 
@@ -1243,7 +1243,7 @@ async def test_failed_scope_rechecks_retry_after_cleanup_and_releases_capacity_o
     close_count = 0
 
     class Resource:
-        async def aclose(self):
+        async def aclose(self) -> None:
             nonlocal close_count
             close_count += 1
             closing.set()

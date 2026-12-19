@@ -138,12 +138,12 @@ def test_start_server_disables_cli_admin_browser(
     monkeypatch.setattr(smoke_server, "find_free_port", lambda: 4567)
     monkeypatch.setattr(smoke_server.subprocess, "Popen", FakeProcess)
 
-    def replace_wait_for_health(_server: object, *, timeout_s: object):
+    def replace_wait_for_health(_server: object, *, timeout_s: object) -> None:
         return None
 
     monkeypatch.setattr(smoke_server, "_wait_for_health", replace_wait_for_health)
 
-    def replace_stop_process(_process: object):
+    def replace_stop_process(_process: object) -> None:
         return None
 
     monkeypatch.setattr(smoke_server, "_stop_process", replace_stop_process)
@@ -344,7 +344,7 @@ def test_disconnect_smoke_reuses_identity_for_followup(
     )
     monkeypatch.setattr(provider_smoke.httpx, "stream", capture)
 
-    def replace_get(*args: object, **kwargs: object):
+    def replace_get(*args: object, **kwargs: object) -> httpx.Response:
         return httpx.Response(200)
 
     monkeypatch.setattr(provider_smoke.httpx, "get", replace_get)

@@ -24,7 +24,7 @@ def test_saved_unverified_notice_names_the_credential_owners(
     provider_id: str,
     key: str,
     owners: str,
-):
+) -> None:
     monkeypatch.setattr(
         "free_claude_code.runtime.application.check_credentials", check_credentials
     )
@@ -78,7 +78,7 @@ def test_apply_is_the_only_config_action_and_retains_invalid_edits(
 
 def test_key_rejection_retains_edits_and_restores_focus(
     page: Page, admin_base_url: str
-):
+) -> None:
     request_count = 0
 
     def reject_key(route: Route) -> None:
@@ -140,7 +140,7 @@ def test_key_rejection_retains_edits_and_restores_focus(
 @pytest.mark.parametrize("restart", [False, True])
 def test_unverified_warning_survives_apply(
     page: Page, admin_base_url: str, restart: bool
-):
+) -> None:
     availability: list[Route] = []
     page.route(
         "**/admin/api/providers/lmstudio/local-status",
@@ -216,7 +216,7 @@ def test_unverified_warning_survives_apply(
 
 def test_apply_network_error_unlocks_form_and_keeps_edits(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.route("**/admin/api/config/apply", lambda route: route.abort())
     page.goto(f"{admin_base_url}/admin")
     expect(page.locator("#messageArea")).to_have_text("")
@@ -230,7 +230,9 @@ def test_apply_network_error_unlocks_form_and_keeps_edits(
     expect(page.locator("#saveProvider")).to_be_disabled()
 
 
-def test_restart_waits_for_a_new_running_server(page: Page, admin_base_url: str):
+def test_restart_waits_for_a_new_running_server(
+    page: Page, admin_base_url: str
+) -> None:
     status = {"status": "running", "instance_id": "old-server"}
     status_url = f"{admin_base_url}/admin/api/status"
     page.route(
@@ -278,11 +280,11 @@ def test_restart_waits_for_a_new_running_server(page: Page, admin_base_url: str)
 
 def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     page: Page, admin_base_url: str
-):
+) -> None:
     ready = False
     submissions: list[JsonObject] = []
 
-    def apply_result(route: Route):
+    def apply_result(route: Route) -> None:
         payload = route.request.post_data_json
         assert isinstance(payload, dict)
         submissions.append(payload)
@@ -307,7 +309,7 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
             }
         )
 
-    def status_result(route: Route):
+    def status_result(route: Route) -> None:
         if ready:
             route.fulfill(json={"status": "running", "instance_id": "new-server"})
         else:
@@ -346,7 +348,7 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
 
 def test_restart_to_another_local_origin_keeps_the_warning(
     page: Page, admin_base_url: str
-):
+) -> None:
     target = admin_base_url.replace("127.0.0.1", "localhost") + "/admin"
     page.route(
         "**/admin/api/config/apply",

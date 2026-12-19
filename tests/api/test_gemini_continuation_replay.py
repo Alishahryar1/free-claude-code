@@ -64,7 +64,7 @@ def test_recovered_signed_answer_replays_exact_history(
     requests = []
     final_native = None
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         nonlocal final_native
         value = decode_object(request.content)
         requests.append(deepcopy(value))
@@ -190,7 +190,7 @@ def test_recovered_signed_tool_call_accepts_its_result(
         "parts": [{"functionCall": call, "thoughtSignature": "signed-call"}],
     }
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         value = decode_object(request.content)
         bodies.append(value)
         if len(bodies) == 1:

@@ -96,7 +96,7 @@ async def test_telegram_voice_success_invokes_handler(
     mock_context = MagicMock()
     mock_context.bot.get_file = AsyncMock(return_value=mock_file)
 
-    async def fake_download(custom_path: str | None = None):
+    async def fake_download(custom_path: str | None = None) -> None:
         if custom_path:
             Path(custom_path).write_bytes(b"fake ogg")
 

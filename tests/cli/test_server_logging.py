@@ -51,7 +51,7 @@ def _exercise_server_logging(
         )
         return SimpleNamespace(runtime=runtime)
 
-    def run(server: RuntimeServer, sockets: object):
+    def run(server: RuntimeServer, sockets: object) -> None:
         server._on_started()
         logging.getLogger("uvicorn.access").info(
             '%s - "%s %s HTTP/%s" %d',

@@ -84,7 +84,7 @@ async def test_native_default_preserves_controls_without_advertised_support(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -131,7 +131,7 @@ async def test_messages_egress_obeys_request_model_limit(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -181,7 +181,7 @@ async def test_manual_preset_respects_cap_before_resolving_budget(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -275,7 +275,7 @@ async def test_concurrent_models_keep_independent_limits() -> None:
     bodies = []
     both_started = asyncio.Event()
 
-    async def reply(request: httpx.Request):
+    async def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) == 2:
             both_started.set()
@@ -785,7 +785,7 @@ async def test_messages_discovery_rejects_repeating_cursor_without_partial_resul
 ):
     calls = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200, json={"data": [{"id": "same"}], "has_more": True, "last_id": "same"}

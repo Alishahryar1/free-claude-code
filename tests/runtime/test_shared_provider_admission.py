@@ -102,7 +102,7 @@ async def test_limits_publish_only_with_successful_settings(outcome: str) -> Non
     )
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def commit():
+    async def commit() -> None:
         entered.set()
         await release.wait()
         if outcome == "failure":
@@ -146,7 +146,7 @@ async def test_blocked_publication_keeps_old_limits_until_generation_switch() ->
     )
     committed = asyncio.Event()
 
-    async def commit():
+    async def commit() -> None:
         committed.set()
 
     await manager._publication_lock.acquire()

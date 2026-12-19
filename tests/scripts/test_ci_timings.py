@@ -7,7 +7,7 @@ import zipfile
 from collections.abc import Sequence
 from copy import deepcopy
 from pathlib import Path
-from typing import override
+from typing import Never, override
 
 import pytest
 
@@ -128,7 +128,7 @@ def test_cold_start_is_a_valid_frozen_empty_bundle(
     github = FakeGitHub()
     if unavailable:
 
-        def failure():
+        def failure() -> Never:
             raise OSError("offline")
 
         monkeypatch.setattr(github, "successful_runs", failure)

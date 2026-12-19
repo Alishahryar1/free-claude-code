@@ -23,7 +23,7 @@ async def test_close_cancels_both_feature_owners_before_acquiring_config_lock() 
     database = AsyncMock(spec=SQLiteDatabase)
     import_started = asyncio.Event()
 
-    async def start_database():
+    async def start_database() -> None:
         import_started.set()
         await asyncio.Event().wait()
 

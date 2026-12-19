@@ -3,6 +3,7 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Never
 
 import pytest
 
@@ -15,7 +16,7 @@ from free_claude_code.harnesses.jetbrains_acp_integration import (
 from tests.wire_payload import array_payload, decode_object, object_payload
 
 
-def write(path: Path, value: JsonObject):
+def write(path: Path, value: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
 
@@ -80,7 +81,7 @@ def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(jb, "registry_path", lambda: registry)
     monkeypatch.setattr(jb, "system_root", lambda: systems)
 
-    def replace_which(_: object):
+    def replace_which(_: object) -> None:
         return None
 
     monkeypatch.setattr(jb.shutil, "which", replace_which)
@@ -337,7 +338,7 @@ def test_timed_out_node_leaves_config_unchanged(
     write(config, {"agent_servers": {"Other": {"command": "other"}}})
     before = config.read_bytes()
 
-    def timeout(args: list[str], **kwargs: object):
+    def timeout(args: list[str], **kwargs: object) -> Never:
         assert kwargs["timeout"] == 3
         raise subprocess.TimeoutExpired(args, 3)
 
@@ -357,7 +358,7 @@ def test_failed_atomic_replace_preserves_existing_config(
     write(config, {"agent_servers": {"Other": {"command": "other"}}})
     before = config.read_bytes()
 
-    def fail(*args: object):
+    def fail(*args: object) -> Never:
         raise PermissionError("busy")
 
     monkeypatch.setattr(config_file.os, "replace", fail)

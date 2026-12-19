@@ -74,7 +74,7 @@ def chat_response(
     *,
     finish: str | None = "stop",
     usage: JsonObject | None = None,
-):
+) -> httpx2.Response:
     chunks: list[JsonObject] = [
         {
             "id": "upstream",
@@ -220,7 +220,7 @@ async def test_chat_gemini_never_releases_invalid_executable_arguments(
 async def test_messages_gemini_text_and_native_thinking_replay() -> None:
     sent = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         sent.append(decode_object(request.content))
         events = messages_events()
         events[1:1] = [
@@ -292,7 +292,7 @@ async def test_responses_gemini_text_complete_call_and_late_reasoning_replay() -
         "arguments": '{"path":"a"}',
     }
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return httpx2.Response(
             200,

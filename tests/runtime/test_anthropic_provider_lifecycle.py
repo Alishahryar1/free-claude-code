@@ -25,7 +25,7 @@ async def test_workspace_replacement_retires_http_and_capabilities_with_lease() 
         registry: ProviderAdmissionRegistry,
         history_cache: object = None,
     ):
-        def handle(request: httpx.Request):
+        def handle(request: httpx.Request) -> httpx.Response:
             requests.append(request)
             if settings.providers["anthropic"].options["workspace_id"] == "new":
                 return httpx.Response(403, json={"error": {"type": "permission_error"}})
@@ -45,7 +45,7 @@ async def test_workspace_replacement_retires_http_and_capabilities_with_lease() 
         owners.append(owner)
         return ProviderRuntime(settings, registry, None, {("anthropic", 1): owner})
 
-    async def commit():
+    async def commit() -> None:
         return None
 
     settings = settings_from_env(

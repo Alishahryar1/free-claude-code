@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Iterator, Sequence
 from pathlib import Path
+from typing import Never
 
 import pytest
 import uvicorn
@@ -126,7 +127,7 @@ def code_control(tmp_path: Path):
 
 
 @pytest.fixture
-def admin_client_files():
+def admin_client_files() -> None:
     """Allow integration tests to seed client files before server startup."""
 
 
@@ -134,7 +135,7 @@ def admin_client_files():
 def provider_load_guard(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     attempted: list[str] = []
 
-    def forbidden(provider_id: str, *_args):
+    def forbidden(provider_id: str, *_args) -> Never:
         attempted.append(provider_id)
         raise AssertionError(f"Browser fixture loaded real provider: {provider_id}")
 

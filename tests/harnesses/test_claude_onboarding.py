@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -60,7 +61,7 @@ def test_failed_write_preserves_original_and_removes_temporary(
     path = tmp_path / ".claude.json"
     path.write_text('{"theme":"dark"}')
 
-    def fail(self: object, target: object):
+    def fail(self: object, target: object) -> Never:
         raise PermissionError("denied")
 
     monkeypatch.setattr(Path, "replace", fail)

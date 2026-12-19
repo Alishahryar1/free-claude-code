@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 from types import SimpleNamespace
-from typing import override
+from typing import Never, override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -81,14 +81,14 @@ class ClosableAsyncStreamMock(AsyncStreamMock):
         self.close_calls = 0
         self._close_error = close_error
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_calls += 1
         self.closed = True
         if self._close_error is not None:
             raise self._close_error
 
     @override
-    async def close(self):
+    async def close(self) -> None:
         await super().close()
         await self.aclose()
 
@@ -107,7 +107,7 @@ class BlockingClosableAsyncStreamMock(SDKStreamDouble[None]):
         await asyncio.Event().wait()
         yield
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_calls += 1
         if self._close_error is not None:
             raise self._close_error
@@ -286,7 +286,7 @@ async def _collect_stream_and_error(
 ) -> tuple[list[str], ExecutionFailure]:
     events: list[str] = []
 
-    def reject(error: BaseException):
+    def reject(error: BaseException) -> Never:
         raise error
 
     response = None

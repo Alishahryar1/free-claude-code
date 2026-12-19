@@ -40,7 +40,7 @@ async def test_native_fallback_tries_other_model_during_primary_cooldown(
 ) -> None:
     calls = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         model = decode_object(request.content)["model"]
         calls.append(model)
         if model == "primary":
@@ -112,7 +112,7 @@ def test_only_leading_pings_then_all_candidates_fail_returns_json_error() -> Non
     calls = []
     wires = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(decode_object(request.content)["model"])
         wire = Wire(
             [
@@ -170,12 +170,12 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
             raise httpx.ReadTimeout("No message started")
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             self.closed = True
 
     wires = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         wire = Pings()
         wires.append(wire)
@@ -218,7 +218,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
                 await entered.wait()
                 return {"type": "http.disconnect"}
 
-            async def send(message: Message):
+            async def send(message: Message) -> None:
                 sent.append(message)
 
             await asyncio.wait_for(app(scope, receive, send), 2)
@@ -269,7 +269,7 @@ def test_count_generate_and_continue_native_tool_history_with_recovery() -> None
     events[1]["content_block"] = result_block
     del events[2]
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         body = decode_object(request.content)
         sent.append(body)
         if len(sent) == 1:

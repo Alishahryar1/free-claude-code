@@ -3,7 +3,7 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Unpack, override
+from typing import Never, Unpack, override
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -315,7 +315,7 @@ async def test_catalog_wait_releases_session_lock_and_revalidates_before_admissi
 def flush_timer(monkeypatch: pytest.MonkeyPatch):
     sleeping, release = asyncio.Event(), asyncio.Event()
 
-    async def sleep(delay: float):
+    async def sleep(delay: float) -> None:
         assert delay == 0.25
         sleeping.set()
         await release.wait()
@@ -729,7 +729,7 @@ async def test_forced_interrupt_clears_pending_child_review_liveness(
     await packets.review()
     assert (await service.get_detail(session.id)).active_review_ids
 
-    async def unavailable(_turn_id):
+    async def unavailable(_turn_id) -> Never:
         raise CodeUnavailableError("Native interrupt transport failed")
 
     monkeypatch.setattr(connection, "interrupt", unavailable)
@@ -827,7 +827,7 @@ async def test_failure_saving_native_defaults_never_submits_input(
 
     async def reject_defaults(
         session: CodeSession, revision: int, **kwargs: Unpack[ProgressChanges]
-    ):
+    ) -> None:
         if session.native_permission_defaults is not None:
             raise CodeUnavailableError("Unable to save permission defaults")
         await save(session, revision, **kwargs)
@@ -1336,7 +1336,7 @@ async def test_storage_start_failure_is_isolated_to_code(
 ) -> None:
     class BrokenStore(SQLiteCodeStore):
         @override
-        async def start(self):
+        async def start(self) -> Never:
             raise CodeUnavailableError("Code disk unavailable")
 
     service = CodeService(
@@ -1387,7 +1387,7 @@ async def test_storage_failure_retires_native_work_even_with_pending_prompt(
 
     error = CodeUnavailableError("Code disk unavailable")
 
-    async def fail_save(*args: object, **kwargs: object):
+    async def fail_save(*args: object, **kwargs: object) -> Never:
         raise error
 
     monkeypatch.setattr(service._store, "save_progress", fail_save)
@@ -1570,7 +1570,7 @@ async def test_local_delete_commit_failure_keeps_fence_and_can_reconcile(
     session = await idle_native(code)
     original = service._store.delete
 
-    async def failing_delete(session_id: object):
+    async def failing_delete(session_id: object) -> Never:
         raise CodeUnavailableError("Delete commit failed")
 
     monkeypatch.setattr(service._store, "delete", failing_delete)
@@ -1634,10 +1634,10 @@ async def test_creation_identity_received_during_cleanup_is_saved(
     session = await session_for(code)
     original_close = FakeConnection.close
 
-    async def failed_create(connection: object):
+    async def failed_create(connection: object) -> Never:
         raise CodeUnavailableError("Native creation acknowledgement timed out")
 
-    async def close_with_late_reply(connection: FakeConnection):
+    async def close_with_late_reply(connection: FakeConnection) -> None:
         connection.thread_id = "late-native-id"
         harness.histories[require_present(connection.thread_id)] = []
         await original_close(connection)
@@ -1673,7 +1673,7 @@ async def test_failed_stop_persistence_closes_work_without_waiting_for_more_outp
     )
     await harness.started.wait()
 
-    async def failed_save(*args: object, **kwargs: object):
+    async def failed_save(*args: object, **kwargs: object) -> Never:
         raise CodeUnavailableError("Disk failed")
 
     monkeypatch.setattr(service._store, "save_progress", failed_save)
@@ -2368,7 +2368,7 @@ async def test_buffer_staging_and_each_flush_preserve_commit_and_observer_order(
 
     async def observe_save(
         session: CodeSession, revision: int, **values: Unpack[ProgressChanges]
-    ):
+    ) -> None:
         if values.get("items"):
             assert service.cursor == before.cursor
         await save(session, revision, **values)
@@ -2441,7 +2441,7 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
 
     async def reject_terminal(
         session: CodeSession, revision: int, **values: Unpack[ProgressChanges]
-    ):
+    ) -> None:
         run = values.get("run")
         if run is not None and run.status == "completed":
             attempted.append((session, values))
@@ -2519,7 +2519,7 @@ async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_v
 
     async def observe_save(
         session: CodeSession, revision: int, **values: Unpack[ProgressChanges]
-    ):
+    ) -> None:
         assert service._version == before.version + 1
         assert service.cursor == before.cursor
         writes.append(tuple(values["items"]))
@@ -2654,7 +2654,7 @@ async def test_cancelled_close_waiter_does_not_cancel_owned_shutdown(
     entered, release = asyncio.Event(), asyncio.Event()
     close = connection.close
 
-    async def gated_close():
+    async def gated_close() -> None:
         entered.set()
         await release.wait()
         await close()

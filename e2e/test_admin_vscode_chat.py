@@ -14,7 +14,7 @@ from tests.wire_payload import (
 )
 
 
-def test_connect_and_disconnect_native_chat(page: Page, admin_base_url: str):
+def test_connect_and_disconnect_native_chat(page: Page, admin_base_url: str) -> None:
     path = vscode.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     other: JsonObject = {"vendor": "customendpoint", "name": "Other", "models": []}
@@ -54,7 +54,7 @@ def test_connect_and_disconnect_native_chat(page: Page, admin_base_url: str):
 @pytest.mark.parametrize("status_read_failed", [False, True])
 def test_failed_update_has_actionable_retry(
     page: Page, admin_base_url: str, status_read_failed: bool
-):
+) -> None:
     progress: dict[str, str | bool | None] = {
         "state": "failed",
         "changed": False,
@@ -62,7 +62,7 @@ def test_failed_update_has_actionable_retry(
     }
     retries = []
 
-    def startup(route: Route):
+    def startup(route: Route) -> None:
         response = route.fetch()
         payload = response_object(response)
         object_payload(object_payload(payload["startup"])["integrations"])[
@@ -73,7 +73,7 @@ def test_failed_update_has_actionable_retry(
         )
         route.fulfill(response=response, json=payload)
 
-    def status(route: Route):
+    def status(route: Route) -> None:
         if status_read_failed and progress["state"] == "failed":
             route.fulfill(status=503, json={"detail": "Could not read settings."})
         else:
@@ -81,7 +81,7 @@ def test_failed_update_has_actionable_retry(
                 json={"connected": True, "paths": None, "update": dict(progress)}
             )
 
-    def retry(route: Route):
+    def retry(route: Route) -> None:
         retries.append(route.request.method)
         progress.update(state="ready", message=None)
         route.fulfill(json={"update": dict(progress)})

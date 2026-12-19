@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -259,7 +260,7 @@ async def test_with_retry_returns_none_when_message_not_modified_network_error()
     ):
         platform = _telegram_runtime(bot_token="t")
 
-        async def _f(_parse_mode: str | None = None):
+        async def _f(_parse_mode: str | None = None) -> Never:
             raise NetworkError("Message is not modified")
 
         assert await platform.outbound._with_retry(_f) is None
@@ -337,7 +338,7 @@ async def test_with_retry_can_raise_known_message_errors_for_bulk_fallback() -> 
     ):
         platform = _telegram_runtime(bot_token="t")
 
-        async def _f(_parse_mode: str | None = None):
+        async def _f(_parse_mode: str | None = None) -> Never:
             raise TelegramError("message can't be deleted")
 
         with pytest.raises(TelegramError):
@@ -443,7 +444,7 @@ async def test_on_telegram_message_handler_error_sends_error_message() -> None:
             platform.outbound, "send_message", new_callable=AsyncMock
         ) as mock_send:
 
-            async def _boom(_incoming):
+            async def _boom(_incoming) -> Never:
                 raise RuntimeError("bad")
 
             platform.on_message(_boom)
@@ -602,7 +603,7 @@ async def test_with_retry_message_not_found_returns_none() -> None:
     ):
         platform = _telegram_runtime(bot_token="t")
 
-        async def _f(_parse_mode: str | None = None):
+        async def _f(_parse_mode: str | None = None) -> Never:
             raise TelegramError("message to edit not found")
 
         result = await platform.outbound._with_retry(_f)

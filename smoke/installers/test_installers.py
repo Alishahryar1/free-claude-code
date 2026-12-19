@@ -90,7 +90,7 @@ else:
 )
 def test_selected_release_toolchain_is_read_from_metadata(
     release_harness: InstallerHarness, text: str
-):
+) -> None:
     (release_harness.fixtures / "pyproject.toml").write_text(text, encoding="utf-8")
     windows = isinstance(release_harness, PowerShellHarness)
     body = (
@@ -124,7 +124,7 @@ def test_selected_release_toolchain_is_read_from_metadata(
 )
 def test_invalid_toolchain_stops_before_installer_changes(
     release_harness: InstallerHarness, text: str
-):
+) -> None:
     (release_harness.fixtures / "pyproject.toml").write_text(text, encoding="utf-8")
     result = release_harness.run()
     assert result.returncode != 0
@@ -134,7 +134,7 @@ def test_invalid_toolchain_stops_before_installer_changes(
 
 def test_missing_release_pin_rejects_handoff_before_download(
     release_harness: InstallerHarness,
-):
+) -> None:
     release_harness.env.pop("FCC_INSTALL_VERSION")
     result = release_harness.run()
     assert result.returncode != 0
@@ -144,7 +144,7 @@ def test_missing_release_pin_rejects_handoff_before_download(
 
 def test_toolchain_download_failure_stops_before_changes(
     release_harness: InstallerHarness,
-):
+) -> None:
     result = release_harness.run(fail_step="toolchain-download")
     assert result.returncode != 0
     assert release_harness.calls() == [f"download:{METADATA_URL}"]
@@ -152,7 +152,9 @@ def test_toolchain_download_failure_stops_before_changes(
 
 
 @pytest.mark.parametrize("voice", [False, True])
-def test_install_sh_pins_selected_fcc_release(posix_harness: PosixHarness, voice: bool):
+def test_install_sh_pins_selected_fcc_release(
+    posix_harness: PosixHarness, voice: bool
+) -> None:
     posix_harness.env["FCC_INSTALL_VERSION"] = "2.0.0"
     posix_harness.add_uv(UV_MINIMUM)
     result = posix_harness.run_functions(
@@ -170,7 +172,7 @@ def test_install_sh_pins_selected_fcc_release(posix_harness: PosixHarness, voice
 @pytest.mark.parametrize("voice", [False, True])
 def test_install_ps1_pins_selected_fcc_release(
     powershell_harness: PowerShellHarness, voice: bool
-):
+) -> None:
     powershell_harness.env["FCC_INSTALL_VERSION"] = "2.0.0"
     powershell_harness.add_uv(UV_MINIMUM)
     result = powershell_harness.run_functions(
@@ -223,7 +225,7 @@ FCC_UPDATE_DECISIONS = [
 
 def _assert_update_decision(
     result: subprocess.CompletedProcess[str], needed: bool, message: str
-):
+) -> None:
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     assert f"decision:{'install' if needed else 'skip'}" in result.stdout, output
@@ -237,7 +239,7 @@ def _assert_update_decision(
 @pytest.mark.parametrize(("installed", "needed", "message"), FCC_UPDATE_DECISIONS)
 def test_install_sh_update_compares_installed_fcc_with_selected_release(
     posix_harness: PosixHarness, installed: str | None, needed: bool, message: str
-):
+) -> None:
     if installed is not None:
         # uv in its usual directory, which is not on PATH, is still found.
         uv_bin = Path(posix_harness.env["HOME"]) / ".local/bin"
@@ -263,7 +265,7 @@ def test_install_ps1_update_compares_installed_fcc_with_selected_release(
     installed: str | None,
     needed: bool,
     message: str,
-):
+) -> None:
     if installed is not None:
         # uv in its usual directory, which is not on PATH, is still found.
         uv_bin = Path(powershell_harness.env["USERPROFILE"]) / ".local" / "bin"
@@ -300,7 +302,7 @@ exit /b 0
 )
 def test_install_sh_rejects_invalid_fcc_release_before_changes(
     posix_harness: PosixHarness, version: str
-):
+) -> None:
     posix_harness.env["FCC_INSTALL_VERSION"] = version
     result = posix_harness.run("--dry-run")
     assert result.returncode != 0
@@ -323,7 +325,7 @@ def test_install_sh_rejects_invalid_fcc_release_before_changes(
 )
 def test_install_ps1_rejects_invalid_fcc_release_before_changes(
     powershell_harness: PowerShellHarness, version: str
-):
+) -> None:
     powershell_harness.env["FCC_INSTALL_VERSION"] = version
     result = powershell_harness.run("-DryRun")
     assert result.returncode != 0
@@ -334,7 +336,7 @@ def test_install_ps1_rejects_invalid_fcc_release_before_changes(
 
 def test_install_ps1_bundle_dry_run_includes_headroom(
     powershell_harness: PowerShellHarness,
-):
+) -> None:
     result = powershell_harness.run("-RtkHeadroom", "-DryRun")
     assert result.returncode == 0, result.stderr
     assert "headroom-ai[mcp]==0.40.0" in result.stdout
@@ -343,7 +345,9 @@ def test_install_ps1_bundle_dry_run_includes_headroom(
     assert not any("headroom-ai" in call for call in powershell_harness.calls())
 
 
-def test_install_sh_bundle_dry_run_includes_headroom(posix_harness: PosixHarness):
+def test_install_sh_bundle_dry_run_includes_headroom(
+    posix_harness: PosixHarness,
+) -> None:
     result = posix_harness.run("--rtk-headroom", "--dry-run")
     assert result.returncode == 0, result.stderr
     assert "headroom-ai[mcp]==0.40.0" in result.stdout
@@ -354,7 +358,7 @@ def test_install_sh_bundle_dry_run_includes_headroom(posix_harness: PosixHarness
 
 def _assert_headroom_bundle_workflow(
     harness: InstallerHarness, failure: str, reuse: bool
-):
+) -> None:
     windows = isinstance(harness, PowerShellHarness)
     for agent in CODING_AGENTS:
         harness.add_client(agent)
@@ -415,7 +419,7 @@ def _assert_headroom_bundle_workflow(
 )
 def test_install_ps1_headroom_bundle_workflow(
     powershell_harness: PowerShellHarness, failure: str, reuse: bool
-):
+) -> None:
     _assert_headroom_bundle_workflow(powershell_harness, failure, reuse)
 
 
@@ -431,14 +435,14 @@ def test_install_ps1_headroom_bundle_workflow(
 )
 def test_install_sh_headroom_bundle_workflow(
     posix_harness: PosixHarness, failure: str, reuse: bool
-):
+) -> None:
     _assert_headroom_bundle_workflow(posix_harness, failure, reuse)
 
 
 @pytest.mark.parametrize("selected", ["claude", "codex", "grok", "unsupported"])
 def test_install_sh_headroom_native_selection(
     posix_harness: PosixHarness, selected: str
-):
+) -> None:
     posix_harness.add_client("headroom")
     flags = "\n".join(f"install_{name}=0" for name in ("claude", "codex", "grok"))
     if selected != "unsupported":
@@ -460,7 +464,7 @@ def test_install_sh_headroom_native_selection(
 @pytest.mark.parametrize("selected", ["claude", "codex", "grok", "unsupported"])
 def test_install_ps1_headroom_native_selection(
     powershell_harness: PowerShellHarness, selected: str
-):
+) -> None:
     powershell_harness.add_client("headroom")
     variables = {
         "claude": "InstallClaudeCode",
@@ -1876,7 +1880,7 @@ def test_install_sh_rejects_uninstalled_only_selection(
 
 def test_install_sh_delegates_macos_bundle_to_installed_helper(
     posix_harness: PosixHarness,
-):
+) -> None:
     posix_harness.env["FAKE_UNAME"] = "Darwin"
     posix_harness.env["FAKE_TOOL_BIN"] = str(posix_harness.root / "tool's bin")
     result = posix_harness.run()
@@ -1898,7 +1902,7 @@ def test_install_sh_delegates_macos_bundle_to_installed_helper(
 )
 def test_install_sh_macos_python_selection_overrides_only_its_preference(
     posix_harness: PosixHarness, system: str, preference: str, installed: bool
-):
+) -> None:
     posix_harness.env["FAKE_UNAME"] = system
     posix_harness.env["UV_PYTHON_PREFERENCE"] = "system"
     if installed:
@@ -1934,7 +1938,7 @@ def test_install_sh_macos_python_selection_overrides_only_its_preference(
 
 def test_install_sh_stops_before_fcc_when_macos_python_install_fails(
     posix_harness: PosixHarness,
-):
+) -> None:
     posix_harness.env.update(FAKE_UNAME="Darwin", FAIL_STEP="python-install")
     posix_harness.add_uv(UV_MINIMUM)
     result = posix_harness.run_functions("install_free_claude_code")
@@ -1945,7 +1949,7 @@ def test_install_sh_stops_before_fcc_when_macos_python_install_fails(
 @pytest.mark.parametrize("system,dry_run", [("Darwin", True), ("Linux", False)])
 def test_install_sh_macos_helper_dry_run_and_platform_scope(
     posix_harness: PosixHarness, system: str, dry_run: bool
-):
+) -> None:
     posix_harness.env["FAKE_UNAME"] = system
     result = posix_harness.run_functions(
         f"dry_run={int(dry_run)}\ninstall_macos_desktop_app"
@@ -3219,7 +3223,9 @@ $installer = [scriptblock]::Create($installerSource)
 
 class TestPowerShellModuleIsolation:
     @pytest.fixture(autouse=True)
-    def unrelated_host_module(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def unrelated_host_module(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         modules = tmp_path / "host-modules"
         module = modules / "FccUnrelated"
         module.mkdir(parents=True)
@@ -3241,7 +3247,7 @@ class TestPowerShellModuleIsolation:
 
     def test_missing_commands_do_not_load_host_modules(
         self, powershell_harness: PowerShellHarness
-    ):
+    ) -> None:
         result = powershell_harness.run_functions(
             """$null = Get-ApplicationCommand 'FccUnrelatedProbe'
 $child = Get-PowerShellExecutable
@@ -5366,7 +5372,7 @@ def _run_opencode_scenario(harness: PosixHarness | PowerShellHarness):
 )
 def test_opencode_official_upgrade_routing(
     release_harness: InstallerHarness, version: str, upgrades: list[str]
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, version)
     result = _run_opencode_scenario(release_harness)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -5386,7 +5392,7 @@ def test_opencode_official_upgrade_routing(
 @pytest.mark.parametrize("pin", ["1.18.31", "2.0.9", "invalid"])
 def test_opencode_upgrade_ignores_ambient_version_and_preserves_parent(
     release_harness: InstallerHarness, version: str, pin: str
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, version)
     release_harness.env["VERSION"] = pin
     body = (
@@ -5406,7 +5412,7 @@ def test_opencode_upgrade_ignores_ambient_version_and_preserves_parent(
 
 def test_opencode_failed_upgrade_preserves_ambient_version(
     release_harness: InstallerHarness,
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, "1.19.0")
     release_harness.env.update(VERSION="unrelated-pin", FAKE_OPENCODE_FAIL="major")
     body = (
@@ -5423,7 +5429,9 @@ ensure_opencode"""
     assert "version-after-upgrade:unrelated-pin" in release_harness.calls()
 
 
-def test_opencode_preliminary_upgrade_can_reach_v2(release_harness: InstallerHarness):
+def test_opencode_preliminary_upgrade_can_reach_v2(
+    release_harness: InstallerHarness,
+) -> None:
     _prepare_opencode_upgrade(release_harness, "1.18.31")
     release_harness.env["FAKE_OPENCODE_PRELIMINARY"] = "2.0.10"
     result = _run_opencode_scenario(release_harness)
@@ -5436,7 +5444,7 @@ def test_opencode_preliminary_upgrade_can_reach_v2(release_harness: InstallerHar
 @pytest.mark.parametrize("failure", ["FAIL", "KEEP"])
 def test_opencode_official_upgrade_failure_has_no_fallback(
     release_harness: InstallerHarness, stage: str, failure: str
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, "1.18.31")
     release_harness.env[f"FAKE_OPENCODE_{failure}"] = stage
     home = Path(
@@ -5475,7 +5483,7 @@ def test_opencode_official_upgrade_failure_has_no_fallback(
 )
 def test_opencode_invalid_v1_metadata_prevents_upgrade(
     release_harness: InstallerHarness, tags: str
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, "1.18.31")
     release_harness.env["FAKE_OPENCODE_TAGS"] = tags
     result = _run_opencode_scenario(release_harness)
@@ -5487,7 +5495,7 @@ def test_opencode_invalid_v1_metadata_prevents_upgrade(
 
 def test_opencode_v1_metadata_network_failure_prevents_upgrade(
     release_harness: InstallerHarness,
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, "1.18.31")
     release_harness.env["FAIL_STEP"] = "opencode-metadata"
     result = _run_opencode_scenario(release_harness)
@@ -5499,7 +5507,7 @@ def test_opencode_v1_metadata_network_failure_prevents_upgrade(
 
 def test_opencode_v1_metadata_accepts_whitespace_and_ignores_other_tags(
     release_harness: InstallerHarness,
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, "1.18.31")
     release_harness.env["FAKE_OPENCODE_TAGS"] = (
         '{\r\n "latest-1": "1.1.4", "latest" :\r\n "1.20.3", "next": "2.0.10-beta"\r\n}'
@@ -5513,7 +5521,7 @@ def test_opencode_v1_metadata_accepts_whitespace_and_ignores_other_tags(
 @pytest.mark.parametrize("version", ["1.19.0", "2.0.10-beta", "3.0.0", "invalid"])
 def test_opencode_wrong_upgrade_result_stops(
     release_harness: InstallerHarness, stage: str, version: str
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, "1.18.31")
     release_harness.env[f"FAKE_OPENCODE_{stage}"] = version
     result = _run_opencode_scenario(release_harness)
@@ -5526,7 +5534,7 @@ def test_opencode_wrong_upgrade_result_stops(
 @pytest.mark.parametrize("stage", ["preliminary", "major"])
 def test_opencode_missing_after_upgrade_stops(
     release_harness: InstallerHarness, stage: str
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, "1.18.31")
     release_harness.env["FAKE_OPENCODE_REMOVE"] = stage
     result = _run_opencode_scenario(release_harness)
@@ -5534,7 +5542,9 @@ def test_opencode_missing_after_upgrade_stops(
     assert not any("opencode.ai" in call for call in release_harness.calls())
 
 
-def test_opencode_major_uses_rediscovered_command(release_harness: InstallerHarness):
+def test_opencode_major_uses_rediscovered_command(
+    release_harness: InstallerHarness,
+) -> None:
     binary = _prepare_opencode_upgrade(release_harness, "1.18.31")
     destination = release_harness.root / "new path with spaces" / binary.name
     destination.parent.mkdir()
@@ -5551,7 +5561,7 @@ def test_opencode_major_uses_rediscovered_command(release_harness: InstallerHarn
 @pytest.mark.parametrize("stage", ["preliminary", "major"])
 def test_opencode_process_appearing_before_upgrade_blocks_it(
     release_harness: InstallerHarness, stage: str
-):
+) -> None:
     _prepare_opencode_upgrade(release_harness, "1.18.31")
     release_harness.env.update(
         FCC_RUNNING_COMMAND="opencode", FCC_RUNNING_PHASE=f"opencode-{stage}"

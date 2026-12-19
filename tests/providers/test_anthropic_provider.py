@@ -55,7 +55,7 @@ async def test_native_json_preserves_body_and_owns_auth() -> None:
     body = native_body()
     received = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         received.append(request)
         return httpx.Response(
             200,
@@ -135,7 +135,7 @@ async def test_native_sse_relays_unknown_tool_events_without_replay() -> None:
         {"type": "error", "error": {"type": "overloaded_error", "message": "busy"}},
     ]
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200,
@@ -171,7 +171,7 @@ async def test_native_sse_relays_unknown_tool_events_without_replay() -> None:
 async def test_model_discovery_is_atomic_and_retains_thinking_types() -> None:
     fail = False
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         if "after_id" not in request.url.params:
             return httpx.Response(
                 200,

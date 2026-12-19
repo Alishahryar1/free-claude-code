@@ -73,7 +73,7 @@ class ClassifierStream(SDKStreamDouble[ChatCompletionChunk]):
                 )
             )
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.closed = True
 
 
@@ -213,7 +213,7 @@ async def test_openrouter_numeric_sse_rejection_uses_classifier_correction(
 ) -> None:
     bodies = []
 
-    def upstream(request: httpx.Request):
+    def upstream(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         chunk: JsonObject = {
             "id": "gen-test",

@@ -4,6 +4,7 @@ import os
 import plistlib
 import subprocess
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -112,7 +113,7 @@ def installer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: object):
     monkeypatch.setattr(macos_app.sys, "platform", "darwin")
     calls = []
 
-    def sign(command: list[str], **kwargs: object):
+    def sign(command: list[str], **kwargs: object) -> None:
         bundle = Path(command[-1])
         assert (bundle / "Contents/Resources/runtime.plist").is_file()
         assert (bundle / "Contents/Resources/.free-claude-code-owner").is_file()
@@ -184,7 +185,7 @@ def test_failure_preserves_existing_app(
     app = owned_app(home)
     if failure == "sign":
 
-        def fail(*args: object, **kwargs: object):
+        def fail(*args: object, **kwargs: object) -> Never:
             raise subprocess.CalledProcessError(1, "codesign")
 
         monkeypatch.setattr(macos_app.subprocess, "run", fail)

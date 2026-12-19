@@ -1267,7 +1267,7 @@ async def test_folder_picker_is_stopped_before_http_shutdown_drains(
     started = asyncio.Event()
     signals = []
 
-    async def select(_initial, stop: asyncio.Event):
+    async def select(_initial, stop: asyncio.Event) -> None:
         signals.append(stop)
         started.set()
         await stop.wait()
@@ -1277,7 +1277,7 @@ async def test_folder_picker_is_stopped_before_http_shutdown_drains(
     request = asyncio.create_task(runtime.pick_folder(None))
     await started.wait()
 
-    async def drain(_server, sockets: object = None):
+    async def drain(_server, sockets: object = None) -> None:
         assert signals[0].is_set()
         assert await request is None
 

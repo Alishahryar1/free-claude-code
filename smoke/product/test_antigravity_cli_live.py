@@ -185,7 +185,7 @@ def test_native_launcher_session_tools_and_resume(
     previous_connection: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     native = shutil.which("agy")
     if native is None:
         pytest.skip("Antigravity CLI is not installed")
@@ -265,7 +265,7 @@ def test_native_launcher_session_tools_and_resume(
     port = address[1]
     server = uvicorn.Server(uvicorn.Config(app, log_level="error", lifespan="off"))
 
-    async def serve():
+    async def serve() -> None:
         try:
             await server.serve(sockets=[sock])
         finally:

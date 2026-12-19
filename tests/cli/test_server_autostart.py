@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from http.client import RemoteDisconnected
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Never
 from unittest.mock import MagicMock
 from urllib.error import URLError
 
@@ -74,7 +75,7 @@ class Clock:
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
 
-    def sleep(seconds: float):
+    def sleep(seconds: float) -> None:
         clock.now += seconds
 
     monkeypatch.setattr(
@@ -425,7 +426,7 @@ def test_unowned_listener_winning_bind_race_does_not_hide_child_failure(
 def test_probe_caps_both_connections_to_remaining_time(
     monkeypatch: pytest.MonkeyPatch, clock: Clock
 ) -> None:
-    def http(_request, *, timeout: float):
+    def http(_request, *, timeout: float) -> Never:
         assert timeout == 1.0
         clock.now = 0.8
         raise TimeoutError("loading")
@@ -454,7 +455,7 @@ def test_expired_probe_does_not_start_any_connection(
 def test_http_timeout_at_deadline_does_not_start_tcp_probe(
     monkeypatch: pytest.MonkeyPatch, clock: Clock
 ) -> None:
-    def http(_request, *, timeout: object):
+    def http(_request, *, timeout: object) -> Never:
         clock.now = 1.0
         raise TimeoutError("loading")
 
@@ -472,7 +473,7 @@ def test_exhausted_recheck_budget_does_not_spawn(
 ) -> None:
     calls = 0
 
-    def request(_request, *, timeout: object):
+    def request(_request, *, timeout: object) -> Never:
         nonlocal calls
         calls += 1
         if calls == 2:

@@ -131,7 +131,7 @@ class ResponseBody(httpx2.AsyncByteStream):
         yield self.suffix
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_count += 1
         self.close_started.set()
         if self.block_close:
@@ -162,7 +162,7 @@ def _chunks(kind: str, text: str):
     ) + b"data: [DONE]\n\n"
 
 
-def _response(body: ResponseBody):
+def _response(body: ResponseBody) -> httpx2.Response:
     return httpx2.Response(
         200, headers={"content-type": "text/event-stream"}, stream=body
     )
@@ -310,7 +310,7 @@ def _public_stream(
     )
 
 
-async def _assert_admission_available(admission: ProviderAdmissionController):
+async def _assert_admission_available(admission: ProviderAdmissionController) -> None:
     async with asyncio.timeout(1):
         attempt = await admission.start_execution().open_attempt(
             ProviderOperationKind.GENERATION
@@ -391,7 +391,7 @@ async def test_cancelled_normalizer_construction_cleanup_releases_admission() ->
         admission,
     ):
 
-        async def consume():
+        async def consume() -> None:
             async for _ in _public_stream(provider, "messages"):
                 pass
 
@@ -528,7 +528,7 @@ class _RejectingNormalizedStream:
             raise RetryableProviderProtocolError("invalid normalized chunk")
         return chunk
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         await self.source.aclose()
 
 

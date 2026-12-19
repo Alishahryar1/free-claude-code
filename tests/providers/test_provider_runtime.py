@@ -2,6 +2,7 @@ import asyncio
 import gc
 import subprocess
 import sys
+from typing import Never
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
@@ -1401,7 +1402,7 @@ async def test_abandoned_creation_failure_has_no_unretrieved_exception() -> None
 
     async def construct(
         _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+    ) -> Never:
         entered.set()
         await release.wait()
         failed.set()

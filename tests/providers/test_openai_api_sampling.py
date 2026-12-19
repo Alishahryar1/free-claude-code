@@ -89,7 +89,7 @@ def _rejection(param: str, *, default_only: bool = False) -> dict[str, str]:
     }
 
 
-def _failure(error: Any, surface: str = "http", status: int = 400):
+def _failure(error: Any, surface: str = "http", status: int = 400) -> httpx2.Response:
     if surface == "http":
         return httpx2.Response(status, json={"error": error})
     event_type = "response.failed" if surface == "failed" else "error"
@@ -109,7 +109,7 @@ def _failure(error: Any, surface: str = "http", status: int = 400):
     )
 
 
-def _success():
+def _success() -> httpx2.Response:
     return httpx2.Response(
         200,
         text=_complete_stream("hello"),

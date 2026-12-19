@@ -148,7 +148,7 @@ def read(path: Path):
     return load_json_value(path.read_text())
 
 
-def write(path: Path, value: JsonValue):
+def write(path: Path, value: JsonValue) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value))
 
@@ -169,7 +169,7 @@ def token_record():
     return claude_desktop_disconnect_path().with_name("claude-desktop-token.json")
 
 
-def seal(root: Path):
+def seal(root: Path) -> None:
     """Replace the stored key the way Claude Desktop encrypts it in place."""
     config = read(profile(root))
     config["inferenceGatewayApiKey"] = "__sealed__:v1:opaque"
@@ -400,7 +400,7 @@ def test_disconnect_recovers_every_failure_boundary(
     default.unlink()
     atomic, unlink = desktop.atomic_write_text, Path.unlink
 
-    def fail_write(path: Path, content: str):
+    def fail_write(path: Path, content: str) -> None:
         value = decode_object(content)
         step = (
             "intent"
@@ -526,7 +526,7 @@ def test_connect_partial_write_is_retryable(
     atomic = desktop.atomic_write_text
     failed = failed_write(tmp_path)
 
-    def fail(path: Path, content: str):
+    def fail(path: Path, content: str) -> None:
         if path == failed:
             raise PermissionError("test")
         atomic(path, content)
@@ -714,7 +714,7 @@ def test_retry_preserves_a_later_external_choice(
     desktop.configure(tmp_path, URL, TOKEN, True, disconnect_path=record)
     atomic = desktop.atomic_write_text
 
-    def fail_mode(path: Path, content: str):
+    def fail_mode(path: Path, content: str) -> None:
         if path == mode(tmp_path):
             raise PermissionError("test")
         atomic(path, content)
@@ -816,7 +816,7 @@ def test_failed_fingerprint_write_never_vouches_for_a_rotated_key(
     seal(tmp_path)
     atomic = desktop.atomic_write_text
 
-    def fail_fingerprint(path: Path, content: str):
+    def fail_fingerprint(path: Path, content: str) -> None:
         if path == token_record():
             raise PermissionError("test")
         atomic(path, content)

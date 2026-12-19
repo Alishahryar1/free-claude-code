@@ -5,7 +5,7 @@ import json
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from typing import override
+from typing import Never, override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -86,7 +86,7 @@ def lmstudio_provider(
         yield provider
 
 
-def metadata_response(context: int = 100_000):
+def metadata_response(context: int = 100_000) -> httpx2.Response:
     return httpx2.Response(
         200, json={"data": [{"state": "loaded", "loaded_context_length": context}]}
     )
@@ -151,7 +151,7 @@ class GatedBody(httpx2.AsyncByteStream):
         yield self.content
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_count += 1
 
 
@@ -227,7 +227,7 @@ def completion_chunk(*, finish_reason: str | None = "stop", content: str = "hell
     return f"data: {json.dumps(chunk)}\n\n".encode()
 
 
-def completion_response():
+def completion_response() -> httpx2.Response:
     return httpx2.Response(
         200,
         headers={"content-type": "text/event-stream"},
@@ -386,7 +386,7 @@ async def test_startup_builds_before_context_budget_and_preserves_policy(
             return messages_builder(request_arg, reasoning=reasoning)
         return responses_builder(request_arg, reasoning=reasoning)
 
-    async def check_context(body: JsonObject):
+    async def check_context(body: JsonObject) -> Never:
         calls.append(("context", body))
         raise ExecutionFailure(
             FailureKind.CONTEXT_WINDOW_EXCEEDED, 400, "stop before generation", False
@@ -886,7 +886,7 @@ async def test_concurrent_requests_share_lookup_but_validate_their_own_prompt() 
     body = GatedBody()
     calls = 0
 
-    def handler(request: object):
+    def handler(request: object) -> httpx2.Response:
         nonlocal calls
         calls += 1
         return httpx2.Response(200, stream=body)
@@ -959,7 +959,7 @@ async def test_request_cancellation_while_waiting_for_cache_leaves_refresh_runni
     body = GatedBody()
     calls = 0
 
-    def handler(request: object):
+    def handler(request: object) -> httpx2.Response:
         nonlocal calls
         calls += 1
         return httpx2.Response(200, stream=body)

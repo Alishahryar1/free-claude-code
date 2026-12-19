@@ -6,7 +6,7 @@ see: upstream requests, admission outcomes, raised failures and traces.
 
 import json
 from collections.abc import AsyncIterator, Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Never
 
 import httpx
 import pytest
@@ -100,7 +100,7 @@ class _UnreachableEndpoint:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def endpoint(self, *, force_refresh: bool = False):
+    async def endpoint(self, *, force_refresh: bool = False) -> Never:
         self.calls += 1
         raise ExecutionFailure(
             kind=FailureKind.UPSTREAM,
@@ -225,7 +225,7 @@ async def test_gemini_exhausted_attempts_resolve_each_failure_once(
 ) -> None:
     calls = []
 
-    def reply(_request):
+    def reply(_request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(503, json={"error": {"message": "busy"}})
 

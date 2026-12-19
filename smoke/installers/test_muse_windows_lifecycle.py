@@ -38,7 +38,7 @@ def _isolate_modules(
     powershell: str,
     powershell_module_paths: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     if os.name == "nt":
         monkeypatch.setenv("PSMODULEPATH", powershell_module_paths[powershell])
 

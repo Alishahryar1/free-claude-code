@@ -73,7 +73,7 @@ def _ensure(harness: InstallerHarness, *, fail_step: str = ""):
 @pytest.mark.parametrize("version", ["1.5.9", "2.0.0", "1.5.8"])
 def test_agy_keeps_supported_versions_and_updates_older_ones(
     agy_harness: InstallerHarness, version: str
-):
+) -> None:
     _installed(agy_harness, version)
     result = _ensure(agy_harness)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -84,14 +84,16 @@ def test_agy_keeps_supported_versions_and_updates_older_ones(
 @pytest.mark.parametrize("version", ["unrecognized", "1.4", "1.5.9-beta.1"])
 def test_agy_invalid_version_stops_before_other_installation(
     agy_harness: InstallerHarness, version: str
-):
+) -> None:
     _installed(agy_harness, version)
     result = _ensure(agy_harness)
     assert result.returncode != 0
     assert not any(call.startswith("download:") for call in agy_harness.calls())
 
 
-def test_agy_missing_binary_uses_official_installer(agy_harness: InstallerHarness):
+def test_agy_missing_binary_uses_official_installer(
+    agy_harness: InstallerHarness,
+) -> None:
     result = _ensure(agy_harness)
     assert result.returncode == 0, result.stdout + result.stderr
     suffix = "ps1" if os.name == "nt" else "sh"
@@ -106,19 +108,21 @@ def test_agy_missing_binary_uses_official_installer(agy_harness: InstallerHarnes
 @pytest.mark.parametrize("failure", ["agy-download", "agy-install", "agy-verify"])
 def test_agy_installation_failure_is_not_reported_as_success(
     agy_harness: InstallerHarness, failure: str
-):
+) -> None:
     result = _ensure(agy_harness, fail_step=failure)
     assert result.returncode != 0
     assert "Verified Antigravity" not in result.stdout
 
 
-def test_agy_update_failure_stops(agy_harness: InstallerHarness):
+def test_agy_update_failure_stops(agy_harness: InstallerHarness) -> None:
     _installed(agy_harness, "1.5.8")
     result = _ensure(agy_harness, fail_step="agy-update")
     assert result.returncode != 0 and "agy:update" in agy_harness.calls()
 
 
-def test_agy_running_process_prevents_replacement(agy_harness: InstallerHarness):
+def test_agy_running_process_prevents_replacement(
+    agy_harness: InstallerHarness,
+) -> None:
     _installed(agy_harness, "1.5.8")
     agy_harness.env["FCC_RUNNING_COMMAND"] = "agy"
     agy_harness.env["FCC_RUNNING_PHASE"] = "early"
@@ -128,7 +132,7 @@ def test_agy_running_process_prevents_replacement(agy_harness: InstallerHarness)
     assert "agy:update" not in agy_harness.calls()
 
 
-def test_agy_dry_run_makes_no_native_changes(agy_harness: InstallerHarness):
+def test_agy_dry_run_makes_no_native_changes(agy_harness: InstallerHarness) -> None:
     command = _installed(agy_harness, "1.5.8")
     before = command.read_bytes()
     result = (
@@ -143,7 +147,7 @@ def test_agy_dry_run_makes_no_native_changes(agy_harness: InstallerHarness):
 
 def test_agy_windows_default_install_directory_is_discovered(
     powershell_harness: PowerShellHarness,
-):
+) -> None:
     source = _installed(powershell_harness, "1.5.9")
     target = Path(powershell_harness.env["LOCALAPPDATA"]) / "agy/bin/agy.cmd"
     target.parent.mkdir(parents=True)
@@ -157,7 +161,7 @@ def test_agy_windows_default_install_directory_is_discovered(
 @pytest.mark.parametrize("selected", [False, True])
 def test_agy_selection_preserves_native_settings_and_verifies_fcc(
     agy_harness: InstallerHarness, selected: bool
-):
+) -> None:
     windows = os.name == "nt"
     if selected:
         (agy_harness.bin_dir / ("opencode.cmd" if windows else "opencode")).unlink()

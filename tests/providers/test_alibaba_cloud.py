@@ -106,7 +106,7 @@ async def test_discovery_fetches_all_pages_with_same_region_and_auth(
 ) -> None:
     requests = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         number = int(request.url.params["page_no"])
         return httpx2.Response(
@@ -151,7 +151,7 @@ async def test_discovery_filters_transport_after_counting_every_page() -> None:
         ],
     ]
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         number = int(request.url.params["page_no"])
         requests.append(number)
         return httpx2.Response(
@@ -172,7 +172,7 @@ async def test_discovery_does_not_assume_unknown_capabilities_support_chat(
 ) -> None:
     payload = page([model(), model("unknown", capabilities=capabilities)])
 
-    def callback(_: object):
+    def callback(_: object) -> httpx2.Response:
         return httpx2.Response(200, json=payload)
 
     async with provider_for(callback) as provider:
@@ -194,7 +194,7 @@ async def test_discovery_rejects_duplicate_ids_before_publishing_catalog(
         else [[model("chat"), repeated], [repeated]]
     )
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         number = int(request.url.params["page_no"])
         requests.append(number)
         return httpx2.Response(
@@ -215,7 +215,7 @@ async def test_discovery_filters_non_tool_models_without_guessing_missing_limits
         [model(), model("embedding", features=[]), model("unknown", model_info=None)]
     )
 
-    def callback(_: object):
+    def callback(_: object) -> httpx2.Response:
         return httpx2.Response(200, json=payload)
 
     async with provider_for(callback) as provider:
@@ -243,7 +243,7 @@ async def test_discovery_filters_non_tool_models_without_guessing_missing_limits
 async def test_discovery_rejects_malformed_or_empty_catalog(
     payload: JsonObject,
 ) -> None:
-    def callback(_: object):
+    def callback(_: object) -> httpx2.Response:
         return httpx2.Response(200, json=payload)
 
     async with provider_for(callback) as provider:
@@ -253,7 +253,7 @@ async def test_discovery_rejects_malformed_or_empty_catalog(
 
 @pytest.mark.asyncio
 async def test_later_page_failure_does_not_publish_partial_catalog() -> None:
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         number = int(request.url.params["page_no"])
         payload = (
             page([model()], total=2) if number == 1 else page([], number=2, total=2)
@@ -269,7 +269,7 @@ async def test_later_page_failure_does_not_publish_partial_catalog() -> None:
 async def test_discovery_retries_only_the_failed_page() -> None:
     pages = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         number = int(request.url.params["page_no"])
         pages.append(number)
         if pages == [1, 2]:
@@ -329,7 +329,7 @@ async def test_chat_stream_preserves_reasoning_tools_and_usage(wire: str) -> Non
         },
     ]
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         frames = [
             {

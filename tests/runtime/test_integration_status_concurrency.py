@@ -174,7 +174,7 @@ async def test_status_cannot_observe_partial_multifile_write(
     loop = asyncio.get_running_loop()
     atomic = claude_onboarding.atomic_write_text
 
-    def held(path: Path, content: str):
+    def held(path: Path, content: str) -> None:
         atomic(path, content)
         if path == claude_onboarding.state_path():
             loop.call_soon_threadsafe(entered.set)

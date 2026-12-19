@@ -3,7 +3,7 @@
 from playwright.sync_api import Page
 
 
-def assert_autofill_opt_out(page: Page):
+def assert_autofill_opt_out(page: Page) -> None:
     failures: list[dict[str, str | None]] = page.locator(
         'form, textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])'
     ).evaluate_all("""nodes => nodes.flatMap(node => {

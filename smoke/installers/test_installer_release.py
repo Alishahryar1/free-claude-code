@@ -23,7 +23,7 @@ def release_server(
     requests = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
+        def do_GET(self) -> None:
             requests.append(self.path)
             if self.path == "/repo/releases/latest":
                 self.send_response(302)
@@ -51,7 +51,7 @@ def release_server(
             self.wfile.write(payload)
 
         @override
-        def log_message(self, format: object, *args: object):
+        def log_message(self, format: object, *args: object) -> None:
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -167,7 +167,7 @@ def installer_entry(
 @pytest.mark.parametrize("exit_code", [0, 23])
 def test_installer_entry_freezes_release_and_preserves_invocation(
     installer_entry: InstallerEntry, explicit: bool, exit_code: int
-):
+) -> None:
     windows, suffix, run = installer_entry
     if windows:
         body = 'param([switch] $VoiceLocal, [string] $TorchBackend, [switch] $RtkHeadroom)\n$answer = Read-Host\nWrite-Output "installed:$env:FCC_INSTALL_VERSION|$VoiceLocal|$TorchBackend|$RtkHeadroom|$answer"\n'
@@ -210,7 +210,7 @@ def test_installer_entry_freezes_release_and_preserves_invocation(
 )
 def test_installer_entry_rejects_invalid_selected_release(
     installer_entry: InstallerEntry, target: str
-):
+) -> None:
     _, _, run = installer_entry
     with release_server("exit 0", target=target) as (url, requests):
         result = run(url)
@@ -221,7 +221,7 @@ def test_installer_entry_rejects_invalid_selected_release(
 @pytest.mark.parametrize("body,status", [("", 200), ("exit 0", 503), ("if (", 200)])
 def test_installer_entry_rejects_bad_installer_download(
     installer_entry: InstallerEntry, body: str, status: int
-):
+) -> None:
     _, _, run = installer_entry
     with release_server(body, status=status) as (url, requests):
         result = run(url)
@@ -233,7 +233,7 @@ def test_installer_entry_rejects_bad_installer_download(
 @pytest.mark.parametrize("entry_state", ["fresh", "pinned", "tagged"])
 def test_installer_entry_and_tagged_installer_share_release_metadata(
     installer_entry: InstallerEntry, entry_state: str
-):
+) -> None:
     windows, suffix, run = installer_entry
     source = (ROOT / f"scripts/install.{suffix}").read_text(encoding="utf-8")
     # Stop at the host-mutation boundary, after the real tagged metadata loader.
@@ -272,7 +272,7 @@ def test_installer_entry_and_tagged_installer_share_release_metadata(
 @pytest.mark.parametrize("failure", [False, True])
 def test_powershell_installer_entry_restores_release_environment(
     installer_entry: InstallerEntry, failure: bool
-):
+) -> None:
     windows, _, run = installer_entry
     if not windows:
         pytest.skip("POSIX exec does not modify its parent environment")
@@ -293,7 +293,7 @@ def test_powershell_installer_entry_restores_release_environment(
 )
 def test_invalid_handoff_is_rejected_before_download(
     installer_entry: InstallerEntry, version: str, marker: str
-):
+) -> None:
     _, _, run = installer_entry
     with release_server("exit 0") as (url, requests):
         result = run(url, version=version, marker=marker)
@@ -302,7 +302,7 @@ def test_invalid_handoff_is_rejected_before_download(
     assert "handoff" in result.stdout + result.stderr
 
 
-def test_existing_backend_binding_is_preserved(installer_entry: InstallerEntry):
+def test_existing_backend_binding_is_preserved(installer_entry: InstallerEntry) -> None:
     windows, _, run = installer_entry
     if windows:
         body = """param([switch] $VoiceLocal, [string] $TorchBackend, [switch] $RtkHeadroom)

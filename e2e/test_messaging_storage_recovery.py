@@ -14,7 +14,7 @@ def admin_client_files(tmp_path: Path):
 
 def test_damaged_legacy_history_warns_without_blocking_settings(
     page: Page, admin_base_url: str, admin_client_files: Path
-):
+) -> None:
     page.goto(f"{admin_base_url}/admin")
     page.get_by_role("button", name="Messaging", exact=True).click()
     notice = page.locator("#startupMessage")

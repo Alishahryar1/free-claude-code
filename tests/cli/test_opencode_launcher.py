@@ -186,7 +186,7 @@ def test_opencode_child_receives_private_catalog_and_overlay(
 ) -> None:
     from tests.cli.test_launcher_workflow import launch
 
-    def inspect(command: object, env: Mapping[str, str]):
+    def inspect(command: object, env: Mapping[str, str]) -> None:
         config = decode_object(Path(env["OPENCODE_CONFIG"]).read_text())
         overlay = decode_object(env["OPENCODE_CONFIG_CONTENT"])
         provider = object_payload(config["providers"])["free-claude-code"]

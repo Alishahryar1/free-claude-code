@@ -92,7 +92,7 @@ def responses_stream(
     )
 
 
-async def consume_structured(raw: str, *, failed: bool):
+async def consume_structured(raw: str, *, failed: bool) -> None:
     http = httpx2.AsyncClient(
         transport=httpx2.MockTransport(
             lambda _: httpx2.Response(
@@ -223,7 +223,7 @@ async def test_messages_structured_request_does_not_resume_partial_json(
         body["output_config"] = {"format": schema}
     if path == "native_messages":
 
-        def reply(request: httpx.Request):
+        def reply(request: httpx.Request) -> httpx.Response:
             bodies.append(decode_object(request.content))
             return httpx.Response(
                 200,

@@ -1,5 +1,6 @@
 import tomllib
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -220,7 +221,7 @@ def test_atomic_failure_preserves_file_and_cleans_temp(
     path = tmp_path / "config.toml"
     path.write_text('model = "keep"')
 
-    def fail(self: object, target: object):
+    def fail(self: object, target: object) -> Never:
         raise PermissionError("failure")
 
     monkeypatch.setattr(Path, "replace", fail)

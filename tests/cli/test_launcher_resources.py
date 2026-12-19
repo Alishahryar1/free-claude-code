@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from typing import Never
 from unittest.mock import Mock, patch
 
 import pytest
@@ -23,7 +24,7 @@ def test_private_files_live_until_child_exit(
 ) -> None:
     paths: list[Path] = []
 
-    def inspect(command: object, env: object):
+    def inspect(command: object, env: object) -> None:
         paths.extend(
             path for path in launcher_temp_dir_path().rglob("*") if path.is_file()
         )
@@ -45,7 +46,7 @@ def test_private_files_live_until_child_exit(
 def test_cleanup_on_process_start_failure(
     name: str, failure: BaseException, launch_capture: LaunchCapture
 ) -> None:
-    def fail_start(command: object, env: object):
+    def fail_start(command: object, env: object) -> Never:
         assert any(launcher_temp_dir_path().rglob("*"))
         raise failure
 
@@ -87,11 +88,11 @@ def test_nested_launches_keep_independent_live_catalogs(
 ) -> None:
     outer: list[Path] = []
 
-    def nested(command: object, env: object):
+    def nested(command: object, env: object) -> None:
         outer.extend(launcher_temp_dir_path().glob("*/model-catalog.json"))
         assert len(outer) == 1
 
-        def inspect_inner(inner_command: object, inner_env: object):
+        def inspect_inner(inner_command: object, inner_env: object) -> None:
             paths = list(launcher_temp_dir_path().glob("*/model-catalog.json"))
             assert len(paths) == 2
             assert outer[0].is_file()
@@ -112,7 +113,7 @@ def test_interrupt_kills_and_waits_for_registered_child_before_cleanup(
     process.wait.side_effect = (KeyboardInterrupt(), 0)
     events: list[str] = []
 
-    def kill(pid: int):
+    def kill(pid: int) -> None:
         assert pid == 12345
         assert list(launcher_temp_dir_path().glob("*/model-catalog.json"))
         events.append("kill")

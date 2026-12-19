@@ -22,7 +22,7 @@ def pid_alive(pid: int):
     return True
 
 
-def wait_exit(pid: int):
+def wait_exit(pid: int) -> None:
     deadline = time.monotonic() + 10
     while pid_alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
@@ -51,7 +51,7 @@ def wait_report(
     raise AssertionError(f"Native observation timed out: {report}")
 
 
-def capture(output: Path):
+def capture(output: Path) -> None:
     result = subprocess.run(
         ["/usr/sbin/screencapture", "-x", str(output.with_suffix(".png"))],
         capture_output=True,

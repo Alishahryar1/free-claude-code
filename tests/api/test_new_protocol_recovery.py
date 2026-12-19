@@ -101,7 +101,7 @@ def test_malformed_responses_history_is_rejected_before_native_gemini(
 ) -> None:
     calls = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(500)
 
@@ -166,7 +166,7 @@ def test_unsupported_native_gemini_controls_fail_before_inference(
 ) -> None:
     calls = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(500)
 
@@ -188,7 +188,7 @@ def test_native_gemini_structured_output_never_continues_partial_json(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         events = native_text(
             '{"x":' if len(bodies) == 1 else '{"y":1}', len(bodies) > 1

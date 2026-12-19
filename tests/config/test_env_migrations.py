@@ -3,6 +3,7 @@
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -80,7 +81,7 @@ def test_super_migration_atomic_write_failure_preserves_managed_file(
     )
     managed.write_bytes(original)
 
-    def fail_replace(*args: object):
+    def fail_replace(*args: object) -> Never:
         raise OSError("injected replace failure")
 
     monkeypatch.setattr(env_migrations.os, "replace", fail_replace)
@@ -145,7 +146,7 @@ def test_retirement_atomic_write_failure_preserves_managed_file(
     original = b"FCC_CONFIG_SCHEMA=1\nMODEL=github_models/old\n"
     managed.write_bytes(original)
 
-    def fail_replace(*args: object):
+    def fail_replace(*args: object) -> Never:
         raise OSError("injected replace failure")
 
     monkeypatch.setattr(env_migrations.os, "replace", fail_replace)

@@ -102,7 +102,7 @@ async def test_retained_generation_keeps_its_selected_key_after_a_key_edit() -> 
         old_client = await old_lease.resolve_provider("groq", 2)
         assert isinstance(old_client, GroqProvider)
 
-        async def commit():
+        async def commit() -> None:
             return None
 
         await manager.replace(new_settings, commit=commit)

@@ -55,7 +55,7 @@ async def test_classifier_fallback_keeps_manual_thinking_compatible(
 ) -> None:
     captured = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         captured.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -110,7 +110,7 @@ async def test_fallback_effort_replaces_budget_and_preserves_wire_options(
 ) -> None:
     captured = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         captured.append(decode_object(request.content))
         response = completion(egress)
         if egress == "openai_chat":
@@ -219,7 +219,7 @@ async def test_candidate_efforts_survive_retry_and_continuation(
     bodies = []
     attempts = {"primary": 0, "low": 0, "inherited": 0}
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         bodies.append(body)
         model = string_payload(body["model"])

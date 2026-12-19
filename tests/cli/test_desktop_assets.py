@@ -117,7 +117,7 @@ def test_desktop_sets_scaling_before_importing_native_tray(
         if name == "free_claude_code.cli.desktop_tray":
             assert calls == ["scaling"]
 
-            def launch(**kwargs: object):
+            def launch(**kwargs: object) -> None:
                 assert kwargs == {"auto_started": auto_started}
                 calls.append("tray")
 

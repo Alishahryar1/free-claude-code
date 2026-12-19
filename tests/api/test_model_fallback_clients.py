@@ -39,7 +39,7 @@ def test_native_fallback_closes_source_preserves_options_and_filters_candidates(
     bodies = []
     wires: list[Wire] = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         body = decode_object(request.content)
         bodies.append(body)
         if len(bodies) > 1:

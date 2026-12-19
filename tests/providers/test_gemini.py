@@ -426,7 +426,7 @@ async def test_explicit_off_rejection_does_not_relax_caller_control() -> None:
 
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             400, json={"error": {"message": "Thinking cannot be disabled"}}
@@ -476,7 +476,7 @@ async def test_native_model_discovery_follows_pages_and_keeps_native_names(
 ) -> None:
     urls = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         urls.append(str(request.url))
         assert request.headers["x-goog-api-key"] == "key"
         if request.url.params.get("pageToken") == "second":
@@ -619,7 +619,7 @@ async def test_native_inband_error_preserves_retry_semantics_without_history_pro
 
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,

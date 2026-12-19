@@ -293,7 +293,7 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
 async def test_cancellation_drains_the_actual_worker() -> None:
     entered, release = threading.Event(), threading.Event()
 
-    def worker():
+    def worker() -> None:
         entered.set()
         release.wait()
 

@@ -12,7 +12,7 @@ from tests.wire_payload import object_payload, response_object, response_payload
 )
 def test_retired_provider_is_absent_and_default_setup_remains_available(
     page: Page, admin_base_url: str
-):
+) -> None:
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
     expect(page.locator('[data-provider="github_models"]')).to_have_count(0)
     expect(page.locator("#field-GITHUB_MODELS_TOKEN")).to_have_count(0)
@@ -342,7 +342,7 @@ def test_admin_loading_finishes_before_local_availability_checks(
 ) -> None:
     pending: list[Route] = []
 
-    def hold(route: Route):
+    def hold(route: Route) -> None:
         pending.append(route)
         page.evaluate("window.localChecks = (window.localChecks || 0) + 1")
 
@@ -549,7 +549,9 @@ def test_manual_provider_test_takes_precedence_over_automatic_availability(
     expect(dialog.get_by_role("button", name="Test", exact=True)).to_be_enabled()
 
 
-def test_xkiro_uses_standard_provider_configuration(page: Page, admin_base_url: str):
+def test_xkiro_uses_standard_provider_configuration(
+    page: Page, admin_base_url: str
+) -> None:
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
     card = page.locator('[data-provider="xkiro"]')
     expect(card.get_by_role("button", name="Configure", exact=True)).to_be_visible()
@@ -564,10 +566,10 @@ def test_xkiro_uses_standard_provider_configuration(page: Page, admin_base_url: 
 
 def test_anthropic_standard_modal_groups_key_workspace_and_proxy(
     page: Page, admin_base_url: str
-):
+) -> None:
     submissions = []
 
-    def save(route: Route):
+    def save(route: Route) -> None:
         submissions.append(route.request.post_data_json)
         route.fulfill(
             json={

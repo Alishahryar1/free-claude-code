@@ -1,5 +1,6 @@
 import os
 import subprocess
+from typing import Never
 from unittest.mock import patch
 
 import pytest
@@ -42,7 +43,7 @@ def test_process_registry_kill_all_exception_logged_no_raise(
     monkeypatch.setattr(pr, "_pids", {99999})
     monkeypatch.setattr(os, "name", "posix", raising=False)
 
-    def _kill_raises(pid: object, sig: object):
+    def _kill_raises(pid: object, sig: object) -> Never:
         raise ProcessLookupError("no such process")
 
     with patch("os.kill", _kill_raises):
@@ -76,7 +77,7 @@ def test_process_registry_kill_all_best_effort_windows_noop_when_taskkill_missin
     # If taskkill isn't callable, we still should not crash.
     import subprocess
 
-    def _boom(*args: object, **kwargs: object):
+    def _boom(*args: object, **kwargs: object) -> Never:
         raise FileNotFoundError("taskkill missing")
 
     monkeypatch.setattr(subprocess, "run", _boom)

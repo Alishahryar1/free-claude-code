@@ -400,7 +400,7 @@ async def test_public_continuation_retains_unencrypted_responses_reasoning(
 async def test_messages_success_keeps_completed_reasoning_replay_and_calls() -> None:
     requests = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         events: list[JsonObject] = [
             *_events("x" * 70_000)[:4],
@@ -644,7 +644,7 @@ async def test_gemini_cancel_closes_source_before_releasing_lease(phase: str) ->
         finally:
             closed.set()
 
-    async def consume():
+    async def consume() -> None:
         response = await gemini_sse_streaming_response(
             source(),
             request_id="cancel",

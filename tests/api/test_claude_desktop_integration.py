@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Never
 from unittest.mock import patch
 
 import pytest
@@ -124,7 +125,7 @@ def test_desktop_admin_routes_reject_other_origins(
 def test_managed_desktop_error_is_safe(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def managed():
+    def managed() -> Never:
         raise desktop.ManagedDesktopError("private-policy-secret")
 
     monkeypatch.setattr(desktop, "check_unmanaged", managed)

@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
+from typing import Never
 
 import pytest
 
@@ -179,7 +180,7 @@ def test_failed_native_write_keeps_record_for_retry(
     before = path.read_bytes(), state.read_bytes()
     with monkeypatch.context() as patch:
 
-        def denied(*args: object, **kwargs: object):
+        def denied(*args: object, **kwargs: object) -> Never:
             raise PermissionError("native file locked")
 
         patch.setattr(antigravity, "atomic_write_text", denied)

@@ -5,7 +5,7 @@ from playwright.sync_api import Page, expect
 
 def test_antigravity_card_is_removed_without_breaking_other_integrations(
     page: Page, admin_base_url: str
-):
+) -> None:
     errors = []
     page.on("pageerror", lambda error: errors.append(error))
     page.goto(f"{admin_base_url}/admin/integrations")

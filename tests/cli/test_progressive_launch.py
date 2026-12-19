@@ -32,7 +32,7 @@ def browser_workers(monkeypatch: pytest.MonkeyPatch):
     workers = []
     start = threading.Thread.start
 
-    def track_start(thread: threading.Thread):
+    def track_start(thread: threading.Thread) -> None:
         if thread.name == "fcc-open-admin-browser":
             workers.append(thread)
         start(thread)
@@ -99,7 +99,7 @@ async def test_uvicorn_readiness_and_early_exit_close_runtime(failure: str) -> N
         address: tuple[str, int] = owner.sockets[0].getsockname()
         port = address[1]
 
-        def started():
+        def started() -> None:
             ready()
             server.should_exit = True
 
@@ -200,7 +200,7 @@ def test_browser_warning_retains_owning_instance_after_server_exit(
         ):
             self.on_started = on_started
 
-        def run(self, **kwargs: object):
+        def run(self, **kwargs: object) -> None:
             self.on_started()
             if not automatic:
                 tray = threading.Thread(target=supervisor.request_open_admin)
@@ -211,7 +211,7 @@ def test_browser_warning_retains_owning_instance_after_server_exit(
 
     monkeypatch.setattr("free_claude_code.runtime.bootstrap.build_asgi_app", build)
 
-    def replace_Config(*args: object, **kwargs: object):
+    def replace_Config(*args: object, **kwargs: object) -> None:
         return None
 
     monkeypatch.setattr(uvicorn, "Config", replace_Config)
@@ -376,7 +376,7 @@ def test_browser_thread_start_failure_does_not_fail_fcc(
 
 def _run_browser_shutdown_probe(
     mode: str, outcome: str, directory: str, setup_delay: str = "0"
-):
+) -> None:
     """Run real FCC lifecycle owners with only OS/browser/server dependencies faked."""
     from free_claude_code.cli import desktop, uvicorn_server
     from free_claude_code.config import paths
@@ -434,7 +434,7 @@ def _run_browser_shutdown_probe(
                 self.started = True
                 self.should_exit = False
 
-            def run(self, **kw: object):
+            def run(self, **kw: object) -> None:
                 self.on_started()
                 if mode == "server":
                     if outcome == "tray":
@@ -450,14 +450,14 @@ def _run_browser_shutdown_probe(
             def __init__(self, controller: DesktopController):
                 self.controller = controller
 
-            def run(self, setup: Callable[[], None]):
+            def run(self, setup: Callable[[], None]) -> None:
                 setup()
                 if outcome == "tray":
                     self.controller.open_admin()
                 entered.wait()  # The parent process owns the finite lifecycle deadline.
                 self.controller.quit()
 
-            def stop(self):
+            def stop(self) -> None:
                 pass
 
         if mode == "server":
@@ -504,14 +504,14 @@ def _run_browser_shutdown_probe(
                     self.controller = controller
                     self.stopped = threading.Event()
 
-                def run(self, setup: Callable[[], None]):
+                def run(self, setup: Callable[[], None]) -> None:
                     setup()
                     entered.wait()  # The parent process owns the finite lifecycle deadline.
                     if outcome == "quit":
                         self.controller.quit()
                     self.stopped.wait()
 
-                def stop(self):
+                def stop(self) -> None:
                     self.stopped.set()
 
             lock = InterprocessFileLock(Path(directory) / "desktop.lock")
@@ -558,7 +558,7 @@ def test_browser_shutdown_waits_for_slow_healthy_setup(tmp_path: Path) -> None:
 
 def _assert_browser_probe_exits(
     tmp_path: Path, mode: str, outcome: str, setup_delay: str = "0"
-):
+) -> None:
     script = (
         "import runpy, sys; "
         "runpy.run_path(sys.argv[1])['_run_browser_shutdown_probe'](*sys.argv[2:])"

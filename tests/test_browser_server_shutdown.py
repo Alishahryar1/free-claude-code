@@ -32,7 +32,7 @@ def test_slow_server_finishes_after_diagnostic_threshold(
     ready = threading.Event()
     gate = None
 
-    async def serve():
+    async def serve() -> None:
         nonlocal gate
         control.loop = asyncio.get_running_loop()
         gate = asyncio.Event()

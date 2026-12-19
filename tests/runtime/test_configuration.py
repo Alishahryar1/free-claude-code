@@ -111,7 +111,7 @@ def test_cooperative_commits_are_serialized_and_leave_complete_files() -> None:
         finally:
             writing.release()
 
-    def write(port: int):
+    def write(port: int) -> None:
         ManagedConfigStore().commit({"FCC_CONFIG_SCHEMA": "1", "PORT": str(port)})
 
     with (
@@ -200,7 +200,7 @@ async def test_storage_work_does_not_block_event_loop(operation: str) -> None:
         assert heartbeat.is_set()
         return original(*args, **kwargs)
 
-    async def observe():
+    async def observe() -> None:
         while not entered.is_set():
             await asyncio.sleep(0)
         heartbeat.set()

@@ -19,7 +19,7 @@ def test_fresh_launch_uses_temporary_settings(launch_capture: LaunchCapture) -> 
     launch_capture.versions["agy"] = "1.5.9"
     files = []
 
-    def inspect(command: list[str], env: Mapping[str, str]):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         path = Path(command[command.index("--settings") + 1])
         files.append(path)
         settings = decode_object(path.read_text())

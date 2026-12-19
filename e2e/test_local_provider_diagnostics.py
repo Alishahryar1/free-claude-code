@@ -11,7 +11,7 @@ from free_claude_code.providers.runtime import ProviderRuntime
 
 
 @pytest.fixture
-def admin_client_files(monkeypatch: pytest.MonkeyPatch):
+def admin_client_files(monkeypatch: pytest.MonkeyPatch) -> None:
     # The fixture invokes this hook before startup. Only the external provider
     # boundary fails; the manager, status API, and browser remain real.
     resolve = ProviderRuntime.resolve_provider
@@ -40,7 +40,7 @@ def timeout_probe(provider_id: str):
 @pytest.mark.parametrize("provider_id", ["lmstudio", "llamacpp", "ollama"])
 def test_optional_local_absence_is_neutral_and_manual_test_reports_error(
     page: Page, admin_base_url: str, provider_id: str
-):
+) -> None:
     page.route(
         f"**/admin/api/providers/{provider_id}/local-status",
         lambda route: route.fulfill(json=timeout_probe(provider_id)),
@@ -76,7 +76,7 @@ def test_optional_local_absence_is_neutral_and_manual_test_reports_error(
 )
 def test_selected_local_provider_keeps_endpoint_diagnostics_and_manual_ownership(
     page: Page, admin_base_url: str, provider_id: str
-):
+) -> None:
     page.route(
         f"**/admin/api/providers/{provider_id}/local-status",
         lambda route: route.fulfill(json=timeout_probe(provider_id)),
@@ -114,7 +114,7 @@ def test_selected_local_provider_keeps_endpoint_diagnostics_and_manual_ownership
 )
 def test_availability_detail_clears_on_dialog_switch_and_configuration_reload(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: route.fulfill(json=timeout_probe("lmstudio")),

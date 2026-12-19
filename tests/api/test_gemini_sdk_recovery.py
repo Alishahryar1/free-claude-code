@@ -86,7 +86,7 @@ def test_sdk_recovers_and_replays_native_generation(
         signed_parts.append({"thoughtSignature": signature})
     bodies = []
 
-    def upstream(request: httpx.Request):
+    def upstream(request: httpx.Request) -> httpx.Response:
         value = decode_object(request.content)
         bodies.append(deepcopy(value))
         event: JsonObject
@@ -286,7 +286,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
         ],
     }
 
-    def upstream(request: httpx.Request):
+    def upstream(request: httpx.Request) -> httpx.Response:
         value = decode_object(request.content)
         bodies.append(deepcopy(value))
         if len(bodies) == 1:
@@ -342,7 +342,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
                 headers=request.headers,
             )
 
-        async def async_bridge(request: httpx.Request):
+        async def async_bridge(request: httpx.Request) -> httpx.Response:
             response = bridge(request)
             return httpx.Response(
                 response.status_code, headers=response.headers, content=response.content

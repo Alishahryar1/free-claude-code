@@ -221,7 +221,7 @@ async def test_nonstring_chat_text_cannot_complete_translation(
     assert public_text(output, wire) == "hello"
 
 
-def assert_completed(events: list[SSEEvent], wire: str):
+def assert_completed(events: list[SSEEvent], wire: str) -> None:
     assert events[-1].event == (
         "message_stop" if wire == "messages" else "response.completed"
     )
@@ -537,7 +537,7 @@ async def test_native_passthrough_continuation_closes_original_connection() -> N
     first = Wire([_sse(*text_events("messages", "Hello ", complete=False))])
     second = Wire([_sse(*text_events("messages", "world."))])
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) == 2:
             assert first.closed
@@ -600,7 +600,7 @@ async def test_stopped_continuation_cannot_request_another_body_correction(
 ) -> None:
     corrections = []
 
-    def correction(*args: object, **kwargs: object):
+    def correction(*args: object, **kwargs: object) -> None:
         corrections.append(True)
         return None
 
@@ -702,12 +702,12 @@ async def test_cancellation_during_continuation_closes_both_attempts() -> None:
             await asyncio.Event().wait()
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             self.closes += 1
 
     second = BlockingWire()
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200,
@@ -766,7 +766,7 @@ def test_http_recovery_then_real_harness_tool_result_has_no_private_history() ->
     sent = []
     wires = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         body = decode_object(request.content)
         sent.append(body)
         if len(sent) == 3:

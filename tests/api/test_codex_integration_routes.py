@@ -1,5 +1,6 @@
 import tomllib
 from pathlib import Path
+from typing import Never
 
 import pytest
 from fastapi.testclient import TestClient
@@ -104,7 +105,7 @@ def test_io_failure_returns_safe_error(
 ) -> None:
     client, _, _ = integration
 
-    def fail(*args: object):
+    def fail(*args: object) -> Never:
         raise PermissionError("integration-secret")
 
     monkeypatch.setattr(codex_integration, "configure", fail)

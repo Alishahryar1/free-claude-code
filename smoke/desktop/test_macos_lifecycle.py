@@ -40,13 +40,13 @@ def wait_status(port: int, *, previous: str | None = None):
     raise AssertionError("FCC did not serve a new running instance")
 
 
-def command(output: Path, action: str):
+def command(output: Path, action: str) -> None:
     pending = output.with_suffix(".next-command")
     pending.write_text(action)
     pending.replace(output.with_suffix(".command"))
 
 
-def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop):
+def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> None:
     installed = installed_desktop
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))

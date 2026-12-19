@@ -32,7 +32,7 @@ def test_native_fallback_applies_selected_effort_after_passthrough_primary(
 ) -> None:
     sent = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(200, json=model_metadata() | {"id": "backup"})
         body = decode_object(request.content)
@@ -86,7 +86,7 @@ def test_native_ingress_preserves_extensions_and_bypasses_local_processing() -> 
     beta = "dangerous-tool-use-2026-09-03"
     results = [{"type": "dangerous_tool_use", "tool_use_id": "tool_1"}]
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         assert request.headers["anthropic-beta"] == beta
         sent.append(decode_object(request.content))
         return httpx.Response(
@@ -155,7 +155,7 @@ def test_only_native_anthropic_relays_server_review_results(
     delta["safeguard_results"] = results
     object_payload(delta["delta"])["safeguard_results"] = results
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         assert ("safeguards" in decode_object(request.content)) == native
         assert (beta in request.headers.get("anthropic-beta", "")) == native
         return httpx.Response(
@@ -195,7 +195,7 @@ def test_only_native_anthropic_relays_server_review_results(
 def test_native_ingress_forwards_system_turns_for_upstream_to_judge() -> None:
     sent = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         sent.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -234,7 +234,7 @@ def test_native_ingress_forwards_system_turns_for_upstream_to_judge() -> None:
 def test_native_fallback_excludes_compatibility_and_preserves_alias() -> None:
     sent = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         body = decode_object(request.content)
         sent.append(body)
         if body["model"] == "primary":
@@ -289,7 +289,7 @@ def test_leading_pings_allow_exhausted_primary_to_reach_native_fallback() -> Non
     calls = []
     wires = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         model = decode_object(request.content)["model"]
         calls.append(model)
         events: list[JsonObject] = (
@@ -331,7 +331,7 @@ def test_stream_failure_after_metadata_exhausts_then_uses_fallback() -> None:
 
     requests = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         return httpx.Response(
             200,
@@ -403,7 +403,7 @@ def test_native_model_catalog_does_not_advertise_ignored_thinking_variant(
 def test_native_proxy_auth_remains_separate_from_upstream_key() -> None:
     calls = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             200, json={"stop_reason": "end_turn", "type": "message", "content": []}
@@ -443,7 +443,7 @@ def test_compatibility_primary_keeps_conversion_when_anthropic_is_fallback() -> 
 
     sent = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(200, json=metadata("backup", True))
         sent.append(decode_object(request.content))

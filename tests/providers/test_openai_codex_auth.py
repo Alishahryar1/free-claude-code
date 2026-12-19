@@ -4,6 +4,7 @@ import json
 import os
 import stat
 from pathlib import Path
+from typing import Never
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
@@ -62,7 +63,7 @@ def test_saved_connection_inspection_has_no_client_or_write_side_effects(
     path = tmp_path / "openai.json"
     monkeypatch.setattr(openai_auth, "openai_auth_path", lambda: path)
 
-    def forbidden(*args: object, **kwargs: object):
+    def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail("saved inspection must not construct an HTTP client")
 
     monkeypatch.setattr(openai_auth.httpx, "AsyncClient", forbidden)
@@ -478,7 +479,7 @@ async def test_close_waits_for_pending_login_resource_cleanup(
         def __init__(self) -> None:
             self.closed = False
 
-        async def wait(self):
+        async def wait(self) -> None:
             await asyncio.Event().wait()
 
         async def close(self) -> None:

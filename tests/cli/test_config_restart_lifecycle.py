@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from typing import Never
 
 import httpx
 import pytest
@@ -63,7 +64,7 @@ def test_harness_waits_through_owner_apply_restart(
         )
         monkeypatch.setattr(manager, "start_model_list_refresh", lambda: None)
 
-        def replace_start_pass(*args: object, **kwargs: object):
+        def replace_start_pass(*args: object, **kwargs: object) -> None:
             return None
 
         monkeypatch.setattr(manager, "_start_pass", replace_start_pass)
@@ -104,7 +105,7 @@ def test_harness_waits_through_owner_apply_restart(
     monkeypatch.setattr(common, "PROXY_PREFLIGHT_TIMEOUT_SECONDS", 0.1)
     monkeypatch.setattr(common, "SERVER_STARTUP_POLL_SECONDS", 0.01)
 
-    def unexpected_spawn(_env):
+    def unexpected_spawn(_env) -> Never:
         pytest.fail("The existing FCC process must own its restart")
 
     monkeypatch.setattr(common, "_spawn_server", unexpected_spawn)
@@ -146,17 +147,17 @@ def test_harness_waits_through_owner_apply_restart(
             self.stopped = threading.Event()
             trays.append(self)
 
-        def run(self, setup: Callable[[], None]):
+        def run(self, setup: Callable[[], None]) -> None:
             setup()
             assert self.stopped.wait(20)
 
-        def stop(self):
+        def stop(self) -> None:
             self.stopped.set()
 
     errors = []
     supervisor = commands.ServerSupervisor(console_logging=False)
 
-    def serve_terminal():
+    def serve_terminal() -> None:
         try:
             supervisor.run(open_admin_browser=False)
         except BaseException as exc:
@@ -171,7 +172,7 @@ def test_harness_waits_through_owner_apply_restart(
     try:
         with httpx.Client(trust_env=False, timeout=1) as client:
 
-            def code_ready(on_port: int):
+            def code_ready(on_port: int) -> None:
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     response = client.get(
@@ -259,7 +260,7 @@ def test_supervised_http_apply_finishes_and_reconnects(
         )
         monkeypatch.setattr(manager, "start_model_list_refresh", lambda: None)
 
-        def replace_start_pass(*args: object, **kwargs: object):
+        def replace_start_pass(*args: object, **kwargs: object) -> None:
             return None
 
         monkeypatch.setattr(manager, "_start_pass", replace_start_pass)
@@ -288,7 +289,7 @@ def test_supervised_http_apply_finishes_and_reconnects(
     supervisor = commands.ServerSupervisor(console_logging=False)
     errors = []
 
-    def serve():
+    def serve() -> None:
         try:
             supervisor.run(open_admin_browser=False)
         except BaseException as exc:
@@ -303,7 +304,7 @@ def test_supervised_http_apply_finishes_and_reconnects(
         self: ManagedConfigStore,
         values: Mapping[str, str],
         expected: ManagedConfigSnapshot | None = None,
-    ):
+    ) -> None:
         entered.set()
         assert release.wait(10)
         commit(self, values, expected)

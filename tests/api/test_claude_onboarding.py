@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Never
 from unittest.mock import AsyncMock
 
 import pytest
@@ -129,7 +130,7 @@ def test_io_failure_returns_safe_error(
 ) -> None:
     client, _, path = onboarding
 
-    def fail(*args: object):
+    def fail(*args: object) -> Never:
         raise PermissionError("onboarding-secret")
 
     monkeypatch.setattr(claude_onboarding, "complete" if action else "status", fail)

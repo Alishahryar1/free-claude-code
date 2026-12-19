@@ -407,7 +407,7 @@ async def test_chat_stream_preserves_reasoning_tools_and_usage(wire: str) -> Non
         },
     ]
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         frames = [
             {

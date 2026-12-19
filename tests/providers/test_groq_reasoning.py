@@ -112,7 +112,7 @@ async def _drain(
     provider: GroqProvider,
     reasoning: ReasoningPolicy,
     request: MessagesRequest | None = None,
-):
+) -> None:
     request = request or _request()
     _ = [
         frame

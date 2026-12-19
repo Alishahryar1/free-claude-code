@@ -1,6 +1,7 @@
 """Tests that API and SSE logging avoid raw sensitive payloads by default."""
 
 import logging
+from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -131,7 +132,7 @@ async def test_create_message_unexpected_error_default_logs_exclude_exception_te
 
     mock_provider = MagicMock()
 
-    def stream_boom(*_a, **_kw):
+    def stream_boom(*_a, **_kw) -> Never:
         raise RuntimeError(secret)
 
     mock_provider.stream_messages = stream_boom
@@ -174,7 +175,7 @@ async def test_create_message_unexpected_error_terminal_json_ignores_status_code
     settings = Settings()
     mock_provider = MagicMock()
 
-    def stream_boom(*_a, **_kw):
+    def stream_boom(*_a, **_kw) -> Never:
         raise WeirdError("no")
 
     mock_provider.stream_messages = stream_boom
@@ -234,7 +235,7 @@ def test_count_tokens_unexpected_error_default_logs_exclude_exception_text() -> 
     assert settings.log_api_error_tracebacks is False
     secret = "count-tokens-leak-xyz"
 
-    def boom(*_a, **_kw):
+    def boom(*_a, **_kw) -> Never:
         raise ValueError(secret)
 
     service = TokenCountHandler(

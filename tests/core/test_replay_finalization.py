@@ -1,5 +1,6 @@
 """Only actual replay fields are sealed against the published response."""
 
+from typing import Never
 from weakref import ref
 
 import pytest
@@ -47,7 +48,7 @@ def test_terminal_snapshot_reuses_sealed_carrier() -> None:
     }
 
     # A later snapshot must not re-read now-protected public output.
-    def unexpected():
+    def unexpected() -> Never:
         raise AssertionError("Replay was already finalized")
 
     assert finalize_replay(completed, unexpected, cache)
@@ -65,7 +66,7 @@ def test_carrier_looking_answer_text_is_not_interpreted() -> None:
         "delta": {"type": "text_delta", "text": "fcc:history:v1:not-a-carrier"},
     }
 
-    def unexpected():
+    def unexpected() -> Never:
         raise AssertionError("Ordinary text is not replay metadata")
 
     assert not finalize_replay(object_payload(payload), unexpected, {})

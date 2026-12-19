@@ -24,7 +24,7 @@ async def admit(controller: ProviderAdmissionController):
     )
 
 
-async def completed(controller: ProviderAdmissionController):
+async def completed(controller: ProviderAdmissionController) -> None:
     attempt = await admit(controller)
     await attempt.accept()
     await attempt.aclose()

@@ -52,7 +52,7 @@ async def test_supervisor_drains_admin_event_feed_without_forced_cancellation(
 
     monkeypatch.setattr(commands, "load_server_settings", lambda: settings)
 
-    def callback(*args: object, **kwargs: object):
+    def callback(*args: object, **kwargs: object) -> None:
         return None
 
     monkeypatch.setattr(

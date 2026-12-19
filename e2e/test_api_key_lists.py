@@ -18,7 +18,7 @@ from free_claude_code.providers.credential_validation import (
 from tests.wire_payload import array_payload, object_array, response_object
 
 
-def add_key(dialog: Locator, value: str):
+def add_key(dialog: Locator, value: str) -> None:
     dialog.get_by_role("button", name="Add key", exact=True).click()
     inputs = dialog.locator(".api-key-row input")
     inputs.last.fill(value)
@@ -26,7 +26,7 @@ def add_key(dialog: Locator, value: str):
 
 def test_keyboard_reorder_replace_remove_and_reopen_preserve_saved_keys(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     dialog = open_provider(page, "nvidia_nim")
     for value in ("first-secret", "second-secret", "third-secret"):
@@ -65,7 +65,7 @@ def test_keyboard_reorder_replace_remove_and_reopen_preserve_saved_keys(
 
 def test_adding_row_finishes_move_before_next_keyboard_cancel(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "draft-first")
@@ -99,7 +99,7 @@ def test_adding_row_finishes_move_before_next_keyboard_cancel(
 
 def test_actual_drag_reorders_without_exposing_saved_values(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     dialog = open_provider(page, "nvidia_nim")
     for value in ("drag-first", "drag-second", "drag-third"):
@@ -128,7 +128,7 @@ def test_actual_drag_reorders_without_exposing_saved_values(
 
 def test_blank_duplicates_and_cancel_preserve_the_whole_draft(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "same-key")
@@ -145,7 +145,7 @@ def test_blank_duplicates_and_cancel_preserve_the_whole_draft(
 
 def test_warning_save_refreshes_masks_and_is_clean_then_rechecks_retained_rows(
     page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+) -> None:
     checked = []
 
     async def warnings(settings: object, submissions: Sequence[CredentialSubmission]):
@@ -196,7 +196,7 @@ def test_warning_save_refreshes_masks_and_is_clean_then_rechecks_retained_rows(
 )
 def test_process_owned_list_disables_all_editing_controls(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     dialog = open_provider(page, "nvidia_nim")
     expect(dialog.locator(".api-key-row input")).to_have_count(2)
@@ -208,7 +208,7 @@ def test_process_owned_list_disables_all_editing_controls(
 
 def test_conflict_preserves_draft_and_reopening_loads_fresh_references(
     page: Page, admin_base_url: str
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     dialog = open_provider(page, "nvidia_nim")
     add_key(dialog, "stale-draft")
@@ -243,7 +243,7 @@ def test_either_shared_provider_edits_the_same_ordered_list(
     tmp_path: Path,
     provider_pair: tuple[str, str],
     key: str,
-):
+) -> None:
     page.goto(admin_base_url + "/admin")
     dialog = open_provider(page, provider_pair[0])
     add_key(dialog, "shared-first")
@@ -266,7 +266,7 @@ def test_either_shared_provider_edits_the_same_ordered_list(
 
 def test_long_list_scrolls_and_escape_cancels_only_the_keyboard_move(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     page.set_viewport_size({"width": 1280, "height": 720})
     page.goto(admin_base_url + "/admin")
     dialog = open_provider(page, "nvidia_nim")
@@ -301,7 +301,7 @@ def test_long_list_scrolls_and_escape_cancels_only_the_keyboard_move(
 
 def test_custom_warning_save_and_rename_retain_masked_rows(
     page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+) -> None:
     async def unavailable(
         settings: object, submissions: Sequence[CredentialSubmission]
     ):
@@ -348,7 +348,7 @@ def test_custom_warning_save_and_rename_retain_masked_rows(
 
 def test_saved_warning_followed_by_reload_failure_requires_fresh_masks(
     page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     async def unavailable(
         settings: object, submissions: Sequence[CredentialSubmission]
     ):

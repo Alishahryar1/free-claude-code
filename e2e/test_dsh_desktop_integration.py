@@ -34,7 +34,7 @@ def install(tmp_path: Path):
 
 def test_connect_disconnect_preserves_native_settings(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     home = install(tmp_path)
     patch = home / "profiles/desktop/cordis.patch.yml"
     patch.write_text("- id: unrelated\n  config: {keep: unchanged}\n")
@@ -69,7 +69,7 @@ def test_connect_disconnect_preserves_native_settings(
 
 def test_setup_error_and_retry_remain_in_dialog(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     page.goto(admin_base_url + "/admin/integrations")
     opener = page.locator("#openDshDesktopIntegration")
     expect(opener).to_have_text("Connect")
@@ -86,7 +86,7 @@ def test_setup_error_and_retry_remain_in_dialog(
 
 def test_superseded_connect_notice_matches_real_disconnect(
     page: Page, admin_base_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     from contextlib import asynccontextmanager
 
     from free_claude_code.runtime.integration_service import IntegrationService
@@ -141,7 +141,7 @@ def test_superseded_connect_notice_matches_real_disconnect(
 
 def test_changed_fcc_setting_shows_connect_and_is_replaced(
     page: Page, admin_base_url: str, tmp_path: Path
-):
+) -> None:
     home = install(tmp_path)
     page.goto(admin_base_url + "/admin/integrations")
     opener = page.locator("#openDshDesktopIntegration")

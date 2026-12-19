@@ -3,6 +3,7 @@ import json
 import os
 import tomllib
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -408,7 +409,7 @@ def test_desktop_policy_or_access_failure_preserves_recovery_data(
 ) -> None:
     paths.desktop.mkdir()
 
-    def fail():
+    def fail() -> Never:
         raise error("private-policy-data")
 
     monkeypatch.setattr(claude_desktop_integration, "check_unmanaged", fail)

@@ -14,7 +14,7 @@ def discard_passed_artifacts(
 ) -> ArtifactsRecorder:
     record_context = recorder.on_will_close_browser_context
 
-    def close_context(context: BrowserContext | Mock):
+    def close_context(context: BrowserContext | Mock) -> None:
         report: object = getattr(request.node, "rep_call", None)
         passed: object = getattr(report, "passed", None)
         if (

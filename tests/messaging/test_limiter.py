@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Callable
+from typing import Never
 
 import pytest
 import pytest_asyncio
@@ -130,7 +131,7 @@ class TestMessagingRateLimiter:
         limiter = self.create_limiter(rate_limit=1, rate_window=1.0)
         call_count = 0
 
-        async def mock_fail():
+        async def mock_fail() -> Never:
             nonlocal call_count
             call_count += 1
             raise PlatformRateLimited(1)
@@ -159,7 +160,7 @@ class TestMessagingRateLimiter:
         """Only a typed platform rate limit pauses; error text does not."""
         limiter = self.create_limiter(rate_limit=1, rate_window=1.0)
 
-        async def mock_flood():
+        async def mock_flood() -> Never:
             raise Exception("Flood wait: retry after 2 seconds")
 
         with contextlib.suppress(Exception):
@@ -172,7 +173,7 @@ class TestMessagingRateLimiter:
         """Non-flood exception doesn't trigger pause."""
         limiter = self.create_limiter(rate_limit=1, rate_window=1.0)
 
-        async def mock_error():
+        async def mock_error() -> Never:
             raise ValueError("some regular error")
 
         with contextlib.suppress(ValueError):
@@ -217,7 +218,7 @@ class TestMessagingRateLimiter:
         async def ok_task():
             return "ok"
 
-        async def fail_task():
+        async def fail_task() -> Never:
             raise RuntimeError("last task failed")
 
         future1 = asyncio.create_task(limiter.enqueue(ok_task, dedup_key="fail_key"))
@@ -235,10 +236,10 @@ class TestMessagingRateLimiter:
         """fire_and_forget logs its own failure and does not re-raise."""
         limiter = self.create_limiter(rate_limit=1, rate_window=1.0)
 
-        async def failing_enqueue(func: object, dedup_key: object = None):
+        async def failing_enqueue(func: object, dedup_key: object = None) -> Never:
             raise ValueError("secret upstream detail")
 
-        async def task():
+        async def task() -> None:
             return None
 
         # Fail before the worker sees the task, so only fire_and_forget can log.
@@ -257,7 +258,7 @@ class TestMessagingRateLimiter:
         limiter = self.create_limiter(rate_limit=10, rate_window=1.0)
         calls = 0
 
-        async def fail_task():
+        async def fail_task() -> Never:
             nonlocal calls
             calls += 1
             raise ConnectionError("connect failed")

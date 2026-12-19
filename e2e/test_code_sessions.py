@@ -32,7 +32,7 @@ def test_model_picker_uses_application_order_and_keeps_configured_selection(
     tmp_path: Path,
     code_control: CodeControl,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     from free_claude_code.application.model_metadata import ProviderModelInfo
     from free_claude_code.config.settings import Settings
     from free_claude_code.runtime.codex_app_server import CodexHarnessFactory
@@ -71,7 +71,7 @@ def test_model_picker_uses_application_order_and_keeps_configured_selection(
 
 def test_catalog_growth_preserves_open_search_selection_and_draft(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     code_control.harness.configurations.update({"provider/model-two": "two"})
     create_session(page, admin_base_url, tmp_path)
     expect(page.locator("#codeSend")).to_be_disabled()
@@ -106,7 +106,7 @@ def test_five_header_controls_fit_without_hiding_composer(
     tmp_path: Path,
     code_control: CodeControl,
     width: int,
-):
+) -> None:
     page.set_viewport_size({"width": width, "height": 900})
     create_session(page, admin_base_url, tmp_path)
     expect(page.locator("#codeMode")).to_be_enabled()
@@ -134,7 +134,7 @@ def test_context_usage_is_live_persistent_and_uses_only_raw_provider_capacity(
     tmp_path: Path,
     code_control: CodeControl,
     width: int,
-):
+) -> None:
     code_control.harness.context_windows["provider/model"] = 100_000
     code_control.harness.configurations["provider/unknown"] = "unknown"
     page.set_viewport_size({"width": width, "height": 900})
@@ -180,7 +180,7 @@ def test_context_usage_is_live_persistent_and_uses_only_raw_provider_capacity(
 
 def test_delayed_settings_response_cannot_replace_newer_context_usage(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     code_control.harness.context_windows["provider/model"] = 100_000
     create_session(page, admin_base_url, tmp_path)
     send(page, "Start")
@@ -223,7 +223,7 @@ def test_header_provider_draft_and_mode_sync(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     code_control.harness.configurations.update(
         {"other/vendor/model": "other", "other/second": "second"}
     )
@@ -271,7 +271,7 @@ def test_unfinished_provider_selection_is_discarded_without_losing_message(
     tmp_path: Path,
     code_control: CodeControl,
     reset: str,
-):
+) -> None:
     code_control.harness.configurations["other/model"] = "other"
     url = create_session(page, admin_base_url, tmp_path)
     second = context.new_page()
@@ -298,7 +298,7 @@ def test_provider_change_in_another_tab_closes_old_model_options(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     code_control.harness.configurations["other/model"] = "other"
     url = create_session(page, admin_base_url, tmp_path)
     second = context.new_page()
@@ -318,7 +318,7 @@ def test_provider_change_in_another_tab_closes_old_model_options(
 
 def test_failed_mode_patch_restores_saved_controls_and_keeps_draft(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     path = f"**/admin/api/code/sessions/{url.rsplit('/', 1)[1]}"
     page.route(
@@ -343,7 +343,7 @@ def test_review_updates_inline_and_unfinished_review_settles_after_restart_view(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "Review a command")
     connection = code_control.connection()
@@ -413,7 +413,7 @@ def test_child_review_outlives_parent_and_updates_in_place_in_both_tabs(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "Delegate work")
     connection = code_control.connection()
@@ -493,7 +493,7 @@ def test_pending_child_review_outside_page_survives_refresh_in_both_tabs(
     delivery: str,
     status: str,
     title: str,
-):
+) -> None:
     control_feed(page)
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "Delegate")
@@ -572,7 +572,7 @@ def test_reobserved_child_review_outside_page_appears_without_refresh(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "Delegate")
     first = code_control.connection()
@@ -627,7 +627,7 @@ def test_child_review_liveness_ignores_an_older_detail_snapshot(
     tmp_path: Path,
     code_control: CodeControl,
     change: str,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "Delegate")
     connection = code_control.connection()
@@ -662,7 +662,7 @@ def create_session(page: Page, base_url: str, directory: Path):
     return page.url
 
 
-def send(page: Page, text: str):
+def send(page: Page, text: str) -> None:
     page.get_by_role("textbox", name="Message", exact=True).fill(text)
     page.get_by_role("button", name="Send", exact=True).click()
     expect(page.get_by_role("button", name="Stop", exact=True)).to_be_visible()
@@ -676,10 +676,10 @@ def open_creation(page: Page, base_url: str):
 
 def test_settings_apply_preserves_open_creation_and_picker(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     pending = []
 
-    def capture_apply(route: Route):
+    def capture_apply(route: Route) -> None:
         pending.append(route)
         page.evaluate("window.applyRequestIntercepted = true")
 
@@ -724,7 +724,7 @@ def test_picker_preserves_line_breaks_in_hint_and_submission(
     code_control: CodeControl,
     suffix: str,
     display: str,
-):
+) -> None:
     selected = str(tmp_path / f"project{suffix}")
     form = open_creation(page, admin_base_url)
     folder = form.get_by_role("textbox", name="Folder", exact=True)
@@ -754,7 +754,7 @@ def test_replacing_line_break_selection_uses_the_new_path(
     tmp_path: Path,
     code_control: CodeControl,
     replacement: str,
-):
+) -> None:
     form = open_creation(page, admin_base_url)
     folder = form.get_by_role("textbox", name="Folder", exact=True)
     browse = form.get_by_role("button", name="Browse…", exact=True)
@@ -793,7 +793,7 @@ def test_replacing_line_break_selection_uses_the_new_path(
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows forbids CR/LF in names")
 def test_picker_creates_in_selected_folder_not_its_line_break_free_neighbor(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     selected = tmp_path / "project\r\nA"
     selected.mkdir()
     (tmp_path / "projectA").mkdir()
@@ -817,7 +817,7 @@ def test_browse_fills_only_its_tab_and_waits_for_create(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     second = context.new_page()
     try:
         other = open_creation(second, admin_base_url)
@@ -875,7 +875,7 @@ def test_picker_cancel_or_error_preserves_manual_entry(
     tmp_path: Path,
     code_control: CodeControl,
     failure: bool,
-):
+) -> None:
     form = open_creation(page, admin_base_url)
     folder = form.get_by_role("textbox", name="Folder", exact=True)
     folder.fill(str(tmp_path))
@@ -899,7 +899,7 @@ def test_picker_cancel_or_error_preserves_manual_entry(
 @pytest.mark.parametrize("leave", ["cancel", "escape", "refresh", "navigate", "view"])
 def test_dismissing_creation_closes_native_picker(
     page: Page, admin_base_url: str, code_control: CodeControl, leave: str
-):
+) -> None:
     form = open_creation(page, admin_base_url)
     form.get_by_role("button", name="Browse…", exact=True).click()
     call = code_control.run(code_control.folder_picker.calls.get())
@@ -922,7 +922,7 @@ def test_dismissing_creation_closes_native_picker(
 
 def test_closed_form_ignores_a_late_picker_response(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     form = open_creation(page, admin_base_url)
     page.evaluate("""() => {
       const original = window.fetch;
@@ -953,7 +953,7 @@ def test_existing_session_keeps_streaming_while_folder_picker_is_open(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "Keep running")
     connection = code_control.connection()
@@ -980,7 +980,7 @@ def test_existing_session_keeps_streaming_while_folder_picker_is_open(
         observer.close()
 
 
-def pause_clock(page: Page):
+def pause_clock(page: Page) -> None:
     # Freeze wall time first so pausing cannot target the past on a busy runner.
     page.clock.set_fixed_time(1000)
     page.clock.pause_at(1000)
@@ -995,7 +995,7 @@ def test_thinking_fills_quiet_gaps_without_changing_transcript(
     tmp_path: Path,
     code_control: CodeControl,
     terminal: RunStatus,
-):
+) -> None:
     create_session(page, admin_base_url, tmp_path)
     pause_clock(page)
     send(page, "Inspect this project")
@@ -1056,7 +1056,7 @@ def test_recovered_output_restarts_thinking_quiet_interval(
     code_control: CodeControl,
     quiet_elapsed: int,
     recovered_item: str,
-):
+) -> None:
     control_feed(page)
     create_session(page, admin_base_url, tmp_path)
     pause_clock(page)
@@ -1089,7 +1089,7 @@ def test_recovered_output_restarts_thinking_quiet_interval(
 
 def test_thinking_respects_prompts_refresh_navigation_and_stop(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     control_feed(page)
     url = create_session(page, admin_base_url, tmp_path)
     pause_clock(page)
@@ -1152,13 +1152,13 @@ def test_thinking_respects_prompts_refresh_navigation_and_stop(
     expect(page.locator("#codeActivity")).to_be_hidden()
 
 
-async def release_interrupt(code_control: CodeControl):
+async def release_interrupt(code_control: CodeControl) -> None:
     code_control.harness.interrupt_gate.set()
 
 
 def test_thinking_preserves_expanded_items_and_scroll_position(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     create_session(page, admin_base_url, tmp_path)
     pause_clock(page)
     send(page, "Inspect")
@@ -1195,7 +1195,7 @@ def test_thinking_preserves_expanded_items_and_scroll_position(
 
 def test_deletion_error_stays_beside_delete_and_survives_refresh(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     create_session(page, admin_base_url, tmp_path)
     send(page, "Inspect")
     connection = code_control.connection()
@@ -1223,7 +1223,7 @@ def test_code_streams_survive_refresh_and_all_viewers_leaving(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "Inspect this project")
     connection = code_control.connection()
@@ -1271,7 +1271,7 @@ def test_prompt_claim_syncs_tabs_and_stop_keeps_output(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "Run a command")
     connection = code_control.connection()
@@ -1311,7 +1311,7 @@ def test_prompt_claim_syncs_tabs_and_stop_keeps_output(
 
 def test_old_detail_cannot_replace_streamed_output(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "Keep the latest output")
     connection = code_control.connection()
@@ -1351,7 +1351,7 @@ def test_competing_tabs_keep_the_rejected_draft(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     second = context.new_page()
     try:
@@ -1388,7 +1388,7 @@ def test_competing_tabs_keep_the_rejected_draft(
 
 def test_lost_send_response_keeps_later_typing_and_does_not_replay(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     create_session(page, admin_base_url, tmp_path)
     page.evaluate("""() => {
       const original = window.fetch;
@@ -1422,7 +1422,7 @@ def test_rename_and_delete_sync_library_without_touching_project(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     project = tmp_path / "project.txt"
     project.write_text("unchanged")
@@ -1450,7 +1450,7 @@ def test_answered_question_keeps_its_place_across_turns_tabs_and_refresh(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "First request")
     connection = code_control.connection()
@@ -1477,7 +1477,7 @@ def test_answered_question_keeps_its_place_across_turns_tabs_and_refresh(
         "question-without-a-native-transcript-item",
     )
 
-    async def ask():
+    async def ask() -> None:
         connection.requests[7] = prompt
         await connection.sink(
             HarnessEvent(
@@ -1531,7 +1531,7 @@ def test_answered_question_keeps_its_place_across_turns_tabs_and_refresh(
 
 def test_question_input_survives_streaming_and_secret_answer_is_not_stored(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     control_feed(page)
     create_session(page, admin_base_url, tmp_path)
     send(page, "Ask me a question")
@@ -1562,7 +1562,7 @@ def test_question_input_survives_streaming_and_secret_answer_is_not_stored(
         "turn-1",
     )
 
-    async def ask():
+    async def ask() -> None:
         connection.requests[7] = prompt
         await connection.sink(
             HarnessEvent(
@@ -1625,8 +1625,8 @@ def test_question_input_survives_streaming_and_secret_answer_is_not_stored(
     )
 
 
-def delete_from_other_client(code_control: CodeControl, session_id: str):
-    async def remove():
+def delete_from_other_client(code_control: CodeControl, session_id: str) -> None:
+    async def remove() -> None:
         detail = await code_control.service.get_detail(session_id)
         await code_control.service.delete_session(session_id, detail.session.revision)
         await code_control.service.wait_idle(session_id)
@@ -1634,7 +1634,7 @@ def delete_from_other_client(code_control: CodeControl, session_id: str):
     code_control.run(remove())
 
 
-def hold_deleted_detail(page: Page, code_control: CodeControl, session_id: str):
+def hold_deleted_detail(page: Page, code_control: CodeControl, session_id: str) -> None:
     page.evaluate("window.dropCodeEvents = ['session.deleted']")
     delete_from_other_client(code_control, session_id)
     endpoint = f"/admin/api/code/sessions/{session_id}"
@@ -1653,7 +1653,7 @@ def test_hidden_code_removal_preserves_providers_and_deleted_history(
     tmp_path: Path,
     code_control: CodeControl,
     source: str,
-):
+) -> None:
     control_feed(page)
     url = create_session(page, admin_base_url, tmp_path)
     session_id = url.rsplit("/", 1)[1]
@@ -1706,7 +1706,7 @@ def test_visible_code_removal_replaces_history(
     tmp_path: Path,
     code_control: CodeControl,
     source: str,
-):
+) -> None:
     control_feed(page)
     url = create_session(page, admin_base_url, tmp_path)
     session_id = url.rsplit("/", 1)[1]
@@ -1747,7 +1747,7 @@ def test_code_removal_does_not_redirect_another_code_session(
     tmp_path: Path,
     code_control: CodeControl,
     source: str,
-):
+) -> None:
     control_feed(page)
     url = create_session(page, admin_base_url, tmp_path)
     session_id = url.rsplit("/", 1)[1]
@@ -1783,7 +1783,7 @@ def test_code_removal_does_not_redirect_another_code_session(
     expect(composer).to_have_value("Keep B's draft")
 
 
-def control_feed(page: Page):
+def control_feed(page: Page) -> None:
     page.add_init_script("""(() => {
       const Native = window.EventSource;
       window.EventSource = class extends Native {
@@ -1808,7 +1808,7 @@ def control_feed(page: Page):
     })();""")
 
 
-def hold_code_reads(page: Page, endpoint: str | None = None):
+def hold_code_reads(page: Page, endpoint: str | None = None) -> None:
     page.evaluate(
         """endpoint => {
       const original = window.fetch;
@@ -1855,7 +1855,7 @@ def test_effort_options_persist_and_reach_the_harness(
     tmp_path: Path,
     code_control: CodeControl,
     choice: str,
-):
+) -> None:
     create_session(page, admin_base_url, tmp_path)
     effort = page.get_by_role("combobox", name="Effort", exact=True)
     expect(effort.locator("option")).to_have_text(
@@ -1881,7 +1881,7 @@ def test_off_clears_effort_when_reasoning_becomes_unavailable(
     admin_base_url: str,
     tmp_path: Path,
     code_control: CodeControl,
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     effort = page.locator("#codeReasoning")
     with page.expect_response(
@@ -1946,7 +1946,7 @@ def test_library_reconnect_retires_missed_completion_and_loads_real_outcome(
     tmp_path: Path,
     code_control: CodeControl,
     status: RunStatus,
-):
+) -> None:
     control_feed(page)
     create_session(page, admin_base_url, tmp_path)
     send(page, "Cached task")
@@ -1999,7 +1999,7 @@ def test_new_run_survives_delayed_reconnect_reads(
     tmp_path: Path,
     code_control: CodeControl,
     snapshot_active: bool,
-):
+) -> None:
     control_feed(page)
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "First run")
@@ -2038,7 +2038,7 @@ def test_stale_ready_snapshot_preserves_newer_activity(
     tmp_path: Path,
     code_control: CodeControl,
     source: str,
-):
+) -> None:
     control_feed(page)
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "First run")
@@ -2077,7 +2077,7 @@ def test_stale_ready_snapshot_preserves_newer_activity(
 @pytest.mark.parametrize("endpoint", ["sessions", "bootstrap"])
 def test_first_http_sync_failure_recovers_without_reloading(
     page: Page, admin_base_url: str, endpoint: str
-):
+) -> None:
     page.add_init_script(
         """(endpoint => {
       const original = window.fetch;
@@ -2102,8 +2102,8 @@ def test_first_http_sync_failure_recovers_without_reloading(
 
 def test_unavailable_feed_shows_reason_and_clears_it_on_recovery(
     page: Page, admin_base_url: str, code_control: CodeControl
-):
-    async def availability(available: bool):
+) -> None:
+    async def availability(available: bool) -> None:
         await code_control.service.start()
         code_control.service._accepting = available
         code_control.service._message = (
@@ -2121,7 +2121,7 @@ def test_unavailable_feed_shows_reason_and_clears_it_on_recovery(
 
 def test_reconnect_retires_out_of_page_prompt_without_discarding_live_form_input(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     control_feed(page)
     create_session(page, admin_base_url, tmp_path)
     send(page, "Work")
@@ -2149,7 +2149,7 @@ def test_reconnect_retires_out_of_page_prompt_without_discarding_live_form_input
 
 def test_failed_reply_stays_after_its_output_once_and_not_in_composer(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     send(page, "First")
     connection = code_control.connection()
@@ -2189,7 +2189,7 @@ def test_model_effort_picker_syncs_tabs_and_keeps_missing_selection(
     tmp_path: Path,
     code_control: CodeControl,
     refresh_first: bool,
-):
+) -> None:
     code_control.harness.configurations["provider/other"] = "other"
     url = create_session(page, admin_base_url, tmp_path)
     second = context.new_page()
@@ -2227,7 +2227,7 @@ def test_model_effort_picker_syncs_tabs_and_keeps_missing_selection(
 
 def test_library_reconnect_removes_missed_deletion_and_searches_beyond_first_page(
     page: Page, admin_base_url: str, tmp_path: Path, code_control: CodeControl
-):
+) -> None:
     control_feed(page)
 
     # Start the isolated service before seeding it.
@@ -2252,7 +2252,7 @@ def test_library_reconnect_removes_missed_deletion_and_searches_beyond_first_pag
     expect(page.locator(".session-card")).to_contain_text("Needle project")
     page.evaluate("window.dropCodeEvents = ['session.deleted']")
 
-    async def remove_seed():
+    async def remove_seed() -> None:
         detail = await code_control.service.get_detail(session_id)
         await code_control.service.delete_session(session_id, detail.session.revision)
         await code_control.service.wait_idle(session_id)
@@ -2273,7 +2273,7 @@ def test_code_composer_fits_viewport_and_preserves_focus(
     code_control: CodeControl,
     width: int,
     height: int,
-):
+) -> None:
     page.set_viewport_size({"width": width, "height": height})
     create_session(page, admin_base_url, tmp_path)
     composer = page.locator("#codeComposer")

@@ -26,7 +26,7 @@ pytestmark = pytest.mark.asyncio
 OPENCODE_USER_AGENT = "opencode/latest/2.0.10/cli"
 
 
-def successful_response(request: httpx2.Request):
+def successful_response(request: httpx2.Request) -> httpx2.Response:
     body = (
         _responses_event_stream("hello")
         if request.url.path.endswith("/responses")
@@ -59,7 +59,7 @@ async def wire_client(
             )
         return successful_response(request)
 
-    def catalog(request: httpx.Request):
+    def catalog(request: httpx.Request) -> httpx.Response:
         catalog_requests.append(request)
         return httpx.Response(
             200,

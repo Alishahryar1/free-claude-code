@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from copy import deepcopy
+from typing import Never
 
 import pytest
 
@@ -113,7 +114,7 @@ async def consume(body: AsyncIterator[StreamOutput], wire: WireProtocol, public:
     if wire != "gemini":
         return await public_frames(body, wire)
 
-    def fail(error: BaseException):
+    def fail(error: BaseException) -> Never:
         raise error
 
     response = await gemini_sse_streaming_response(

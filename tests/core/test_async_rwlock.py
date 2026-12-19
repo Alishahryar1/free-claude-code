@@ -10,7 +10,7 @@ async def test_readers_overlap_and_writer_waits() -> None:
     lock = AsyncReadWriteLock()
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def reader():
+    async def reader() -> None:
         async with lock.read():
             entered.set()
             await release.wait()
@@ -21,7 +21,7 @@ async def test_readers_overlap_and_writer_waits() -> None:
         async with lock.read():
             writer_entered = asyncio.Event()
 
-            async def writer():
+            async def writer() -> None:
                 async with lock.write():
                     writer_entered.set()
 
@@ -44,14 +44,14 @@ async def test_queued_writer_precedes_later_reader(cancel_writer: bool) -> None:
     queued, entered, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     order = []
 
-    async def writer():
+    async def writer() -> None:
         queued.set()
         async with lock.write():
             order.append("writer")
             entered.set()
             await release.wait()
 
-    async def reader():
+    async def reader() -> None:
         async with lock.read():
             order.append("reader")
 
@@ -92,7 +92,7 @@ async def test_cancelled_queued_access_does_not_strand_waiters(mode: str) -> Non
     lock = AsyncReadWriteLock()
     queued = asyncio.Event()
 
-    async def operation():
+    async def operation() -> None:
         queued.set()
         async with getattr(lock, mode)():
             pytest.fail("Cancelled waiter entered")
@@ -113,7 +113,7 @@ async def test_repeated_cancellation_drains_contended_release(mode: str) -> None
     lock = AsyncReadWriteLock()
     entered, finish = asyncio.Event(), asyncio.Event()
 
-    async def operation():
+    async def operation() -> None:
         async with getattr(lock, mode)():
             entered.set()
             await finish.wait()

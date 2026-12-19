@@ -64,7 +64,7 @@ async def test_tolerant_classifier_corrects_required_reasoning(
 ) -> None:
     bodies = []
 
-    def handler(request: httpx.Request):
+    def handler(request: httpx.Request) -> httpx.Response:
         body = decode_object(request.content)
         bodies.append(body)
         if object_payload(body.get("thinking", {})).get("type") == "disabled":
@@ -296,7 +296,7 @@ async def test_model_metadata_cannot_relax_declared_profile_cap(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,

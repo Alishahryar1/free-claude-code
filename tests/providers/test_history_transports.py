@@ -881,7 +881,7 @@ async def test_successful_fallback_preserves_raw_state_and_gets_unmodified_input
     )
     bodies = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         bodies.append(object_payload(decode_object(request.content)))
         return httpx2.Response(
             200,
