@@ -76,6 +76,9 @@ def _cloudflare_account_api_url(api_root: str | None, account_id: str) -> str:
 class CloudflareChatBehavior(OpenAIChatBehavior):
     """Cloudflare Chat adaptation without HTTP ownership."""
 
+    def __init__(self) -> None:
+        super().__init__(_PROFILE)
+
     @override
     def normalize_chunk(self, chunk: ChatCompletionChunk) -> ChatCompletionChunk:
         choices = []
@@ -140,7 +143,7 @@ class CloudflareProvider(OpenAIChatProvider):
         )
         super().__init__(
             replace(config, base_url=base_url),
-            behavior=CloudflareChatBehavior(_PROFILE),
+            behavior=CloudflareChatBehavior(),
             admission=admission,
             history_cache=history_cache,
         )

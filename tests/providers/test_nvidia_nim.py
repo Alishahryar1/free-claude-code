@@ -26,6 +26,7 @@ from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningP
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.nvidia_nim.client import _PROFILE as NIM_PROFILE
+from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
 from free_claude_code.providers.nvidia_nim.tool_schema import (
     NIM_TOOL_ARGUMENT_ALIASES_KEY,
 )
@@ -995,9 +996,7 @@ async def test_minimax_markup_is_not_a_tool_call(
 
 
 @pytest.mark.asyncio
-async def test_nim_normalization_preserves_reasoning_chunks(
-    nim_provider: NvidiaNimProvider,
-) -> None:
+async def test_nim_normalization_preserves_reasoning_chunks() -> None:
     chunks = [
         _content_chunk(None, reasoning_content=_MINIMAX_MARKUP[:20]),
         _content_chunk(
@@ -1011,7 +1010,7 @@ async def test_nim_normalization_preserves_reasoning_chunks(
 
     normalized = [
         chunk
-        async for chunk in nim_provider._behavior.normalize_stream(
+        async for chunk in NvidiaNimChatBehavior().normalize_stream(
             source(), {"model": "minimaxai/minimax-m3.1-flash"}
         )
     ]

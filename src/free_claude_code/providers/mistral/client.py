@@ -62,6 +62,9 @@ _PROFILE = OpenAIChatProfile(
 class MistralChatBehavior(OpenAIChatBehavior):
     """Mistral Chat adaptation without HTTP ownership."""
 
+    def __init__(self) -> None:
+        super().__init__(_PROFILE)
+
     @property
     @override
     def reasoning_off_fields(self) -> tuple[tuple[str, ...], ...]:
@@ -118,7 +121,7 @@ class MistralProvider(OpenAIChatProvider):
     ):
         super().__init__(
             config,
-            behavior=MistralChatBehavior(_PROFILE),
+            behavior=MistralChatBehavior(),
             admission=admission,
             history_cache=history_cache,
         )

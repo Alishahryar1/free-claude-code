@@ -38,6 +38,9 @@ _REQUEST_POLICY = OpenAIChatRequestPolicy(
 class OpenRouterChatBehavior(OpenAIChatBehavior):
     """OpenRouter Chat adaptation without HTTP ownership."""
 
+    def __init__(self) -> None:
+        super().__init__(_PROFILE)
+
     @override
     def media_rejected(self, error: Exception) -> bool:
         return super().media_rejected(error) or _image_routing_rejected(error)
@@ -88,7 +91,7 @@ class OpenRouterProvider(OpenAIChatProvider):
     ):
         super().__init__(
             config,
-            behavior=OpenRouterChatBehavior(_PROFILE),
+            behavior=OpenRouterChatBehavior(),
             admission=admission,
             history_cache=history_cache,
         )

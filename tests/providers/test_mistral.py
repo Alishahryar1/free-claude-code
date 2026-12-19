@@ -20,6 +20,7 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.mistral import MistralProvider
+from free_claude_code.providers.mistral.client import MistralChatBehavior
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
@@ -129,9 +130,8 @@ def test_build_request_body_basic(mistral_provider: MistralProvider) -> None:
     assert body["reasoning_effort"] == "high"
 
 
-def test_build_request_body_replays_prior_thinking_as_mistral_chunks(
-    mistral_provider: MistralProvider,
-) -> None:
+def test_build_request_body_replays_prior_thinking_as_mistral_chunks() -> None:
+    behavior = MistralChatBehavior()
     req = make_request(
         system=None,
         messages=[
@@ -161,13 +161,13 @@ def test_build_request_body_replays_prior_thinking_as_mistral_chunks(
         ],
     )
 
-    body = messages_chat_body(mistral_provider, req)
+    body = behavior.build_messages_body(req, reasoning=client_reasoning_policy(req))
 
     assert (
         object_payload(array_payload(body["messages"])[0])["reasoning_content"]
         == "Need the tool."
     )
-    body = mistral_provider._behavior.prepare_history_body(
+    body = behavior.prepare_history_body(
         body, ReplayOrigin("MISTRAL", "chat", "", "", "model")
     )
     messages = object_array(body["messages"])
@@ -235,13 +235,7 @@ def test_build_request_body_reasoning_off_uses_native_none() -> None:
 
 
 def test_reasoning_off_keeps_replay_separate_from_new_turn_compute() -> None:
-    provider = MistralProvider(
-        make_provider_config(
-            api_key="test_mistral_key",
-            base_url=MISTRAL_DEFAULT_BASE,
-        ),
-        admission=immediate_admission(),
-    )
+    behavior = MistralChatBehavior()
     req = make_request(
         system=None,
         messages=[
@@ -255,14 +249,14 @@ def test_reasoning_off_keeps_replay_separate_from_new_turn_compute() -> None:
         ],
     )
 
-    body = messages_chat_body(provider, req, reasoning=REASONING_OFF)
+    body = behavior.build_messages_body(req, reasoning=REASONING_OFF)
 
     assert body["reasoning_effort"] == "none"
     assert (
         object_payload(array_payload(body["messages"])[0])["reasoning_content"]
         == "Hidden."
     )
-    body = provider._behavior.prepare_history_body(
+    body = behavior.prepare_history_body(
         body, ReplayOrigin("MISTRAL", "chat", "", "", "model")
     )
     assert object_array(body["messages"])[0]["content"] == [
@@ -914,13 +908,11 @@ async def test_stream_messages_generic_thinking_error_does_not_retry(
     assert "Invalid request sent to provider" in exc_info.value.message
 
 
-def test_retry_body_without_reasoning_returns_none(
-    mistral_provider: MistralProvider,
-) -> None:
+def test_retry_body_without_reasoning_returns_none() -> None:
     body: JsonObject = {"model": "x", "messages": [{"role": "user", "content": "hi"}]}
 
     assert (
-        mistral_provider._behavior.retry_request_body(
+        MistralChatBehavior().retry_request_body(
             _make_bad_request_error("Unsupported field: reasoning_effort"), body
         )
         is None

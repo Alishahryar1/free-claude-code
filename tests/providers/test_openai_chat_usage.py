@@ -47,6 +47,17 @@ from tests.wire_payload import object_payload
 
 
 class _UsageTestBehavior(OpenAIChatBehavior):
+    def __init__(self) -> None:
+        super().__init__(
+            OpenAIChatProfile(
+                OpenAIChatRequestPolicy(
+                    provider_name="USAGE_TEST",
+                    reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
+                ),
+                NO_REASONING,
+            )
+        )
+
     @override
     def build_messages_body(
         self,
@@ -64,15 +75,7 @@ class _UsageTestProvider(OpenAIChatProvider):
                 api_key="test_key",
                 base_url="https://provider.example/v1",
             ),
-            behavior=_UsageTestBehavior(
-                OpenAIChatProfile(
-                    OpenAIChatRequestPolicy(
-                        provider_name="USAGE_TEST",
-                        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
-                    ),
-                    NO_REASONING,
-                )
-            ),
+            behavior=_UsageTestBehavior(),
             admission=immediate_admission(),
         )
 
@@ -204,9 +207,9 @@ def test_usage_int_reads_dict_object_and_model_extra() -> None:
 def test_extracts_standard_chat_cache_write_tokens(
     usage: JsonObject | CompletionUsage | SimpleNamespace | None, expected: int | None
 ) -> None:
-    provider = _UsageTestProvider()
+    behavior = _UsageTestBehavior()
 
-    assert provider._behavior.cache_write_input_tokens(usage) == expected
+    assert behavior.cache_write_input_tokens(usage) == expected
 
 
 @pytest.mark.parametrize(
@@ -295,9 +298,9 @@ def test_extracts_standard_chat_cache_write_tokens(
 def test_maps_standard_chat_cache_usage_to_anthropic_fields(
     usage: JsonObject | CompletionUsage | SimpleNamespace | None, expected: JsonObject
 ) -> None:
-    provider = _UsageTestProvider()
+    behavior = _UsageTestBehavior()
 
-    assert provider._behavior.anthropic_usage_fields(usage) == expected
+    assert behavior.anthropic_usage_fields(usage) == expected
 
 
 @pytest.mark.parametrize(
@@ -350,9 +353,9 @@ def test_maps_standard_chat_cache_usage_to_anthropic_fields(
 def test_ignores_incomplete_or_inconsistent_standard_cache_usage(
     usage: JsonObject | CompletionUsage | SimpleNamespace | None,
 ) -> None:
-    provider = _UsageTestProvider()
+    behavior = _UsageTestBehavior()
 
-    assert provider._behavior.anthropic_usage_fields(usage) == {}
+    assert behavior.anthropic_usage_fields(usage) == {}
 
 
 def test_stream_usage_rejection_matches_usage_option_400() -> None:

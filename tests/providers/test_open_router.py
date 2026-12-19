@@ -20,6 +20,7 @@ from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.failure_reporting import finalize_provider_failure
 from free_claude_code.providers.open_router import OpenRouterProvider
+from free_claude_code.providers.open_router.client import OpenRouterChatBehavior
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
@@ -65,17 +66,18 @@ def routing_error(body: JsonValue, status: int = 404) -> openai.APIStatusError:
     "message", ["No endpoints found that support image input", "Image routing rejected"]
 )
 def test_image_routing_failure_explains_unsupported_input(
-    open_router_provider: OpenRouterProvider, wrapped: bool, message: str
+    wrapped: bool, message: str
 ) -> None:
     body = {**image_routing_error_body(), "message": message}
     error = routing_error({"error": body} if wrapped else body)
-    assert open_router_provider._chat._behavior.media_rejected(error)
+    behavior = OpenRouterChatBehavior()
+    assert behavior.media_rejected(error)
     failure = finalize_provider_failure(
         error,
         provider_name="OPENROUTER",
         read_timeout_s=30,
         request_id="req_image",
-        provider_failure_override=open_router_provider._chat._behavior.failure_override,
+        provider_failure_override=behavior.failure_override,
     )
     assert failure.kind == FailureKind.INVALID_REQUEST
     assert failure.status_code == 400
@@ -113,11 +115,9 @@ def test_image_routing_failure_explains_unsupported_input(
         None,
     ],
 )
-def test_unrelated_routing_errors_keep_shared_policy(
-    open_router_provider: OpenRouterProvider, body: JsonValue
-) -> None:
+def test_unrelated_routing_errors_keep_shared_policy(body: JsonValue) -> None:
     error = routing_error(body)
-    behavior = open_router_provider._chat._behavior
+    behavior = OpenRouterChatBehavior()
     assert behavior.failure_override(error) is None
     assert not behavior.media_rejected(error)
     failure = finalize_provider_failure(
@@ -131,11 +131,9 @@ def test_unrelated_routing_errors_keep_shared_policy(
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 429, 500, 200])
-def test_image_metadata_does_not_override_other_http_status(
-    open_router_provider: OpenRouterProvider, status: int
-) -> None:
+def test_image_metadata_does_not_override_other_http_status(status: int) -> None:
     assert (
-        open_router_provider._chat._behavior.failure_override(
+        OpenRouterChatBehavior().failure_override(
             routing_error(image_routing_error_body(), status)
         )
         is None
