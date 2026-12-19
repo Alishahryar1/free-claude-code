@@ -384,7 +384,7 @@ async def test_hidden_normal_stop_prevents_request_corrections(
         calls = 1 if stopped else 2
         assert len(bodies) == calls
         assert all(item.close_calls == 1 for item in wires)
-        assert not admission._episodes
+        assert admission._episodes == {}
         assert endpoint.calls == (
             [False, True]
             if calls == 2 and failure_kind == "authentication"

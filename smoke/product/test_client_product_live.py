@@ -285,7 +285,7 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
 
     assert "POST /v1/responses" in server_log
     assert "POST /v1/chat/completions" not in server_log
-    assert not list((isolated_fcc / "tmp" / "launchers").iterdir())
+    assert list((isolated_fcc / "tmp" / "launchers").iterdir()) == []
 
 
 @pytest.mark.smoke_target("clients")

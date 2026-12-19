@@ -50,7 +50,7 @@ def test_admission_installs_only_the_acknowledged_records() -> None:
     state.accept_admission(candidate, admitted, item)
     assert state.run == admitted and state.runs[admitted.id] == admitted
     assert state.items[item.id] == item and item.sequence == 1
-    assert state.busy and not state.pending_items
+    assert state.busy and state.pending_items == ()
     with pytest.raises(CodeConflictError, match="busy"):
         state.prepare_admission("another", "next", session.model, None, "config")
 
@@ -89,7 +89,7 @@ def test_terminal_bundle_preserves_null_turn_prompt_and_requires_buffer_acknowle
         == "pending"
     )
     state.acknowledge_flush()
-    assert not state.pending_items and state.dirty_characters == 0
+    assert state.pending_items == () and state.dirty_characters == 0
     with pytest.raises(CodeConflictError, match="busy"):
         state.check_can_send()
 

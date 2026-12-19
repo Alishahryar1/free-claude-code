@@ -26,7 +26,7 @@ def test_history_projection_does_not_retain_transcript_buffers() -> None:
         }
     )
     assert history.turns[0].items[0].text == "saved"
-    assert not protocol._items
+    assert protocol._items == {}
 
 
 def test_terminal_turn_releases_only_its_thread_buffers() -> None:
@@ -68,7 +68,7 @@ def test_terminal_turn_releases_only_its_thread_buffers() -> None:
     protocol.notification(
         "turn/completed", {"threadId": "child", "turn": {"id": "turn"}}
     )
-    assert not protocol._items
+    assert protocol._items == {}
 
 
 @pytest.mark.parametrize("status", ["completed", "failed", "interrupted"])
@@ -94,7 +94,7 @@ def test_errors_keep_partial_output_until_terminal_event(status: str) -> None:
         "turn/completed",
         {"threadId": "thread", "turn": {"id": "turn", "status": status}},
     )
-    assert not protocol._items
+    assert protocol._items == {}
     assert "captured" in projected.item.detail
 
 
@@ -133,7 +133,7 @@ def test_history_uses_live_fallback_without_modifying_accumulation() -> None:
         and event.item.text == "live output"
     )
     protocol.clear()
-    assert not protocol._items
+    assert protocol._items == {}
 
 
 def test_unknown_item_notifications_do_not_allocate_buffers() -> None:
@@ -144,7 +144,7 @@ def test_unknown_item_notifications_do_not_allocate_buffers() -> None:
         )
         is None
     )
-    assert not protocol._items
+    assert protocol._items == {}
 
 
 @pytest.mark.parametrize(

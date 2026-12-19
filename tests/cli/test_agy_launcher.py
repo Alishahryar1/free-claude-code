@@ -95,7 +95,7 @@ def test_catalog_failure_does_not_retire_connection(
     launch_capture.catalog_error = ValueError("catalog unavailable")
     launch("agy", [], exit_code=1)
     assert (path.read_bytes(), state.read_bytes()) == before
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_cleanup_failure_stops_launch_and_keeps_record(
@@ -106,7 +106,7 @@ def test_cleanup_failure_stops_launch_and_keeps_record(
     path.write_text("{broken")
     before = path.read_bytes(), state.read_bytes()
     launch("agy", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
     assert (path.read_bytes(), state.read_bytes()) == before
     assert "/admin/integrations" not in capsys.readouterr().err
 
@@ -133,4 +133,4 @@ def test_unsupported_native_version_stops_before_fcc(
 ) -> None:
     launch_capture.versions["agy"] = output
     launch("agy", [], exit_code=126)
-    assert not launch_capture.requests and not launch_capture.commands
+    assert launch_capture.requests == [] and launch_capture.commands == []

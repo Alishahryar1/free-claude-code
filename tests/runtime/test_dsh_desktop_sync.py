@@ -87,7 +87,7 @@ async def test_late_catalog_updates_and_disconnect_remains_removed(
     runtime.integrations.catalog_changed()
     await settle(runtime)
     assert not desktop.has_provider(desktop.config_home())
-    assert not (await runtime.integrations.dsh_desktop_status())["connected"]
+    assert (await runtime.integrations.dsh_desktop_status())["connected"] is False
 
 
 @pytest.mark.asyncio
@@ -103,10 +103,10 @@ async def test_disconnect_during_write_wait_cannot_be_reconnected(
         await asyncio.wait_for(entered.wait(), 5)
         assert (await asyncio.wait_for(runtime.integrations.dsh_desktop_status(), 1))[
             "connected"
-        ]
-        assert not (
+        ] is True
+        assert (
             await asyncio.wait_for(runtime.integrations.disconnect_dsh_desktop(), 1)
-        )["connected"]
+        )["connected"] is False
     finally:
         release.set()
     await settle(runtime)
@@ -123,8 +123,8 @@ async def test_status_and_disconnect_do_not_need_catalog(
         "catalog_snapshot",
         AsyncMock(side_effect=AssertionError("must not wait")),
     )
-    assert (await runtime.integrations.dsh_desktop_status())["connected"]
-    assert not (await runtime.integrations.disconnect_dsh_desktop())["connected"]
+    assert (await runtime.integrations.dsh_desktop_status())["connected"] is True
+    assert (await runtime.integrations.disconnect_dsh_desktop())["connected"] is False
 
 
 @pytest.mark.asyncio
@@ -153,7 +153,7 @@ async def test_new_generation_replaces_old_url_and_credential(
         (desktop.config_home() / ".credentials.yaml").read_text()
     )
     assert object_payload(credentials["refs"])[desktop.DSH_DESKTOP_API_KEY] == "rotated"
-    assert (await runtime.integrations.dsh_desktop_status())["connected"]
+    assert (await runtime.integrations.dsh_desktop_status())["connected"] is True
 
 
 @pytest.mark.asyncio
@@ -219,13 +219,13 @@ async def test_first_configure_waiting_for_ownership_is_superseded_by_disconnect
     task = asyncio.create_task(runtime.integrations.connect_dsh_desktop())
     try:
         await asyncio.wait_for(entered.wait(), 5)
-        assert not (
+        assert (
             await asyncio.wait_for(runtime.integrations.disconnect_dsh_desktop(), 1)
-        )["connected"]
+        )["connected"] is False
         release.set()
         await asyncio.wait_for(task, 5)
         assert not desktop.has_provider(desktop.config_home())
-        assert not (await runtime.integrations.dsh_desktop_status())["connected"]
+        assert (await runtime.integrations.dsh_desktop_status())["connected"] is False
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)

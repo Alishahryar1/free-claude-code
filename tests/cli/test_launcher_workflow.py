@@ -171,7 +171,7 @@ def test_help_does_not_bypass_failed_setup(
 ) -> None:
     launch_capture.health_error = URLError("test server is stopped")
     launch(name, ["--help"], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 @pytest.mark.parametrize("name", HARNESSES)
@@ -205,7 +205,7 @@ def test_codex_required_catalog_failure_stops_launch(
     launch_capture.catalog_error = failure
     launch_capture.catalog = {"data": []}
     launch("codex", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_codex_cli_catalog_is_private_and_does_not_replace_external_catalog(

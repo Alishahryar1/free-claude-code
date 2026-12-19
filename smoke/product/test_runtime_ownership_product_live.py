@@ -311,7 +311,7 @@ def test_provider_hot_swap_preserves_inflight_stream_e2e(
             for block in array_payload(response_object(new_response)["content"])
         )
         assert new_text == "provider-b-start provider-b-finish"
-        assert not old_body
+        assert old_body == []
 
         upstream_a.release_stream.set()
         old_thread.join(timeout=10)

@@ -129,7 +129,7 @@ async def test_budget_counts_readable_projection_but_not_opaque_carriers(
                     async for event in stream_request(provider, wire, request=request)
                 ]
             assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED
-            assert not sent
+            assert sent == []
         assert request.model_dump(mode="json") == original
         assert admission._capacity._active_attempts == 0
 
@@ -331,4 +331,4 @@ async def test_direct_and_tool_result_images_are_counted_once(
             ]
         assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED
     assert sizes == [len(data)]
-    assert not sent
+    assert sent == []

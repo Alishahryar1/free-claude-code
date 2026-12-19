@@ -50,7 +50,7 @@ async def test_expired_requests_are_collected_without_more_traffic() -> None:
     assert any(ref() is not None for ref in refs)
     await asyncio.sleep(0.06)
     gc.collect()
-    assert not controller._episodes
+    assert controller._episodes == {}
     assert all(ref() is None for ref in refs)
 
 
@@ -64,7 +64,7 @@ async def test_idle_abandonment_preserves_backoff_then_expires() -> None:
     execution.abandon()
     assert "a" in controller._episodes
     await asyncio.sleep(0.06)
-    assert not controller._episodes
+    assert controller._episodes == {}
 
 
 @pytest.mark.asyncio
@@ -102,7 +102,7 @@ async def test_cancel_between_resolved_attempts_releases_leader() -> None:
     await next_attempt.accept()
     await next_attempt.aclose()
     assert controller._capacity._active_attempts == 0
-    assert not controller._episodes
+    assert controller._episodes == {}
 
 
 @pytest.mark.asyncio
@@ -118,7 +118,7 @@ async def test_terminal_waiter_detaches_before_opening_next_attempt() -> None:
     follower.abandon()
     assert follower not in controller._episodes["a"].waiters
     leader.abandon()
-    assert not controller._episodes
+    assert controller._episodes == {}
 
 
 @pytest.mark.asyncio
@@ -223,7 +223,7 @@ async def test_live_members_and_reserved_probes_survive_deadlines(
     assert controller._capacity._active_attempts == 1
     await probe.aclose()
     await probe.aclose()
-    assert not controller._episodes
+    assert controller._episodes == {}
     assert controller._capacity._active_attempts == 0
 
 
@@ -243,7 +243,7 @@ async def test_terminal_execution_cannot_open_queued_attempt(probe: bool) -> Non
     with pytest.raises(RuntimeError, match="terminal"):
         await asyncio.wait_for(queued, 1)
     await blocker.aclose()
-    assert not controller._episodes
+    assert controller._episodes == {}
     assert execution.attempts_started == int(probe)
     assert controller._capacity._active_attempts == 0
 
@@ -268,7 +268,7 @@ async def test_exhausted_waiters_keep_their_failure_after_expiry(
     await probe.aclose()
     clock[0] += 1
     controller._expire_idle_episodes()
-    assert not controller._episodes
+    assert controller._episodes == {}
     outcomes = await asyncio.wait_for(
         asyncio.gather(*waiting, return_exceptions=True), 1
     )
@@ -342,7 +342,7 @@ async def test_one_timer_tracks_multiple_deadlines_and_current_state(
     assert set(controller._episodes) == {"a"}
     clock[0] += 0.5
     controller._expire_idle_episodes()
-    assert not controller._episodes
+    assert controller._episodes == {}
     assert controller._expiry_timer is None
     controller.close()
     controller.close()
@@ -356,7 +356,7 @@ async def test_zero_delay_expiry_preserves_occupied_capacity_and_rate_history() 
     attempt = await _open(controller.start_execution(model="a"))
     history = tuple(controller._capacity._admission_times)
     await attempt.fail(_status_error(503))
-    assert not controller._episodes
+    assert controller._episodes == {}
     assert controller._expiry_timer is None
     assert controller._capacity._active_attempts == 1
     assert tuple(controller._capacity._admission_times) == history
@@ -394,4 +394,4 @@ async def test_old_backoff_cancellation_cannot_detach_replacement_leader(
     assert controller._episodes["a"].probe_active
     await replacement.accept()
     await replacement.aclose()
-    assert not controller._episodes
+    assert controller._episodes == {}

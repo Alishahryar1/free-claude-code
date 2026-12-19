@@ -102,7 +102,7 @@ async def test_credential_validation_does_not_block_integrations(
         await asyncio.wait_for(entered.wait(), 1)
         assert (
             await asyncio.wait_for(runtime.integrations.connect_claude_vscode(), 1)
-        )["connected"]
+        )["connected"] is True
         assert not apply.done()
         configuration.commit.assert_not_awaited()
     finally:
@@ -370,7 +370,7 @@ async def test_worker_commit_retains_ownership_against_queued_apply(
                 with pytest.raises(ApplicationUnavailableError):
                     await asyncio.wait_for(second, 5)
             else:
-                assert (await asyncio.wait_for(second, 5))["applied"]
+                assert (await asyncio.wait_for(second, 5))["applied"] is True
             assert writes == (["WARNING"] if shutdown else ["WARNING", "ERROR"])
             assert store.read().settings.log_level == writes[-1]
             assert restart.call_count == len(writes)

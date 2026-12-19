@@ -108,9 +108,9 @@ async def test_history_pages_do_not_create_execution_owners(
     older = await service.get_detail(session.id, before=page.next_before)
     assert len(older.items) == 50
     assert older.items[-1].sequence < page.items[0].sequence
-    assert not service._owners
-    assert not service._gates
-    assert not harness.connections
+    assert service._owners == {}
+    assert service._gates == {}
+    assert harness.connections == []
 
 
 @pytest.mark.asyncio
@@ -226,7 +226,7 @@ async def test_cold_history_gate_serializes_owner_creation_without_blocking_othe
     try:
         other = await asyncio.wait_for(service.get_detail(sessions[1].id), 2)
         assert other.session.id == sessions[1].id
-        assert not changing.done() and not service._owners
+        assert not changing.done() and service._owners == {}
         cancelled.cancel()
         with pytest.raises(asyncio.CancelledError):
             await cancelled
@@ -311,7 +311,7 @@ async def test_catalog_wait_releases_session_lock_and_revalidates_before_admissi
         with pytest.raises(CodeConflictError):
             await sending
         assert updated.title == "Renamed during initialization"
-        assert not harness.connections
+        assert harness.connections == []
         assert (await service.get_detail(session.id)).run is None
     finally:
         release.set()
@@ -1554,7 +1554,7 @@ async def test_deletion_fences_commands_and_repeated_delete_has_one_native_call(
     await service.wait_idle(session.id)
     assert harness.connections[0].deleted == [session.native_thread_id]
     assert project.read_text() == "keep"
-    assert not (await service.list_sessions()).sessions
+    assert (await service.list_sessions()).sessions == ()
 
 
 @pytest.mark.asyncio
@@ -1567,7 +1567,7 @@ async def test_lost_native_delete_ack_reconciles_without_repeating_delete(
     harness.delete_error = CodeUnavailableError("Delete acknowledgement lost")
     await service.delete_session(session.id, session.revision)
     await service.wait_idle(session.id)
-    assert not (await service.list_sessions()).sessions
+    assert (await service.list_sessions()).sessions == ()
     assert sum(len(connection.deleted) for connection in harness.connections) == 1
 
 
@@ -1599,7 +1599,7 @@ async def test_local_delete_commit_failure_keeps_fence_and_can_reconcile(
     monkeypatch.setattr(service._store, "delete", original)
     await service.delete_session(session.id, detail.session.revision)
     await service.wait_idle(session.id)
-    assert not (await service.list_sessions()).sessions
+    assert (await service.list_sessions()).sessions == ()
     assert sum(len(connection.deleted) for connection in harness.connections) == 1
 
 
@@ -1664,7 +1664,7 @@ async def test_creation_identity_received_during_cleanup_is_saved(
     detail = await service.get_detail(session.id)
     assert detail.session.native_thread_id == "late-native-id"
     assert require_present(detail.run).status == "failed"
-    assert not harness.connections[0].inputs
+    assert harness.connections[0].inputs == []
 
 
 @pytest.mark.asyncio
@@ -2601,7 +2601,7 @@ async def test_startup_reconciles_persisted_deletion_without_another_native_dele
             detail = await restarted.get_detail(session.id)
             assert detail.session.status == "ready" and detail.items
         else:
-            assert not (await restarted.list_sessions()).sessions
+            assert (await restarted.list_sessions()).sessions == ()
             assert await restarted._store.is_deleted(session.id)
         assert all(connection.deleted == [] for connection in harness.connections)
     finally:

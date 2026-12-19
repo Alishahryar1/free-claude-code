@@ -76,7 +76,7 @@ def test_bug_forms_require_description_and_post_install_diagnostics() -> None:
         object_payload(post_fields[1]["attributes"])["description"]
     )
     assert len(pre_fields) == 1
-    assert object_payload(pre_fields[0]["validations"])["required"]
+    assert object_payload(pre_fields[0]["validations"])["required"] is True
     assert "render" not in object_payload(pre_fields[0]["attributes"])
 
 

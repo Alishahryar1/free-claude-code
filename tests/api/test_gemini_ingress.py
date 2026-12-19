@@ -202,7 +202,7 @@ def test_invalid_auth_is_a_google_error_before_inference(
         "UNAUTHENTICATED",
         "INVALID_ARGUMENT",
     }
-    assert not calls
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -224,7 +224,7 @@ def test_invalid_or_unsupported_requests_are_rejected_before_inference(
         response = client.post(f"{prefix}/model:generateContent", json=request_body)
     assert response.status_code == 400, response.text
     assert response.json()["error"]["status"] == "INVALID_ARGUMENT"
-    assert not calls
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -251,7 +251,7 @@ def test_gemini_route_family_errors_use_google_envelopes(
     assert response.status_code == status
     assert response.json()["error"]["code"] == status
     assert response.headers["request-id"] == response.headers["x-request-id"]
-    assert not calls
+    assert calls == []
 
 
 @pytest.mark.parametrize("prefix", PREFIXES)
@@ -265,7 +265,7 @@ def test_repeated_material_json_key_is_rejected_before_inference(prefix: str) ->
             headers={"content-type": "application/json"},
         )
     assert response.status_code == 400
-    assert not calls
+    assert calls == []
 
 
 @pytest.mark.parametrize("console", [False, True])
@@ -324,7 +324,7 @@ def test_openai_model_list_is_unchanged_beside_the_gemini_route() -> None:
     assert response.status_code == 200, response.text
     assert response.json()["object"] == "list"
     assert "x-request-id" in response.headers
-    assert not calls
+    assert calls == []
 
 
 def test_antigravity_session_id_and_xhigh_thinking_level_are_accepted() -> None:

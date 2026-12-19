@@ -76,7 +76,7 @@ async def test_tree_and_managed_messages_are_durable_and_scope_isolated(
     loaded = await storage.load_conversation_snapshot()
     assert list(loaded.trees) == [second.identity]
     assert loaded.trees[second.identity].nodes["root"]["session_id"] == "native-session"
-    assert not await storage.get_tracked_message_ids_for_chat("telegram", "chat")
+    assert await storage.get_tracked_message_ids_for_chat("telegram", "chat") == []
 
 
 async def test_reference_collision_rolls_back_whole_write(
@@ -551,7 +551,7 @@ async def test_import_outer_failure_rolls_back_released_units(
     assert "messaging_nodes" in inserted and "messaging_managed_messages" in inserted
     assert source.exists()
     assert (await storage.load_conversation_snapshot()).is_empty
-    assert not await storage.get_tracked_message_ids_for_chat("telegram", "chat")
+    assert await storage.get_tracked_message_ids_for_chat("telegram", "chat") == []
     assert (
         await storage.database.run(
             _receipt_count,
@@ -1066,4 +1066,4 @@ async def test_gated_tree_can_be_cleared_and_replaced_before_old_cleanup_finishe
     nodes = (await storage.load_conversation_snapshot()).trees[old.claim.identity].nodes
     assert list(nodes) == ["root"]
     assert nodes["root"]["session_id"] == "new-session"
-    assert not notifications
+    assert notifications == []

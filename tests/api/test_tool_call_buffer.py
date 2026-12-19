@@ -232,7 +232,7 @@ async def test_late_packet_projection_failure_releases_no_call(
         assert prefix is not None
         assert not prefix.has_calls
         assert prefix.continuation is not None
-        assert not prefix.continuation.items
+        assert prefix.continuation.items == ()
     finally:
         await response.aclose()
 

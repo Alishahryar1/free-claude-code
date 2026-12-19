@@ -456,7 +456,7 @@ async def test_cancelled_retry_cleanup_releases_recovery_ownership(
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await task
-            assert not admission._episodes
+            assert admission._episodes == {}
             assert admission._capacity._active_attempts == 0
             async with asyncio.timeout(2):
                 assert "recovered" in await consume()

@@ -182,7 +182,7 @@ async def test_invalid_successful_search_snapshot_still_fails_without_fallback(
     ):
         native._tool_policy = ResponsesToolPolicy(client_tool_search=True)
         raw = await delivered_candidates([first, second], "responses", tools=[SEARCH])
-    assert len(first_bodies) == 1 and not second_bodies
+    assert len(first_bodies) == 1 and second_bodies == []
     final = parse_sse_text(raw)[-1]
     assert final.event == "response.failed"
     assert "Invalid client search arguments" in string_payload(

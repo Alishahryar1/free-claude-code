@@ -439,7 +439,7 @@ async def test_history_snapshot_decodes_only_selected_records_and_chunks_include
     assert decoded.count(CodeRun) <= 2 * len(first.runs) + 1
     decoded.clear()
     seed = await store.execution_seed(session.id)
-    assert seed.sequence == 1242 and not seed.items and not seed.prompts
+    assert seed.sequence == 1242 and seed.items == () and seed.prompts == ()
     assert len(seed.runs) == 1 and decoded.count(CodeRun) == 2
     included = await store.read_history(session.id, None, [item.id for item in items])
     assert {item.id for item in items} <= {item.id for item in included.items}

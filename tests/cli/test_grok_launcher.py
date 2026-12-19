@@ -48,4 +48,4 @@ def test_existing_grok_process_config_is_not_replaced(
 ) -> None:
     monkeypatch.setenv(key, "user-owned-config")
     launch("grok", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []

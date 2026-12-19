@@ -291,7 +291,7 @@ async def _exercise(
     workspace.mkdir(exist_ok=True)
     async with httpx.AsyncClient(base_url=base_url, timeout=timeout_s) as client:
         bootstrap = response_object(await client.get("/admin/api/code/bootstrap"))
-        assert bootstrap["available"], bootstrap
+        assert bootstrap["available"] is True, bootstrap
         path = f"/admin/api/code/sessions/{session_id or uuid.uuid4()}"
         prepared = (
             await client.get(path)
@@ -400,7 +400,7 @@ async def _exercise(
                             for item in reviews
                         ), detail
                     else:
-                        assert not reviews, detail
+                        assert reviews == [], detail
                     print(
                         f"{mode}: command completed; manual approvals={approvals}; reviews={len(reviews)}"
                     )
@@ -459,7 +459,7 @@ async def _exercise_child_review(
     workspace.mkdir()
     async with httpx.AsyncClient(base_url=base_url, timeout=timeout_s) as client:
         bootstrap = response_object(await client.get("/admin/api/code/bootstrap"))
-        assert bootstrap["available"], bootstrap
+        assert bootstrap["available"] is True, bootstrap
         session_id = str(uuid.uuid4())
         path = f"/admin/api/code/sessions/{session_id}"
         created = await client.post(
@@ -525,9 +525,10 @@ async def _exercise_child_review(
                             and object_payload(value["run"])["status"] == "completed"
                         )
                     detail = response_object(await client.get(path))
-                    assert not review["complete"] and review["id"] in array_payload(
-                        detail["active_review_ids"]
-                    ), detail
+                    assert review["complete"] is False, detail
+                    assert review["id"] in array_payload(detail["active_review_ids"]), (
+                        detail
+                    )
                     session = detail["session"]
                     second = await send("Reply while the child review is pending.")
                     while True:

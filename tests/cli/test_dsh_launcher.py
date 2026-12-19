@@ -135,7 +135,7 @@ def test_control_commands_do_not_require_fcc(
     with patch.object(runner, "get_settings") as settings:
         launch("dsh", args)
     settings.assert_not_called()
-    assert not launch_capture.requests
+    assert launch_capture.requests == []
     assert launch_capture.commands == [["dsh", *args]]
     assert "FCC_DSH_API_KEY" not in launch_capture.environments[0]
 

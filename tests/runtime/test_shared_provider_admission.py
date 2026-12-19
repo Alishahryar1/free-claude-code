@@ -283,7 +283,7 @@ async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succ
     await manager._close_generation(manager._retired[1])
     assert custom_id not in manager._admission_registry._controllers
     assert timer.cancelled()
-    assert not controller._episodes
+    assert controller._episodes == {}
     await manager.close()
     with pytest.raises(RuntimeError, match="closed"):
         manager._admission_registry.get("nvidia_nim")

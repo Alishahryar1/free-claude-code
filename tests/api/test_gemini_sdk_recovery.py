@@ -228,7 +228,7 @@ def test_sdk_recovers_and_replays_native_generation(
                 part.thought_signature for part in parts if part.thought_signature
             ]
             if case == "unsigned":
-                assert not signatures
+                assert signatures == []
             elif not streaming:
                 assert signatures == [b"original-native-signature"]
             else:

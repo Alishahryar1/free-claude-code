@@ -124,7 +124,7 @@ def test_cooperative_commits_are_serialized_and_leave_complete_files() -> None:
         list(executor.map(write, range(8120, 8128)))
     assert len(seen) == 8
     assert store.read().managed["PORT"] == seen[-1]
-    assert not list(store.path.parent.glob("*.tmp"))
+    assert list(store.path.parent.glob("*.tmp")) == []
 
 
 def test_atomic_commit_waits_for_an_open_snapshot_reader(
@@ -174,7 +174,7 @@ def test_atomic_commit_waits_for_an_open_snapshot_reader(
         assert reader.result(timeout=5).settings.port == 8123
         assert writer.result(timeout=5) is None
     assert store.read({}).settings.port == 8124
-    assert not list(store.path.parent.glob("*.tmp"))
+    assert list(store.path.parent.glob("*.tmp")) == []
 
 
 @pytest.mark.asyncio

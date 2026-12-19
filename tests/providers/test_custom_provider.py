@@ -225,7 +225,7 @@ async def test_manual_preset_respects_cap_before_resolving_budget(
         if exact or cap == 1024:
             with pytest.raises(InvalidRequestError, match="below max_tokens"):
                 await consume()
-            assert not bodies
+            assert bodies == []
         else:
             assert await consume()
             assert bodies[0]["max_tokens"] == cap
@@ -605,7 +605,7 @@ async def test_discovery_is_bound_and_manual_inventory_needs_no_network(
     )
     try:
         assert {info.model_id for info in await manual.list_model_infos()} == {"manual"}
-        assert not requests
+        assert requests == []
     finally:
         await manual.cleanup()
 

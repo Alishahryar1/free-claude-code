@@ -262,7 +262,7 @@ async def test_spawn_and_result_failures_close_captures_before_unregister(
     monkeypatch.setattr(folder_picker, "unregister_pid", unregister)
     with pytest.raises(ApplicationUnavailableError):
         await picker.pick_folder(None)
-    assert not registrations
+    assert registrations == []
     for capture in captures:
         with pytest.raises(OSError):
             os.fstat(capture)

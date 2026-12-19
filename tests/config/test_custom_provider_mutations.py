@@ -118,7 +118,7 @@ def test_deletion_requires_reassignment_and_is_idempotent() -> None:
         selected, "delete", provider_id, routes={"MODEL": state.settings.model}
     )
     assert removed.valid and removed.settings is not None
-    assert not removed.settings.custom_providers
+    assert removed.settings.custom_providers == ()
     assert mutate(snapshot(removed.target_values), "delete", provider_id).valid
     assert not mutate(
         snapshot(removed.target_values),
@@ -146,7 +146,7 @@ def test_deletion_recognizes_structured_fallback_references(
             selected, "delete", provider_id, routes={"MODEL_FALLBACKS": None}
         )
         assert reassigned.valid and reassigned.settings is not None
-        assert not reassigned.settings.custom_providers
+        assert reassigned.settings.custom_providers == ()
 
 
 def test_invalid_duplicate_or_locked_mutation_does_not_expose_keys() -> None:

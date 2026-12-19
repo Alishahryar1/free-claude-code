@@ -144,7 +144,8 @@ def test_complete_bundle_is_signed_before_publication(
         info: JsonObject = plistlib.load(stream)
     assert info["CFBundleIdentifier"] == macos_app.BUNDLE_ID
     assert info["CFBundleExecutable"] == "fcc-desktop"
-    assert info["LSUIElement"] and info["LSMultipleInstancesProhibited"]
+    assert info["LSUIElement"] is True
+    assert info["LSMultipleInstancesProhibited"] is True
     with (contents / "Resources/runtime.plist").open("rb") as stream:
         assert plistlib.load(stream)["PythonExecutable"] == str(runtime[0])
     assert (home / "Desktop/Free Claude Code.app").resolve() == app.resolve()
@@ -222,7 +223,7 @@ def test_unowned_app_is_preserved(
     app.mkdir(parents=True)
     with pytest.raises(ValueError, match="not managed"):
         macos_app.install()
-    assert app.is_dir() and not calls
+    assert app.is_dir() and calls == []
 
 
 def test_failed_restore_keeps_backup_for_recovery(

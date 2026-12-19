@@ -107,11 +107,11 @@ async def test_startup_removes_retired_history_and_preserves_other_files() -> No
         path.write_bytes(b"keep this file")
         preserved[path] = path.read_bytes()
     await _start_and_close(runtime)
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
     assert {path: path.read_bytes() for path in preserved} == preserved
     assert (directory / "chat.lock").is_file()
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -129,7 +129,7 @@ def test_startup_removes_history_on_uvloop() -> None:
     )
     assert new_event_loop is not None
     asyncio.run(_start_and_close(), loop_factory=new_event_loop)
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -149,7 +149,7 @@ async def test_busy_history_is_left_intact_and_removed_on_next_startup(
     finally:
         lock.release()
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -179,7 +179,7 @@ async def test_partial_deletion_releases_lock_and_retries(
     finally:
         probe.release()
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -204,7 +204,7 @@ async def test_inaccessible_history_does_not_block_startup(
     assert all(path.exists() for path in owned)
     assert any("cleanup deferred" in entry for entry in cleanup_logs)
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -270,7 +270,7 @@ def test_concurrent_cleanups_leave_no_history() -> None:
 
     with ThreadPoolExecutor(max_workers=4) as workers:
         list(workers.map(cleanup, range(4)))
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
     assert list(directory.iterdir()) == [directory / "chat.lock"]
 
 
@@ -307,7 +307,7 @@ async def test_startup_cancellation_waits_for_cleanup_and_lock_release(
         await runtime.close()
     assert shutdown is not None and shutdown.result() is True
     assert runtime.is_closed
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
     try:
         assert probe.acquire()
     finally:

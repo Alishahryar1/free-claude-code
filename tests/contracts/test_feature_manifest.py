@@ -37,7 +37,7 @@ def test_feature_inventory_is_unique_and_decision_complete() -> None:
         assert feature.has_pytest_coverage, feature
         if feature.product_e2e_tests:
             assert feature.smoke_targets, feature
-            assert not feature.product_e2e_reason, feature
+            assert feature.product_e2e_reason == "", feature
         else:
             assert feature.product_e2e_reason.strip(), feature
         if feature.live_prereq_tests:

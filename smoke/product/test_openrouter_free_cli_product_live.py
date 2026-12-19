@@ -60,7 +60,7 @@ def test_openrouter_free_cli_matrix_e2e(
         filename_prefix="openrouter-free-cli",
     )
     failures = regression_failures(outcomes)
-    assert not failures, (
+    assert failures == [], (
         f"OpenRouter free CLI matrix regressions written to {report_path}:\n"
         + "\n".join(failures)
     )

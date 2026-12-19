@@ -231,7 +231,7 @@ async def test_custom_tail_edit_preserves_metadata_and_first_key_change_evicts_i
         await manager.replace(
             settings(["new-tail", "catalog-first"]), commit=AsyncMock()
         )
-        assert not manager.cached_prefixed_model_infos()
+        assert manager.cached_prefixed_model_infos() == ()
     finally:
         await manager.close()
 

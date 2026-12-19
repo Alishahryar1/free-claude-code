@@ -137,7 +137,7 @@ async def test_stopped_first_messages_event_releases_admission(
         assert failed.status_code == 502
         assert len(bodies) == 1 + probe
         assert all(item.close_calls == 1 for item in wires)
-        assert not admission._episodes
+        assert admission._episodes == {}
         recovered = await asyncio.wait_for(_response(source(), wire), timeout=1)
         assert isinstance(recovered, StreamingResponse)
         await _serve(recovered)
@@ -163,7 +163,7 @@ async def test_unstopped_first_messages_event_still_retries(route: str) -> None:
         await _serve(result)
         assert len(bodies) == 2 and bodies[0] == bodies[1]
         assert all(item.close_calls == 1 for item in wires)
-        assert not admission._episodes
+        assert admission._episodes == {}
 
 
 @pytest.mark.asyncio

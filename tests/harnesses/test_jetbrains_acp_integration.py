@@ -109,8 +109,11 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
             "default_mcp_settings": {"use_idea_mcp": True},
         },
     )
-    assert not jb.configure(config, "http://localhost:8082", "token")["connected"]
-    assert jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+    assert jb.configure(config, "http://localhost:8082", "token")["connected"] is False
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
     assert registry.read_bytes() == original
     saved = decode_object(config.read_text())
     entry = object_payload(saved["agent_servers"])["Claude Code (FCC)"]
@@ -179,16 +182,18 @@ def test_lifecycle_preserves_other_agents_and_refreshes_owned_settings(
     assert config.stat().st_mtime_ns == before
     registry.unlink()
     node.unlink()
-    assert not jb.configure(config, "http://localhost:9090", "rotated", False)[
-        "connected"
-    ]
+    assert (
+        jb.configure(config, "http://localhost:9090", "rotated", False)["connected"]
+        is False
+    )
     assert load_json_value(config.read_text()) == {
         "agent_servers": {"Other": other},
         "default_mcp_settings": {"use_idea_mcp": True},
     }
-    assert not jb.configure(config, "http://localhost:9090", "rotated", False)[
-        "connected"
-    ]
+    assert (
+        jb.configure(config, "http://localhost:9090", "rotated", False)["connected"]
+        is False
+    )
 
 
 def test_missing_installation_never_creates_config(
@@ -234,10 +239,11 @@ def test_status_and_disconnect_do_not_discover_or_run_programs(
         pytest.fail("subprocess")
 
     monkeypatch.setattr(jb.subprocess, "run", replace_run)
-    assert jb.configure(config, "http://localhost:8082", "token")["connected"]
-    assert not jb.configure(config, "http://localhost:8082", "token", False)[
-        "connected"
-    ]
+    assert jb.configure(config, "http://localhost:8082", "token")["connected"] is True
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", False)["connected"]
+        is False
+    )
 
 
 @pytest.mark.parametrize("fault", ["marker", "version", "escape", "engine", "node"])
@@ -270,7 +276,7 @@ def test_unusable_installation_preserves_connected_entry(
     with pytest.raises(jb.SetupError):
         jb.refresh_connected(config, "http://localhost:8082", "new")
     assert config.read_bytes() == before
-    assert jb.configure(config, "http://localhost:8082", "new")["connected"]
+    assert jb.configure(config, "http://localhost:8082", "new")["connected"] is True
 
 
 @pytest.mark.parametrize(

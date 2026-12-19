@@ -648,7 +648,7 @@ async def test_body_close_cancellation_propagates_without_releasing(
         await response.aclose()
 
     release.assert_not_awaited()
-    assert not [record for record in caplog.records if record.levelname == "WARNING"]
+    assert [record for record in caplog.records if record.levelname == "WARNING"] == []
 
 
 @pytest.mark.asyncio

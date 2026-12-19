@@ -73,7 +73,7 @@ def test_rejected_inactive_key_prevents_all_writes_and_checks_keep_row_identity(
     response = client.post("/admin/api/config/apply", json=payload)
     assert response.status_code == 200
     body = response_object(response)
-    assert not body["applied"]
+    assert body["applied"] is False
     assert [
         object_payload(check)["index"]
         for check in object_array(body["credential_checks"])

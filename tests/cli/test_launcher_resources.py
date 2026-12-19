@@ -69,7 +69,7 @@ def test_cleanup_after_partial_configuration(launch_capture: LaunchCapture) -> N
 
     with patch.object(resources.LaunchResources, "write_json", fail_second):
         launch("cline", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
     assert list(launcher_temp_dir_path().iterdir()) == []
 
 
@@ -80,7 +80,7 @@ def test_cleanup_after_directory_creation_error(launch_capture: LaunchCapture) -
         side_effect=PermissionError("no directory"),
     ):
         launch("codex", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_nested_launches_keep_independent_live_catalogs(

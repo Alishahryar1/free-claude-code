@@ -194,7 +194,7 @@ async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_read
             await asyncio.wait_for(lease.resolve_provider("nvidia_nim"), 1)
             assert lease.model_info("nvidia_nim", "cloud-model") is not None
         result = await asyncio.wait_for(manager.refresh_model_list_cache(), 1)
-        assert not result.failed_provider_ids
+        assert result.failed_provider_ids == ()
         assert cancelled == set(LOCAL_IDS)
         status = manager.catalog_status()
         assert status["catalog"] == "ready"
@@ -232,7 +232,7 @@ async def test_optional_absence_is_quiet_but_shared_manual_test_keeps_failure(
         manual = asyncio.create_task(manager.refresh_provider("ollama"))
         await asyncio.sleep(0)
         release.set()
-        assert not (await automatic).failed_provider_ids
+        assert (await automatic).failed_provider_ids == ()
         result = await manual
         assert result.failed_provider_ids == ("ollama",)
         assert "private-url" not in str(result.failure_messages)
@@ -241,7 +241,7 @@ async def test_optional_absence_is_quiet_but_shared_manual_test_keeps_failure(
             object_payload(manager.catalog_status()["providers"])["ollama"]
             == "unavailable"
         )
-        assert not [record for record in caplog.records if record.levelno >= 30]
+        assert [record for record in caplog.records if record.levelno >= 30] == []
     finally:
         release.set()
         await manager.close()
@@ -380,8 +380,8 @@ async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_
     manager = manager_for(providers)
     try:
         result = await manager.refresh_model_list_cache()
-        assert not result.failed_provider_ids
-        assert not [record for record in caplog.records if record.levelno >= 30]
+        assert result.failed_provider_ids == ()
+        assert [record for record in caplog.records if record.levelno >= 30] == []
         async with await manager.acquire() as lease:
             assert await lease.resolve_provider("ollama") is providers["ollama"]
             assert (

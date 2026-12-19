@@ -108,7 +108,7 @@ def test_malformed_responses_history_is_rejected_before_native_gemini(
             "/v1/responses", json={"model": "public", "input": [item], "stream": True}
         )
     assert response.status_code == 400, response.text
-    assert not calls
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -170,7 +170,7 @@ def test_unsupported_native_gemini_controls_fail_before_inference(
     with TestClient(matrix_app("gemini", native_reply=reply)) as client:
         response = client.post(path, json=body)
     assert response.status_code == 400, response.text
-    assert not calls
+    assert calls == []
 
 
 @pytest.mark.parametrize(

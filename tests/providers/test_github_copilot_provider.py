@@ -633,7 +633,7 @@ async def test_unrepresentable_controls_reject_before_inference(
     try:
         with pytest.raises(InvalidRequestError):
             await collect(harness.stream(True, reasoning=policy))
-        assert not harness.seen
+        assert harness.seen == []
     finally:
         await harness.close()
 
@@ -800,7 +800,7 @@ async def test_auto_is_never_resolved_by_an_inference_turn(tmp_path: Path) -> No
             harness.provider.stream_responses(
                 OpenAIResponsesRequest(model="auto", input="hi"), provider_call("auto")
             )
-        assert not harness.seen and harness.runtime.session_calls == 0
+        assert harness.seen == [] and harness.runtime.session_calls == 0
     finally:
         await harness.close()
 

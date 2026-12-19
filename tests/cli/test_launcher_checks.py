@@ -83,8 +83,8 @@ def test_native_probe_failure_stops_before_fcc(
 ) -> None:
     with patch.object(subprocess, "run", side_effect=error):
         launch(name, [], exit_code=126)
-    assert not launch_capture.requests
-    assert not launch_capture.commands
+    assert launch_capture.requests == []
+    assert launch_capture.commands == []
 
 
 @pytest.mark.parametrize("name", HARNESSES)
@@ -97,7 +97,7 @@ def test_missing_binary_does_not_read_settings(
     ):
         launch(name, [], exit_code=127)
     settings.assert_not_called()
-    assert not launch_capture.requests
+    assert launch_capture.requests == []
     assert "Install" in capsys.readouterr().err
 
 
@@ -114,7 +114,7 @@ def test_empty_token_stops_before_network(launch_capture: LaunchCapture) -> None
     settings = runner.get_settings().model_copy(update={"proxy_auth_token": "  "})
     with patch.object(runner, "get_settings", return_value=settings):
         launch("claude", [], exit_code=1)
-    assert not launch_capture.requests
+    assert launch_capture.requests == []
 
 
 @pytest.mark.parametrize(
@@ -128,7 +128,7 @@ def test_unusable_catalog_prevents_every_catalog_dependent_child(
 ) -> None:
     launch_capture.catalog = object_payload(payload)
     launch(name, [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_setup_error_reports_once_and_redacts_token(

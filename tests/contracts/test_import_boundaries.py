@@ -166,7 +166,7 @@ def test_api_configuration_access_goes_through_runtime() -> None:
         if record.importer.startswith("free_claude_code.api.")
         and record.imported in storage_modules
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "API config I/O belongs behind the async runtime port:\n" + "\n".join(offenders)
     )
 
@@ -191,7 +191,7 @@ def test_request_endpoint_has_no_client_or_transport_binding() -> None:
             for prefix in forbidden
         )
     ]
-    assert not offenders, "Request endpoint depends on an adapter:\n" + "\n".join(
+    assert offenders == [], "Request endpoint depends on an adapter:\n" + "\n".join(
         offenders
     )
 
@@ -219,7 +219,7 @@ def test_failure_classification_is_pure() -> None:
             for prefix in forbidden
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Failure classification must not log, sleep, read clocks, or own recovery:\n"
         + "\n".join(offenders)
     )
@@ -234,7 +234,7 @@ def test_stream_failure_resolution_is_pure() -> None:
         and record.imported.split(".")[0] != "enum"
         and not record.imported.startswith(f"{owner}.")
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Stream failure resolution must depend on nothing but its inputs:\n"
         + "\n".join(offenders)
     )
@@ -259,7 +259,7 @@ def test_request_correction_decides_without_effects() -> None:
             for prefix in forbidden
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Request correction must return lessons, not log or teach memories:\n"
         + "\n".join(offenders)
     )
@@ -277,7 +277,7 @@ def test_model_fallback_decision_is_pure() -> None:
             for prefix in allowed
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Model fallback decisions must depend on nothing but recovery evidence:\n"
         + "\n".join(offenders)
     )
@@ -305,7 +305,7 @@ def test_recovery_policy_is_pure() -> None:
             and isinstance(node.func, ast.Attribute)
             and node.func.attr in clock_reads
         )
-    assert not offenders, (
+    assert offenders == [], (
         "Recovery policy must take its clock and jitter as arguments:\n"
         + "\n".join(offenders)
     )
@@ -323,7 +323,7 @@ def test_delivery_failures_is_pure() -> None:
             for prefix in allowed
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Delivery failure rules must not reach a platform, the loop or a clock:\n"
         + "\n".join(offenders)
     )
@@ -359,7 +359,7 @@ def test_shared_harness_setup_has_no_terminal_owner() -> None:
         )
     ]
     remaining = sorted(path for path in former_paths if (_PACKAGE_ROOT / path).exists())
-    assert not offenders and not remaining, "\n".join(offenders + remaining)
+    assert offenders == [] and remaining == [], "\n".join(offenders + remaining)
 
 
 def test_native_model_catalog_has_no_http_formatter_or_decoder_dependency() -> None:
@@ -378,7 +378,7 @@ def test_native_model_catalog_has_no_http_formatter_or_decoder_dependency() -> N
             (f"{_PACKAGE_NAME}.api.", f"{_PACKAGE_NAME}.cli.launchers.")
         )
     ]
-    assert not offenders, (
+    assert offenders == [], (
         "Native catalog policy belongs outside HTTP adapters:\n" + "\n".join(offenders)
     )
     assert not (_PACKAGE_ROOT / "harnesses/model_catalog.py").exists()
@@ -820,7 +820,7 @@ def test_web_tool_workflow_has_no_http_adapter_owner() -> None:
         )
     ]
     remaining = list((_PACKAGE_ROOT / "api" / "web_tools").glob("*.py"))
-    assert not offenders and not remaining, "\n".join(
+    assert offenders == [] and remaining == [], "\n".join(
         [*offenders, *(str(path.relative_to(_REPO_ROOT)) for path in remaining)]
     )
 

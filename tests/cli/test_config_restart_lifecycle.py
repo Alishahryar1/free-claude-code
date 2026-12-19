@@ -206,7 +206,10 @@ def test_harness_waits_through_owner_apply_restart(
                 },
             )
             assert response.status_code == 200
-            assert object_payload(response_object(response)["restart"])["automatic"]
+            assert (
+                object_payload(response_object(response)["restart"])["automatic"]
+                is True
+            )
             assert restart_entered.wait(5)
             with pytest.raises(OSError, match="already owns"):
                 commands.ServerSupervisor().run(open_admin_browser=False)
@@ -229,7 +232,7 @@ def test_harness_waits_through_owner_apply_restart(
             supervisor.request_stop()
         owner.join(10)
     assert not owner.is_alive()
-    assert not errors
+    assert errors == []
     released = InterprocessFileLock(paths.server_owner_lock_path())
     assert released.acquire()
     released.release()
@@ -314,7 +317,7 @@ def test_supervised_http_apply_finishes_and_reconnects(
     def wait_status(client: httpx.Client, old_id: str | None = None) -> JsonObject:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            assert not errors
+            assert errors == []
             try:
                 response = client.get("/admin/api/status")
                 if response.status_code == 200:
@@ -350,8 +353,8 @@ def test_supervised_http_apply_finishes_and_reconnects(
                 response = apply.result(timeout=10)
             assert response.status_code == 200
             result = response_object(response)
-            assert result["applied"]
-            assert object_payload(result["restart"])["automatic"]
+            assert result["applied"] is True
+            assert object_payload(result["restart"])["automatic"] is True
             assert (
                 object_payload(result["restart"])["instance_id"]
                 == before["instance_id"]
@@ -370,6 +373,6 @@ def test_supervised_http_apply_finishes_and_reconnects(
         supervisor.request_stop()
         thread.join(timeout=10)
     assert not thread.is_alive()
-    assert not errors
+    assert errors == []
     assert all(runtime.is_closed for runtime in runtimes)
     assert len(runtimes) == (1 if stop_during_commit else 2)

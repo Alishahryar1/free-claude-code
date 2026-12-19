@@ -142,7 +142,7 @@ def test_agy_dry_run_makes_no_native_changes(agy_harness: InstallerHarness) -> N
         else agy_harness.run_functions("dry_run=1\nensure_agy")
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert not agy_harness.calls()
+    assert agy_harness.calls() == []
     assert command.read_bytes() == before
 
 

@@ -118,7 +118,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> 
                     second.wait()
         duplicate_report = decode_object(duplicate.read_text())
         assert duplicate_report["pid"] != report["pid"]
-        assert duplicate_report["loop_finished"]
+        assert duplicate_report["loop_finished"] is True
         assert bundle_pids(installed["app"]) == {report["pid"]}
         assert wait_status(port)["instance_id"] == initial["instance_id"]
 
@@ -139,7 +139,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> 
         assert process.wait(timeout=30) == 0
         report = decode_object(output.read_text())
         assert report["actions"] == ["Restart Server", "Quit"]
-        assert report["loop_finished"]
+        assert report["loop_finished"] is True
     with socket.socket() as freed:
         assert freed.connect_ex(("127.0.0.1", port)) != 0
     assert bundle_pids(installed["app"]) == set()

@@ -40,7 +40,10 @@ def test_connect_preserves_pending_windows_migration(
     )
     write(legacy / "claude-code-sessions/history.json", {"chat": "keep"})
     before = {p.relative_to(legacy): p.read_bytes() for p in legacy.rglob("*.json")}
-    assert not desktop.configure(root, URL, TOKEN, disconnect_path=record)["connected"]
+    assert (
+        desktop.configure(root, URL, TOKEN, disconnect_path=record)["connected"]
+        is False
+    )
     assert not desktop.refresh_connected(root, URL, TOKEN, disconnect_path=record)
     with pytest.raises(desktop.PendingMigrationError):
         desktop.configure(root, URL, TOKEN, True, disconnect_path=record)
@@ -52,9 +55,10 @@ def test_connect_preserves_pending_windows_migration(
     # Simulate Desktop completing its own native migration, then retry Connect.
     root.parent.mkdir(parents=True)
     legacy.rename(root)
-    assert desktop.configure(root, URL, TOKEN, True, disconnect_path=record)[
-        "connected"
-    ]
+    assert (
+        desktop.configure(root, URL, TOKEN, True, disconnect_path=record)["connected"]
+        is True
+    )
     assert (root / "configLibrary" / f"{other}.json").read_bytes() == before[
         Path("configLibrary") / f"{other}.json"
     ]
@@ -82,9 +86,12 @@ def test_connect_allowed_without_pending_migration(
         root.mkdir()
     if existing_legacy:
         write(legacy / "history.json", {"chat": "keep"})
-    assert desktop.configure(
-        root, URL, TOKEN, True, disconnect_path=claude_desktop_disconnect_path()
-    )["connected"]
+    assert (
+        desktop.configure(
+            root, URL, TOKEN, True, disconnect_path=claude_desktop_disconnect_path()
+        )["connected"]
+        is True
+    )
     if existing_legacy:
         assert read(legacy / "history.json") == {"chat": "keep"}
 
@@ -260,7 +267,10 @@ def test_connection_defaults_missing_egress_and_preserves_explicit_policy(
     config.update(egress)
     write(profile(tmp_path), config)
     before = profile(tmp_path).read_bytes()
-    assert desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+    assert (
+        desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+        is True
+    )
     assert profile(tmp_path).read_bytes() == before
 
     if reconnect:
@@ -273,7 +283,10 @@ def test_connection_defaults_missing_egress_and_preserves_explicit_policy(
     assert read(profile(tmp_path))["coworkEgressAllowedHosts"] == egress.get(
         "coworkEgressAllowedHosts", ["*"]
     )
-    assert desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+    assert (
+        desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+        is True
+    )
     assert not desktop.refresh_connected(tmp_path, URL, TOKEN, disconnect_path=record)
 
 
@@ -302,11 +315,17 @@ def test_model_override_survives_refresh_and_connect(
     write(profile(tmp_path), config)
     before = profile(tmp_path).read_bytes(), profile(tmp_path).stat().st_mtime_ns
 
-    assert desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+    assert (
+        desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+        is True
+    )
     if reconnect:
-        assert desktop.configure(tmp_path, URL, TOKEN, True, disconnect_path=record)[
-            "connected"
-        ]
+        assert (
+            desktop.configure(tmp_path, URL, TOKEN, True, disconnect_path=record)[
+                "connected"
+            ]
+            is True
+        )
     else:
         assert not desktop.refresh_connected(
             tmp_path, URL, TOKEN, disconnect_path=record
@@ -344,12 +363,15 @@ def test_refresh_rotates_credentials_without_reactivating(tmp_path: Path) -> Non
     assert refreshed["inferenceModels"] == models
     assert refreshed["inferenceGatewayBaseUrl"] == "http://localhost:9000"
     assert refreshed["inferenceGatewayApiKey"] == "new-token"
-    assert desktop.configure(
-        tmp_path,
-        "http://localhost:9000",
-        "new-token",
-        disconnect_path=claude_desktop_disconnect_path(),
-    )["connected"]
+    assert (
+        desktop.configure(
+            tmp_path,
+            "http://localhost:9000",
+            "new-token",
+            disconnect_path=claude_desktop_disconnect_path(),
+        )["connected"]
+        is True
+    )
     write(mode(tmp_path), {"deploymentMode": "1p", "unrelated": True})
     before = profile(tmp_path).read_bytes()
     assert not desktop.refresh_connected(
@@ -369,15 +391,21 @@ def test_refresh_repairs_registered_profile_header_without_changing_selection(
     config["inferenceCustomHeaders"] = {"X-Other": "preserved"}
     write(profile(tmp_path), config)
     metadata = meta(tmp_path).read_bytes()
-    assert not desktop.configure(
-        tmp_path, URL, TOKEN, disconnect_path=claude_desktop_disconnect_path()
-    )["connected"]
+    assert (
+        desktop.configure(
+            tmp_path, URL, TOKEN, disconnect_path=claude_desktop_disconnect_path()
+        )["connected"]
+        is False
+    )
     assert desktop.refresh_connected(
         tmp_path, URL, TOKEN, disconnect_path=claude_desktop_disconnect_path()
     )
-    assert desktop.configure(
-        tmp_path, URL, TOKEN, disconnect_path=claude_desktop_disconnect_path()
-    )["connected"]
+    assert (
+        desktop.configure(
+            tmp_path, URL, TOKEN, disconnect_path=claude_desktop_disconnect_path()
+        )["connected"]
+        is True
+    )
     assert meta(tmp_path).read_bytes() == metadata
     assert read(profile(tmp_path))["inferenceCustomHeaders"] == {
         "X-Other": "preserved",
@@ -544,9 +572,12 @@ def test_connect_partial_write_is_retryable(
         )
     assert not mode(tmp_path).exists()
     monkeypatch.setattr(desktop, "atomic_write_text", atomic)
-    assert desktop.configure(
-        tmp_path, URL, TOKEN, True, disconnect_path=claude_desktop_disconnect_path()
-    )["connected"]
+    assert (
+        desktop.configure(
+            tmp_path, URL, TOKEN, True, disconnect_path=claude_desktop_disconnect_path()
+        )["connected"]
+        is True
+    )
 
 
 @pytest.mark.parametrize("missing_header", [False, True])
@@ -651,7 +682,7 @@ def test_invalid_gateway_does_not_write(tmp_path: Path, url: str, token: str) ->
         desktop.configure(
             tmp_path, url, token, True, disconnect_path=claude_desktop_disconnect_path()
         )
-    assert not list(tmp_path.rglob("*.json"))
+    assert list(tmp_path.rglob("*.json")) == []
 
 
 def test_disconnect_selects_empty_profile_not_other_forced_gateway(
@@ -772,7 +803,10 @@ def test_sealed_key_for_current_token_stays_connected_and_untouched(
     seal(tmp_path)
     before = profile(tmp_path).read_bytes()
 
-    assert desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+    assert (
+        desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+        is True
+    )
     assert not desktop.refresh_connected(tmp_path, URL, TOKEN, disconnect_path=record)
     assert profile(tmp_path).read_bytes() == before
 
@@ -782,15 +816,21 @@ def test_sealed_key_for_an_old_token_is_replaced(tmp_path: Path) -> None:
     desktop.configure(tmp_path, URL, TOKEN, True, disconnect_path=record)
     seal(tmp_path)
 
-    assert not desktop.configure(tmp_path, URL, "new-token", disconnect_path=record)[
-        "connected"
-    ]
+    assert (
+        desktop.configure(tmp_path, URL, "new-token", disconnect_path=record)[
+            "connected"
+        ]
+        is False
+    )
     assert desktop.refresh_connected(tmp_path, URL, "new-token", disconnect_path=record)
     assert read(profile(tmp_path))["inferenceGatewayApiKey"] == "new-token"
     seal(tmp_path)
-    assert desktop.configure(tmp_path, URL, "new-token", disconnect_path=record)[
-        "connected"
-    ]
+    assert (
+        desktop.configure(tmp_path, URL, "new-token", disconnect_path=record)[
+            "connected"
+        ]
+        is True
+    )
 
 
 @pytest.mark.parametrize("fingerprint", [None, "not json", {"sha256": "other"}])
@@ -807,13 +847,17 @@ def test_sealed_key_without_a_matching_fingerprint_is_replaced(
     else:
         write(token_record(), fingerprint)
 
-    assert not desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)[
-        "connected"
-    ]
+    assert (
+        desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+        is False
+    )
     assert desktop.refresh_connected(tmp_path, URL, TOKEN, disconnect_path=record)
     assert read(profile(tmp_path))["inferenceGatewayApiKey"] == TOKEN
     seal(tmp_path)
-    assert desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+    assert (
+        desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+        is True
+    )
 
 
 def test_failed_fingerprint_write_never_vouches_for_a_rotated_key(
@@ -838,9 +882,10 @@ def test_failed_fingerprint_write_never_vouches_for_a_rotated_key(
     assert read(profile(tmp_path))["inferenceGatewayApiKey"] == "new-token"
     seal(tmp_path)
 
-    assert not desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)[
-        "connected"
-    ]
+    assert (
+        desktop.configure(tmp_path, URL, TOKEN, disconnect_path=record)["connected"]
+        is False
+    )
     assert desktop.refresh_connected(tmp_path, URL, TOKEN, disconnect_path=record)
     assert read(profile(tmp_path))["inferenceGatewayApiKey"] == TOKEN
 
@@ -851,9 +896,12 @@ def test_disconnect_removes_token_fingerprint(tmp_path: Path) -> None:
     assert token_record().exists()
     seal(tmp_path)
 
-    assert not desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)[
-        "connected"
-    ]
+    assert (
+        desktop.configure(tmp_path, URL, TOKEN, False, disconnect_path=record)[
+            "connected"
+        ]
+        is False
+    )
     assert not token_record().exists()
     assert not profile(tmp_path).exists()
 

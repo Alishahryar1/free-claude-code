@@ -75,7 +75,7 @@ def test_caller_native_signature_is_rejected_before_inference(
         assert provider_manager_for_app(app)._current.active_leases == 0
     assert response.status_code == 400, response.text
     assert "Caller-native Gemini signatures" in response.json()["error"]["message"]
-    assert not sent
+    assert sent == []
 
 
 @pytest.mark.parametrize(
@@ -417,4 +417,4 @@ def test_public_fallback_omits_hidden_unsigned_history(streaming: bool) -> None:
         )
         if "thoughtSignature" in part
     ]
-    assert not signatures
+    assert signatures == []

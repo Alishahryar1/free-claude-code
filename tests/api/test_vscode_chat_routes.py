@@ -44,7 +44,7 @@ def test_connect_disconnect_and_doctor_status(
     assert not path.exists()
     result = client.post(ROOT + "/connect")
     assert result.status_code == 200
-    assert response_object(result)["connected"]
+    assert response_object(result)["connected"] is True
     assert result.headers["cache-control"] == "no-store"
     assert "integration-secret" not in result.text
     group = array_payload(load_json_value(path.read_text()))[0]
@@ -65,7 +65,7 @@ def test_connect_disconnect_and_doctor_status(
         "status": "available",
         "connected": True,
     }
-    assert not response_object(client.post(ROOT + "/disconnect"))["connected"]
+    assert response_object(client.post(ROOT + "/disconnect"))["connected"] is False
 
 
 @pytest.mark.parametrize("action", ["", "/connect", "/disconnect", "/refresh"])

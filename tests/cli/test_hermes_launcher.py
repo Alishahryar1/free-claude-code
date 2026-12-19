@@ -82,7 +82,7 @@ def test_hermes_failed_activation_cleans_configuration(
 
     with patch.object(subprocess, "run", side_effect=probe):
         launch("hermes", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
     assert list(launcher_temp_dir_path().iterdir()) == []
 
 
@@ -91,7 +91,7 @@ def test_existing_hermes_managed_policy_is_not_replaced(
 ) -> None:
     monkeypatch.setenv("HERMES_MANAGED_DIR", "organization-policy")
     launch("hermes", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_hermes_activation_timeout_stops_and_cleans(
@@ -107,5 +107,5 @@ def test_hermes_activation_timeout_stops_and_cleans(
 
     with patch.object(subprocess, "run", side_effect=probe):
         launch("hermes", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
     assert list(launcher_temp_dir_path().iterdir()) == []

@@ -24,7 +24,7 @@ def test_connect_refresh_disconnect_preserves_other_groups_and_options(
     path = tmp_path / "chatLanguageModels.json"
     other = {"name": "Other", "vendor": "customendpoint", "apiKey": "other"}
     path.write_text(json.dumps([other]))
-    assert not vscode.status(path)["connected"]
+    assert vscode.status(path)["connected"] is False
     assert vscode.configure(path, URL, "secret", (MODEL,))
     data = load_json_value(path.read_text())
     assert array_payload(data)[0] == other
@@ -88,7 +88,7 @@ def test_conflict_does_not_claim_an_unmarked_group(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         vscode.configure(path, URL, "secret", (MODEL,))
     assert path.read_text() == source
-    assert not vscode.status(path)["connected"]
+    assert vscode.status(path)["connected"] is False
 
 
 def test_duplicate_markers_fail_but_disconnect_recovers_name_collision(
@@ -104,7 +104,7 @@ def test_duplicate_markers_fail_but_disconnect_recovers_name_collision(
     path.write_text(json.dumps([owned, other]))
     with pytest.raises(ValueError):
         vscode.configure(path, URL, "secret", (MODEL,))
-    assert vscode.status(path)["connected"]
+    assert vscode.status(path)["connected"] is True
     vscode.disconnect(path)
     assert load_json_value(path.read_text()) == [other]
 

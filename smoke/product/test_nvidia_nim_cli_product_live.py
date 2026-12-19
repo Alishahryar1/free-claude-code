@@ -59,7 +59,7 @@ def test_nvidia_nim_cli_matrix_e2e(smoke_config: SmokeConfig, tmp_path: Path) ->
         filename_prefix="nvidia-nim-cli",
     )
     failures = regression_failures(outcomes)
-    assert not failures, (
+    assert failures == [], (
         f"NVIDIA NIM CLI matrix regressions written to {report_path}:\n"
         + "\n".join(failures)
     )

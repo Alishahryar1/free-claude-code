@@ -383,7 +383,7 @@ def _assert_headroom_bundle_workflow(
         assert f"Failed: {stage}" in result.stdout
         assert flag in result.stdout.split("Retry:", 1)[1]
         if failure in {"headroom-install", "headroom-check"}:
-            assert not rtk and not setup
+            assert rtk == [] and setup == []
         else:
             assert rtk and setup == [
                 "headroom:mcp install --agent claude",
@@ -5472,7 +5472,7 @@ def test_opencode_official_upgrade_failure_has_no_fallback(
     if stage == "preliminary":
         assert "opencode:upgrade --major" not in release_harness.calls()
     assert plugin.read_bytes() == contents
-    assert not list(plugin.parents[1].glob("rtk-v1-*"))
+    assert list(plugin.parents[1].glob("rtk-v1-*")) == []
 
 
 @pytest.mark.parametrize(
@@ -5780,7 +5780,7 @@ def _assert_opencode_linked_rtk_parent_is_preserved(
         assert result.returncode != 0
         assert "manually" in result.stderr
         assert plugin.read_bytes() == contents
-        assert not list((home / ".config/opencode").glob("rtk-v1-*"))
+        assert list((home / ".config/opencode").glob("rtk-v1-*")) == []
         assert native.read_bytes() == original
         assert not any("opencode.ai" in call for call in harness.calls())
     finally:
@@ -5837,10 +5837,10 @@ def _assert_opencode_starting_late_blocks_mutation(
     assert result.returncode != 0
     assert "Close OpenCode" in result.stderr
     assert plugin.read_bytes() == contents
-    assert not list(plugin.parents[1].glob("rtk-v1-*"))
+    assert list(plugin.parents[1].glob("rtk-v1-*")) == []
     if native is not None:
         assert not native.exists()
-        assert not list(native.parent.glob(".opencode-*"))
+        assert list(native.parent.glob(".opencode-*")) == []
 
 
 @pytest.mark.parametrize("phase", ["opencode-download", "opencode-plugin"])
@@ -5972,7 +5972,7 @@ def _assert_opencode_validates_current_path(
         assert str(native) in "".join(result.stderr.split())
         assert "Correct PATH" in result.stderr
         assert plugin.read_bytes() == contents
-        assert not list(plugin.parents[1].glob("rtk-v1-*"))
+        assert list(plugin.parents[1].glob("rtk-v1-*")) == []
     else:
         assert result.returncode == 0, result.stderr
         assert f"Verified OpenCode {native_version} at " in result.stdout
@@ -6042,7 +6042,7 @@ def _assert_opencode_dry_run_preserves_migration_files(
     assert result.returncode == 0, result.stderr
     assert native.read_bytes() == original
     assert plugin.read_bytes() == contents
-    assert not list(plugin.parents[1].glob("rtk-v1-*"))
+    assert list(plugin.parents[1].glob("rtk-v1-*")) == []
     assert harness.calls() == []
 
 

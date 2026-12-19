@@ -185,7 +185,7 @@ async def test_documented_probe_acceptance_and_rejection(
         if provider_id == "novita":
             assert request.headers["Content-Type"] == "application/json"
         assert "secret-not-a-known-format" not in str(request.url)
-        assert not request.content
+        assert request.content == b""
         return httpx.Response(status, json=body)
 
     clients = _mock_http(monkeypatch, respond)

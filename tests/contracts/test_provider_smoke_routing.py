@@ -45,6 +45,6 @@ def test_provider_smoke_isolates_tiers_and_reasoning(
         ):
             route = router.resolve(alias)
             assert route.primary.provider_model_ref == model.full_model
-            assert not route.fallbacks
+            assert route.fallbacks == ()
             assert route.reasoning_preference == ReasoningPreference.CLIENT
     clear_settings_cache()

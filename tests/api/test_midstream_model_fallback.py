@@ -250,7 +250,7 @@ async def test_normal_completion_never_opens_another_candidate(
         raw = await delivered_candidates([first, second], wire)
 
     assert len(first_bodies) == 1
-    assert not second_bodies
+    assert second_bodies == []
     events = parse_sse_text(raw)
     assert_completed(events, wire)
     assert public_text(events, wire) == "Done."
@@ -426,7 +426,7 @@ async def test_first_fallback_call_rejects_native_state_without_trying_next_mode
         ),
     ):
         raw = await delivered_candidates([first, second, third], wire)
-    assert len(second_bodies) == 1 and not third_bodies
+    assert len(second_bodies) == 1 and third_bodies == []
     events = parse_sse_text(raw)
     assert events[-1].event == ("error" if wire == "messages" else "response.failed")
     assert public_text(events, wire) == "Hello "
@@ -456,7 +456,7 @@ async def test_first_fallback_call_cannot_complete_without_new_output(
         ),
     ):
         raw = await delivered_candidates([first, second, third], wire)
-    assert len(second_bodies) == 1 and not third_bodies
+    assert len(second_bodies) == 1 and third_bodies == []
     events = parse_sse_text(raw)
     assert events[-1].event == ("error" if wire == "messages" else "response.failed")
     assert public_text(events, wire) == "Hello "
@@ -509,7 +509,7 @@ async def test_released_calls_handoff_only_for_retryable_failure(
         assert len(second_bodies) == 1
         assert "call_probe" not in raw
     else:
-        assert not second_bodies
+        assert second_bodies == []
     events = parse_sse_text(raw)
     if permanent and protocol != "messages":
         assert events[-1].event == (
@@ -536,7 +536,7 @@ async def test_source_native_state_prevents_model_fallback(
         ),
     ):
         raw = await delivered_candidates([first, second], wire)
-    assert len(first_bodies) == 1 and not second_bodies
+    assert len(first_bodies) == 1 and second_bodies == []
     assert parse_sse_text(raw)[-1].event == (
         "error" if wire == "messages" else "response.failed"
     )
@@ -582,7 +582,7 @@ async def test_hidden_hosted_activity_remains_a_model_boundary_after_local_retry
     ):
         raw = await delivered_candidates([first, second], wire, tools=_tools(wire))
     assert len(first_bodies) == (1 if wire == "responses" else 2)
-    assert not second_bodies
+    assert second_bodies == []
     events = parse_sse_text(raw)
     if later_failure or wire == "responses":
         assert events[-1].event == (

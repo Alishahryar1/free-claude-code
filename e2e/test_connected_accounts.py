@@ -260,7 +260,7 @@ def test_openai_connect_uses_browser_login(
         assert popup.evaluate("window.opener === null") is True
         login = accounts.take_pending_login(page)
         assert accounts.login_requests == [("openai", "browser")]
-        assert not accounts.pending_login
+        assert accounts.pending_login == []
         login.fulfill(json=accounts.statuses["openai"])
         popup.wait_for_url(f"{admin_base_url}/account-test-sign-in")
     finally:
@@ -477,7 +477,7 @@ def test_slow_initial_account_check_does_not_erase_a_later_save_warning(
     page.goto(f"{admin_base_url}/admin")
     dialog = open_provider(page, "nvidia_nim")
     pending = accounts.take_pending_status(page)
-    assert not accounts.pending_status
+    assert accounts.pending_status == []
     accounts.hold_status.clear()
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     dialog.get_by_role("button", name="Save", exact=True).click()

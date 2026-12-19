@@ -188,7 +188,7 @@ async def test_reader_leases_are_bounded_and_can_move_between_threads(
             release_thread.set()
             thread.join(3)
         assert not thread.is_alive()
-        assert not errors
+        assert errors == []
 
     await database.work(cross_threads)
     assert seen[0] is seen[1]
@@ -681,9 +681,12 @@ def test_migration_failure_after_move_rolls_back_and_retries_at_destination(
         assert connection.execute("PRAGMA user_version").fetchone() == (
             failing_version - 1,
         )
-        assert not connection.execute(
-            "SELECT name FROM sqlite_schema WHERE name='must_rollback'"
-        ).fetchall()
+        assert (
+            connection.execute(
+                "SELECT name FROM sqlite_schema WHERE name='must_rollback'"
+            ).fetchall()
+            == []
+        )
         table_info: list[tuple[int, str, str, int, str | None, int]] = (
             connection.execute("PRAGMA table_info(code_sessions)").fetchall()
         )
@@ -713,7 +716,7 @@ def test_fresh_schema_failure_rolls_back_all_ddl(
             initialize_database(target)
     with closing(sqlite3.connect(target)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (0,)
-        assert not connection.execute("SELECT name FROM sqlite_schema").fetchall()
+        assert connection.execute("SELECT name FROM sqlite_schema").fetchall() == []
     initialize_database(target)
     assert all(not rows for rows in snapshot(target).values())
 
@@ -762,9 +765,12 @@ def test_messaging_schema_failure_rolls_back_without_changing_code_history(
     assert snapshot(target) == before
     with closing(sqlite3.connect(target)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (3,)
-        assert not connection.execute(
-            "SELECT name FROM sqlite_schema WHERE name LIKE 'messaging_%'"
-        ).fetchall()
+        assert (
+            connection.execute(
+                "SELECT name FROM sqlite_schema WHERE name LIKE 'messaging_%'"
+            ).fetchall()
+            == []
+        )
     initialize_database(target)
     assert snapshot(target) == before
 

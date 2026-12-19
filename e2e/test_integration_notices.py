@@ -157,7 +157,7 @@ def test_settled_poll_after_mutation_preserves_next_action(
         expect(
             dialog.get_by_role("button", name=next_action, exact=True)
         ).to_be_enabled()
-        assert not unexpected_reads
+        assert unexpected_reads == []
         dialog.get_by_role("button", name="Close", exact=True).click()
     page.unroute(endpoint, fail_status)
     observe("failed")

@@ -16,4 +16,4 @@ def test_antigravity_card_is_removed_without_breaking_other_integrations(
     expect(page.locator("#antigravityIntegrationDialog")).to_have_count(0)
     page.locator("#openCodexIntegration").click()
     expect(page.locator("#codexIntegrationDialog")).to_be_visible()
-    assert not errors
+    assert errors == []

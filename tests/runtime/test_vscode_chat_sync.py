@@ -94,12 +94,12 @@ async def test_catalog_updates_connected_file_and_disconnect_stays_removed(
         "nvidia_nim/one",
         "nvidia_nim/two",
     }
-    assert (await runtime.integrations.vscode_chat_status())["connected"]
+    assert (await runtime.integrations.vscode_chat_status())["connected"] is True
     await runtime.integrations.disconnect_vscode_chat()
     runtime.integrations.catalog_changed()
     await settle(runtime)
     assert load_json_value(path.read_text()) == []
-    assert not (await runtime.integrations.vscode_chat_status())["connected"]
+    assert (await runtime.integrations.vscode_chat_status())["connected"] is False
 
 
 @pytest.mark.asyncio

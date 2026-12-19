@@ -235,7 +235,7 @@ async def test_concurrent_endpoint_views_do_not_share_headers_or_close_base(
             assert request.headers.get_list("user-agent") == [
                 f"context-{request.headers['X-Session']}"
             ]
-            assert "X-Old" not in request.headers and not request.url.query
+            assert "X-Old" not in request.headers and request.url.query == b""
             assert "X-Secret" not in request.headers and "Cookie" not in request.headers
             assert (
                 "OpenAI-Organization" not in request.headers

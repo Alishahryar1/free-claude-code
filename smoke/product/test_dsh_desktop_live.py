@@ -332,7 +332,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
                         rotated.base_url, "desktop-rotated", "FCC Updated Fixture"
                     )
                 elif event.get("action") == "disconnect":
-                    assert not desktop.disconnect(home)["connected"]
+                    assert desktop.disconnect(home)["connected"] is False
                     assert (
                         desktop.DSH_DESKTOP_API_KEY
                         not in (home / ".credentials.yaml").read_text()
@@ -342,7 +342,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
                         rotated.base_url, "desktop-rotated", "FCC Updated Fixture"
                     )
                 elif event.get("action") == "final_disconnect":
-                    assert not desktop.disconnect(home)["connected"]
+                    assert desktop.disconnect(home)["connected"] is False
                 else:
                     completed |= event.get("completed") is True
                     continue

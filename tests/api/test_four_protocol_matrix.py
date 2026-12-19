@@ -89,7 +89,7 @@ def test_messages_custom_tool_type_is_translated_to_native_gemini(
         )
     if tool_type == "web_search_20250305":
         assert response.status_code == 400
-        assert not bodies
+        assert bodies == []
     else:
         assert response.status_code == 200, response.text
         assert bodies[0]["tools"] == [

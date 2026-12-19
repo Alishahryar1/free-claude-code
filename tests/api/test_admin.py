@@ -112,7 +112,7 @@ def test_admin_retirement_preview_apply_and_runtime_agree(
             },
         )
     )
-    assert body["applied"]
+    assert body["applied"] is True
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=groq/default" in text
     assert "MODEL_SONNET" not in text
@@ -161,7 +161,7 @@ def test_admin_super_migration_preview_apply_and_runtime_agree(
     response = post_config(client, "/admin/api/config/apply", json=submission)
     assert response.status_code == 200
     body = response_object(response)
-    assert body["applied"]
+    assert body["applied"] is True
     assert old not in string_payload(body["env_preview"])
     assert "PRIVATE=********" in string_payload(body["env_preview"])
     values = dotenv_values_from_file(env_file)
@@ -2244,13 +2244,12 @@ def test_pending_restart_survives_later_apply(
     )
     app = create_test_app(settings, restart_callback=callback)
     client = _local_client(app)
-    assert object_payload(
-        response_object(
-            post_config(
-                client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
-            )
-        )["restart"]
-    )["required"]
+    initial = response_object(
+        post_config(
+            client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
+        )
+    )
+    assert object_payload(initial["restart"])["required"] is True
     result = response_object(
         post_config(client, "/admin/api/config/apply", json={"values": followup})
     )

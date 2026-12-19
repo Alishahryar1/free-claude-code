@@ -388,7 +388,7 @@ def test_native_launcher_session_tools_and_resume(
             for path in ingress
             if path.endswith(":streamGenerateContent")
         )
-        assert not list(home.rglob("antigravity-settings.json"))
+        assert list(home.rglob("antigravity-settings.json")) == []
         assert list((home / ".gemini/antigravity-cli").rglob("*.db")), (
             "Native history must survive session-only setup"
         )

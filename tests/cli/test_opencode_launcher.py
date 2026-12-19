@@ -227,7 +227,7 @@ def test_existing_opencode_process_configuration_is_not_replaced(
 
     monkeypatch.setenv(key, "user-owned-config")
     launch("opencode", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 @pytest.mark.parametrize(
@@ -268,5 +268,5 @@ def test_opencode_rejects_caller_control_of_server_lifetime(
     from tests.cli.test_launcher_workflow import launch
 
     launch("opencode", ["run", option, "false", "hello"], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
     assert "FCC manages OpenCode standalone mode" in capsys.readouterr().err

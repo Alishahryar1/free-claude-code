@@ -277,7 +277,7 @@ async def test_public_continuation_uses_delivered_thinking_without_native_copies
         for part in gemini_parts(value)
         if "thoughtSignature" in part
     ]
-    assert not signatures
+    assert signatures == []
     assert gemini_thought_text(gemini_parts(value)) == (
         "original thoughtreplacement thought" if visible else ""
     )

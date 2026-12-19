@@ -26,7 +26,7 @@ def test_missing_bundled_extension_prevents_launch(
 ) -> None:
     with patch.object(pi, "pi_extension_path", return_value=tmp_path / "absent.ts"):
         launch("pi", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
 
 
 def test_pi_install_hints_use_official_platform_installers() -> None:

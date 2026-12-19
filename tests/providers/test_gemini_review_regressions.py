@@ -110,7 +110,7 @@ async def test_plain_reasoning_survives_gemini_round_trip(
             for p in object_array(content["parts"])
             if "thoughtSignature" in p
         ]
-        assert not signatures
+        assert signatures == []
         result = (
             {
                 "functionResponse": {
@@ -232,4 +232,4 @@ async def test_lmstudio_counts_projected_replay_and_images(kind: str) -> None:
         with pytest.raises(ExecutionFailure) as caught:
             await collect(provider.stream_gemini(request, provider_call(request.model)))
         assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED
-    assert not sent
+    assert sent == []
