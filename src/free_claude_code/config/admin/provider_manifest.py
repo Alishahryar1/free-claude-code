@@ -396,6 +396,7 @@ def _credential_field_specs() -> tuple[ConfigFieldSpec, ...]:
                         if provider.credential_env == descriptor.credential_env
                     ),
                     secret=True,
+                    credential_url=descriptor.credential_url,
                 )
             )
         )
