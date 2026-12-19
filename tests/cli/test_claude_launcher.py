@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 @pytest.mark.parametrize(

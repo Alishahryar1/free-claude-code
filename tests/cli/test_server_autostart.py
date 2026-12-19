@@ -27,7 +27,7 @@ from free_claude_code.config.paths import (
 )
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 URL = "http://127.0.0.1:8182"
 

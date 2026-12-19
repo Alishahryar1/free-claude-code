@@ -1,8 +1,7 @@
 """Regression tests for shared startup and native command ownership."""
 
-import importlib
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.error import URLError
 
@@ -13,39 +12,13 @@ from free_claude_code.cli.launchers.aider_config import build_aider_config
 from free_claude_code.config.paths import codex_model_catalog_path
 from free_claude_code.core.json_types import load_json_value
 from tests.cli.conftest import LaunchCapture
+from tests.cli.launchers import LAUNCHERS, launch
 from tests.wire_payload import (
     array_payload,
     decode_object,
     object_array,
     object_payload,
 )
-
-HARNESSES = (
-    "claude",
-    "codex",
-    "pi",
-    "opencode",
-    "cline",
-    "hermes",
-    "dsh",
-    "grok",
-    "muse",
-    "agy",
-    "aider",
-)
-
-
-def launcher(name: str) -> Callable[[list[str]], None]:
-    module = importlib.import_module(f"free_claude_code.cli.launchers.{name}")
-    entrypoint: object = getattr(module, "launch", None)
-    assert callable(entrypoint)
-    return entrypoint
-
-
-def launch(name: str, args: list[str], exit_code: int = 23) -> None:
-    with pytest.raises(SystemExit) as exc:
-        launcher(name)(args)
-    assert exc.value.code == exit_code
 
 
 @pytest.mark.parametrize(
@@ -145,7 +118,7 @@ def test_launch_default_is_server_selection_not_first_row_or_local_settings(
     launch(name, [])
 
 
-@pytest.mark.parametrize("name", tuple(name for name in HARNESSES if name != "dsh"))
+@pytest.mark.parametrize("name", tuple(name for name in LAUNCHERS if name != "dsh"))
 def test_help_receives_normal_fcc_setup(
     name: str, launch_capture: LaunchCapture
 ) -> None:
@@ -165,7 +138,7 @@ def test_help_receives_normal_fcc_setup(
         ]
 
 
-@pytest.mark.parametrize("name", tuple(name for name in HARNESSES if name != "dsh"))
+@pytest.mark.parametrize("name", tuple(name for name in LAUNCHERS if name != "dsh"))
 def test_help_does_not_bypass_failed_setup(
     name: str, launch_capture: LaunchCapture
 ) -> None:
@@ -174,7 +147,7 @@ def test_help_does_not_bypass_failed_setup(
     assert launch_capture.commands == []
 
 
-@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("name", LAUNCHERS)
 def test_native_inputs_are_forwarded_without_fcc_model_or_command_policy(
     name: str, launch_capture: LaunchCapture
 ) -> None:

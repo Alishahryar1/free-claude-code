@@ -142,7 +142,7 @@ def test_cline_config_rejects_empty_model_catalog() -> None:
 def test_cline_native_configuration_is_available_to_child(
     launch_capture: LaunchCapture,
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     launch_ids = []
     hub_paths = []
@@ -191,7 +191,7 @@ def test_cline_native_configuration_is_available_to_child(
 def test_cline_hub_discovery_path_overrides_stale_inherited_value(
     launch_capture: LaunchCapture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     monkeypatch.setenv("CLINE_HUB_DISCOVERY_PATH", "stale-user-hub-discovery.json")
     dir_existed_at_start = []

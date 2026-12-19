@@ -184,7 +184,7 @@ def test_opencode_config_rejects_empty_model_catalog() -> None:
 def test_opencode_child_receives_private_catalog_and_overlay(
     launch_capture: LaunchCapture,
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     def inspect(command: object, env: Mapping[str, str]) -> None:
         config = decode_object(Path(env["OPENCODE_CONFIG"]).read_text())
@@ -223,7 +223,7 @@ def test_opencode_child_receives_private_catalog_and_overlay(
 def test_existing_opencode_process_configuration_is_not_replaced(
     key: str, launch_capture: LaunchCapture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     monkeypatch.setenv(key, "user-owned-config")
     launch("opencode", [], exit_code=1)
@@ -246,7 +246,7 @@ def test_existing_opencode_process_configuration_is_not_replaced(
 def test_opencode_owns_a_private_server_without_rewriting_positionals(
     args: list[str], expected: list[str], launch_capture: LaunchCapture
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     launch("opencode", args)
     assert launch_capture.commands[0][1:] == expected
@@ -265,7 +265,7 @@ def test_opencode_owns_a_private_server_without_rewriting_positionals(
 def test_opencode_rejects_caller_control_of_server_lifetime(
     option: str, launch_capture: LaunchCapture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     launch("opencode", ["run", option, "false", "hello"], exit_code=1)
     assert launch_capture.commands == []

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from free_claude_code.cli.launchers import pi
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 def test_pi_registers_bundled_extension_without_a_python_catalog(

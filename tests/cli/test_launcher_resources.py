@@ -13,12 +13,12 @@ from free_claude_code.core.json_types import JsonValue
 from free_claude_code.harnesses import resources
 from free_claude_code.harnesses.resources import LaunchResources
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch, launcher
+from tests.cli.launchers import LAUNCHERS, launch
 
-FILE_HARNESSES = ("codex", "opencode", "cline", "hermes", "dsh", "aider")
+FILE_LAUNCHERS = ("codex", "opencode", "cline", "hermes", "dsh", "aider")
 
 
-@pytest.mark.parametrize("name", FILE_HARNESSES)
+@pytest.mark.parametrize("name", FILE_LAUNCHERS)
 def test_private_files_live_until_child_exit(
     name: str, launch_capture: LaunchCapture
 ) -> None:
@@ -39,7 +39,7 @@ def test_private_files_live_until_child_exit(
     assert list(launcher_temp_dir_path().iterdir()) == []
 
 
-@pytest.mark.parametrize("name", FILE_HARNESSES)
+@pytest.mark.parametrize("name", FILE_LAUNCHERS)
 @pytest.mark.parametrize(
     "failure", (PermissionError("cannot start"), KeyboardInterrupt())
 )
@@ -53,7 +53,7 @@ def test_cleanup_on_process_start_failure(
     launch_capture.on_start = fail_start
     if isinstance(failure, KeyboardInterrupt):
         with pytest.raises(KeyboardInterrupt):
-            launcher(name)([])
+            LAUNCHERS[name]([])
     else:
         launch(name, [], exit_code=1)
     assert list(launcher_temp_dir_path().iterdir()) == []
@@ -135,7 +135,7 @@ def test_interrupt_kills_and_waits_for_registered_child_before_cleanup(
         ),
         pytest.raises(KeyboardInterrupt),
     ):
-        launcher("codex")([])
+        LAUNCHERS["codex"]([])
     assert events == ["register", "kill", "unregister"]
     assert process.wait.call_count == 2
     assert list(launcher_temp_dir_path().iterdir()) == []

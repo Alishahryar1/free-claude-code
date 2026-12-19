@@ -9,7 +9,7 @@ import pytest
 from free_claude_code.cli.launchers import common, runner
 from free_claude_code.core.json_types import JsonValue
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import HARNESSES, launch, launcher
+from tests.cli.launchers import LAUNCHERS, launch
 from tests.wire_payload import object_payload
 
 
@@ -87,7 +87,7 @@ def test_native_probe_failure_stops_before_fcc(
     assert launch_capture.commands == []
 
 
-@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("name", LAUNCHERS)
 def test_missing_binary_does_not_read_settings(
     name: str, launch_capture: LaunchCapture, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -101,7 +101,7 @@ def test_missing_binary_does_not_read_settings(
     assert "Install" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("name", LAUNCHERS)
 def test_settings_are_loaded_once_for_a_launch(
     name: str, launch_capture: LaunchCapture
 ) -> None:
@@ -118,7 +118,7 @@ def test_empty_token_stops_before_network(launch_capture: LaunchCapture) -> None
 
 
 @pytest.mark.parametrize(
-    "name", tuple(name for name in HARNESSES if name not in {"claude", "pi"})
+    "name", tuple(name for name in LAUNCHERS if name not in {"claude", "pi"})
 )
 @pytest.mark.parametrize(
     "payload", ({}, {"data": []}, {"data": [{"id": "no provider reference"}]})
@@ -148,4 +148,4 @@ def test_programming_errors_are_not_disguised_as_setup_failures(
 ) -> None:
     launch_capture.catalog_error = AssertionError("programming error")
     with pytest.raises(AssertionError, match="programming error"):
-        launcher("codex")([])
+        LAUNCHERS["codex"]([])

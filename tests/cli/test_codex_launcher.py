@@ -7,7 +7,7 @@ import pytest
 
 from free_claude_code.cli.launchers import codex, runner
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 def test_external_credential_command_needs_no_native_launch(
