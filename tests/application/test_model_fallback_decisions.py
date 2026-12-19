@@ -368,7 +368,7 @@ async def test_lmstudio_budget_rejection_of_a_continuation_keeps_the_seed() -> N
         yield StreamOutput(("last",))
 
     seeds: list[str | None] = []
-    async with provider_with_http(handler) as lmstudio:
+    async with provider_with_http(handler) as (lmstudio, _, _):
 
         async def open_candidate(
             index: int,

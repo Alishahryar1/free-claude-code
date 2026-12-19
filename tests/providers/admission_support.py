@@ -1,5 +1,7 @@
 """Provider admission and recovery scenarios."""
 
+import asyncio
+
 import httpx
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
@@ -63,3 +65,12 @@ def attempt_outcomes(traces: list[TraceFields]) -> list[tuple[str, str]]:
         (string_payload(payload["operation_kind"]), string_payload(payload["outcome"]))
         for payload in trace_events(traces, "provider.attempt.resolved")
     ]
+
+
+async def assert_single_slot_available(controller: ProviderAdmissionController) -> None:
+    """A fresh call must be able to use the controller's only slot."""
+    async with asyncio.timeout(2):
+        await controller.start_execution(model="other").run_call(
+            lambda: asyncio.sleep(0),
+            operation_kind=ProviderOperationKind.MODEL_DISCOVERY,
+        )

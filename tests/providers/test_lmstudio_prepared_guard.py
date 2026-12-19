@@ -1,7 +1,6 @@
 """The local context guard observes each physical call after history projection."""
 
 import json
-import time
 from collections.abc import Mapping
 from copy import deepcopy
 from unittest.mock import AsyncMock, patch
@@ -24,10 +23,12 @@ from free_claude_code.core.history_replay import (
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.history_replay import replay_origin
-from free_claude_code.providers.recovery_policy import RecoveryTiming
+from free_claude_code.providers.lmstudio.tokens import estimate_prepared_input_tokens
 from tests.api.asgi_support import json_error
 from tests.provider_calls import provider_call
+from tests.providers.admission_support import assert_single_slot_available
 from tests.providers.gemini_support import chat_response, gemini_request
 from tests.providers.test_google_cache_provenance import history_request
 from tests.providers.test_lmstudio import (
@@ -100,8 +101,8 @@ async def test_budget_counts_readable_projection_but_not_opaque_carriers(
         return completion_response()
 
     admission = http_admission()
-    async with provider_with_http(reply, admission=admission) as provider:
-        origin = replay_origin("LMSTUDIO", "chat", "model", client=provider._client)
+    async with provider_with_http(reply, admission=admission) as (provider, client, _):
+        origin = replay_origin("LMSTUDIO", "chat", "model", client=client)
         native: JsonObject = {"reasoning_content": "replay reasoning " * 6000}
         if source != "same":
             origin = ReplayOrigin("foreign", "messages", "", "", "model")
@@ -139,7 +140,7 @@ async def test_budget_counts_readable_projection_but_not_opaque_carriers(
             assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED
             assert sent == []
         assert request.model_dump(mode="json") == original
-        assert admission._capacity._active_attempts == 0
+        await assert_single_slot_available(admission)
 
 
 @pytest.mark.asyncio
@@ -159,23 +160,24 @@ async def test_correction_revalidates_the_exact_prepared_body(wire: str) -> None
             )
         return completion_response()
 
-    async with provider_with_http(reply) as provider:
-        original_check = provider._chat._validate_prepared_body
-        assert original_check is not None
+    def estimate(body: Mapping[str, JsonValue], *, budget: int) -> int:
+        before = deepcopy(dict(body))
+        tokens = estimate_prepared_input_tokens(body, budget=budget)
+        assert body == before
+        inspected.append(before)
+        return tokens
 
-        async def validate(body: Mapping[str, JsonValue]) -> None:
-            before = deepcopy(dict(body))
-            await original_check(body)
-            assert body == before
-            inspected.append(before)
-
-        provider._chat._validate_prepared_body = validate
-        _ = [
-            event
-            async for event in stream_request(
-                provider, wire, request=history_request(wire)
-            )
-        ]
+    async with provider_with_http(reply) as (provider, _, _):
+        with patch(
+            "free_claude_code.providers.lmstudio.client.estimate_prepared_input_tokens",
+            side_effect=estimate,
+        ):
+            _ = [
+                event
+                async for event in stream_request(
+                    provider, wire, request=history_request(wire)
+                )
+            ]
     assert len(inspected) == len(sent) == 2
     assert "stream_options" in inspected[0] and "stream_options" not in inspected[1]
     for checked, actual in zip(inspected, sent, strict=True):
@@ -192,7 +194,6 @@ async def test_local_rejection_abandons_probe_without_upstream_rejection(
     wire: str,
 ) -> None:
     inference = 0
-    checks = 0
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         nonlocal inference
@@ -204,39 +205,36 @@ async def test_local_rejection_abandons_probe_without_upstream_rejection(
         )
 
     admission = http_admission()
-    async with provider_with_http(reply, admission=admission) as provider:
-        provider._client.max_retries = 0
-        admission._timing = RecoveryTiming(base_delay=0, max_delay=0, jitter=0)
-        original_check = provider._chat._validate_prepared_body
-        assert original_check is not None
-
-        async def validate(body: Mapping[str, JsonValue]) -> None:
-            nonlocal checks
-            checks += 1
-            if checks == 2:
-                assert admission._episodes["model"].probe_active
-                provider._loaded_context_cache = (time.monotonic(), 1)
-            await original_check(body)
-
-        provider._chat._validate_prepared_body = validate
-        rejected = AsyncMock(wraps=admission._attempt_rejected)
-        abandoned = AsyncMock(wraps=admission._attempt_abandoned)
+    async with provider_with_http(reply, admission=admission) as (
+        provider,
+        client,
+        budget,
+    ):
+        client.max_retries = 0
+        metadata = AsyncMock(side_effect=[100_000, 1])
         with (
-            patch.object(admission, "_attempt_rejected", rejected),
-            patch.object(admission, "_attempt_abandoned", abandoned),
+            patch.object(budget, "loaded_context_length", metadata),
+            patch("free_claude_code.providers.admission.trace_event") as trace,
+            pytest.raises(ExecutionFailure) as caught,
         ):
-            with pytest.raises(ExecutionFailure) as caught:
-                _ = [
-                    event
-                    async for event in stream_request(
-                        provider, wire, request=history_request(wire)
-                    )
-                ]
-            assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED
-            rejected.assert_not_awaited()
-            abandoned.assert_awaited_once()
-        assert checks == 2 and inference == 1
-        assert admission._capacity._active_attempts == 0
+            _ = [
+                event
+                async for event in stream_request(
+                    provider, wire, request=history_request(wire)
+                )
+            ]
+        assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED
+        assert metadata.await_count == 2 and inference == 1
+        resolutions: list[TraceFields] = [
+            call.kwargs
+            for call in trace.call_args_list
+            if call.kwargs["event"] == "provider.attempt.resolved"
+        ]
+        assert [(row["probe"], row["outcome"]) for row in resolutions] == [
+            (False, "retryable_failure"),
+            (True, "abandoned"),
+        ]
+        await assert_single_slot_available(admission)
 
 
 @pytest.mark.asyncio
@@ -252,30 +250,31 @@ async def test_internal_continuation_is_rechecked_before_another_inference() -> 
         return chat_response([{"content": "prefix " * 20000}], finish=None)
 
     admission = http_admission()
-    async with provider_with_http(reply, admission=admission) as provider:
-        original_check = provider._chat._validate_prepared_body
-        assert original_check is not None
 
-        async def validate(body: Mapping[str, JsonValue]) -> None:
-            checked.append(deepcopy(dict(body)))
-            await original_check(body)
+    def estimate(body: Mapping[str, JsonValue], *, budget: int) -> int:
+        checked.append(deepcopy(dict(body)))
+        return estimate_prepared_input_tokens(body, budget=budget)
 
-        provider._chat._validate_prepared_body = validate
-        response = await gemini_sse_streaming_response(
-            provider.stream_gemini(gemini_request(), provider_call("model")),
-            pre_start_error_response=json_error,
-            request_id="prepared-guard",
-        )
-        assert isinstance(response, ManagedStreamingResponse)
-        try:
-            output = "".join([str(frame) async for frame in response.body_iterator])
-        finally:
-            await response.aclose()
+    async with provider_with_http(reply, admission=admission) as (provider, _, _):
+        with patch(
+            "free_claude_code.providers.lmstudio.client.estimate_prepared_input_tokens",
+            side_effect=estimate,
+        ):
+            response = await gemini_sse_streaming_response(
+                provider.stream_gemini(gemini_request(), provider_call("model")),
+                pre_start_error_response=json_error,
+                request_id="prepared-guard",
+            )
+            assert isinstance(response, ManagedStreamingResponse)
+            try:
+                output = "".join([str(frame) async for frame in response.body_iterator])
+            finally:
+                await response.aclose()
         assert "error" in output
         assert len(checked) == 2
         assert "prefix " in json.dumps(checked[1])
         assert inference == 1
-        assert admission._capacity._active_attempts == 0
+        await assert_single_slot_available(admission)
 
 
 @pytest.mark.asyncio
@@ -330,7 +329,7 @@ async def test_direct_and_tool_result_images_are_counted_once(
         request = history_request(wire, replay=tool_result).model_dump(mode="json")
         request["input"][-1]["output" if tool_result else "content"] = [image]
         request = OpenAIResponsesRequest.model_validate(request)
-    async with provider_with_http(reply) as provider:
+    async with provider_with_http(reply) as (provider, _, _):
         with pytest.raises(ExecutionFailure) as caught:
             _ = [
                 event async for event in stream_request(provider, wire, request=request)

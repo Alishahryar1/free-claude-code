@@ -1,6 +1,6 @@
 """Provider identity, HTTP resource ownership, and model discovery."""
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import replace
 from typing import override
 
@@ -50,7 +50,8 @@ class OpenAIChatProvider(BaseProvider):
         api_key_provider: OpenAIAsyncCredentialProvider | None = None,
         client: AsyncOpenAI | None = None,
         endpoint_transport: httpx2.AsyncBaseTransport | None = None,
-        validate_prepared_body: PreparedBodyValidator | None = None,
+        create_body_validator: Callable[[AsyncOpenAI], PreparedBodyValidator]
+        | None = None,
     ) -> None:
         super().__init__(config, history_cache=history_cache)
         if behavior is None:
@@ -85,7 +86,9 @@ class OpenAIChatProvider(BaseProvider):
             log_api_error_tracebacks=config.log_api_error_tracebacks,
             endpoint_transport=endpoint_transport,
             api_key_provider=api_key_provider,
-            validate_prepared_body=validate_prepared_body,
+            validate_prepared_body=create_body_validator(self._client)
+            if create_body_validator is not None
+            else None,
         )
 
     @property

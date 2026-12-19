@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
@@ -26,7 +26,7 @@ from tests.application.execution_support import (
     routed_messages_request,
     routed_responses_request,
 )
-from tests.providers.chat_support import chat_success
+from tests.providers.chat_support import chat_success, track_conversion
 from tests.providers.opencode_support import catalog_payload, opencode_with_transports
 from tests.providers.responses_support import (
     FakeCodexAuth,
@@ -78,23 +78,12 @@ async def test_executor_converts_chat_request_once(wire: str) -> None:
         )
 
         executor = ProviderExecutor(AsyncMock(return_value=provider))
-        builder_name = (
-            "_build_request_body"
-            if wire == "messages"
-            else "_build_responses_request_body"
-        )
         routed = (
             routed_messages_request()
             if wire == "messages"
             else routed_responses_request()
         )
-        with patch.object(
-            provider._chat,
-            builder_name,
-            wraps=provider._chat._build_request_body
-            if wire == "messages"
-            else provider._chat._build_responses_request_body,
-        ) as build:
+        with track_conversion("chat", wire) as build:
             stream = _stream(executor, routed, "conversion-once")
             output = "".join(
                 [frame async for event in stream for frame in event.frames]
@@ -112,20 +101,6 @@ async def test_executor_converts_selected_opencode_route_once(
     wire: str, egress: str, warm: bool
 ) -> None:
     provider, generation, catalog = opencode_with_transports(catalog_payload())
-    transport = provider._chat if egress == "chat" else provider._responses
-    builders = {
-        ("chat", "messages"): "_build_request_body",
-        ("chat", "responses"): "_build_responses_request_body",
-        ("responses", "messages"): "_build_messages_body",
-        ("responses", "responses"): "_build_native_body",
-    }
-    name = builders[egress, wire]
-    implementations = {
-        ("chat", "messages"): provider._chat._build_request_body,
-        ("chat", "responses"): provider._chat._build_responses_request_body,
-        ("responses", "messages"): provider._responses._build_messages_body,
-        ("responses", "responses"): provider._responses._build_native_body,
-    }
     update = {"model": f"{egress}-selector"}
     if wire == "messages":
         messages_route = routed_messages_request()
@@ -140,9 +115,7 @@ async def test_executor_converts_selected_opencode_route_once(
     try:
         if warm:
             await provider.list_model_infos()
-        with patch.object(
-            transport, name, wraps=implementations[egress, wire]
-        ) as build:
+        with track_conversion(egress, wire) as build:
             executor = ProviderExecutor(AsyncMock(return_value=provider))
             stream = _stream(executor, routed, "opencode-conversion-once")
             assert f"{egress}-ok" in "".join(
@@ -174,18 +147,11 @@ async def test_executor_converts_subscription_request_once(wire: str) -> None:
         admission=immediate_admission(),
         transport=httpx2.MockTransport(reply),
     )
-    name = "_build_messages_body" if wire == "messages" else "_build_native_body"
     routed = (
         routed_messages_request() if wire == "messages" else routed_responses_request()
     )
     try:
-        with patch.object(
-            provider._responses,
-            name,
-            wraps=provider._responses._build_messages_body
-            if wire == "messages"
-            else provider._responses._build_native_body,
-        ) as build:
+        with track_conversion("responses", wire) as build:
             executor = ProviderExecutor(AsyncMock(return_value=provider))
             stream = _stream(executor, routed, "subscription-conversion-once")
             assert auth.access_calls == 0

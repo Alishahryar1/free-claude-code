@@ -5,7 +5,7 @@ import json
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from typing import Never, override
+from typing import override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -27,7 +27,6 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
 )
-from free_claude_code.core.openai_responses.chat_request import ResponsesChatRequest
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
     ReasoningEffort,
@@ -38,6 +37,7 @@ from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.lmstudio import LMStudioProvider
+from free_claude_code.providers.lmstudio.client import LMStudioContextBudget
 from tests.application.execution_support import (
     FakeProvider,
     ResponsesFakeProvider,
@@ -47,6 +47,11 @@ from tests.application.execution_support import (
 )
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
+from tests.providers.admission_support import (
+    admission_controller,
+    assert_single_slot_available,
+)
+from tests.providers.chat_support import track_conversion
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
@@ -78,7 +83,7 @@ def lmstudio_config() -> ProviderConfig:
 
 @pytest.fixture
 def lmstudio_admission() -> ProviderAdmissionController:
-    return immediate_admission()
+    return http_admission()
 
 
 @pytest_asyncio.fixture
@@ -107,12 +112,7 @@ def metadata_response(context: int = 100_000) -> httpx2.Response:
 
 
 def http_admission() -> ProviderAdmissionController:
-    return ProviderAdmissionController(
-        provider_name="LMSTUDIO",
-        rate_limit=1_000_000,
-        rate_window=1.0,
-        max_concurrency=1,
-    )
+    return admission_controller(provider_name="LMSTUDIO", max_concurrency=1)
 
 
 @asynccontextmanager
@@ -121,7 +121,7 @@ async def provider_with_http(
     *,
     base_url: str = LMSTUDIO_DEFAULT_BASE,
     admission: ProviderAdmissionController | None = None,
-) -> AsyncGenerator[LMStudioProvider]:
+) -> AsyncGenerator[tuple[LMStudioProvider, AsyncOpenAI, LMStudioContextBudget]]:
     config = make_provider_config(api_key="lm-studio", base_url=base_url)
     client = AsyncOpenAI(
         api_key=config.api_key,
@@ -132,15 +132,23 @@ async def provider_with_http(
         timeout=17.0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
     )
-    with patch(
-        "free_claude_code.providers.openai_chat.provider.create_chat_client",
-        return_value=client,
+    budget = LMStudioContextBudget(client)
+    with (
+        patch(
+            "free_claude_code.providers.openai_chat.provider.create_chat_client",
+            return_value=client,
+        ),
+        patch(
+            "free_claude_code.providers.lmstudio.client.LMStudioContextBudget",
+            return_value=budget,
+        ) as create_budget,
     ):
         provider = LMStudioProvider(
             config, admission=admission if admission is not None else http_admission()
         )
     try:
-        yield provider
+        create_budget.assert_called_once_with(client)
+        yield provider, client, budget
     finally:
         await provider.cleanup()
 
@@ -391,42 +399,20 @@ def test_build_request_body_never_replays_prior_thinking(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_startup_builds_before_context_budget_and_preserves_policy(
-    lmstudio_provider: LMStudioProvider,
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
     lmstudio_admission: ProviderAdmissionController,
     wire: str,
 ) -> None:
+    provider, client = lmstudio_sdk
     request = input_request(wire)
-    calls: list[tuple[str, ReasoningPolicy | JsonObject]] = []
-    name = (
-        "_build_request_body" if wire == "messages" else "_build_responses_request_body"
-    )
-    messages_builder = lmstudio_provider._chat._build_request_body
-    responses_builder = lmstudio_provider._chat._build_responses_request_body
-
-    def build(
-        request_arg: MessagesRequest | OpenAIResponsesRequest,
-        *,
-        reasoning: ReasoningPolicy,
-    ) -> JsonObject | ResponsesChatRequest:
-        assert request_arg is request
-        calls.append(("build", reasoning))
-        if isinstance(request_arg, MessagesRequest):
-            return messages_builder(request_arg, reasoning=reasoning)
-        return responses_builder(request_arg, reasoning=reasoning)
-
-    async def check_context(body: JsonObject) -> Never:
-        calls.append(("context", body))
-        raise ExecutionFailure(
-            FailureKind.CONTEXT_WINDOW_EXCEEDED, 400, "stop before generation", False
-        )
-
+    metadata = AsyncMock(return_value=metadata_response(1))
     with (
-        patch.object(lmstudio_provider._chat, name, side_effect=build),
-        patch.object(
-            lmstudio_provider._chat,
-            "_validate_prepared_body",
-            side_effect=check_context,
-        ),
+        track_conversion("chat", wire) as build,
+        patch.object(client, "get", metadata),
+        patch(
+            "free_claude_code.providers.lmstudio.client.estimate_prepared_input_tokens",
+            return_value=1,
+        ) as estimate,
         patch.object(
             lmstudio_admission,
             "start_execution",
@@ -434,44 +420,38 @@ async def test_startup_builds_before_context_budget_and_preserves_policy(
         ) as admission,
     ):
         stream = stream_request(
-            lmstudio_provider, wire, request=request, reasoning=REASONING_OFF
+            provider, wire, request=request, reasoning=REASONING_OFF
         )
-        assert calls == [("build", REASONING_OFF)]
-        with pytest.raises(ExecutionFailure, match="stop before generation"):
+        build.assert_called_once()
+        assert build.call_args.args[0] is request
+        metadata.assert_not_awaited()
+        with pytest.raises(ExecutionFailure, match="context budget"):
             await anext(stream)
-    assert calls[0] == ("build", REASONING_OFF)
-    assert calls[1][0] == "context"
-    body = calls[1][1]
-    assert isinstance(body, dict)
+    build.assert_called_once()
+    metadata.assert_awaited_once()
+    estimate.assert_called_once()
+    body: JsonObject = estimate.call_args.args[0]
     assert len(array_payload(body["messages"])) > 0
     assert object_payload(body["extra_body"])["reasoning_effort"] == "none"
     admission.assert_called_once()
-    assert lmstudio_admission._capacity._active_attempts == 0
+    await assert_single_slot_available(lmstudio_admission)
 
 
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 def test_startup_conversion_failure_skips_context_budget(
-    lmstudio_provider: LMStudioProvider, wire: str
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI], wire: str
 ) -> None:
-    request = input_request(wire)
-    conversion_error = InvalidRequestError("invalid request conversion")
-
+    provider, client = lmstudio_sdk
     with (
-        patch.object(
-            lmstudio_provider._chat,
-            "_build_request_body"
-            if wire == "messages"
-            else "_build_responses_request_body",
-            side_effect=conversion_error,
-        ),
-        patch.object(lmstudio_provider._chat, "_validate_prepared_body") as context,
+        track_conversion("chat", wire) as build,
+        patch.object(client, "get") as metadata,
         pytest.raises(InvalidRequestError, match="invalid request conversion"),
     ):
+        build.side_effect = InvalidRequestError("invalid request conversion")
         _ = stream_request(
-            lmstudio_provider, wire, request=request, reasoning=REASONING_ON
+            provider, wire, request=input_request(wire), reasoning=REASONING_ON
         )
-
-    context.assert_not_called()
+    metadata.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -484,9 +464,7 @@ async def test_context_rejection_releases_admission_without_generation(
     lmstudio_provider, sdk = lmstudio_sdk
     request = input_request(wire)
     with (
-        patch.object(
-            lmstudio_provider, "_loaded_context_length", new=AsyncMock(return_value=1)
-        ),
+        patch.object(sdk, "get", return_value=metadata_response(1)),
         patch.object(
             lmstudio_admission,
             "start_execution",
@@ -498,7 +476,7 @@ async def test_context_rejection_releases_admission_without_generation(
         await anext(stream_request(lmstudio_provider, wire, request=request))
     assert error.value.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
     admission.assert_called_once()
-    assert lmstudio_admission._capacity._active_attempts == 0
+    await assert_single_slot_available(lmstudio_admission)
     generation.assert_not_called()
 
 
@@ -513,11 +491,7 @@ async def test_continuation_prefix_counts_before_generation(
     request = input_request(wire)
     original = request.model_dump(mode="json")
     with (
-        patch.object(
-            lmstudio_provider,
-            "_loaded_context_length",
-            new=AsyncMock(return_value=2000),
-        ),
+        patch.object(sdk, "get", return_value=metadata_response(2000)),
         patch.object(
             lmstudio_admission,
             "start_execution",
@@ -537,7 +511,7 @@ async def test_continuation_prefix_counts_before_generation(
     assert error.value.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
     assert request.model_dump(mode="json") == original
     admission.assert_called_once()
-    assert lmstudio_admission._capacity._active_attempts == 0
+    await assert_single_slot_available(lmstudio_admission)
     generation.assert_not_called()
 
 
@@ -557,7 +531,7 @@ async def test_cancelling_primary_context_validation_closes_lookup(
             else metadata_response()
         )
 
-    async with provider_with_http(handler) as provider:
+    async with provider_with_http(handler) as (provider, _, budget):
         fallback = FakeProvider() if wire == "messages" else ResponsesFakeProvider()
         providers = {"provider": provider, "fallback": fallback}
 
@@ -581,7 +555,7 @@ async def test_cancelling_primary_context_validation_closes_lookup(
         assert fallback.stream_calls == []
         assert [request.url.path for request in requests] == ["/api/v0/models"]
         async with asyncio.timeout(1):
-            assert await provider._loaded_context_length() == 100_000
+            assert await budget.loaded_context_length() == 100_000
         assert len(requests) == 2
 
 
@@ -687,44 +661,32 @@ async def test_cleanup(
 
 @pytest.mark.asyncio
 async def test_validate_context_budget_noop_when_context_length_unknown(
-    lmstudio_provider: LMStudioProvider,
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
 ) -> None:
-    """No LM Studio /api/v0/models data available -> validation is a no-op (fail open)."""
-    with patch.object(
-        lmstudio_provider, "_loaded_context_length", new=AsyncMock(return_value=None)
-    ):
-        await lmstudio_provider._validate_context_budget({"messages": []})
+    _, sdk = lmstudio_sdk
+    await LMStudioContextBudget(sdk)({"messages": []})
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("words", [1, 80_000])
 async def test_validate_context_budget_allows_request_under_budget(
-    lmstudio_provider: LMStudioProvider, words: int
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI], words: int
 ) -> None:
-    with patch.object(
-        lmstudio_provider, "_loaded_context_length", new=AsyncMock(return_value=100_000)
-    ):
-        await lmstudio_provider._validate_context_budget(
-            {"messages": [{"content": "word " * words}]}
-        )
+    _, sdk = lmstudio_sdk
+    with patch.object(sdk, "get", return_value=metadata_response()):
+        await LMStudioContextBudget(sdk)({"messages": [{"content": "word " * words}]})
 
 
 @pytest.mark.asyncio
 async def test_validate_context_budget_rejects_request_over_90_percent(
-    lmstudio_provider: LMStudioProvider,
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
 ) -> None:
+    _, sdk = lmstudio_sdk
     with (
-        patch.object(
-            lmstudio_provider,
-            "_loaded_context_length",
-            new=AsyncMock(return_value=1000),
-        ),
+        patch.object(sdk, "get", return_value=metadata_response(1000)),
         pytest.raises(ExecutionFailure) as exc_info,
     ):
-        await lmstudio_provider._validate_context_budget(
-            {"messages": [{"content": "word " * 1000}]}
-        )
-
+        await LMStudioContextBudget(sdk)({"messages": [{"content": "word " * 1000}]})
     failure = exc_info.value
     assert failure.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
     assert failure.status_code == 400
@@ -736,7 +698,8 @@ async def test_validate_context_budget_rejects_request_over_90_percent(
 async def test_loaded_context_length_reads_max_across_loaded_models(
     lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
 ) -> None:
-    lmstudio_provider, sdk = lmstudio_sdk
+    _, sdk = lmstudio_sdk
+    budget = LMStudioContextBudget(sdk)
     response = httpx2.Response(
         200,
         json={
@@ -748,7 +711,7 @@ async def test_loaded_context_length_reads_max_across_loaded_models(
         },
     )
     with patch.object(sdk, "get", return_value=response) as mock_get:
-        value = await lmstudio_provider._loaded_context_length()
+        value = await budget.loaded_context_length()
 
     assert value == 40960
     mock_get.assert_called_once()
@@ -759,24 +722,26 @@ async def test_loaded_context_length_reads_max_across_loaded_models(
 async def test_loaded_context_length_fails_open_on_error(
     lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
 ) -> None:
-    lmstudio_provider, sdk = lmstudio_sdk
+    _, sdk = lmstudio_sdk
+    budget = LMStudioContextBudget(sdk)
     with patch.object(
         sdk,
         "get",
         side_effect=httpx2.ConnectError("refused"),
     ):
-        assert await lmstudio_provider._loaded_context_length() is None
+        assert await budget.loaded_context_length() is None
 
 
 @pytest.mark.asyncio
 async def test_loaded_context_length_is_cached_within_ttl(
     lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
 ) -> None:
-    lmstudio_provider, sdk = lmstudio_sdk
+    _, sdk = lmstudio_sdk
+    budget = LMStudioContextBudget(sdk)
     response = metadata_response(40960)
     with patch.object(sdk, "get", return_value=response) as mock_get:
-        first = await lmstudio_provider._loaded_context_length()
-        second = await lmstudio_provider._loaded_context_length()
+        first = await budget.loaded_context_length()
+        second = await budget.loaded_context_length()
 
     assert first == second == 40960
     mock_get.assert_called_once()
@@ -812,8 +777,12 @@ async def test_metadata_http_policy_preserves_the_generation_client(
             )
         return completion_response()
 
-    async with provider_with_http(handler, base_url=provider_url) as provider:
-        assert await provider._loaded_context_length() == 4096
+    async with provider_with_http(handler, base_url=provider_url) as (
+        provider,
+        client,
+        budget,
+    ):
+        assert await budget.loaded_context_length() == 4096
         output = "".join(
             [
                 frame
@@ -841,8 +810,8 @@ async def test_metadata_http_policy_preserves_the_generation_client(
         assert generation.headers["openai-organization"] == "test-org"
         assert generation.headers["openai-project"] == "test-project"
         assert generation.extensions["timeout"]["read"] == 17.0
-        assert not provider._client.is_closed()
-    assert provider._client.is_closed()
+        assert not client.is_closed()
+    assert client.is_closed()
 
 
 @pytest.mark.asyncio
@@ -870,9 +839,9 @@ async def test_metadata_failure_is_cached_without_retry_and_allows_generation(
             return httpx2.Response(200, content=b"not JSON")
         return httpx2.Response(200, json={"data": None if failure == "shape" else []})
 
-    async with provider_with_http(handler) as provider:
-        assert await provider._loaded_context_length() is None
-        assert await provider._loaded_context_length() is None
+    async with provider_with_http(handler) as (provider, _, budget):
+        assert await budget.loaded_context_length() is None
+        assert await budget.loaded_context_length() is None
         output = "".join(
             [
                 frame
@@ -907,12 +876,12 @@ async def test_context_cache_expires_from_lookup_completion(
         "free_claude_code.providers.lmstudio.client.time",
         SimpleNamespace(monotonic=lambda: now),
     )
-    async with provider_with_http(handler) as provider:
-        assert await provider._loaded_context_length() == 4096
+    async with provider_with_http(handler) as (_, _, budget):
+        assert await budget.loaded_context_length() == 4096
         now = 39.9
-        assert await provider._loaded_context_length() == 4096
+        assert await budget.loaded_context_length() == 4096
         now = 40.0
-        assert await provider._loaded_context_length() == 8192
+        assert await budget.loaded_context_length() == 8192
         assert calls == 2
 
 
@@ -926,19 +895,22 @@ async def test_concurrent_requests_share_lookup_but_validate_their_own_prompt() 
         calls += 1
         return httpx2.Response(200, stream=body)
 
-    async def validate(provider: LMStudioProvider, estimate: int) -> FailureKind | None:
+    async def validate(
+        budget: LMStudioContextBudget, estimate: int
+    ) -> FailureKind | None:
         try:
-            await provider._validate_context_budget(
-                {"messages": [{"content": "word " * estimate}]}
-            )
+            await budget({"messages": [{"content": "word " * estimate}]})
         except ExecutionFailure as failure:
             return failure.kind
         return None
 
-    async with provider_with_http(handler) as provider, asyncio.TaskGroup() as group:
-        small = group.create_task(validate(provider, 1))
+    async with (
+        provider_with_http(handler) as (_, _, budget),
+        asyncio.TaskGroup() as group,
+    ):
+        small = group.create_task(validate(budget, 1))
         await asyncio.wait_for(body.started.wait(), 2)
-        large = group.create_task(validate(provider, 901))
+        large = group.create_task(validate(budget, 901))
         await asyncio.sleep(0)
         assert not small.done() and not large.done()
         assert calls == 1
@@ -964,10 +936,13 @@ async def test_cancelled_context_lookup_does_not_poison_other_requests(
             httpx2.Response(200, stream=body) if calls == 1 else metadata_response(4096)
         )
 
-    async with provider_with_http(handler) as provider, asyncio.TaskGroup() as group:
-        owner = group.create_task(provider._loaded_context_length())
+    async with (
+        provider_with_http(handler) as (_, client, budget),
+        asyncio.TaskGroup() as group,
+    ):
+        owner = group.create_task(budget.loaded_context_length())
         await asyncio.wait_for(body.started.wait(), 2)
-        waiter = group.create_task(provider._loaded_context_length())
+        waiter = group.create_task(budget.loaded_context_length())
         await asyncio.sleep(0)
         cancelled = owner if cancel_owner else waiter
         await cancel_and_assert_cancelled(cancelled)
@@ -981,7 +956,7 @@ async def test_cancelled_context_lookup_does_not_poison_other_requests(
             assert await owner == 1000
             assert calls == 1
         assert body.close_count == 1
-        assert not provider._client.is_closed()
+        assert not client.is_closed()
 
 
 @pytest.mark.asyncio
@@ -997,8 +972,11 @@ async def test_request_cancellation_while_waiting_for_cache_leaves_refresh_runni
         calls += 1
         return httpx2.Response(200, stream=body)
 
-    async with provider_with_http(handler) as provider, asyncio.TaskGroup() as group:
-        owner = group.create_task(provider._loaded_context_length())
+    async with (
+        provider_with_http(handler) as (provider, _, budget),
+        asyncio.TaskGroup() as group,
+    ):
+        owner = group.create_task(budget.loaded_context_length())
         await asyncio.wait_for(body.started.wait(), 2)
         executor = ProviderExecutor(AsyncMock(return_value=provider))
         stream = execute_stream(executor, wire, "cache-wait-cancel")
@@ -1037,7 +1015,7 @@ async def test_closing_validated_stream_closes_upstream_and_releases_admission(
             200, headers={"content-type": "text/event-stream"}, stream=body
         )
 
-    async with provider_with_http(handler) as provider:
+    async with provider_with_http(handler) as (provider, client, _):
         stream = stream_request(provider, wire)
         try:
             async with asyncio.timeout(2):
@@ -1051,7 +1029,7 @@ async def test_closing_validated_stream_closes_upstream_and_releases_admission(
             assert isinstance(stream, AsyncCloseable)
             await stream.aclose()
         assert body.close_count == 1
-        assert not provider._client.is_closed()
+        assert not client.is_closed()
         async with asyncio.timeout(2):
             output = "".join(
                 [
@@ -1073,7 +1051,7 @@ async def test_context_rejection_before_first_event_allows_fallback(wire: str) -
         requests.append(request)
         return metadata_response(1)
 
-    async with provider_with_http(handler) as provider:
+    async with provider_with_http(handler) as (provider, _, _):
         fallback = FakeProvider() if wire == "messages" else ResponsesFakeProvider()
         providers = {"provider": provider, "fallback": fallback}
 
@@ -1111,8 +1089,8 @@ async def test_context_cache_belongs_to_each_provider_instance() -> None:
         return metadata_response(8192)
 
     async with (
-        provider_with_http(callback) as first,
-        provider_with_http(callback_2) as second,
+        provider_with_http(callback) as (_, _, first),
+        provider_with_http(callback_2) as (_, _, second),
     ):
-        assert await first._loaded_context_length() == 4096
-        assert await second._loaded_context_length() == 8192
+        assert await first.loaded_context_length() == 4096
+        assert await second.loaded_context_length() == 8192

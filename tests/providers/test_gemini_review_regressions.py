@@ -199,7 +199,7 @@ async def test_lmstudio_counts_projected_replay_and_images(kind: str) -> None:
             {"role": "user", "parts": [{"text": "continue"}]},
         ]
     )
-    async with provider_with_http(reply) as provider:
+    async with provider_with_http(reply) as (provider, _, _):
         with pytest.raises(ExecutionFailure) as caught:
             await collect(provider.stream_gemini(request, provider_call(request.model)))
         assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED

@@ -1,7 +1,9 @@
 """OpenAI Chat transport and stream fixtures."""
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
 
 import httpx2
 from openai import AsyncOpenAI
@@ -9,6 +11,13 @@ from openai import AsyncOpenAI
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
+from free_claude_code.core.openai_responses.chat_request import (
+    build_responses_chat_request,
+)
+from free_claude_code.core.openai_responses.native import build_native_responses_request
+from free_claude_code.core.openai_responses.provider_input import (
+    build_responses_provider_request,
+)
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.openai_chat import (
     NO_REASONING,
@@ -16,6 +25,9 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProfile,
     OpenAIChatRequestPolicy,
     OpenAIChatTransport,
+)
+from free_claude_code.providers.openai_chat.request_policy import (
+    build_openai_chat_request_body,
 )
 from free_claude_code.providers.openai_chat.transport import PreparedBodyValidator
 from tests.provider_calls import provider_call
@@ -117,3 +129,24 @@ def chat_chunk_bytes(
             ],
         }
     ).encode()
+
+
+@contextmanager
+def track_conversion(egress: str, wire: str) -> Generator[MagicMock]:
+    # Count actual translations, regardless of which provider owns the transport.
+    module, converter = {
+        ("chat", "messages"): ("openai_chat.behavior", build_openai_chat_request_body),
+        ("chat", "responses"): ("openai_chat.transport", build_responses_chat_request),
+        ("responses", "messages"): (
+            "openai_responses.transport",
+            build_responses_provider_request,
+        ),
+        ("responses", "responses"): (
+            "openai_responses.transport",
+            build_native_responses_request,
+        ),
+    }[egress, wire]
+    with patch(
+        f"free_claude_code.providers.{module}.{converter.__name__}", wraps=converter
+    ) as build:
+        yield build
