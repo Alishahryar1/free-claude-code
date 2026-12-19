@@ -13,7 +13,6 @@ so later requests clamp proactively instead of paying the 400 every time.
 
 import re
 from dataclasses import dataclass
-from typing import Any
 
 import openai
 
@@ -149,13 +148,13 @@ def parse_output_token_cap(error: Exception) -> int | None:
     return None
 
 
-def clamp_output_tokens(body: dict[str, Any], cap: int) -> dict[str, Any] | None:
+def clamp_output_tokens(body: JsonObject, cap: int) -> JsonObject | None:
     """Return a shallow clone with output-token fields clamped to ``cap``.
 
     Returns ``None`` when nothing needs clamping (no output field exceeds the
     cap), so callers can avoid a pointless identical retry.
     """
-    clamped: dict[str, Any] | None = None
+    clamped: JsonObject | None = None
     for field in _OUTPUT_TOKEN_FIELDS:
         value = body.get(field)
         if isinstance(value, int) and not isinstance(value, bool) and value > cap:
@@ -171,7 +170,7 @@ class OutputCapMemory:
     def __init__(self) -> None:
         self._caps: dict[str, int] = {}
 
-    def clamp(self, body: dict[str, Any]) -> dict[str, Any]:
+    def clamp(self, body: JsonObject) -> JsonObject:
         """Clamp output tokens to the cap already learned for this model."""
         model = body.get("model")
         cap = self._caps.get(model) if isinstance(model, str) else None

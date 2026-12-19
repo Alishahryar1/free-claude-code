@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Literal
 
 from loguru import logger
 
@@ -25,10 +25,8 @@ from free_claude_code.providers.history_replay import (
 )
 
 MaxTokensField = Literal["max_tokens", "max_completion_tokens"]
-OpenAIChatPostprocessor = Callable[
-    [dict[str, Any], MessagesRequest, ReasoningPolicy], None
-]
-ExtraBodyValidator = Callable[[dict[str, Any]], None]
+OpenAIChatPostprocessor = Callable[[JsonObject, MessagesRequest, ReasoningPolicy], None]
+ExtraBodyValidator = Callable[[JsonObject], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +102,7 @@ def build_openai_chat_request_body(
 
 
 def apply_openai_chat_body_policy(
-    body: dict[str, Any], policy: OpenAIChatRequestPolicy
+    body: JsonObject, policy: OpenAIChatRequestPolicy
 ) -> None:
     """Apply source-independent Chat Completions body policy."""
     if policy.strip_message_names:
@@ -129,7 +127,7 @@ def apply_openai_chat_body_policy(
         body["n"] = 1
 
 
-def _strip_message_names(messages: Any) -> None:
+def _strip_message_names(messages: JsonValue) -> None:
     if not isinstance(messages, list):
         return
     for message in messages:
@@ -137,10 +135,9 @@ def _strip_message_names(messages: Any) -> None:
             message.pop("name", None)
 
 
-def _normalize_max_completion_tokens(body: dict[str, Any]) -> None:
+def _normalize_max_completion_tokens(body: JsonObject) -> None:
     if "max_completion_tokens" in body:
         body.pop("max_tokens", None)
         return
     if "max_tokens" in body and body["max_tokens"] is not None:
-        max_tokens: JsonValue = body.pop("max_tokens")
-        body["max_completion_tokens"] = max_tokens
+        body["max_completion_tokens"] = body.pop("max_tokens")

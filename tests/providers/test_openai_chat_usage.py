@@ -115,7 +115,7 @@ def _chunk(
 
 
 def test_request_stream_usage_adds_stream_options_when_absent() -> None:
-    body = {"model": "m"}
+    body: JsonObject = {"model": "m"}
 
     request_stream_usage(body)
 
@@ -124,7 +124,7 @@ def test_request_stream_usage_adds_stream_options_when_absent() -> None:
 
 def test_request_stream_usage_preserves_existing_stream_options() -> None:
     stream_options = {"foo": "bar"}
-    body = {"model": "m", "stream_options": stream_options}
+    body: JsonObject = {"model": "m", "stream_options": stream_options}
 
     request_stream_usage(body)
 
@@ -133,7 +133,7 @@ def test_request_stream_usage_preserves_existing_stream_options() -> None:
 
 
 def test_clone_without_stream_usage_removes_only_include_usage() -> None:
-    body = {
+    body: JsonObject = {
         "model": "m",
         "stream_options": {"foo": "bar", "include_usage": True},
     }
@@ -145,7 +145,7 @@ def test_clone_without_stream_usage_removes_only_include_usage() -> None:
 
 
 def test_clone_without_stream_usage_drops_empty_stream_options() -> None:
-    body = {"model": "m", "stream_options": {"include_usage": True}}
+    body: JsonObject = {"model": "m", "stream_options": {"include_usage": True}}
 
     retry_body = clone_without_stream_usage(body)
 

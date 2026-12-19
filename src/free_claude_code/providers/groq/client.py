@@ -120,10 +120,10 @@ class GroqChatBehavior(OpenAIChatBehavior):
     @override
     def finalize_chat_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         *,
         reasoning: ReasoningPolicy,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         model = body.get("model")
         if not isinstance(model, str):
             return body
@@ -138,9 +138,7 @@ class GroqChatBehavior(OpenAIChatBehavior):
         return accepted is not None and "none" not in accepted
 
     @override
-    def retry_request_body(
-        self, error: Exception, body: dict[str, Any]
-    ) -> Proposal | None:
+    def retry_request_body(self, error: Exception, body: JsonObject) -> Proposal | None:
         accepted = _parse_reasoning_vocabulary(error)
         model = body.get("model")
         if accepted is None or not isinstance(model, str):
@@ -238,8 +236,8 @@ def _parse_reasoning_vocabulary(error: Exception) -> frozenset[str] | None:
 
 
 def _rewrite_reasoning_effort(
-    body: dict[str, Any], accepted: frozenset[str]
-) -> dict[str, Any] | None:
+    body: JsonObject, accepted: frozenset[str]
+) -> JsonObject | None:
     """Clone ``body`` with a compatible known effort, or omit the field."""
     current = body.get(_REASONING_FIELD)
     if not isinstance(current, str):
@@ -253,7 +251,7 @@ def _rewrite_reasoning_effort(
     if normalized in {"low", "medium", "high"} and "default" in accepted:
         rewritten[_REASONING_FIELD] = "default"
     else:
-        rewritten.pop(_REASONING_FIELD, None)
+        del rewritten[_REASONING_FIELD]
     return rewritten
 
 

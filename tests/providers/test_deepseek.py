@@ -145,8 +145,7 @@ def test_responses_tool_history_keeps_deepseek_replayable_reasoning(
         request, reasoning=REASONING_ON
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assert messages[0]["reasoning_content"] == "Inspect first"
     assert translated.body["extra_body"] == {"thinking": {"type": "enabled"}}
 

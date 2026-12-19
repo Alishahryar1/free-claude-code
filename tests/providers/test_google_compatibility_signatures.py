@@ -8,7 +8,6 @@ from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
-from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.google_openai import (
     GOOGLE_SKIP_THOUGHT_SIGNATURE_VALIDATOR,
     GoogleOpenAIProvider,
@@ -138,7 +137,7 @@ def test_build_request_body_uses_cached_tool_call_signature(
         body, cache_origin(gemini_provider)
     )
 
-    messages: list[JsonObject] = body["messages"]
+    messages = object_array(body["messages"])
     tool_call = object_array(messages[1]["tool_calls"])[0]
     assert tool_call["extra_content"] == {
         "google": {"thought_signature": "sig-from-cache"}
@@ -193,7 +192,7 @@ def test_build_request_body_adds_current_turn_fallback_signature(
         body, cache_origin(gemini_provider)
     )
 
-    messages: list[JsonObject] = body["messages"]
+    messages = object_array(body["messages"])
     tool_calls = object_array(messages[1]["tool_calls"])
     assert tool_calls[0]["extra_content"] == {
         "google": {"thought_signature": GOOGLE_SKIP_THOUGHT_SIGNATURE_VALIDATOR}
@@ -426,7 +425,7 @@ async def test_colliding_stream_tool_id_rekeys_cached_thought_signature(
     body = gemini_provider._behavior.prepare_history_body(
         body, cache_origin(gemini_provider)
     )
-    messages: list[JsonObject] = body["messages"]
+    messages = object_array(body["messages"])
     replayed_call = object_array(messages[-2]["tool_calls"])[0]
     assert replayed_call["id"] == public_id
     assert replayed_call["extra_content"] == {

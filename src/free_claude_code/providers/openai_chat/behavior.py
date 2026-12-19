@@ -1,7 +1,6 @@
 """Provider-specific Chat adaptation, independent of HTTP resource ownership."""
 
 from collections.abc import AsyncIterator, Iterator, Mapping
-from typing import Any
 
 from openai.types.chat import ChatCompletionChunk
 
@@ -9,6 +8,7 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.usage import anthropic_input_usage_fields
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.history_replay import ReplayOrigin
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
     ReasoningPolicy,
@@ -40,7 +40,7 @@ class OpenAIChatBehavior:
         request: MessagesRequest,
         *,
         reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Build a provider request from the immutable profile."""
         body = build_openai_chat_request_body(
             request,
@@ -62,16 +62,16 @@ class OpenAIChatBehavior:
 
     def finalize_chat_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         *,
         reasoning: ReasoningPolicy,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Apply provider behavior that is independent of client protocol."""
         return body
 
     def prepare_history_body(
-        self, body: dict[str, Any], origin: ReplayOrigin
-    ) -> dict[str, Any]:
+        self, body: JsonObject, origin: ReplayOrigin
+    ) -> JsonObject:
         """Apply provider metadata after connection-scoped history projection."""
         return body
 
@@ -81,9 +81,7 @@ class OpenAIChatBehavior:
         """Hook for provider-specific reasoning."""
         return iter(())
 
-    def retry_request_body(
-        self, error: Exception, body: dict[str, Any]
-    ) -> Proposal | None:
+    def retry_request_body(self, error: Exception, body: JsonObject) -> Proposal | None:
         """Return a corrected request for one retry, or None."""
         return None
 
@@ -99,7 +97,7 @@ class OpenAIChatBehavior:
         """Return provider-specific failure semantics, or defer to shared policy."""
         return None
 
-    def prepare_create_body(self, body: dict[str, Any]) -> dict[str, Any]:
+    def prepare_create_body(self, body: JsonObject) -> JsonObject:
         """Return the body passed to the upstream OpenAI-compatible client."""
         return body
 
@@ -116,11 +114,11 @@ class OpenAIChatBehavior:
         return chunk
 
     def record_tool_call_extra_content(
-        self, tool_call_id: str, extra_content: dict[str, Any], *, origin: ReplayOrigin
+        self, tool_call_id: str, extra_content: JsonObject, *, origin: ReplayOrigin
     ) -> None:
         """Hook for providers that must replay OpenAI tool-call metadata later."""
 
-    def tool_argument_aliases(self, body: dict[str, Any]) -> dict[str, dict[str, str]]:
+    def tool_argument_aliases(self, body: JsonObject) -> dict[str, dict[str, str]]:
         """Return provider-specific per-tool argument aliases for this request."""
         return {}
 
@@ -149,7 +147,7 @@ class OpenAIChatBehavior:
         )
 
     def retry_after_standard_corrections(
-        self, error: Exception, body: dict[str, Any]
+        self, error: Exception, body: JsonObject
     ) -> Proposal | None:
         """Offer one provider correction after the standard correction sequence."""
         return None

@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import replace
-from typing import Any, Never
+from typing import Never
 
 import httpx2
 import pytest
@@ -12,6 +12,7 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.gemini.replay import decode_bundle
 from free_claude_code.core.history_replay import ReplayOrigin
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
@@ -28,14 +29,17 @@ from tests.providers.test_gemini_review_regressions import (
     transport,
 )
 from tests.providers.test_gemini_transport import chat_response, collect, gemini_request
-from tests.wire_payload import array_payload, decode_object, object_payload
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_array,
+    object_payload,
+)
 
 
 def history_request(wire: str, *, model: str = "model", replay: bool = False):
     if wire == "gemini":
-        contents: list[dict[str, Any]] = [
-            {"role": "user", "parts": [{"text": "hello"}]}
-        ]
+        contents: list[JsonObject] = [{"role": "user", "parts": [{"text": "hello"}]}]
         if replay:
             contents += [
                 {
@@ -59,7 +63,7 @@ def history_request(wire: str, *, model: str = "model", replay: bool = False):
             ]
         return gemini_request(model=model, contents=contents, tools=TOOLS)
     if wire == "messages":
-        messages: list[dict[str, Any]] = [{"role": "user", "content": "hello"}]
+        messages: list[JsonObject] = [{"role": "user", "content": "hello"}]
         if replay:
             messages += [
                 {
@@ -317,7 +321,7 @@ def test_global_cache_bound_and_native_metadata_precedence() -> None:
         "id": "4096",
         "extra_content": {"google": {"thought_signature": "explicit"}},
     }
-    body = {"messages": [{"role": "assistant", "tool_calls": [explicit]}]}
+    body: JsonObject = {"messages": [{"role": "assistant", "tool_calls": [explicit]}]}
     behavior.prepare_history_body(body, origin)
     assert explicit["extra_content"]["google"]["thought_signature"] == "explicit"
 
@@ -366,16 +370,13 @@ async def test_concurrent_attempts_record_their_own_origin() -> None:
             origin = replay_origin(
                 GOOGLE_PROFILE.provider_name, "chat", "model", client=selected
             )
-            body: dict[str, Any] = {
+            body: JsonObject = {
                 "messages": [{"role": "assistant", "tool_calls": [{"id": "call_a"}]}]
             }
             prepared = behavior.prepare_history_body(body, origin)
-            assert (
-                prepared["messages"][0]["tool_calls"][0]["extra_content"]["google"][
-                    "thought_signature"
-                ]
-                == identity
-            )
+            message = object_array(prepared["messages"])[0]
+            call = object_array(message["tool_calls"])[0]
+            assert call["extra_content"] == {"google": {"thought_signature": identity}}
 
 
 @pytest.mark.asyncio

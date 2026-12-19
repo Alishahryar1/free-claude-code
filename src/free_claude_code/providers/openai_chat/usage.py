@@ -2,9 +2,10 @@
 
 import json
 from collections.abc import Mapping
-from typing import Any
 
 import openai
+
+from free_claude_code.core.json_types import JsonObject
 
 _USAGE_OPTION_KEYS = ("stream_options", "include_usage")
 _USAGE_REJECTION_WORDS = (
@@ -20,7 +21,7 @@ _USAGE_REJECTION_WORDS = (
 )
 
 
-def request_stream_usage(body: dict[str, Any]) -> None:
+def request_stream_usage(body: JsonObject) -> None:
     """Ask an OpenAI-compatible streaming endpoint for its final usage chunk."""
     stream_options = body.get("stream_options")
     if stream_options is None:
@@ -30,7 +31,7 @@ def request_stream_usage(body: dict[str, Any]) -> None:
         stream_options["include_usage"] = True
 
 
-def clone_without_stream_usage(body: dict[str, Any]) -> dict[str, Any] | None:
+def clone_without_stream_usage(body: JsonObject) -> JsonObject | None:
     """Return a clone with only ``include_usage`` removed from stream options."""
     stream_options = body.get("stream_options")
     if not isinstance(stream_options, dict):
@@ -40,11 +41,11 @@ def clone_without_stream_usage(body: dict[str, Any]) -> dict[str, Any] | None:
 
     retry_body = dict(body)
     retry_stream_options = dict(stream_options)
-    retry_stream_options.pop("include_usage", None)
+    del retry_stream_options["include_usage"]
     if retry_stream_options:
         retry_body["stream_options"] = retry_stream_options
     else:
-        retry_body.pop("stream_options", None)
+        del retry_body["stream_options"]
     return retry_body
 
 

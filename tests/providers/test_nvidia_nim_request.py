@@ -490,7 +490,7 @@ class TestBuildRequestBody:
         assert "chat_template_kwargs" not in object_payload(body.get("extra_body", {}))
 
     def test_clone_body_without_chat_template(self) -> None:
-        body = {
+        body: JsonObject = {
             "model": "test",
             "extra_body": {
                 "chat_template": "custom_template",
@@ -506,18 +506,17 @@ class TestBuildRequestBody:
         cloned = clone_body_without_chat_template(body)
 
         assert cloned is not None
-        assert "chat_template" not in cloned["extra_body"]
-        assert "chat_template_kwargs" not in cloned["extra_body"]
-        assert cloned["extra_body"]["ignore_eos"] is False
-        assert body["extra_body"]["chat_template"] == "custom_template"
-        assert body["extra_body"]["chat_template_kwargs"] == {
+        assert cloned["extra_body"] == {"ignore_eos": False}
+        original = object_payload(body["extra_body"])
+        assert original["chat_template"] == "custom_template"
+        assert original["chat_template_kwargs"] == {
             "thinking": True,
             "enable_thinking": True,
             "reasoning_budget": 100,
         }
 
     def test_clone_body_without_chat_template_kwargs_only(self) -> None:
-        body = {
+        body: JsonObject = {
             "model": "test",
             "extra_body": {
                 "chat_template_kwargs": {
@@ -532,12 +531,10 @@ class TestBuildRequestBody:
         cloned = clone_body_without_chat_template(body)
 
         assert cloned is not None
-        assert "chat_template" not in cloned["extra_body"]
-        assert "chat_template_kwargs" not in cloned["extra_body"]
-        assert cloned["extra_body"]["ignore_eos"] is False
+        assert cloned["extra_body"] == {"ignore_eos": False}
 
     def test_clone_body_without_chat_template_returns_none_when_unchanged(self) -> None:
-        body = {"model": "test", "extra_body": {"ignore_eos": False}}
+        body: JsonObject = {"model": "test", "extra_body": {"ignore_eos": False}}
 
         assert clone_body_without_chat_template(body) is None
 

@@ -2,7 +2,6 @@
 
 import base64
 import json
-from typing import cast
 
 import pytest
 
@@ -101,9 +100,7 @@ def test_completed_reasoning_keeps_both_display_and_opaque_replay() -> None:
             body = build_native_responses_request(
                 request, model="m", reasoning=ReasoningPolicy()
             )
-        projected = prepare_history(
-            cast(JsonObject, body), ReplayOrigin("other", egress, "", "", "m")
-        )
+        projected = prepare_history(body, ReplayOrigin("other", egress, "", "", "m"))
         serialized = json.dumps(projected)
         assert "[Earlier reasoning]" not in serialized
         assert "visible" in serialized
@@ -129,9 +126,7 @@ def test_singleton_reasoning_item_cannot_bypass_egress_guard() -> None:
         request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
     )
     assert carrier not in json.dumps(
-        prepare_history(
-            cast(JsonObject, chat.body), ReplayOrigin("other", "chat", "", "", "m")
-        )
+        prepare_history(chat.body, ReplayOrigin("other", "chat", "", "", "m"))
     )
 
 

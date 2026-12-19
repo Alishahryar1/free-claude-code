@@ -9,7 +9,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.json_types import wire_field
+from free_claude_code.core.json_types import JsonObject, wire_field
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import (
@@ -148,7 +148,7 @@ class OpenAIChatProfile:
 
     def apply_reasoning(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         _request: MessagesRequest,
         policy: ReasoningPolicy,
     ) -> None:
@@ -156,7 +156,7 @@ class OpenAIChatProfile:
 
     def apply_reasoning_to_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         policy: ReasoningPolicy,
     ) -> None:
         """Encode resolved reasoning policy after either client translation."""
@@ -168,7 +168,7 @@ class OpenAIChatProfile:
 
 
 def _apply_cohere_request_quirks(
-    body: dict[str, Any], request: MessagesRequest, _policy: ReasoningPolicy
+    body: JsonObject, request: MessagesRequest, _policy: ReasoningPolicy
 ) -> None:
     _merge_allowed_cohere_extra_body(body, request.extra_body)
 
@@ -183,7 +183,7 @@ _COHERE_EXTRA_BODY_KEYS = frozenset(
 )
 
 
-def _merge_allowed_cohere_extra_body(body: dict[str, Any], extra_body: object) -> None:
+def _merge_allowed_cohere_extra_body(body: JsonObject, extra_body: object) -> None:
     if extra_body in (None, {}):
         return
     if not isinstance(extra_body, Mapping):

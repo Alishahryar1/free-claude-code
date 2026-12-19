@@ -11,6 +11,7 @@ import pytest
 
 from free_claude_code.config.provider_catalog import GROQ_DEFAULT_BASE
 from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.groq import GroqProvider
 from free_claude_code.providers.openai_chat.output_cap import (
     clamp_output_tokens,
@@ -213,7 +214,7 @@ def test_clamp_noop_when_within_cap_returns_none() -> None:
 
 
 def test_clamp_does_not_mutate_input() -> None:
-    body = {"max_tokens": 99999, "model": "m"}
+    body: JsonObject = {"max_tokens": 99999, "model": "m"}
     clamped = clamp_output_tokens(body, 8192)
     assert body["max_tokens"] == 99999
     assert clamped is not None

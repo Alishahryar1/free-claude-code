@@ -485,10 +485,7 @@ def test_responses_request_uses_nim_chat_policy(
     )
 
     body = translated.body
-    tools = body["tools"]
-    assert isinstance(tools, list)
-    function = tools[0]["function"]
-    assert isinstance(function, dict)
+    function = object_payload(object_array(body["tools"])[0]["function"])
     wire_name = function["name"]
     assert wire_name == translated.tool_names.encode(original_name)
     assert wire_name != original_name

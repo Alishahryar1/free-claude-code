@@ -1,6 +1,6 @@
 """Validation helpers for OpenAI-chat ``extra_body`` passthrough."""
 
-from typing import Any
+from free_claude_code.core.json_types import JsonObject
 
 CANONICAL_OPENAI_CHAT_BODY_KEYS = frozenset(
     {
@@ -41,7 +41,7 @@ REASONING_OPENAI_CHAT_BODY_KEYS = frozenset(
 
 
 def validate_extra_body_does_not_override_canonical_fields(
-    extra: dict[str, Any],
+    extra: JsonObject,
 ) -> None:
     """Reject extras that would replace FCC-owned chat-completion fields."""
     bad = CANONICAL_OPENAI_CHAT_BODY_KEYS & extra.keys()
@@ -52,7 +52,7 @@ def validate_extra_body_does_not_override_canonical_fields(
 
 
 def validate_extra_body_does_not_override_reasoning_fields(
-    extra: dict[str, Any],
+    extra: JsonObject,
 ) -> None:
     """Keep provider reasoning translation authoritative over caller extras."""
 

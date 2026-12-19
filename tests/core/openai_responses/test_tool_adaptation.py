@@ -697,8 +697,7 @@ def test_chat_and_native_adaptation_share_custom_input_and_description(
     chat_tools = build_responses_chat_request(
         request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
     ).body["tools"]
-    assert isinstance(chat_tools, list)
-    chat = chat_tools[0]["function"]
+    chat = object_payload(object_array(chat_tools)[0]["function"])
     assert native["parameters"] == chat["parameters"]
     assert native["description"] == chat["description"] == description
 

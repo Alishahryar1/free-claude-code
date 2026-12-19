@@ -11,6 +11,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import NVIDIA_NIM_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
@@ -69,7 +70,7 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
         request: MessagesRequest,
         *,
         reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Internal helper for tests and shared building."""
         return build_nim_request_body(
             request,
@@ -79,28 +80,26 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
     @override
     def finalize_chat_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         *,
         reasoning: ReasoningPolicy,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Apply NIM policy after either client-protocol translation."""
         apply_nim_request_options(body, reasoning)
         return body
 
     @override
-    def prepare_create_body(self, body: dict[str, Any]) -> dict[str, Any]:
+    def prepare_create_body(self, body: JsonObject) -> JsonObject:
         """Strip private request metadata before calling NVIDIA NIM."""
         return body_without_nim_tool_argument_aliases(body)
 
     @override
-    def tool_argument_aliases(self, body: dict[str, Any]) -> dict[str, dict[str, str]]:
+    def tool_argument_aliases(self, body: JsonObject) -> dict[str, dict[str, str]]:
         """Return NIM tool argument aliases captured while building this request."""
         return nim_tool_argument_aliases_from_body(body)
 
     @override
-    def retry_request_body(
-        self, error: Exception, body: dict[str, Any]
-    ) -> Proposal | None:
+    def retry_request_body(self, error: Exception, body: JsonObject) -> Proposal | None:
         """Retry once with a downgraded body when NIM rejects a known field."""
         status_code = getattr(error, "status_code", None)
         bad_request_like = isinstance(error, openai.BadRequestError) or (

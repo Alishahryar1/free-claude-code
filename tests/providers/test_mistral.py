@@ -191,7 +191,7 @@ def test_build_request_body_replays_prior_thinking_as_mistral_chunks(
     body = mistral_provider._behavior.prepare_history_body(
         body, ReplayOrigin("MISTRAL", "chat", "", "", "model")
     )
-    messages: list[JsonObject] = body["messages"]
+    messages = object_array(body["messages"])
     assistant = messages[0]
     assert "reasoning_content" not in assistant
     assert assistant["content"] == [
@@ -286,7 +286,7 @@ def test_reasoning_off_keeps_replay_separate_from_new_turn_compute() -> None:
     body = provider._behavior.prepare_history_body(
         body, ReplayOrigin("MISTRAL", "chat", "", "", "model")
     )
-    assert body["messages"][0]["content"] == [
+    assert object_array(body["messages"])[0]["content"] == [
         {
             "type": "thinking",
             "thinking": [{"type": "text", "text": "Hidden."}],
@@ -970,7 +970,7 @@ async def test_stream_messages_generic_thinking_error_does_not_retry(
 def test_retry_body_without_reasoning_returns_none(
     mistral_provider: MistralProvider,
 ) -> None:
-    body = {"model": "x", "messages": [{"role": "user", "content": "hi"}]}
+    body: JsonObject = {"model": "x", "messages": [{"role": "user", "content": "hi"}]}
 
     assert (
         mistral_provider._behavior.retry_request_body(

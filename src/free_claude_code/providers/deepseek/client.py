@@ -1,9 +1,10 @@
 """DeepSeek provider implementation (OpenAI-compatible Chat Completions)."""
 
-from typing import Any, override
+from typing import override
 
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
@@ -68,7 +69,7 @@ class DeepSeekChatBehavior(OpenAIChatBehavior):
         request: MessagesRequest,
         *,
         reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         return build_deepseek_request_body(
             request,
             reasoning=reasoning,
@@ -77,10 +78,10 @@ class DeepSeekChatBehavior(OpenAIChatBehavior):
     @override
     def finalize_chat_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         *,
         reasoning: ReasoningPolicy,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Apply DeepSeek policy after either client-protocol translation."""
         finalize_deepseek_chat_body(body, reasoning)
         return body

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -407,10 +408,10 @@ def test_rewrite_reasoning_effort_total_mapping(
     accepted: frozenset[str],
     expected: str | None,
 ) -> None:
-    body = {"model": _MODEL, "messages": [{"role": "user", "content": "x"}]}
+    body: JsonObject = {"model": _MODEL, "messages": [{"role": "user", "content": "x"}]}
     if current is not None:
         body["reasoning_effort"] = current
-    original = {**body, "messages": list(body["messages"])}
+    original = deepcopy(body)
 
     rewritten = _rewrite_reasoning_effort(body, accepted)
 

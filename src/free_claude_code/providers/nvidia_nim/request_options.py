@@ -1,7 +1,6 @@
 """NVIDIA NIM request adaptation."""
 
 from copy import deepcopy
-from typing import Any
 
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic import ReasoningReplayMode, set_if_not_none
@@ -42,7 +41,7 @@ def build_nim_request_body(
 
 
 def _apply_nim_messages_request_options(
-    body: dict[str, Any],
+    body: JsonObject,
     request_data: MessagesRequest,
     reasoning: ReasoningPolicy,
 ) -> None:
@@ -55,22 +54,21 @@ def _apply_nim_messages_request_options(
 
 
 def apply_nim_request_options(
-    body: dict[str, Any],
+    body: JsonObject,
     reasoning: ReasoningPolicy,
 ) -> None:
     """Apply source-independent NIM policy to one Chat body."""
     sanitize_nim_tool_schemas(body)
 
-    max_tokens: int | None = body.get("max_tokens")
+    max_tokens = body.get("max_tokens")
     default_max_tokens = NIM_REQUEST_POLICY.default_max_tokens
     if max_tokens is None:
-        max_tokens = default_max_tokens
-    elif default_max_tokens is not None:
-        max_tokens = min(max_tokens, default_max_tokens)
-    set_if_not_none(body, "max_tokens", max_tokens)
+        set_if_not_none(body, "max_tokens", default_max_tokens)
+    elif isinstance(max_tokens, int) and default_max_tokens is not None:
+        body["max_tokens"] = min(max_tokens, default_max_tokens)
 
     request_extra = body.get("extra_body")
-    extra_body: dict[str, Any] = (
+    extra_body: JsonObject = (
         deepcopy(request_extra) if isinstance(request_extra, dict) else {}
     )
     for key in (
@@ -87,7 +85,7 @@ def apply_nim_request_options(
         for key in ("thinking", "enable_thinking", "reasoning_budget"):
             request_template_kwargs.pop(key, None)
         if not request_template_kwargs:
-            extra_body.pop("chat_template_kwargs", None)
+            del extra_body["chat_template_kwargs"]
 
     NIM_REASONING.encode(body, reasoning)
 

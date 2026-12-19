@@ -6,6 +6,7 @@ from free_claude_code.core.openai_responses.chat_request import (
 )
 from free_claude_code.core.openai_responses.errors import ResponsesConversionError
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
+from tests.wire_payload import object_array, string_payload
 
 
 def _request(**overrides: object) -> OpenAIResponsesRequest:
@@ -15,6 +16,29 @@ def _request(**overrides: object) -> OpenAIResponsesRequest:
     }
     payload.update(overrides)
     return OpenAIResponsesRequest.model_validate(payload)
+
+
+def test_disabled_tools_keep_only_historical_call_names_and_ids() -> None:
+    translated = build_responses_chat_request(
+        _request(
+            tools=[{"type": "function", "name": "disabled tool"}],
+            tool_choice="none",
+            input=[
+                {
+                    "type": "function_call",
+                    "call_id": "call_old",
+                    "name": "previous tool",
+                    "arguments": "{}",
+                },
+                {"type": "function_call_output", "call_id": "call_old", "output": "ok"},
+            ],
+        ),
+        reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
+    )
+    assert "tools" not in translated.body
+    assert translated.reserved_tool_ids == {"call_old"}
+    assert translated.tool_names.encode("previous tool") != "previous tool"
+    assert translated.tool_names.encode("disabled tool") == "disabled tool"
 
 
 def test_build_responses_chat_request_preserves_rich_supported_semantics() -> None:
@@ -239,10 +263,8 @@ def test_build_responses_chat_request_uses_provider_reasoning_replay(
         reasoning_replay=mode,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assistant = messages[0]
-    assert isinstance(assistant, dict)
     assert assistant == {"role": "assistant", "content": "Answer", **expected}
 
 
@@ -387,8 +409,7 @@ def test_build_responses_chat_request_relocates_rich_function_output() -> None:
         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assert [message["role"] for message in messages] == [
         "assistant",
         "tool",
@@ -413,7 +434,7 @@ def test_build_responses_chat_request_relocates_rich_function_output() -> None:
         },
         {"type": "text", "text": "after"},
     ]
-    assert image_url not in messages[1]["content"]
+    assert image_url not in string_payload(messages[1]["content"])
 
 
 def test_build_responses_chat_request_closes_parallel_tools_before_rich_outputs() -> (
@@ -459,8 +480,7 @@ def test_build_responses_chat_request_closes_parallel_tools_before_rich_outputs(
         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assert [message["role"] for message in messages] == [
         "assistant",
         "tool",
@@ -518,9 +538,9 @@ def test_build_responses_chat_request_flushes_rich_output_before_later_input() -
         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
-    assert messages[-2]["content"][0]["text"].startswith(
+    messages = object_array(translated.body["messages"])
+    image_note = object_array(messages[-2]["content"])[0]
+    assert string_payload(image_note["text"]).startswith(
         "Image-bearing output for tool call"
     )
     assert messages[-1] == {"role": "user", "content": "Describe the image."}
@@ -582,8 +602,7 @@ def test_build_responses_chat_request_keeps_reasoning_before_computer_output() -
         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assert [message["role"] for message in messages] == ["assistant", "user"]
     assert messages[0]["reasoning_content"] == "Think"
 

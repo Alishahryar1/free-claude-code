@@ -555,9 +555,7 @@ def test_responses_summary_maps_to_structured_chat_summary() -> None:
         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         structured_reasoning_details=True,
     ).body
-    messages = body["messages"]
-    assert isinstance(messages, list)
-    assistant = messages[0]
+    assistant = object_array(body["messages"])[0]
     assert assistant["content"] == "Answer."
     assert assistant["reasoning_details"] == [
         {"type": "reasoning.text", "text": "Full thought.", "signature": "cipher"},

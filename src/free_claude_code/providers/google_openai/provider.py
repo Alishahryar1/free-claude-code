@@ -2,10 +2,10 @@
 
 from collections.abc import Iterator, Mapping
 from copy import deepcopy
-from typing import Any, override
+from typing import override
 
 from free_claude_code.core.history_replay import ReplayOrigin
-from free_claude_code.core.json_types import wire_field
+from free_claude_code.core.json_types import JsonObject, wire_field
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
@@ -32,12 +32,12 @@ class GoogleChatBehavior(OpenAIChatBehavior):
     def __init__(self, profile: OpenAIChatProfile) -> None:
         super().__init__(profile)
         self._tool_call_extra_content_by_id: dict[
-            tuple[ReplayOrigin, str], dict[str, Any]
+            tuple[ReplayOrigin, str], JsonObject
         ] = {}
 
     @override
     def record_tool_call_extra_content(
-        self, tool_call_id: str, extra_content: dict[str, Any], *, origin: ReplayOrigin
+        self, tool_call_id: str, extra_content: JsonObject, *, origin: ReplayOrigin
     ) -> None:
         key = (origin, tool_call_id)
         if (
@@ -54,9 +54,9 @@ class GoogleChatBehavior(OpenAIChatBehavior):
     @override
     def prepare_history_body(
         self,
-        body: dict[str, Any],
+        body: JsonObject,
         origin: ReplayOrigin,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         apply_google_thought_signatures(
             body,
             tool_call_extra_content_by_id={
@@ -72,8 +72,8 @@ class GoogleChatBehavior(OpenAIChatBehavior):
 
     @override
     def finalize_chat_body(
-        self, body: dict[str, Any], *, reasoning: ReasoningPolicy
-    ) -> dict[str, Any]:
+        self, body: JsonObject, *, reasoning: ReasoningPolicy
+    ) -> JsonObject:
         # Preserve the native caller field before generic history projection drops
         # unsupported Chat details. FCC carriers and cached metadata are resolved
         # later, using the actual attempt's origin.

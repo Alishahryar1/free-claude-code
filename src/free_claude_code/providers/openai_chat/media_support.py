@@ -9,12 +9,12 @@ model is remembered so later requests replace media before they are sent.
 """
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
-from typing import Any
 
 import openai
 
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.request_correction import Proposal, Rejection
 
 _MEDIA_KINDS = {
@@ -54,7 +54,7 @@ def is_media_rejection(error: Exception) -> bool:
     )
 
 
-def without_media(body: Mapping[str, Any]) -> tuple[dict[str, Any], int] | None:
+def without_media(body: Mapping[str, JsonValue]) -> tuple[JsonObject, int] | None:
     """Return a copy of ``body`` with each media part replaced by a note.
 
     Returns ``None`` when the body carries no media. Messages keep their own
@@ -64,13 +64,16 @@ def without_media(body: Mapping[str, Any]) -> tuple[dict[str, Any], int] | None:
     if not isinstance(messages, list):
         return None
     replaced = 0
-    result: list[Any] = []
+    result: list[JsonValue] = []
     for message in messages:
-        content = message.get("content") if isinstance(message, Mapping) else None
-        if not isinstance(content, list) or not any(map(_media_kind, content)):
+        if not (
+            isinstance(message, MutableMapping)
+            and isinstance(content := message.get("content"), list)
+            and any(map(_media_kind, content))
+        ):
             result.append(message)
             continue
-        parts: list[Any] = []
+        parts: list[JsonValue] = []
         for part in content:
             kind = _media_kind(part)
             if kind is None:
@@ -92,7 +95,7 @@ class TextOnlyModels:
     def __init__(self) -> None:
         self._models: set[str] = set()
 
-    def strip(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    def strip(self, body: JsonObject) -> tuple[JsonObject, int]:
         """Replace media for a remembered model; return the body and the count."""
         model = body.get("model")
         if not isinstance(model, str) or model not in self._models:
