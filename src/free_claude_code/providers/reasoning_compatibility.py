@@ -4,12 +4,16 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.diagnostics import extract_upstream_error_detail
-from free_claude_code.core.json_types import JsonObject, json_object, load_json_value
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    json_object,
+    load_json_value,
+)
 from free_claude_code.core.reasoning import (
     ReasoningCapability,
     ReasoningControl,
@@ -70,14 +74,14 @@ class ReasoningCorrection:
     def retry_body(
         self,
         error: Exception,
-        body: dict[str, Any],
+        body: JsonObject,
         *,
-        sent_body: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any] | None:
+        sent_body: Mapping[str, object] | None = None,
+    ) -> JsonObject | None:
         """Remove the sent control only after an explicit validation rejection."""
-        present = []
+        present: list[tuple[str, ...]] = []
         for path in self.off_fields:
-            target: object = body
+            target: JsonValue = body
             sent: object = body if sent_body is None else sent_body
             for key in path:
                 if (
@@ -97,7 +101,7 @@ class ReasoningCorrection:
             or (self.provider_rejection is not None and self.provider_rejection(error))
         ):
             return None
-        result: JsonObject = deepcopy(body)
+        result = deepcopy(body)
         for path in present:
             parents = []
             current = result
