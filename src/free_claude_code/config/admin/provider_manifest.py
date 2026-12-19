@@ -231,6 +231,14 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "tool-capable models across its EU-hosted model pools."
         ),
     },
+    "HOPSCOTCH_API_KEY": {
+        "label": "Hopscotch API Keys",
+        "description": (
+            "Hopscotch OpenAI-compatible multi-provider gateway API key for "
+            "api.hopscotchlabs.ai/v1. Model ids name the serving provider, "
+            "such as google-aistudio/gemini-4-neon."
+        ),
+    },
     "SCW_SECRET_KEY": {
         "label": "Scaleway API Keys",
         "description": (
