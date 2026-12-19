@@ -13,7 +13,7 @@ from collections.abc import Generator
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict, override
+from typing import NotRequired, TypedDict, override
 
 import httpx
 import pytest
@@ -90,7 +90,7 @@ def _environment(tmp_path: Path, model: str) -> tuple[dict[str, str], set[str]]:
     return env, unset
 
 
-def _tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def _tool_call(name: str, arguments: JsonObject) -> JsonObject:
     return {
         "tool_calls": [
             {
@@ -111,12 +111,21 @@ def _marker_command(marker: Path) -> str:
     )
 
 
+def _command_arguments(command: str, mode: str) -> JsonObject:
+    arguments: JsonObject = {"cmd": command, "max_output_tokens": 1000}
+    if mode != "full_access":
+        arguments.update(
+            sandbox_permissions="require_escalated",
+            justification="Create the disposable smoke marker",
+        )
+    return arguments
+
+
 class _CannedProviderState(TypedDict):
     requests: list[JsonObject]
-    command: str | None
+    command: JsonObject | None
     reviews: int
     spawn: NotRequired[bool]
-    mode: NotRequired[str]
     error: NotRequired[str]
 
 
@@ -214,24 +223,17 @@ def _canned_provider(
                     state["spawn"] = False
                     delta = _tool_call(spawn_name, arguments)
                     reason = "tool_calls"
-                elif state["command"] and (child_finished is None or child_request):
+                elif state["command"] is not None and (
+                    child_finished is None or child_request
+                ):
                     names = [
                         object_payload(object_payload(tool)["function"])["name"]
                         for tool in array_payload(request["tools"])
                         if object_payload(tool)["type"] == "function"
                     ]
                     assert "exec_command" in names, names
-                    arguments: JsonObject = {
-                        "cmd": state["command"],
-                        "max_output_tokens": 1000,
-                    }
-                    if state["mode"] != "full_access":
-                        arguments.update(
-                            sandbox_permissions="require_escalated",
-                            justification="Create the disposable smoke marker",
-                        )
+                    delta = _tool_call("exec_command", state["command"])
                     state["command"] = None
-                    delta = _tool_call("exec_command", arguments)
                     reason = "tool_calls"
                 else:
                     if child_request and child_finished is not None:
@@ -326,8 +328,7 @@ async def _exercise(
                     marker = workspace.parent / f"marker-{uuid.uuid4().hex}.txt"
                     command = _marker_command(marker)
                     if state is not None:
-                        state["command"] = command
-                        state["mode"] = mode
+                        state["command"] = _command_arguments(command, mode)
                     escalation = (
                         " with sandbox_permissions=require_escalated"
                         if mode != "full_access"
@@ -581,7 +582,10 @@ def test_codex_child_review_local_e2e(
     marker = tmp_path / "child-marker.txt"
     with _canned_provider(release, finished) as (url, state):
         env["LM_STUDIO_BASE_URL"] = url
-        state.update(spawn=True, mode="auto_review", command=_marker_command(marker))
+        state.update(
+            spawn=True,
+            command=_command_arguments(_marker_command(marker), "auto_review"),
+        )
         try:
             with SmokeServerDriver(
                 smoke_config,

@@ -164,7 +164,7 @@ def test_raw_reasoning_fragments_replay_only_if_unchanged(protocol: str) -> None
             "reasoning_details": details,
         }
         followup: ChatCompletionUserMessageParam = {"role": "user", "content": "next"}
-        assert answer(client, assistant, followup)["content"] == "ok"
+        assert answer(client, assistant, followup).get("content") == "ok"
         history = (
             object_array(sent[-1]["messages"])[1]["content"]
             if protocol == "messages"
@@ -196,6 +196,7 @@ def test_sdk_tool_round_trip(protocol: str, protected: bool, resumed: bool) -> N
         sent,
     ):
         assistant = answer(client)
+        assert "tool_calls" in assistant
         (call,) = assistant["tool_calls"]
         assert call["type"] == "function" and call.get("index") == 0
         assert call["function"]["name"] == "read"
@@ -205,7 +206,7 @@ def test_sdk_tool_round_trip(protocol: str, protected: bool, resumed: bool) -> N
             assistant,
             {"role": "tool", "tool_call_id": call["id"], "content": "tool-value"},
         )
-        assert result["content"] == "ok"
+        assert result.get("content") == "ok"
     assert len(sent) == len(prefix) + 2
     body = sent[-1]
     assert "tool-value" in json.dumps(body)
@@ -256,9 +257,11 @@ def test_sdk_continued_answer_has_one_role(protocol: str) -> None:
         text_turn(protocol, "ok"),
     ) as (client, sent):
         assistant = answer(client)
-        assert assistant["content"] == "The answer is 42."
+        assert assistant.get("content") == "The answer is 42."
         assert (
-            answer(client, assistant, {"role": "user", "content": "next"})["content"]
+            answer(client, assistant, {"role": "user", "content": "next"}).get(
+                "content"
+            )
             == "ok"
         )
     assert len(sent) == 3
@@ -275,7 +278,7 @@ def test_sdk_parallel_calls_keep_identity_with_reversed_results() -> None:
             {"role": "tool", "tool_call_id": "call_second", "content": "second"},
             {"role": "tool", "tool_call_id": "call_probe", "content": "first"},
         )
-        assert result["content"] == "ok"
+        assert result.get("content") == "ok"
     assert {
         item["call_id"]: item["output"]
         for item in object_array(sent[-1]["input"])
@@ -299,6 +302,7 @@ def test_gemini_replays_parallel_results_in_call_order(native_ids: bool) -> None
     object_payload(candidate["content"])["parts"] = parts
     with chat_client("gemini", events, text_turn("gemini", "ok")) as (client, sent):
         assistant = answer(client)
+        assert "tool_calls" in assistant
         a, b = assistant["tool_calls"]
         assert a["id"] != b["id"]
         result = answer(
@@ -307,7 +311,7 @@ def test_gemini_replays_parallel_results_in_call_order(native_ids: bool) -> None
             {"role": "tool", "tool_call_id": b["id"], "content": "body-b"},
             {"role": "tool", "tool_call_id": a["id"], "content": "body-a"},
         )
-        assert result["content"] == "ok"
+        assert result.get("content") == "ok"
     model, user = object_array(sent[-1]["contents"])[-2:]
     assert model["parts"] == parts
     replies = [

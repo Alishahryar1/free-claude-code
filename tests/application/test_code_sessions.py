@@ -2459,6 +2459,7 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
     assert len(attempted) == 1
     candidate_session, values = attempted[0]
     assert candidate_session.revision == before.session.revision + 1
+    assert "items" in values and "prompts" in values
     assert [item.text for item in values["items"]] == ["unsaved"]
     assert [prompt.status for prompt in values["prompts"]] == ["expired"]
     assert await service._store.get_session(session.id) == before.session
@@ -2522,6 +2523,7 @@ async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_v
     ) -> None:
         assert service._version == before.version + 1
         assert service.cursor == before.cursor
+        assert "items" in values
         writes.append(tuple(values["items"]))
         if fail:
             raise CodeUnavailableError("Review flush failed")
