@@ -3,7 +3,7 @@
 import httpx
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderAttempt,
@@ -54,11 +54,11 @@ async def open_generation_attempt(execution: ProviderExecution) -> ProviderAttem
     return await execution.open_attempt(ProviderOperationKind.GENERATION)
 
 
-def trace_events(traces: list[JsonObject], name: str) -> list[JsonObject]:
+def trace_events(traces: list[TraceFields], name: str) -> list[TraceFields]:
     return [payload for payload in traces if payload["event"] == name]
 
 
-def attempt_outcomes(traces: list[JsonObject]) -> list[tuple[str, str]]:
+def attempt_outcomes(traces: list[TraceFields]) -> list[tuple[str, str]]:
     return [
         (string_payload(payload["operation_kind"]), string_payload(payload["outcome"]))
         for payload in trace_events(traces, "provider.attempt.resolved")

@@ -19,6 +19,7 @@ from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
 )
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.anthropic.provider import AnthropicProvider
 from tests.provider_calls import provider_call
 from tests.providers.messages_support import Wire, messages_events, messages_sse
@@ -112,7 +113,7 @@ async def test_context_window_stop_reaches_the_client_as_a_stop() -> None:
 
 @pytest.mark.asyncio
 async def test_error_event_failure_carries_upstream_evidence(
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     error: JsonObject = {
         "type": "error",

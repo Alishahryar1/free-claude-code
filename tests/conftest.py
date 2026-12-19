@@ -11,12 +11,12 @@ from loguru import logger
 
 from free_claude_code.config import env_migrations, paths
 from free_claude_code.config.loader import clear_settings_cache
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import is_wire_dict
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
 )
-from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
+from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING, TraceFields
 from free_claude_code.harnesses import (
     antigravity,
     claude_desktop_integration,
@@ -44,6 +44,7 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
 )
+from tests.wire_payload import string_payload
 
 if TYPE_CHECKING:
     from loguru import Message
@@ -62,13 +63,13 @@ os.environ["ANTHROPIC_AUTH_TOKEN"] = ""
 
 
 @pytest.fixture
-def traces() -> Iterator[list[JsonObject]]:
-    payloads: list[JsonObject] = []
+def traces() -> Iterator[list[TraceFields]]:
+    payloads: list[TraceFields] = []
 
     def sink(message: Message) -> None:
         payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
-        if isinstance(payload, dict):
-            payloads.append(payload)
+        if is_wire_dict(payload):
+            payloads.append({string_payload(k): v for k, v in payload.items()})
 
     handle = logger.add(sink, level="DEBUG")
     try:

@@ -26,13 +26,14 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.history_replay import ReplayOrigin, prepare_history
-from free_claude_code.core.json_types import JsonObject, load_json_value
+from free_claude_code.core.json_types import load_json_value
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
     ReasoningCapability,
 )
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.opencode import (
     OpenCodeProvider,
@@ -327,7 +328,7 @@ def test_catalog_rejects_duplicate_normalized_selectors() -> None:
 
 @pytest.mark.asyncio
 async def test_cold_catalog_load_is_coalesced_and_never_sends_api_key(
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     requests: list[httpx.Request] = []
 

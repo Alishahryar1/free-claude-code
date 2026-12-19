@@ -7,7 +7,7 @@ import pytest
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.config.loader import settings_from_env
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import ProviderOperationKind
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
@@ -79,7 +79,7 @@ async def test_models_and_credentials_share_capacity_and_limit_updates(
 async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
     new_first: str,
     retry_after: str,
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     old_settings = settings_from_env(
         {

@@ -3,11 +3,26 @@
 import asyncio
 import logging
 from collections.abc import Mapping
+from dataclasses import FrozenInstanceError
 from types import TracebackType
 
 import pytest
+from pydantic import BaseModel, ValidationError
 
 from free_claude_code.core.json_types import is_wire_dict
+
+
+def assert_frozen_field(instance: object, field: str, replacement: object) -> None:
+    """Check both kinds of normal mutation against the object's runtime contract."""
+    original: object = getattr(instance, field)
+    model = isinstance(instance, BaseModel)
+    error = ValidationError if model else FrozenInstanceError
+    match = "frozen_instance" if model else None
+    with pytest.raises(error, match=match):
+        setattr(instance, field, replacement)
+    with pytest.raises(error, match=match):
+        delattr(instance, field)
+    assert getattr(instance, field) == original
 
 
 def cancel_pending[T](task: asyncio.Future[T], reason: object = None) -> None:

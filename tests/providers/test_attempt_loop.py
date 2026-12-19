@@ -24,6 +24,7 @@ from free_claude_code.core.stream_recovery import (
     SourceRecoverySnapshot,
     StreamFailureContext,
 )
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderExecution,
@@ -123,13 +124,13 @@ class Step:
 
 @dataclass
 class Record:
-    traces: list[JsonObject]
+    traces: list[TraceFields]
     bodies: list[JsonObject] = field(default_factory=list)
     kinds: list[ProviderOperationKind] = field(default_factory=list)
     histories: list[RequestHistory] = field(default_factory=list)
     attempts_at_prepare: list[int] = field(default_factory=list)
 
-    def events(self, name: str) -> list[JsonObject]:
+    def events(self, name: str) -> list[TraceFields]:
         return [payload for payload in self.traces if payload["event"] == name]
 
     @property
@@ -141,7 +142,7 @@ class Record:
 
 
 @pytest.fixture
-def record(traces: list[JsonObject]) -> Record:
+def record(traces: list[TraceFields]) -> Record:
     return Record(traces=traces)
 
 

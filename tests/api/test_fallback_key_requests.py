@@ -15,6 +15,7 @@ from typing_extensions import TypedDict
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.admission_capacity import ProviderCapacityLimiter
 from tests.api.support import create_test_app
@@ -169,7 +170,7 @@ def upstream(
 )
 def test_fallback_sequence_uses_each_rows_selected_key(
     upstream: tuple[list[tuple[str, JsonObject]], list[str], int],
-    traces: list[JsonObject],
+    traces: list[TraceFields],
     provider: str,
     api_format: str,
     wire: str,

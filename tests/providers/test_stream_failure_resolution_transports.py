@@ -22,6 +22,7 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.gemini.transport import GeminiTransport
 from free_claude_code.providers.history_negotiation import HistoryModeCache
@@ -67,7 +68,7 @@ async def _failure(stream: AsyncIterator[StreamOutput]) -> ExecutionFailure:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["chat", "messages", "responses"])
 async def test_continuation_failure_before_first_event_reaches_admission(
-    protocol: str, traces: list[JsonObject]
+    protocol: str, traces: list[TraceFields]
 ) -> None:
     module = httpx if protocol == "messages" else httpx2
 
@@ -104,7 +105,7 @@ async def test_continuation_failure_before_first_event_reaches_admission(
 
 @pytest.mark.asyncio
 async def test_messages_stop_rejected_before_acceptance_accepts_the_attempt(
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     def reply(bodies: object) -> tuple[int, list[JsonObject]]:
         return 200, [
@@ -127,7 +128,7 @@ async def test_messages_stop_rejected_before_acceptance_accepts_the_attempt(
 
 @pytest.mark.asyncio
 async def test_gemini_stop_rejected_before_acceptance_accepts_the_attempt(
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     calls = 0
 
@@ -201,7 +202,7 @@ async def test_gemini_inband_authentication_failure_refreshes_once(
     assert keys == ["key", "fresh-key"]
 
 
-def _trace_shape(traces: list[JsonObject]) -> dict[str, list[list[str]]]:
+def _trace_shape(traces: list[TraceFields]) -> dict[str, list[list[str]]]:
     return {
         name: [
             sorted(set(payload) - {"stage", "event", "source"})
@@ -239,7 +240,7 @@ _SHARED_SHAPE = {
     ],
 )
 async def test_exhausted_undelivered_stream_traces(
-    protocol: str, shape: JsonObject, traces: list[JsonObject]
+    protocol: str, shape: JsonObject, traces: list[TraceFields]
 ) -> None:
     module = httpx if protocol == "messages" else httpx2
 
@@ -255,7 +256,7 @@ async def test_exhausted_undelivered_stream_traces(
 
 @pytest.mark.asyncio
 async def test_gemini_exhausted_undelivered_stream_traces(
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     calls = 0
 

@@ -17,6 +17,7 @@ from free_claude_code.config.model_refs import configured_chat_model_refs
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from tests.assertions import assert_frozen_field
 
 
 def _snapshot(
@@ -58,8 +59,9 @@ def test_fallback_records_preserve_model_and_effort(effort: str, as_json: bool) 
         ("groq/vendor/Model-A", effort),
         ("open_router/vendor/model-b", "inherit"),
     ]
-    with pytest.raises(ValidationError):
-        settings.model_fallbacks[0].__setattr__("reasoning", ReasoningPreference.OFF)
+    assert_frozen_field(
+        settings.model_fallbacks[0], "reasoning", ReasoningPreference.OFF
+    )
 
 
 @pytest.mark.parametrize(

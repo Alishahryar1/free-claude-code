@@ -13,6 +13,7 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderExecution,
@@ -630,7 +631,7 @@ async def test_exhausted_model_allows_another_model_on_same_client(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
-    monkeypatch: pytest.MonkeyPatch, wire: WireProtocol, traces: list[JsonObject]
+    monkeypatch: pytest.MonkeyPatch, wire: WireProtocol, traces: list[TraceFields]
 ) -> None:
     shared = ProviderAdmissionController(
         provider_name="shared",

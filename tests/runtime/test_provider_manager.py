@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
-from pydantic import ValidationError
 
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -19,7 +18,11 @@ from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.assertions import cancel_and_assert_cancelled, cancel_pending
+from tests.assertions import (
+    assert_frozen_field,
+    cancel_and_assert_cancelled,
+    cancel_pending,
+)
 from tests.mock_calls import keyword_arguments, positional_arguments
 from tests.providers.support import bound_controller
 from tests.runtime.catalog_support import (
@@ -416,8 +419,7 @@ async def test_replacement_keeps_leased_generation_open_until_final_release() ->
         old_lease.settings,
         old_catalog.settings,
     ):
-        with pytest.raises(ValidationError, match="frozen_instance"):
-            settings.__setattr__("model", "nvidia_nim/mutated")
+        assert_frozen_field(settings, "model", "nvidia_nim/mutated")
         assert not isinstance(settings.providers, MutableMapping)
         assert not isinstance(settings.providers["vertex"].options, MutableMapping)
     committed: list[str] = []

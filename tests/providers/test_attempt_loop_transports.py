@@ -20,6 +20,7 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.gemini.transport import GeminiTransport
 from free_claude_code.providers.history_negotiation import HistoryModeCache
@@ -52,7 +53,7 @@ _SENT_FIELDS = {
 _COMPLETED_FIELDS = {"provider", "request_id", "transport"}
 
 
-def _lifecycle(payloads: list[JsonObject]) -> tuple[int, int]:
+def _lifecycle(payloads: list[TraceFields]) -> tuple[int, int]:
     sent = trace_events(payloads, "provider.request.sent")
     completed = trace_events(payloads, "provider.response.completed")
     assert all(set(payload) >= _SENT_FIELDS for payload in sent)
@@ -97,7 +98,7 @@ LIFECYCLE_TRACES = {
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", HARNESSED)
 async def test_successful_request_lifecycle_traces(
-    protocol: str, traces: list[JsonObject]
+    protocol: str, traces: list[TraceFields]
 ) -> None:
     async with history_harness(
         protocol, lambda _bodies: (200, text_events(protocol, "hi"))
@@ -110,7 +111,7 @@ async def test_successful_request_lifecycle_traces(
 
 @pytest.mark.asyncio
 async def test_gemini_successful_request_lifecycle_traces(
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     def callback(_request: object) -> httpx.Response:
         return gemini_sse([{"text": "ok"}])
@@ -129,7 +130,7 @@ ENDPOINT_FAILURE: tuple[int, list[tuple[str, str]]] = (1, [])
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", HARNESSED)
 async def test_endpoint_failure_opens_no_attempt(
-    protocol: str, traces: list[JsonObject]
+    protocol: str, traces: list[TraceFields]
 ) -> None:
     context = _UnreachableEndpoint()
     async with history_harness(
@@ -146,7 +147,7 @@ async def test_endpoint_failure_opens_no_attempt(
 
 @pytest.mark.asyncio
 async def test_gemini_endpoint_failure_opens_no_attempt(
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     context = _UnreachableEndpoint()
     sent: list[httpx.Request] = []
@@ -182,7 +183,7 @@ EXHAUSTED_STATUS = {"chat": 503, "responses": 503, "messages": 529, "gemini": 52
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", HARNESSED)
 async def test_exhausted_attempts_resolve_each_failure_once(
-    protocol: str, traces: list[JsonObject]
+    protocol: str, traces: list[TraceFields]
 ) -> None:
     async with history_harness(
         protocol, lambda _bodies: (503, {"message": "busy"}), max_attempts=2
@@ -197,7 +198,7 @@ async def test_exhausted_attempts_resolve_each_failure_once(
 
 @pytest.mark.asyncio
 async def test_gemini_exhausted_attempts_resolve_each_failure_once(
-    traces: list[JsonObject],
+    traces: list[TraceFields],
 ) -> None:
     calls = []
 

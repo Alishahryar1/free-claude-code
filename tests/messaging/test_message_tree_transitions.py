@@ -1,5 +1,4 @@
 import asyncio
-from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -7,6 +6,7 @@ from free_claude_code.messaging.models import MessageScope
 from free_claude_code.messaging.trees import QueueDecision
 from free_claude_code.messaging.trees.node import MessageNode, MessageState
 from free_claude_code.messaging.trees.runtime import MessageTree
+from tests.assertions import assert_frozen_field
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
@@ -234,8 +234,7 @@ async def test_results_are_frozen_and_do_not_expose_mutable_nodes() -> None:
     decision = await tree.enqueue_or_claim("root")
     assert decision.claim is not None
 
-    with pytest.raises(FrozenInstanceError):
-        decision.claim.__setattr__("claim_id", "replacement")
+    assert_frozen_field(decision.claim, "claim_id", "replacement")
     assert not hasattr(decision.claim, "__dict__")
     assert not isinstance(decision.claim.node, MessageNode)
 

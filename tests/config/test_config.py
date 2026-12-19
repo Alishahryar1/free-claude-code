@@ -37,6 +37,7 @@ from free_claude_code.config.paths import (
 )
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings, env_setting
+from tests.assertions import assert_frozen_field
 
 _SUPER_REF = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
 _ULTRA_REF = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
@@ -737,18 +738,8 @@ def test_paths_are_owned_by_fcc_home(
     assert server_log_path() == tmp_path / ".fcc" / "logs" / "server.log"
 
 
-@pytest.mark.parametrize("operation", ("assign", "delete"))
-def test_settings_reject_normal_mutation(operation: str) -> None:
-    settings = Settings()
-    original = settings.model
-
-    with pytest.raises(ValidationError, match="frozen_instance"):
-        if operation == "assign":
-            settings.__setattr__("model", "nvidia_nim/changed")
-        else:
-            delattr(settings, "model")
-
-    assert settings.model == original
+def test_settings_reject_normal_mutation() -> None:
+    assert_frozen_field(Settings(), "model", "nvidia_nim/changed")
 
 
 @pytest.mark.parametrize(

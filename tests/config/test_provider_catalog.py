@@ -1,12 +1,9 @@
-from dataclasses import FrozenInstanceError
-
-import pytest
-
 from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
     ProviderAuthKind,
     ProviderDescriptor,
 )
+from tests.assertions import assert_frozen_field
 
 
 def test_provider_descriptors_are_immutable_values() -> None:
@@ -19,8 +16,7 @@ def test_provider_descriptors_are_immutable_values() -> None:
     )
 
     assert not hasattr(descriptor, "__dict__")
-    with pytest.raises(FrozenInstanceError):
-        descriptor.__setattr__("local", False)
+    assert_frozen_field(descriptor, "local", False)
 
 
 def test_catalog_has_no_transport_metadata() -> None:

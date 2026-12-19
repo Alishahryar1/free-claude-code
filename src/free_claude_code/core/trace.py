@@ -23,6 +23,7 @@ class _FramedOutput(Protocol):
 
 
 TRACE_PAYLOAD_BINDING = "trace_payload"
+type TraceFields = Mapping[str, object]
 
 _SECRET_VALUE_KEYS = frozenset(
     k.lower()
@@ -77,7 +78,7 @@ def sanitize_trace_value(obj: object) -> object:
 
 
 def trace_event(
-    lazy_fields: Callable[[], Mapping[str, object]] | None = None,
+    lazy_fields: Callable[[], TraceFields] | None = None,
     /,
     *,
     stage: str,
@@ -148,7 +149,7 @@ async def traced_async_stream[T: str | _FramedOutput](
     interrupted_event: str,
     chunk_event: str | None = None,
     chunk_interval: int = 250,
-    extra: Mapping[str, object] | None = None,
+    extra: TraceFields | None = None,
 ) -> AsyncGenerator[T]:
     """Emit TRACE rows when a text stream completes, fails, cancels, or periodically."""
     common = dict(extra or {})
