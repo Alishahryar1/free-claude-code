@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 from typing import BinaryIO, Never
+from unittest.mock import patch
 
 import pytest
 
@@ -44,32 +45,26 @@ def test_failed_acquisition_closes_handle_and_allows_retry(
 
 
 def test_empty_file_locked_by_another_handle_is_normal_contention(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     if sys.platform == "win32":
         import msvcrt
 
         path = tmp_path / "lock"
         contender = interprocess_lock.InterprocessFileLock(path)
-        opened = []
-        try_lock = interprocess_lock._try_lock
-
-        def capture(handle: BinaryIO) -> bool:
-            opened.append(handle)
-            return try_lock(handle)
-
-        monkeypatch.setattr(interprocess_lock, "_try_lock", capture)
         with path.open("a+b") as holder:
             # Windows supports locks beyond EOF. Hold byte zero without writing it.
             msvcrt.locking(holder.fileno(), msvcrt.LK_NBLCK, 1)
             try:
-                assert contender.acquire() is False
-                assert opened[0].closed
+                with (
+                    path.open("a+b") as blocked,
+                    patch.object(Path, "open", return_value=blocked),
+                ):
+                    assert contender.acquire() is False
+                    assert blocked.closed
             finally:
                 msvcrt.locking(holder.fileno(), msvcrt.LK_UNLCK, 1)
                 contender.release()
-                for handle in opened:
-                    handle.close()
         try:
             assert contender.acquire()
             assert path.stat().st_size == 0
