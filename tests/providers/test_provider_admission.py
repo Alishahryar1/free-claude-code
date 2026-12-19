@@ -162,10 +162,14 @@ async def test_deterministic_correction_is_typed_and_final_at_exhaustion() -> No
     error = http_status_error(400)
 
     first = await open_generation_attempt(execution)
+    assert execution.has_active_attempt
     assert await first.correct(error) is ProviderCorrectionAction.RETRY
     await first.aclose()
     state_after_retry = execution.state
     assert state_after_retry is ProviderExecutionState.ACTIVE
+    assert not execution.has_active_attempt
+    assert execution.last_failure is error
+    assert execution.terminal_failure is None
     assert execution.attempts_remaining == 1
 
     final = await open_generation_attempt(execution)
@@ -173,6 +177,7 @@ async def test_deterministic_correction_is_typed_and_final_at_exhaustion() -> No
     await final.aclose()
     assert execution.state is ProviderExecutionState.FAILED
     assert execution.last_failure is error
+    assert execution.terminal_failure is error
     assert execution.attempts_remaining == 0
 
 
@@ -188,6 +193,7 @@ async def test_successful_run_call_is_terminal() -> None:
         == "ok"
     )
     assert execution.state is ProviderExecutionState.SUCCEEDED
+    assert execution.terminal_failure is None
     assert execution.attempts_remaining == 0
     with pytest.raises(RuntimeError, match="terminal"):
         await open_generation_attempt(execution)

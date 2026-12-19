@@ -203,6 +203,15 @@ class ProviderExecution:
     def last_failure(self) -> Exception | None:
         return self._failure
 
+    @property
+    def terminal_failure(self) -> Exception | None:
+        """A retryable failure only becomes terminal once the execution has failed."""
+        return self._failure if self._state is ProviderExecutionState.FAILED else None
+
+    @property
+    def has_active_attempt(self) -> bool:
+        return self._active_claim is not None
+
     async def open_attempt(
         self,
         operation_kind: ProviderOperationKind,
@@ -295,7 +304,7 @@ class ProviderExecution:
     ) -> _AttemptClaim:
         if not self.can_attempt:
             raise RuntimeError("provider execution is terminal or exhausted")
-        if self._active_claim is not None:
+        if self.has_active_attempt:
             raise RuntimeError("provider execution already has an active attempt")
         self._attempts_started += 1
         claim = _AttemptClaim(
@@ -315,14 +324,6 @@ class ProviderExecution:
     def _record_failure(self, error: Exception) -> None:
         if self._state is ProviderExecutionState.ACTIVE:
             self._failure = error
-
-    def _fail_recovery(self, episode: _RecoveryEpisode) -> None:
-        self.fail(episode.failure())
-
-    def _terminal_failure(self) -> Exception | None:
-        if self._state is ProviderExecutionState.FAILED and self._failure is not None:
-            return self._failure
-        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,9 +415,7 @@ class ProviderAttempt:
     ) -> ProviderFailureDecision:
         """Classify one failure and return its immutable retry decision."""
         if self._resolved or self._closed:
-            return ProviderFailureDecision(
-                False, False, self._execution._terminal_failure() or error
-            )
+            return ProviderFailureDecision(False, False, self._final_error(error))
         effective_error = (
             provider_failure_override(error)
             if provider_failure_override is not None
@@ -432,9 +431,7 @@ class ProviderAttempt:
             await self._controller._attempt_rejected(self._execution, self._permit)
             self._execution.fail(error)
             self._resolve("rejected", status=status, error=effective_error)
-            return ProviderFailureDecision(
-                False, False, self._execution._terminal_failure() or error
-            )
+            return ProviderFailureDecision(False, False, self._final_error(error))
         await self._controller._attempt_failed(
             self._execution,
             self._permit,
@@ -444,7 +441,7 @@ class ProviderAttempt:
         retry_allowed = self._execution.can_attempt
         if not retry_allowed:
             self._execution.fail(error)
-            error = self._execution._terminal_failure() or error
+            error = self._final_error(error)
         self._resolve(
             "retryable_failure",
             status=status,
@@ -457,13 +454,17 @@ class ProviderAttempt:
             error=error,
         )
 
+    def _final_error(self, error: Exception) -> Exception:
+        terminal = self._execution.terminal_failure
+        return terminal if terminal is not None else error
+
     def failure_after_cleanup(
         self, decision: ProviderFailureDecision
     ) -> ProviderFailureDecision:
         """Honor recovery that terminalized the execution during cleanup."""
         if (
             decision.retry_allowed
-            and (error := self._execution._terminal_failure()) is not None
+            and (error := self._execution.terminal_failure) is not None
         ):
             return ProviderFailureDecision(decision.retryable, False, error)
         return decision
@@ -505,7 +506,7 @@ class ProviderAttempt:
             stage="provider",
             event="provider.attempt.resolved",
             source="provider",
-            provider=self._controller._provider_name,
+            provider=self._controller.provider_name,
             api_key_number=self._execution.api_key_number,
             request_id=self._execution.request_id,
             model=self._execution.model,
@@ -570,6 +571,10 @@ class ProviderAdmissionController:
             max_attempts,
         )
 
+    @property
+    def provider_name(self) -> str:
+        return self._provider_name
+
     def for_key(self, api_key_number: int) -> ProviderAdmission:
         """Bind the client's slot while retaining this credential's recovery state."""
         return _ClientAdmission(self, api_key_number)
@@ -598,11 +603,11 @@ class ProviderAdmissionController:
         """Wait for provider admission and hold one active-operation slot."""
         if not isinstance(operation_kind, ProviderOperationKind):
             raise TypeError("operation_kind must be a ProviderOperationKind")
-        if (terminal_error := execution._terminal_failure()) is not None:
+        if (terminal_error := execution.terminal_failure) is not None:
             raise terminal_error
         if not execution.can_attempt:
             raise RuntimeError("provider execution is terminal or exhausted")
-        if execution._active_claim is not None:
+        if execution.has_active_attempt:
             raise RuntimeError("provider execution already has an active attempt")
 
         while True:
@@ -649,7 +654,7 @@ class ProviderAdmissionController:
             self._maintain_idle_episodes()
             if self._closed:
                 raise RuntimeError("provider admission controller is closed")
-            if (terminal_error := execution._terminal_failure()) is not None:
+            if (terminal_error := execution.terminal_failure) is not None:
                 raise terminal_error
             if not execution.can_attempt:
                 raise RuntimeError("provider execution is terminal or exhausted")
@@ -855,7 +860,7 @@ class ProviderAdmissionController:
                 reports_cooldown=episode.reports_cooldown,
                 probing=probing,
                 leader_idle=episode.leader is not None
-                and episode.leader._active_claim is None,
+                and not episode.leader.has_active_attempt,
             ),
             now=now,
             timing=self._timing,
@@ -865,7 +870,7 @@ class ProviderAdmissionController:
         match transition:
             case FailFromEpisode():
                 assert episode is not None
-                execution._fail_recovery(episode)
+                execution.fail(episode.failure())
             case StartCooldown():
                 self._start_cooldown(execution, episode, error, transition, now)
             case OpenEpisode(ready_at=ready_at, delay=delay):
@@ -944,7 +949,7 @@ class ProviderAdmissionController:
         self._finish_recovery_episode(
             episode, error, cooldown.until, reports_cooldown=True
         )
-        execution._fail_recovery(episode)
+        execution.fail(episode.failure())
         _log_recovery(
             "Provider {} model {} deferred for {:.1f}s after Retry-After",
             self._provider_name,
@@ -1035,7 +1040,7 @@ class ProviderAdmissionController:
         waiters = tuple(episode.waiters)
         episode.waiters.clear()
         for waiter in waiters:
-            waiter._fail_recovery(episode)
+            waiter.fail(episode.failure())
         self._notify_recovery_waiters()
 
     def _start_recovery_episode(
@@ -1102,7 +1107,7 @@ class ProviderAdmissionController:
         if episode is not None:
             episode.waiters.discard(execution)
             if episode.leader is execution and (
-                not episode.probe_active or execution._active_claim is None
+                not episode.probe_active or not execution.has_active_attempt
             ):
                 episode.leader = None
                 episode.probe_active = False
