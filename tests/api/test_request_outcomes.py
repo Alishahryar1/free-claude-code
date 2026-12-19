@@ -2,13 +2,12 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from loguru import logger
 from starlette.types import Message, Receive, Scope, Send
 
 from free_claude_code.api.request_ids import RequestCorrelationMiddleware
@@ -27,20 +26,6 @@ from tests.api.support import create_test_app
 
 if TYPE_CHECKING:
     from loguru import Record
-
-
-@pytest.fixture
-def outcomes() -> Iterator[list[Record]]:
-    records: list[Record] = []
-    sink = logger.add(
-        lambda message: records.append(message.record),
-        level="INFO",
-        filter=lambda record: record["extra"].get("event") == "request.completed",
-    )
-    try:
-        yield records
-    finally:
-        logger.remove(sink)
 
 
 class OutcomeProvider:

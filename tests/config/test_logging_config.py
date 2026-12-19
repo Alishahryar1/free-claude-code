@@ -323,9 +323,11 @@ def test_file_sink_bounds_rotated_log_retention(tmp_path: Path) -> None:
     """Five archives plus the active 50 MB file bound normal disk usage."""
     log_file = tmp_path / "bounded.log"
 
-    with patch.object(logging_config.logger, "add", return_value=1) as add:
-        assert logging_config._add_file_sink(log_file, "INFO") == 1
+    with patch.object(logger, "add", wraps=logger.add) as add:
+        configure_logging(log_file, force=True)
 
+    add.assert_called_once()
+    assert add.call_args.args[0] == log_file.resolve()
     assert add.call_args.kwargs["rotation"] == "50 MB"
     assert add.call_args.kwargs["retention"] == 5
 

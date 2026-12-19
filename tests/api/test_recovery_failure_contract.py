@@ -2,23 +2,22 @@
 
 from copy import deepcopy
 from itertools import pairwise
+from typing import TYPE_CHECKING
 
 import pytest
+from starlette.responses import Response
 
-from free_claude_code.api.request_outcomes import _observe_event
+from free_claude_code.api.request_outcomes import RequestOutcomeMiddleware
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.continuation_stream import ContinuationStream
 from free_claude_code.core.json_types import DecimalJsonObject, JsonObject
-from free_claude_code.core.request_outcomes import (
-    RequestOutcome,
-    current_request_outcome,
-)
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderExecution,
     ProviderExecutionState,
 )
+from tests.api.asgi_support import serve_response
 from tests.api.test_delivered_stream_recovery import (
     assert_completed,
     public_text,
@@ -33,6 +32,9 @@ from tests.wire_payload import (
     object_payload,
     string_payload,
 )
+
+if TYPE_CHECKING:
+    from loguru import Record
 
 
 def assert_unavailable_snapshot(events: list[SSEEvent]) -> None:
@@ -89,7 +91,10 @@ async def test_retention_failure_does_not_claim_a_partial_final_snapshot(
 @pytest.mark.parametrize("limited", [False, True])
 @pytest.mark.parametrize("code", [None, "context_length_exceeded"])
 async def test_failed_frame_keeps_error_category_and_finishes_execution(
-    monkeypatch: pytest.MonkeyPatch, limited: bool, code: str | None
+    monkeypatch: pytest.MonkeyPatch,
+    outcomes: list[Record],
+    limited: bool,
+    code: str | None,
 ) -> None:
     if limited:
         monkeypatch.setattr(
@@ -141,13 +146,14 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
     assert string_payload(
         object_payload(object_payload(failure)["error"])["message"]
     ).startswith(error["message"])
-    outcome = RequestOutcome()
-    token = current_request_outcome.set(outcome)
-    try:
-        _observe_event(events[-1])
-    finally:
-        current_request_outcome.reset(token)
-    assert outcome.failure_reason == (code if code not in (None, "") else error["type"])
+
+    # Observe the wire alone. A live execution records its own failure reason first.
+    replay = Response(raw, media_type="text/event-stream")
+    _ = await serve_response(RequestOutcomeMiddleware(replay), path="/v1/responses")
+    assert len(outcomes) == 1
+    fields = outcomes[0]["extra"]
+    assert fields["outcome"] == "failure"
+    assert fields["failure_reason"] == (code if code is not None else error["type"])
     if limited:
         assert_unavailable_snapshot(events)
     else:

@@ -1,8 +1,7 @@
 """ASGI request scopes and response capture for stream tests."""
 
 from fastapi.responses import JSONResponse
-from starlette.responses import Response
-from starlette.types import Message, Scope, Send
+from starlette.types import ASGIApp, Message, Scope, Send
 
 from free_claude_code.api.response_streams import terminal_execution_error_response
 from free_claude_code.core.anthropic import anthropic_failure_payload
@@ -45,8 +44,9 @@ def json_error(exc: BaseException) -> JSONResponse:
 
 
 async def serve_response(
-    response: Response,
+    response: ASGIApp,
     *,
+    path: str = "/v1/messages",
     send: Send | None = None,
 ) -> list[Message]:
     messages: list[Message] = []
@@ -57,5 +57,5 @@ async def serve_response(
     async def collect(message: Message) -> None:
         messages.append(message)
 
-    await response(http_scope(), receive, send if send is not None else collect)
+    await response(http_scope(path), receive, send if send is not None else collect)
     return messages
