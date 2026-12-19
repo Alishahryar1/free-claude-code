@@ -4,7 +4,7 @@ from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 from inspect import isawaitable
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import httpx
 import httpx2
@@ -14,6 +14,7 @@ from openai.types.chat import ChatCompletionChunk
 from openai.types.chat.completion_create_params import CompletionCreateParamsStreaming
 from pydantic import BaseModel
 
+from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.reasoning import client_reasoning_policy
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.anthropic.models import MessagesRequest
@@ -275,6 +276,25 @@ def profiled_provider(
         config,
         admission or immediate_admission(provider_name=provider_id),
     )
+
+
+async def list_profile_models(
+    provider_id: str,
+    config: ProviderConfig,
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> frozenset[ProviderModelInfo]:
+    """Exercise the profile's SDK configuration and intercept only the HTTP exchange."""
+    provider = profiled_provider(provider_id, config)
+    transport = httpx2.MockTransport(handler)
+    try:
+        with patch.object(
+            httpx2.AsyncHTTPTransport,
+            "handle_async_request",
+            transport.handle_async_request,
+        ):
+            return await provider.list_model_infos()
+    finally:
+        await provider.cleanup()
 
 
 def reasoning_for(request: MessagesRequest) -> ReasoningPolicy:

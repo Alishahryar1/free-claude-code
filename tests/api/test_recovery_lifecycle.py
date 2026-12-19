@@ -4,7 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from copy import deepcopy
-from typing import Any, override
+from typing import override
 
 import httpx2
 import pytest
@@ -117,7 +117,7 @@ def refusal_events(*, mixed: bool = False) -> list[JsonObject]:
     part = {"type": "refusal", "refusal": "I cannot continue that request."}
     position = 1 if mixed else 0
     prefix = events[:-2] if mixed else events[:2]
-    refusal: list[dict[str, Any]] = [
+    refusal: list[JsonObject] = [
         {
             "type": "response.content_part.added",
             "part": {"type": "refusal", "refusal": ""},

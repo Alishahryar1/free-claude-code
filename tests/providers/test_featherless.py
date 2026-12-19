@@ -1,6 +1,6 @@
 """Tests for the Featherless AI OpenAI-chat provider profile."""
 
-from typing import Any
+from functools import partial
 from unittest.mock import AsyncMock, patch
 
 import httpx2
@@ -11,12 +11,12 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import FEATHERLESS_DEFAULT_BASE
-from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.mock_calls import keyword_arguments
+from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
@@ -45,13 +45,7 @@ def featherless_provider() -> OpenAIChatProvider:
     )
 
 
-def _request(**overrides: Any) -> MessagesRequest:
-    payload: dict[str, Any] = {
-        "model": _MODEL,
-        "messages": [{"role": "user", "content": "Hello"}],
-    }
-    payload.update(overrides)
-    return MessagesRequest.model_validate(payload)
+_request = partial(minimal_messages_request, _MODEL)
 
 
 def _catalog_model(

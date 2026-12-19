@@ -2,7 +2,6 @@
 
 import json
 from collections.abc import AsyncIterator
-from typing import Any
 
 import httpx2
 import pytest
@@ -13,6 +12,7 @@ from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.openai_api.provider import OpenAIAPIProvider
@@ -20,10 +20,10 @@ from free_claude_code.providers.runtime.config import build_provider_config
 from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.stream_contracts import text_content
-from tests.wire_payload import decode_object, object_payload
+from tests.wire_payload import decode_object, object_array, object_payload
 
 
-def _sse(*events: tuple[str, dict[str, Any]]) -> str:
+def _sse(*events: tuple[str, JsonObject]) -> str:
     return "".join(
         f"event: {name}\ndata: {json.dumps(payload)}\n\n" for name, payload in events
     )
@@ -243,7 +243,7 @@ async def test_api_key_model_discovery_keeps_every_returned_id_unknown() -> None
 @pytest.mark.asyncio
 async def test_api_key_provider_preserves_tool_calls() -> None:
     tool_name = "mcp__example__search"
-    upstream_bodies: list[dict[str, Any]] = []
+    upstream_bodies: list[JsonObject] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
@@ -314,7 +314,7 @@ async def test_api_key_provider_preserves_tool_calls() -> None:
     finally:
         await provider.cleanup()
 
-    assert upstream_bodies[0]["tools"][0]["name"] == tool_name
+    assert object_array(upstream_bodies[0]["tools"])[0]["name"] == tool_name
     tool_start = next(
         event.data["content_block"]
         for event in events

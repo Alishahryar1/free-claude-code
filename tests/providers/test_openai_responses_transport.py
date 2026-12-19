@@ -4,7 +4,7 @@ import asyncio
 import re
 from collections.abc import AsyncIterator
 from copy import deepcopy
-from typing import Any, override
+from typing import override
 
 import httpx2
 import pytest
@@ -790,7 +790,7 @@ async def test_native_committed_truncation_emits_one_failed_terminal() -> None:
 
 @pytest.mark.asyncio
 async def test_interrupted_discovery_can_continue_through_native_transport() -> None:
-    bodies: list[dict[str, Any]] = []
+    bodies: list[JsonObject] = []
     saved_text = "Saved work" * 7_000
     user: JsonObject = {"role": "user", "content": "Find an agent"}
     retry: JsonObject = {"role": "user", "content": "Continue"}

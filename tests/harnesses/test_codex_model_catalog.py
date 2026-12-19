@@ -1,13 +1,14 @@
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import cast
 
 from free_claude_code.cli.launchers.catalog_http import catalog_models_from_response
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.harnesses.codex_model_catalog import (
     build_codex_model_catalog,
 )
 
 
-def _models_payload(*model_ids: str) -> dict[str, Any]:
+def _models_payload(*model_ids: str) -> JsonObject:
     return {
         "data": [
             {

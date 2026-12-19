@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
-from typing import Any, Self, cast
+from typing import Self, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -92,7 +92,7 @@ def _http_scope() -> Scope:
 async def _serve(
     response: Response,
     *,
-    send: Any | None = None,
+    send: Send | None = None,
 ) -> list[Message]:
     messages: list[Message] = []
 
@@ -102,7 +102,7 @@ async def _serve(
     async def collect(message: Message) -> None:
         messages.append(message)
 
-    await response(_http_scope(), receive, send or collect)
+    await response(_http_scope(), receive, send if send is not None else collect)
     return messages
 
 

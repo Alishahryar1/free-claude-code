@@ -1,7 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -18,6 +17,8 @@ from free_claude_code.config.provider_catalog import (
     WAFER_DEFAULT_BASE,
 )
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.deepseek import DeepSeekProvider
@@ -493,17 +494,15 @@ class FakeProvider(BaseProvider):
         await self._before_model_list()
         return self._model_infos
 
-    async def stream_messages(
-        self, request: Any, call: ProviderCall
+    def stream_messages(
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        if False:
-            yield StreamOutput(("",))
+        pytest.fail("Model discovery must not start an inference request")
 
-    async def stream_responses(
-        self, request: Any, call: ProviderCall
+    def stream_responses(
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        if False:
-            yield StreamOutput(("",))
+        pytest.fail("Model discovery must not start an inference request")
 
 
 @pytest.mark.asyncio

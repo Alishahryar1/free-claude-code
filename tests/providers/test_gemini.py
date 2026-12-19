@@ -3,7 +3,6 @@
 import json
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from copy import deepcopy
-from typing import Any
 
 import httpx
 import pytest
@@ -39,7 +38,7 @@ from tests.wire_payload import (
 def _sse(
     parts: Sequence[Mapping[str, JsonValue]], *, usage: JsonObject | None = None
 ) -> httpx.Response:
-    events: list[dict[str, Any]] = [
+    events: list[JsonObject] = [
         {"candidates": [{"index": 0, "content": {"role": "model", "parts": [part]}}]}
         for part in parts
     ]
@@ -546,7 +545,7 @@ async def test_native_model_discovery_follows_pages_and_keeps_native_names(
 async def test_native_reasoning_uses_one_computation_control(
     reasoning: ReasoningPolicy, expected: JsonObject
 ) -> None:
-    bodies: list[dict[str, Any]] = []
+    bodies: list[JsonObject] = []
 
     def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
@@ -565,7 +564,9 @@ async def test_native_reasoning_uses_one_computation_control(
                 provider_call("models/test-model", reasoning=reasoning),
             ),
         )
-        assert bodies[0]["generationConfig"]["thinkingConfig"] == expected
+        assert (
+            object_payload(bodies[0]["generationConfig"])["thinkingConfig"] == expected
+        )
     finally:
         await provider.cleanup()
 

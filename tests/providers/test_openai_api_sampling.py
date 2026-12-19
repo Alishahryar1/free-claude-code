@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from copy import deepcopy
-from typing import Any, Literal, overload
+from typing import Literal, overload
 
 import httpx2
 import pytest
@@ -14,7 +14,7 @@ from free_claude_code.application.response_collection import (
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
@@ -34,7 +34,7 @@ from tests.providers.test_openai_api_provider import (
     _sse,
 )
 from tests.stream_contracts import text_content
-from tests.wire_payload import array_payload, decode_object
+from tests.wire_payload import array_payload, decode_object, object_payload
 
 
 @overload
@@ -91,12 +91,15 @@ def _rejection(param: str, *, default_only: bool = False) -> dict[str, str]:
     }
 
 
-def _failure(error: Any, surface: str = "http", status: int = 400) -> httpx2.Response:
+def _failure(
+    error: JsonValue, surface: str = "http", status: int = 400
+) -> httpx2.Response:
     if surface == "http":
         return httpx2.Response(status, json={"error": error})
     event_type = "response.failed" if surface == "failed" else "error"
+    payload: JsonObject
     if surface == "flat":
-        payload = {**error, "type": event_type, "sequence_number": 0}
+        payload = {**object_payload(error), "type": event_type, "sequence_number": 0}
     elif surface == "failed":
         payload = {
             "type": event_type,

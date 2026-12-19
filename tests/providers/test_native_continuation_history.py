@@ -1,7 +1,6 @@
 """Recovery reuses client-native delivered output through ordinary history policy."""
 
 from copy import deepcopy
-from typing import Any
 
 import pytest
 
@@ -21,6 +20,7 @@ from free_claude_code.providers.openai_responses.transport import (
 from tests.provider_calls import provider_call
 from tests.providers.history_support import history_harness, saved_reply
 from tests.providers.support import stream_provider_request
+from tests.wire_payload import object_array
 
 
 def native_seed(wire: WireProtocol) -> ContinuationSeed:
@@ -103,13 +103,13 @@ def test_current_keeps_current_history_and_prefix_but_not_old_thinking(
 
 
 def test_native_suffix_preserves_response_summary_meaning_and_input() -> None:
-    item: dict[str, Any] = {
+    item: JsonObject = {
         "type": "reasoning",
         "content": [{"type": "reasoning_text", "text": "Full"}],
         "summary": [{"type": "summary_text", "text": "Summary"}],
     }
     seed = ContinuationSeed(wire_api="responses", items=(item,))
-    item["summary"][0]["text"] = "Changed externally"
+    object_array(item["summary"])[0]["text"] = "Changed externally"
     source = ContinuationRequest("responses").build({"input": []}, seed)
     assert source["input"][0]["summary"][0]["text"] == "Summary"
     assert source["input"][0]["content"][0]["text"] == "Full"

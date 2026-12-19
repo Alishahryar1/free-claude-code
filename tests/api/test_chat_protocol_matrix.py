@@ -1,7 +1,6 @@
 """The Chat endpoint uses each upstream through the real HTTP boundary."""
 
 import json
-from typing import Any
 
 import httpx
 import httpx2
@@ -547,7 +546,7 @@ def test_native_custom_tool_fragments_survive_public_chat_response(
     ]
 
     def reply(_) -> httpx2.Response:
-        events: list[dict[str, Any]] = [
+        events: list[JsonObject] = [
             {
                 "id": "chatcmpl-a",
                 "object": "chat.completion.chunk",

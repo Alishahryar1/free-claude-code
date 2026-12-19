@@ -1,23 +1,22 @@
 """Tests for the Agnes AI OpenAI-chat provider profile."""
 
-from typing import Any
-from unittest.mock import patch
+from functools import partial
 
-import httpx
+import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import AGNES_DEFAULT_BASE
-from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
     immediate_admission,
+    list_profile_models,
     make_provider_config,
     profiled_provider,
     reasoning_for,
@@ -37,13 +36,7 @@ def agnes_provider() -> OpenAIChatProvider:
     )
 
 
-def _request(**overrides: Any) -> MessagesRequest:
-    payload: dict[str, Any] = {
-        "model": "agnes-2.0-flash",
-        "messages": [{"role": "user", "content": "Hello"}],
-    }
-    payload.update(overrides)
-    return MessagesRequest.model_validate(payload)
+_request = partial(minimal_messages_request, "agnes-2.0-flash")
 
 
 def test_init_uses_documented_endpoint(
@@ -185,11 +178,11 @@ def test_build_request_body_rejects_caller_reasoning_override(
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "object": "list",
@@ -204,28 +197,11 @@ async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
             },
         )
 
-    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-
-    def build_client(*args: Any, **kwargs: Any) -> AsyncOpenAI:
-        kwargs["http_client"] = http_client
-        return AsyncOpenAI(*args, **kwargs)
-
-    with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-        side_effect=build_client,
-    ):
-        provider = profiled_provider(
-            "agnes",
-            make_provider_config(
-                api_key="wire-agnes-key",
-                base_url=AGNES_DEFAULT_BASE,
-            ),
-            admission=immediate_admission(provider_name="agnes"),
-        )
-    try:
-        model_infos = await provider.list_model_infos()
-    finally:
-        await provider.cleanup()
+    model_infos = await list_profile_models(
+        "agnes",
+        make_provider_config(api_key="wire-agnes-key", base_url=AGNES_DEFAULT_BASE),
+        handler,
+    )
 
     assert model_infos == frozenset({ProviderModelInfo("agnes-2.0-flash")})
     assert len(requests) == 1

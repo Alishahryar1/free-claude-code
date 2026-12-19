@@ -2,7 +2,7 @@ import asyncio
 import json
 import socket
 from collections.abc import AsyncGenerator, AsyncIterator
-from typing import Any, Never, override
+from typing import Never, override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -378,7 +378,7 @@ def _automatic_search_request(
     *,
     stream: bool = True,
     tool: Tool | None = None,
-    tool_choice: dict[str, Any] | None = None,
+    tool_choice: JsonObject | None = None,
 ) -> MessagesRequest:
     return MessagesRequest(
         model="claude-haiku-4-5-20251001",
@@ -459,7 +459,7 @@ def test_web_server_tool_not_detected_when_forced_name_missing_from_tools() -> N
         {"type": "any", "disable_parallel_tool_use": False},
     ],
 )
-def test_plans_exact_automatic_web_search(tool_choice: dict[str, Any] | None) -> None:
+def test_plans_exact_automatic_web_search(tool_choice: JsonObject | None) -> None:
     request = MessagesRequest(
         model="m",
         max_tokens=20,
@@ -554,11 +554,16 @@ def test_does_not_plan_unsupported_typed_tools_or_extended_auto_choice() -> None
     ],
 )
 def test_automatic_web_search_rejects_unrepresentable_client_tool_constraints(
-    options: dict[str, Any],
+    options: JsonObject,
 ) -> None:
     request = _automatic_search_request()
-    tool = Tool(
-        name="lookup", type="custom", input_schema={"type": "object"}, **options
+    tool = Tool.model_validate(
+        {
+            "name": "lookup",
+            "type": "custom",
+            "input_schema": {"type": "object"},
+            **options,
+        }
     )
     assert request.tools is not None
     request.tools.append(tool)
@@ -2006,7 +2011,7 @@ def _aiohttp_response(
     r.request_info = MagicMock()
     r.history = ()
 
-    async def iter_chunked(_n: int) -> Any:
+    async def iter_chunked(_n: int) -> AsyncIterator[bytes]:
         yield body
 
     r.content.iter_chunked = MagicMock(side_effect=iter_chunked)
@@ -2020,7 +2025,7 @@ def _aiohttp_client_session_patch(
     queue = list(responses)
     n = 0
 
-    def get_side(*_a: Any, **_k: Any) -> Any:
+    def get_side(*_a: object, **_k: object) -> MagicMock:
         nonlocal n
         resp = queue[n] if n < len(queue) else queue[-1]
         n += 1

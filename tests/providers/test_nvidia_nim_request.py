@@ -2,7 +2,6 @@
 
 import re
 from copy import deepcopy
-from typing import Any
 
 import pytest
 
@@ -34,7 +33,7 @@ from tests.wire_payload import (
     string_payload,
 )
 
-GREP_SCHEMA_FROM_SERVER_LOG: dict[str, Any] = {
+GREP_SCHEMA_FROM_SERVER_LOG: JsonObject = {
     "type": "object",
     "properties": {
         "pattern": {"type": "string", "description": "The regular expression"},
@@ -136,7 +135,7 @@ class TestBuildRequestBody:
     def test_reasoning_extras_are_cleaned_without_mutating_request(
         self, req: MessagesRequest, keep_custom: bool
     ) -> None:
-        template_kwargs: dict[str, Any] = {"thinking": True, "reasoning_budget": 100}
+        template_kwargs: JsonObject = {"thinking": True, "reasoning_budget": 100}
         if keep_custom:
             template_kwargs["custom"] = "value"
         req.extra_body = {
@@ -270,7 +269,7 @@ class TestBuildRequestBody:
         self, req: MessagesRequest
     ) -> None:
         tool_schema = deepcopy(GREP_SCHEMA_FROM_SERVER_LOG)
-        tool_schema["properties"]["_fcc_arg_type"] = {
+        object_payload(tool_schema["properties"])["_fcc_arg_type"] = {
             "type": "string",
             "description": "Existing safe property that collides with the alias",
         }
@@ -289,35 +288,23 @@ class TestBuildRequestBody:
         parameters = object_payload(
             object_payload(array_payload(body["tools"])[0])["function"]
         )["parameters"]
-        properties = object_payload(parameters)["properties"]
+        schema = object_payload(parameters)
+        properties = object_payload(schema["properties"])
+        original = object_payload(original_schema["properties"])
         aliases = object_payload(body[NIM_TOOL_ARGUMENT_ALIASES_KEY])["Grep"]
-        assert "additionalProperties" not in object_payload(parameters)
-        assert object_payload(properties)["-A"] == original_schema["properties"]["-A"]
-        assert object_payload(properties)["-B"] == original_schema["properties"]["-B"]
-        assert object_payload(properties)["-C"] == original_schema["properties"]["-C"]
-        assert object_payload(properties)["-i"] == original_schema["properties"]["-i"]
-        assert object_payload(properties)["-n"] == original_schema["properties"]["-n"]
-        assert "type" not in object_payload(properties)
-        assert (
-            object_payload(properties)["pattern"]
-            == original_schema["properties"]["pattern"]
-        )
-        assert object_payload(object_payload(properties)["output_mode"])["enum"] == [
+        assert "additionalProperties" not in schema
+        for name in ("-A", "-B", "-C", "-i", "-n", "pattern", "_fcc_arg_type"):
+            assert properties[name] == original[name]
+        assert "type" not in properties
+        assert object_payload(properties["output_mode"])["enum"] == [
             "content",
             "files_with_matches",
             "count",
         ]
-        assert (
-            object_payload(properties)["_fcc_arg_type"]
-            == original_schema["properties"]["_fcc_arg_type"]
-        )
         assert aliases == {"_fcc_arg_type_2": "type"}
-        assert (
-            object_payload(properties)["_fcc_arg_type_2"]
-            == original_schema["properties"]["type"]
-        )
-        assert "-A" in array_payload(object_payload(parameters)["required"])
-        assert "_fcc_arg_type" in array_payload(object_payload(parameters)["required"])
+        assert properties["_fcc_arg_type_2"] == original["type"]
+        assert "-A" in array_payload(schema["required"])
+        assert "_fcc_arg_type" in array_payload(schema["required"])
         assert tool_schema == original_schema
 
     def test_reported_long_tool_name_uses_generic_alias_after_nim_repairs(

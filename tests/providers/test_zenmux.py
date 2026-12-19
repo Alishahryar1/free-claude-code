@@ -1,21 +1,21 @@
 """Tests for the ZenMux OpenAI-chat provider profile."""
 
 import json
+from collections.abc import AsyncIterator
+from functools import partial
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock, patch
 
-import httpx
+import httpx2
 import pytest
-from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import ZENMUX_DEFAULT_BASE
-from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import decode_replay
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import (
     ReasoningCapability,
@@ -25,9 +25,11 @@ from free_claude_code.core.reasoning import (
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
+from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
+    list_profile_models,
     make_provider_config,
     profiled_provider,
     reasoning_for,
@@ -49,13 +51,7 @@ def zenmux_provider() -> OpenAIChatProvider:
     )
 
 
-def _request(**overrides: Any) -> MessagesRequest:
-    payload: dict[str, Any] = {
-        "model": "deepseek/deepseek-v4-flash-free",
-        "messages": [{"role": "user", "content": "Hello"}],
-    }
-    payload.update(overrides)
-    return MessagesRequest.model_validate(payload)
+_request = partial(minimal_messages_request, "deepseek/deepseek-v4-flash-free")
 
 
 class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
@@ -64,7 +60,7 @@ class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
         self.closed = False
         super().__init__(self._iter(), close=self.aclose)
 
-    async def _iter(self):
+    async def _iter(self) -> AsyncIterator[ChatCompletionChunk]:
         for chunk in self._chunks:
             yield chunk
 
@@ -77,9 +73,9 @@ def _chunk(
     content: str | None = None,
     reasoning: str | None = None,
     reasoning_content: str | None = None,
-    reasoning_details: list[dict[str, Any]] | None = None,
+    reasoning_details: list[JsonObject] | None = None,
     finish_reason: str | None = None,
-) -> Any:
+) -> ChatCompletionChunk:
     delta = SimpleNamespace(
         content=content,
         reasoning=reasoning,
@@ -194,7 +190,7 @@ def test_build_request_body_maps_reasoning_effort_to_documented_vocabulary(
 def test_build_request_body_maps_reasoning_control_and_budget(
     zenmux_provider: OpenAIChatProvider,
     reasoning: ReasoningPolicy,
-    expected: dict[str, Any],
+    expected: JsonObject,
 ) -> None:
     body = zenmux_provider._chat._build_request_body(_request(), reasoning=reasoning)
 
@@ -326,7 +322,7 @@ async def test_stream_preserves_signed_details_without_duplicating_reasoning(
     zenmux_provider: OpenAIChatProvider,
     native_reasoning: str | None,
 ) -> None:
-    detail = {
+    detail: JsonObject = {
         "type": "reasoning.text",
         "text": "plan ",
         "signature": "signed-opaque-value",
@@ -437,11 +433,11 @@ async def test_model_catalog_filters_modalities_and_maps_reasoning_capability(
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "object": "list",
@@ -459,28 +455,11 @@ async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
             },
         )
 
-    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-
-    def build_client(*args: Any, **kwargs: Any) -> AsyncOpenAI:
-        kwargs["http_client"] = http_client
-        return AsyncOpenAI(*args, **kwargs)
-
-    with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-        side_effect=build_client,
-    ):
-        provider = profiled_provider(
-            "zenmux",
-            make_provider_config(
-                api_key="wire-zenmux-key",
-                base_url=ZENMUX_DEFAULT_BASE,
-            ),
-            admission=immediate_admission(provider_name="zenmux"),
-        )
-    try:
-        model_infos = await provider.list_model_infos()
-    finally:
-        await provider.cleanup()
+    model_infos = await list_profile_models(
+        "zenmux",
+        make_provider_config(api_key="wire-zenmux-key", base_url=ZENMUX_DEFAULT_BASE),
+        handler,
+    )
 
     assert model_infos == frozenset(
         {
@@ -521,7 +500,7 @@ async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
 @pytest.mark.asyncio
 async def test_model_catalog_rejects_malformed_documented_fields(
     zenmux_provider: OpenAIChatProvider,
-    model: dict[str, Any],
+    model: JsonObject,
     message: str,
 ) -> None:
     payload = SimpleNamespace(data=[model])
