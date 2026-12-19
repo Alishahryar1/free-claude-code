@@ -5,7 +5,7 @@ from copy import deepcopy
 from typing import override
 
 from free_claude_code.core.history_replay import ReplayOrigin
-from free_claude_code.core.json_types import JsonObject, wire_field
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
@@ -83,22 +83,25 @@ class GoogleChatBehavior(OpenAIChatBehavior):
 
     @override
     def extra_reasoning_events(
-        self, delta: object, output: ChatStreamOutput, *, output_reasoning: bool
+        self,
+        delta: Mapping[str, JsonValue],
+        output: ChatStreamOutput,
+        *,
+        output_reasoning: bool,
     ) -> Iterator[str]:
-        extra = wire_field(delta, "extra_content")
-        google = extra.get("google") if isinstance(extra, Mapping) else None
-        signature = (
-            google.get("thought_signature") if isinstance(google, Mapping) else None
-        )
-        if (
-            isinstance(signature, str)
-            and signature
-            and isinstance(extra, Mapping)
-            and not output.capture_reasoning_record(
-                {"reasoning_details": [], "extra_content": deepcopy(dict(extra))}
+        extra = delta.get("extra_content")
+        if isinstance(extra, Mapping):
+            google = extra.get("google")
+            signature = (
+                google.get("thought_signature") if isinstance(google, Mapping) else None
             )
-        ):
-            output.defer_opaque_reasoning(signature)
+            if isinstance(signature, str) and signature != "":
+                record: JsonObject = {
+                    "reasoning_details": [],
+                    "extra_content": deepcopy(dict(extra)),
+                }
+                if not output.capture_reasoning_record(record):
+                    output.defer_opaque_reasoning(signature)
         return iter(())
 
 

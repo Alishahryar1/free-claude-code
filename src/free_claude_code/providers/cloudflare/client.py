@@ -1,7 +1,7 @@
 """Cloudflare Workers AI provider using OpenAI-compatible chat completions."""
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from typing import override
 from urllib.parse import quote
@@ -14,7 +14,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import CLOUDFLARE_AI_REST_ROOT
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.chat_completions.response import chat_failure
-from free_claude_code.core.json_types import JsonValue, is_wire_mapping, wire_field
+from free_claude_code.core.json_types import JsonValue
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -98,11 +98,15 @@ class CloudflareChatBehavior(OpenAIChatBehavior):
 
     @override
     def extra_reasoning_events(
-        self, delta: object, output: ChatStreamOutput, *, output_reasoning: bool
+        self,
+        delta: Mapping[str, JsonValue],
+        output: ChatStreamOutput,
+        *,
+        output_reasoning: bool,
     ) -> Iterator[str]:
         """Map Cloudflare's ``reasoning`` delta field to Anthropic thinking."""
         reasoning = _cloudflare_reasoning(delta)
-        if not output_reasoning or not reasoning:
+        if not output_reasoning or reasoning is None:
             return
         yield from output.ensure_reasoning_block()
         yield output.emit_reasoning_delta(reasoning)
@@ -184,15 +188,15 @@ class CloudflareProvider(OpenAIChatProvider):
         return {"Authorization": f"Bearer {self._api_key}"}
 
 
-def _cloudflare_reasoning(delta: object) -> str | None:
-    reasoning = wire_field(delta, "reasoning")
-    if isinstance(reasoning, str) and reasoning:
+def _cloudflare_reasoning(delta: Mapping[str, JsonValue]) -> str | None:
+    reasoning = delta.get("reasoning")
+    if isinstance(reasoning, str) and reasoning != "":
         return reasoning
 
-    model_extra = wire_field(delta, "model_extra")
-    if is_wire_mapping(model_extra):
+    model_extra = delta.get("model_extra")
+    if isinstance(model_extra, Mapping):
         reasoning = model_extra.get("reasoning")
-        if isinstance(reasoning, str) and reasoning:
+        if isinstance(reasoning, str) and reasoning != "":
             return reasoning
 
     return None

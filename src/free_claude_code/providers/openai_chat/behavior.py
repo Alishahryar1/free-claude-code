@@ -8,7 +8,7 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.usage import anthropic_input_usage_fields
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.history_replay import ReplayOrigin
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
     ReasoningPolicy,
@@ -76,7 +76,11 @@ class OpenAIChatBehavior:
         return body
 
     def extra_reasoning_events(
-        self, delta: object, output: ChatStreamOutput, *, output_reasoning: bool
+        self,
+        delta: Mapping[str, JsonValue],
+        output: ChatStreamOutput,
+        *,
+        output_reasoning: bool,
     ) -> Iterator[str]:
         """Hook for provider-specific reasoning."""
         return iter(())

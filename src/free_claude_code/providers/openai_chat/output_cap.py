@@ -16,7 +16,11 @@ from dataclasses import dataclass
 
 import openai
 
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import (
+    JsonObject,
+    is_wire_dict,
+    is_wire_list,
+)
 from free_claude_code.providers.request_correction import Proposal, Rejection
 
 # Body keys that carry the output-token budget across OpenAI-compatible policies.
@@ -72,20 +76,22 @@ def _normalized_output_field(value: object) -> str | None:
     return field if field in _OUTPUT_TOKEN_FIELDS else None
 
 
-def _structured_error_texts(body: JsonObject | list[JsonValue]) -> tuple[str, ...]:
+def _structured_error_texts(body: object) -> tuple[str, ...]:
     """Extract messages without discarding their structured parameter scope."""
     texts: list[str] = []
-    pending: list[JsonObject | list[JsonValue]] = [body]
-    while pending:
+    pending = [body]
+    while len(pending) > 0:
         value = pending.pop()
-        if isinstance(value, list):
+        if is_wire_list(value):
             for item in value:
                 if isinstance(item, str):
                     texts.append(item)
-                elif isinstance(item, (dict, list)):
+                elif is_wire_dict(item) or is_wire_list(item):
                     pending.append(item)
             continue
 
+        if not is_wire_dict(value):
+            continue
         param = value.get("param")
         output_field = _normalized_output_field(param)
         messages = tuple(
@@ -105,24 +111,22 @@ def _structured_error_texts(body: JsonObject | list[JsonValue]) -> tuple[str, ..
         texts.extend(messages)
         for field in _STRUCTURED_CONTAINER_FIELDS:
             nested = value.get(field)
-            if isinstance(nested, (dict, list)):
+            if is_wire_dict(nested) or is_wire_list(nested):
                 pending.append(nested)
     return tuple(texts)
 
 
 def _error_texts(error: Exception) -> tuple[str, ...]:
     """Keep unstructured text separate from structured validation messages."""
-    body = getattr(error, "body", None)
+    body: object = getattr(error, "body", None)
     if body is None:
         texts = (str(error),)
     elif isinstance(body, str):
         texts = (body,)
-    elif isinstance(body, (dict, list)):
+    else:
         # The OpenAI SDK embeds a representation of this body in ``str(error)``.
         # Parsing both would flatten the parameter scopes restored above.
         texts = _structured_error_texts(body)
-    else:
-        texts = ()
     return tuple(text.lower() for text in texts)
 
 

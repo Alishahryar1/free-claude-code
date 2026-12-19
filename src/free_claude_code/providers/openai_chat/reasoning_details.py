@@ -12,9 +12,7 @@ from free_claude_code.core.history_replay import (
 )
 from free_claude_code.core.json_types import (
     JsonObject,
-    is_wire_mapping,
-    is_wire_sequence,
-    wire_field,
+    JsonValue,
 )
 
 from .stream_output import ChatStreamOutput
@@ -60,7 +58,7 @@ class StructuredReasoningStream:
 
     def events(
         self,
-        delta: object,
+        delta: Mapping[str, JsonValue],
         output: ChatStreamOutput,
         *,
         native_reasoning: str | None,
@@ -93,7 +91,7 @@ class StructuredReasoningStream:
             return
         if group.native_primary is None:
             if any(
-                wire_field(detail, "type") == "reasoning.text"
+                detail.get("type") == "reasoning.text"
                 and _reasoning_detail_text(detail)
                 for detail in details
             ):
@@ -118,48 +116,47 @@ class StructuredReasoningStream:
                 )
         visible_parts: list[tuple[tuple[str, int], str, bool]] = []
         for detail in details:
-            if isinstance(detail, Mapping):
-                value: JsonObject = deepcopy(dict(detail))
-                identity = value.get("index", value.get("id"))
-                key = (identity, value.get("type"))
-                if isinstance(identity, str | int) and key in group.slots:
-                    slot = group.slots[key]
-                    current = group.details[slot]
-                    for name, part in value.items():
-                        if (
-                            name
-                            in {
-                                "text",
-                                "summary",
-                                "content",
-                                "reasoning",
-                                "data",
-                                "signature",
-                            }
-                            and isinstance(part, str)
-                            and isinstance(previous := current.get(name), str)
-                        ):
-                            current[name] = previous + part
-                        else:
-                            current[name] = part
-                else:
-                    slot = len(group.details)
-                    if isinstance(identity, str | int):
-                        group.slots[key] = slot
-                    group.details.append(value)
-                if (
-                    output_reasoning
-                    and not group.after_content
-                    and not group.native_primary
-                    and (text := _reasoning_detail_text(detail))
-                ):
-                    visible_parts.append(
-                        (
-                            ("detail", slot),
-                            text,
-                            wire_field(detail, "type") == "reasoning.summary",
-                        )
+            value: JsonObject = deepcopy(dict(detail))
+            identity = value.get("index", value.get("id"))
+            key = (identity, value.get("type"))
+            if isinstance(identity, str | int) and key in group.slots:
+                slot = group.slots[key]
+                current = group.details[slot]
+                for name, part in value.items():
+                    if (
+                        name
+                        in {
+                            "text",
+                            "summary",
+                            "content",
+                            "reasoning",
+                            "data",
+                            "signature",
+                        }
+                        and isinstance(part, str)
+                        and isinstance(previous := current.get(name), str)
+                    ):
+                        current[name] = previous + part
+                    else:
+                        current[name] = part
+            else:
+                slot = len(group.details)
+                if isinstance(identity, str | int):
+                    group.slots[key] = slot
+                group.details.append(value)
+            if (
+                output_reasoning
+                and not group.after_content
+                and not group.native_primary
+                and (text := _reasoning_detail_text(detail))
+            ):
+                visible_parts.append(
+                    (
+                        ("detail", slot),
+                        text,
+                        detail.get("type") == "reasoning.summary",
                     )
+                )
         for key, text, summary in visible_parts:
             source = _output_source(group, key)
             group.output_sources[key] = source
@@ -351,17 +348,21 @@ def _native_record(group: _ReasoningGroup) -> JsonObject:
     return native
 
 
-def _reasoning_details(delta: object) -> Sequence[object]:
-    details = wire_field(delta, "reasoning_details")
+def _reasoning_details(
+    delta: Mapping[str, JsonValue],
+) -> Sequence[Mapping[str, JsonValue]]:
+    details = delta.get("reasoning_details")
     if details is None:
-        extra = wire_field(delta, "model_extra")
-        if is_wire_mapping(extra):
+        extra = delta.get("model_extra")
+        if isinstance(extra, Mapping):
             details = extra.get("reasoning_details")
-    return details if is_wire_sequence(details) else ()
+    if not isinstance(details, Sequence) or isinstance(details, str):
+        return ()
+    return [detail for detail in details if isinstance(detail, Mapping)]
 
 
-def _reasoning_detail_text(detail: object) -> str | None:
-    if isinstance(detail, Mapping) and detail.get("type") == "reasoning.summary":
+def _reasoning_detail_text(detail: Mapping[str, JsonValue]) -> str | None:
+    if detail.get("type") == "reasoning.summary":
         return (
             "".join(
                 text
@@ -369,18 +370,18 @@ def _reasoning_detail_text(detail: object) -> str | None:
             )
             or None
         )
-    kind = str(wire_field(detail, "type") or "").lower()
+    kind = str(detail.get("type", "")).lower()
     if "encrypted" in kind or "redacted" in kind:
         return None
     for key in ("text", "content", "reasoning"):
-        value = wire_field(detail, key)
+        value = detail.get(key)
         if isinstance(value, str) and value:
             return value
     return None
 
 
-def _reasoning_detail_opaque(detail: object) -> list[str]:
-    kind = str(wire_field(detail, "type") or "").lower()
+def _reasoning_detail_opaque(detail: Mapping[str, JsonValue]) -> list[str]:
+    kind = str(detail.get("type", "")).lower()
     keys = (
         ("data", "signature")
         if "encrypted" in kind or "redacted" in kind
@@ -389,7 +390,5 @@ def _reasoning_detail_opaque(detail: object) -> list[str]:
         else ()
     )
     return [
-        value
-        for key in keys
-        if isinstance(value := wire_field(detail, key), str) and value
+        value for key in keys if isinstance(value := detail.get(key), str) and value
     ]
