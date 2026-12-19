@@ -480,7 +480,7 @@ async def test_chat_custom_history_replays_with_native_wire_compatible_ids(
 @pytest.mark.asyncio
 async def test_native_responses_preserves_request_and_upstream_event_identity() -> None:
     captured: list[JsonObject] = []
-    created_response = {
+    created_response: JsonObject = {
         **completed_response(model="upstream-model"),
         "created_at": 1788587503,
         "status": "in_progress",
@@ -596,7 +596,7 @@ async def test_native_response_failed_retries_before_public_commitment() -> None
     def handler(_request: httpx2.Request) -> httpx2.Response:
         nonlocal attempts
         attempts += 1
-        created_response = {
+        created_response: JsonObject = {
             **completed_response(),
             "id": f"resp_attempt_{attempts}",
             "status": "in_progress",

@@ -316,7 +316,7 @@ async def test_folder_picker_errors_use_admin_detail(
 ) -> None:
     client, _, _, _, app = code_api
 
-    async def pick(_initial_path) -> Never:
+    async def pick(_initial_path: str | None) -> Never:
         raise ApplicationUnavailableError("A folder picker is already open")
 
     monkeypatch.setattr(app_services(app).admin, "pick_folder", pick)
@@ -332,7 +332,7 @@ async def test_folder_picker_only_opens_on_an_authorized_explicit_post(
 ) -> None:
     client, _, _, _, app = code_api
 
-    async def unexpected(_initial_path) -> Never:
+    async def unexpected(_initial_path: str | None) -> Never:
         pytest.fail("Unauthorized or passive request opened a dialog")
 
     monkeypatch.setattr(app_services(app).admin, "pick_folder", unexpected)

@@ -176,16 +176,14 @@ def test_failed_smoke_start_cleans_private_state(
     captured: dict[str, str] = {}
     command = ["custom-command", "--custom-arg"]
 
-    def popen(args: list[str], **kwargs: object) -> object:
+    def popen(args: list[str], *, env: dict[str, str], **kwargs: object) -> object:
         assert args == command
-        env = kwargs["env"]
-        assert isinstance(env, dict)
         captured.update(env)
         if failure == "spawn":
             raise OSError("spawn failed")
         return object()
 
-    def unhealthy(_server, **_kwargs) -> Never:
+    def unhealthy(_server: smoke_server.RunningServer, *, timeout_s: float) -> Never:
         raise OSError("health failed")
 
     monkeypatch.setattr(smoke_server.subprocess, "Popen", popen)

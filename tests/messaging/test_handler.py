@@ -431,7 +431,7 @@ async def test_reply_stop_resolves_tree_after_joining_voice_handoff(
             delete_message_ids=frozenset({"voice", "voice_status"}),
         )
 
-    async def resolve_tree(*_args) -> str:
+    async def resolve_tree(*_args: object) -> str:
         events.append("tree")
         return "voice"
 
@@ -1222,9 +1222,7 @@ async def test_non_exit_error_defers_child_failure_until_stream_ends(
         call(claim, propagate=False),
         call(claim, propagate=True),
     ]
-    rendered = "\n".join(
-        call.args[2] for call in mock_platform.queue_edit_message.call_args_list
-    )
+    rendered = "\n".join(mock_platform.edit_texts)
     assert "❌ *Error*" in rendered
     assert "CLI crashed" in rendered
     assert "Parent task failed" in rendered

@@ -137,10 +137,7 @@ async def test_error_propagation_chain(
     child = await handler_integration.tree_queue.get_node(_SCOPE, "m2")
     assert root is not None and root.state is MessageState.ERROR
     assert child is not None and child.state is MessageState.ERROR
-    assert any(
-        "Parent task failed" in call.args[2]
-        for call in mock_platform.queue_edit_message.call_args_list
-    )
+    assert any("Parent task failed" in text for text in mock_platform.edit_texts)
 
 
 @pytest.mark.asyncio

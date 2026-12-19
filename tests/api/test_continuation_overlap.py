@@ -31,19 +31,19 @@ def responses_parts(
 ) -> list[JsonObject]:
     """Describe one answer with consistent source snapshots at every level."""
     template = text_events("responses", "")
-    items = []
+    items: list[JsonObject] = []
     events = [template[0]]
     groups = [[part] for part in parts] if separate_items else [parts]
     for index, group in enumerate(groups):
-        item = {
+        content: list[JsonObject] = [
+            {"type": "output_text", "text": text, "annotations": []} for text in group
+        ]
+        item: JsonObject = {
             "id": f"msg_piece_{index}",
             "type": "message",
             "role": "assistant",
             "status": "completed",
-            "content": [
-                {"type": "output_text", "text": text, "annotations": []}
-                for text in group
-            ],
+            "content": content,
         }
         items.append(item)
         events.append(
@@ -52,14 +52,13 @@ def responses_parts(
                 "output_index": index,
                 "item": {
                     **item,
-                    "content": item["content"]
-                    if representation == "item_added"
-                    else [],
+                    "content": content if representation == "item_added" else [],
                     "status": "in_progress",
                 },
             }
         )
-        for position, part in enumerate(item["content"]):
+        for position, text in enumerate(group):
+            part = content[position]
             identity = {
                 "output_index": index,
                 "item_id": item["id"],
@@ -71,9 +70,9 @@ def responses_parts(
                     **identity,
                     "part": {
                         **part,
-                        "text": part["text"]
+                        "text": text
                         if representation in {"part_added", "item_added"}
-                        else part["text"][:1]
+                        else text[:1]
                         if representation == "mixed"
                         else "",
                     },
@@ -86,16 +85,14 @@ def responses_parts(
                         **identity,
                         "delta": character,
                     }
-                    for character in (
-                        part["text"][1:] if representation == "mixed" else part["text"]
-                    )
+                    for character in (text[1:] if representation == "mixed" else text)
                 )
             if representation not in {"item_done", "part_done", "terminal"}:
                 events.append(
                     {
                         "type": "response.output_text.done",
                         **identity,
-                        "text": part["text"],
+                        "text": text,
                     }
                 )
             if representation not in {"item_done", "terminal"}:

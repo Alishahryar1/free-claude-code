@@ -204,7 +204,7 @@ def test_native_chat_null_tool_delta_preserves_text_and_later_calls(
         deltas.append({"tool_calls": [{**call, "function": None}]})
     deltas.append({"tool_calls": [call] if with_tool else None})
 
-    def reply(_) -> httpx2.Response:
+    def reply(_: httpx2.Request) -> httpx2.Response:
         events = [
             {
                 "id": "chatcmpl-a",
@@ -333,7 +333,7 @@ def test_native_chat_nullable_fields_accumulate_later_values(
 ) -> None:
     from tests.api.test_four_protocol_matrix import matrix_app, response_value
 
-    def reply(_) -> httpx2.Response:
+    def reply(_: httpx2.Request) -> httpx2.Response:
         deltas = [
             {"role": "assistant", field: None},
             *[{field: value} for value in updates],
@@ -451,8 +451,10 @@ def test_native_chat_keeps_metadata_only_chunks(
         "created": 1,
         "model": "backend",
     }
-    filter_results = [{"prompt_index": 0, "content_filter_results": {}}]
-    metadata = {
+    filter_results: list[JsonObject] = [
+        {"prompt_index": 0, "content_filter_results": {}}
+    ]
+    metadata: JsonObject = {
         **envelope,
         "choices": choices,
         "prompt_filter_results": filter_results,
@@ -545,7 +547,7 @@ def test_native_custom_tool_fragments_survive_public_chat_response(
         {"index": 0, "custom": {"input": "1)"}},
     ]
 
-    def reply(_) -> httpx2.Response:
+    def reply(_: httpx2.Request) -> httpx2.Response:
         events: list[JsonObject] = [
             {
                 "id": "chatcmpl-a",

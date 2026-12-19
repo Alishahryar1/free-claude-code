@@ -39,6 +39,15 @@ class MockPlatform:
         return text
 
     @property
+    def edit_texts(self) -> list[str]:
+        texts: list[str] = []
+        for call in self.queue_edit_message.call_args_list:
+            text: object = call.args[2]
+            assert isinstance(text, str)
+            texts.append(text)
+        return texts
+
+    @property
     def last_edit_text(self) -> str:
         text: object = self.queue_edit_message.call_args.args[2]
         assert isinstance(text, str)

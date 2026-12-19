@@ -200,7 +200,7 @@ async def test_voice_flow_cancel_during_status_delivery_prevents_transcription()
     handler = AsyncMock()
     queue_delete = AsyncMock()
 
-    async def send_status(*_args, **_kwargs) -> str:
+    async def send_status(*_args: object, **_kwargs: object) -> str:
         status_send_started.set()
         await release_status_send.wait()
         return "status"
@@ -246,7 +246,7 @@ async def test_voice_flow_cancel_during_status_delivery_suppresses_late_failure(
     reply_text = AsyncMock()
     handler = AsyncMock()
 
-    async def fail_status_send(*_args, **_kwargs) -> str:
+    async def fail_status_send(*_args: object, **_kwargs: object) -> str:
         status_send_started.set()
         await release_status_send.wait()
         raise RuntimeError("late status failure")
@@ -388,7 +388,7 @@ async def test_voice_flow_cancel_during_handoff_stops_and_drains_handler() -> No
     release_handler = asyncio.Event()
     queue_delete = AsyncMock()
 
-    async def handler(_incoming) -> None:
+    async def handler(_incoming: IncomingMessage) -> None:
         handler_started.set()
         try:
             await asyncio.Event().wait()
@@ -435,7 +435,7 @@ async def test_voice_flow_cancel_during_handoff_suppresses_late_handler_error() 
     handler_started = asyncio.Event()
     reply_text = AsyncMock()
 
-    async def handler(_incoming) -> None:
+    async def handler(_incoming: IncomingMessage) -> None:
         handler_started.set()
         try:
             await asyncio.Event().wait()
@@ -626,7 +626,7 @@ async def test_voice_flow_caller_cancellation_drains_handoff_child() -> None:
     release_handler = asyncio.Event()
     queue_delete = AsyncMock()
 
-    async def handler(_incoming) -> None:
+    async def handler(_incoming: IncomingMessage) -> None:
         handler_started.set()
         try:
             await asyncio.Event().wait()
@@ -757,7 +757,7 @@ async def test_voice_flow_fatal_status_failure_releases_claim() -> None:
     flow, transcriber = _flow()
     queue_delete = AsyncMock()
 
-    async def fatal_status(*_args, **_kwargs) -> str:
+    async def fatal_status(*_args: object, **_kwargs: object) -> str:
         raise FatalVoiceError
 
     with pytest.raises(FatalVoiceError):
@@ -867,7 +867,7 @@ async def test_voice_flow_handler_failure_cleans_pending_without_deleting_status
     reply_text = AsyncMock()
     queue_delete = AsyncMock()
 
-    async def failing_handler(_incoming) -> None:
+    async def failing_handler(_incoming: IncomingMessage) -> None:
         raise RuntimeError("handler failed")
 
     handled = await flow.handle(

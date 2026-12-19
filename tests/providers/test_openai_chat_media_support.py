@@ -36,8 +36,8 @@ def _status_error(
     return error_type(message, response=response, body=body)
 
 
-def _in_stream(body: object) -> openai.APIError:
-    message = body.get("message") if isinstance(body, dict) else None
+def _in_stream(body: JsonObject) -> openai.APIError:
+    message = body.get("message")
     return openai.APIError(str(message or "error"), _REQUEST, body=body)
 
 

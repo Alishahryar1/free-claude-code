@@ -2735,7 +2735,7 @@ async def test_local_tool_start_precedes_outbound_and_cancellation_closes_operat
 ) -> None:
     entered, closed = asyncio.Event(), asyncio.Event()
 
-    async def blocked(*_args, **_kwargs) -> None:
+    async def blocked(*_args: object, **_kwargs: object) -> None:
         entered.set()
         try:
             await asyncio.Event().wait()
@@ -2791,7 +2791,7 @@ async def test_local_tool_start_precedes_outbound_and_cancellation_closes_operat
 async def test_local_failures_remain_completed_tool_results(
     monkeypatch: pytest.MonkeyPatch, tool_name: str, automatic: bool, stream: bool
 ) -> None:
-    async def fail(*_args, **_kwargs) -> Never:
+    async def fail(*_args: object, **_kwargs: object) -> Never:
         raise OSError("private upstream detail")
 
     monkeypatch.setattr(

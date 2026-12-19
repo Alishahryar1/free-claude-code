@@ -39,6 +39,7 @@ from tests.core.openai_responses.discovery_tools import AGENTS, SEARCH
 from tests.providers.test_opencode import _responses_event_stream
 from tests.wire_payload import (
     array_payload,
+    decode_object,
     int_payload,
     object_array,
     object_payload,
@@ -851,13 +852,11 @@ def test_only_object_conversion_normalizes_integral_numbers(search: bool) -> Non
             "arguments": '{"limit":8.0,"fraction":0.25,"nested":[30000.0]}',
         }
     )
-    assert isinstance(value, dict)
-    arguments = value["arguments"] if search else json.loads(str(value["arguments"]))
-    assert isinstance(arguments, dict)
+    raw = object_payload(value)["arguments"]
+    arguments = object_payload(raw) if search else decode_object(string_payload(raw))
     assert type(arguments["limit"]) is (int if search else float)
     assert arguments["fraction"] == 0.25
-    nested = arguments["nested"]
-    assert isinstance(nested, list)
+    nested = array_payload(arguments["nested"])
     assert type(nested[0]) is (int if search else float)
 
 

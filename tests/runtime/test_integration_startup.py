@@ -16,6 +16,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.readiness import InitializationWait
 from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.paths import claude_desktop_disconnect_path
+from free_claude_code.config.settings import Settings
 from free_claude_code.core.gateway_model_ids import desktop_model_id
 from free_claude_code.harnesses import (
     claude_desktop_integration as desktop,
@@ -28,7 +29,9 @@ from free_claude_code.harnesses import (
 from free_claude_code.harnesses import (
     jetbrains_acp_integration as jb,
 )
+from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
@@ -62,7 +65,11 @@ def runtime() -> ApplicationRuntime:
     )
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> MagicMock:
         if _id in {"lmstudio", "llamacpp", "ollama"}:
             raise ConnectionError("Local fixture is offline")

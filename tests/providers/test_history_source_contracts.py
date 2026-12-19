@@ -83,13 +83,13 @@ def test_messages_normalization_keeps_distinct_thoughts_but_not_aliases(
 def test_singleton_responses_id_correction_uses_owned_array_source(
     negotiate: bool, override: bool
 ) -> None:
-    item = {
+    item: JsonObject = {
         "type": "reasoning",
         "id": "rs_bad:id",
         "summary": [],
         "encrypted_content": "cipher",
     }
-    body = {"model": "model", "input": item}
+    body: JsonObject = {"model": "model", "input": item}
     if override:
         body = {"model": "model", "input": "Ignored", "extra_body": {"input": item}}
     before = deepcopy(body)

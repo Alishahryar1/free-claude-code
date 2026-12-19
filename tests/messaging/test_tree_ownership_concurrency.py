@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from free_claude_code.messaging.models import IncomingMessage, MessageScope
+from free_claude_code.messaging.trees import QueueEntry
 from free_claude_code.messaging.trees import manager as manager_module
 from free_claude_code.messaging.trees.manager import TreeQueueManager
 from free_claude_code.messaging.trees.transitions import (
@@ -294,10 +295,10 @@ async def test_callback_failure_does_not_block_the_next_claim() -> None:
             child_started.set()
             await release_child.wait()
 
-    async def broken_queue_callback(_queue) -> None:
+    async def broken_queue_callback(_queue: tuple[QueueEntry, ...]) -> None:
         raise RuntimeError("UI unavailable")
 
-    async def broken_started_callback(_claim) -> None:
+    async def broken_started_callback(_claim: NodeClaim) -> None:
         raise RuntimeError("UI unavailable")
 
     manager = TreeQueueManager(
