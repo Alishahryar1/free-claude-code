@@ -1,12 +1,14 @@
 """Pinned SDK account, endpoint metadata, inertness and lifecycle contracts."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 from copilot import (
     CopilotClient,
     CopilotSession,
@@ -348,6 +350,17 @@ async def test_token_override_cannot_become_connected_account(
     await runtime.close()
 
 
+@pytest_asyncio.fixture
+async def endpoint_session(client: MockCopilotClient) -> AsyncIterator[sdk.SdkSession]:
+    runtime = sdk.SdkRuntime()
+    await runtime.start()
+    try:
+        yield await runtime.session("model")
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "family,wire,egress",
     [
@@ -357,8 +370,12 @@ async def test_token_override_cannot_become_connected_account(
         ("openai", None, CopilotEgress.CHAT),
     ],
 )
-def test_endpoint_uses_sdk_family_and_wire_metadata(
-    family: str, wire: str | None, egress: CopilotEgress
+async def test_endpoint_uses_sdk_family_and_wire_metadata(
+    client: MockCopilotClient,
+    endpoint_session: sdk.SdkSession,
+    family: str,
+    wire: str | None,
+    egress: CopilotEgress,
 ) -> None:
     endpoint = ProviderEndpoint.from_dict(
         {
@@ -368,11 +385,13 @@ def test_endpoint_uses_sdk_family_and_wire_metadata(
             "headers": {"X-Session": "secret"},
         }
     )
-    result = sdk._endpoint(endpoint, "model")
+    client.get_endpoint.return_value = endpoint
+    result = await endpoint_session.endpoint()
     assert result.egress is egress
     assert "secret" not in repr(result)
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -385,8 +404,11 @@ def test_endpoint_uses_sdk_family_and_wire_metadata(
         ("apiKey", "secret\nheader"),
     ],
 )
-def test_endpoint_rejects_unsupported_or_unsafe_metadata(
-    field: str, value: JsonValue
+async def test_endpoint_rejects_unsupported_or_unsafe_metadata(
+    client: MockCopilotClient,
+    endpoint_session: sdk.SdkSession,
+    field: str,
+    value: JsonValue,
 ) -> None:
     data: JsonObject = {
         "type": "openai",
@@ -394,8 +416,9 @@ def test_endpoint_rejects_unsupported_or_unsafe_metadata(
         "headers": {},
         field: value,
     }
+    client.get_endpoint.return_value = ProviderEndpoint.from_dict(data)
     with pytest.raises(CopilotUnavailable, match=r"unsupported|invalid"):
-        _ = sdk._endpoint(ProviderEndpoint.from_dict(data), "model")
+        _ = await endpoint_session.endpoint()
 
 
 @pytest.mark.asyncio
@@ -654,6 +677,7 @@ async def test_session_endpoint_refresh_returns_fresh_bound_immutable_snapshot(
     assert client.get_endpoint.await_count == 2
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "token",
     [
@@ -666,7 +690,9 @@ async def test_session_endpoint_refresh_returns_fresh_bound_immutable_snapshot(
         {"header": "X-Session", "token": "secret", "expiresAt": "2026-09-04T18:00:00"},
     ],
 )
-def test_endpoint_rejects_invalid_rotating_session_token(token: dict[str, str]) -> None:
+async def test_endpoint_rejects_invalid_rotating_session_token(
+    client: MockCopilotClient, endpoint_session: sdk.SdkSession, token: dict[str, str]
+) -> None:
     endpoint = ProviderEndpoint.from_dict(
         {
             "type": "openai",
@@ -675,10 +701,12 @@ def test_endpoint_rejects_invalid_rotating_session_token(token: dict[str, str]) 
             "sessionToken": token,
         }
     )
+    client.get_endpoint.return_value = endpoint
     with pytest.raises(CopilotUnavailable, match="session"):
-        _ = sdk._endpoint(endpoint, "model")
+        _ = await endpoint_session.endpoint()
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "url",
     [
@@ -691,16 +719,22 @@ def test_endpoint_rejects_invalid_rotating_session_token(token: dict[str, str]) 
         "https://upstream.invalid/#fragment",
     ],
 )
-def test_endpoint_rejects_malformed_urls_as_safe_adapter_errors(url: str) -> None:
+async def test_endpoint_rejects_malformed_urls_as_safe_adapter_errors(
+    client: MockCopilotClient, endpoint_session: sdk.SdkSession, url: str
+) -> None:
     endpoint = ProviderEndpoint.from_dict(
         {"type": "openai", "baseUrl": url, "headers": {}}
     )
+    client.get_endpoint.return_value = endpoint
     with pytest.raises(CopilotUnavailable, match="invalid HTTPS endpoint"):
-        _ = sdk._endpoint(endpoint, "model")
+        _ = await endpoint_session.endpoint()
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("value", ["snowman-\u2603", "surrogate-\ud800"])
-def test_endpoint_rejects_non_ascii_credentials_before_transport(value: str) -> None:
+async def test_endpoint_rejects_non_ascii_credentials_before_transport(
+    client: MockCopilotClient, endpoint_session: sdk.SdkSession, value: str
+) -> None:
     endpoint = ProviderEndpoint.from_dict(
         {
             "type": "openai",
@@ -709,8 +743,9 @@ def test_endpoint_rejects_non_ascii_credentials_before_transport(value: str) -> 
             "apiKey": value,
         }
     )
+    client.get_endpoint.return_value = endpoint
     with pytest.raises(CopilotUnavailable, match="credential"):
-        _ = sdk._endpoint(endpoint, "model")
+        _ = await endpoint_session.endpoint()
 
 
 @pytest.mark.asyncio

@@ -11,9 +11,6 @@ from free_claude_code.core.anthropic.models import MessagesRequest, Tool
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.nvidia_nim.request_options import (
-    _set_extra,
-)
-from free_claude_code.providers.nvidia_nim.request_options import (
     build_nim_request_body as build_request_body,
 )
 from free_claude_code.providers.nvidia_nim.retry import (
@@ -84,29 +81,32 @@ class TestSetIfNotNone:
         assert "key" not in body
 
 
-class TestSetExtra:
-    def test_key_in_extra_body_skips(self) -> None:
-        extra: JsonObject = {"top_k": 42}
-        _set_extra(extra, "top_k", 10)
-        assert extra["top_k"] == 42
-
-    def test_value_none_skips(self) -> None:
-        extra = {}
-        _set_extra(extra, "top_k", None)
-        assert "top_k" not in extra
-
-    def test_value_equals_ignore_value_skips(self) -> None:
-        extra = {}
-        _set_extra(extra, "top_k", -1, ignore_value=-1)
-        assert "top_k" not in extra
-
-    def test_value_set_when_valid(self) -> None:
-        extra = {}
-        _set_extra(extra, "top_k", 10, ignore_value=-1)
-        assert extra["top_k"] == 10
-
-
 class TestBuildRequestBody:
+    @pytest.mark.parametrize(
+        ("top_k", "extra", "expected"),
+        [
+            (None, None, None),
+            (-1, None, None),
+            (0, None, {"top_k": 0}),
+            (10, None, {"top_k": 10}),
+            (10, {"top_k": 42}, {"top_k": 42}),
+        ],
+    )
+    def test_top_k_is_a_default_for_extra_body(
+        self,
+        req: MessagesRequest,
+        top_k: int | None,
+        extra: JsonObject | None,
+        expected: JsonObject | None,
+    ) -> None:
+        req.top_k = top_k
+        req.extra_body = extra
+        body = build_request_body(req, reasoning=REASONING_OFF)
+        if expected is None:
+            assert "extra_body" not in body
+        else:
+            assert body["extra_body"] == expected
+
     def test_absent_sampling_defaults_are_not_injected(
         self, req: MessagesRequest
     ) -> None:

@@ -5,7 +5,7 @@ from copy import deepcopy
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic import ReasoningReplayMode, set_if_not_none
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.openai_chat import (
     NamedEffortReasoning,
@@ -46,10 +46,11 @@ def _apply_nim_messages_request_options(
     reasoning: ReasoningPolicy,
 ) -> None:
     """Copy Messages-only fields, then apply the common NIM finalizer."""
-    extra_body = deepcopy(
-        request_data.extra_body if request_data.extra_body is not None else {}
+    extra_body = (
+        request_data.extra_body.copy() if request_data.extra_body is not None else {}
     )
-    _set_extra(extra_body, "top_k", request_data.top_k, ignore_value=-1)
+    if request_data.top_k not in (None, -1) and "top_k" not in extra_body:
+        extra_body["top_k"] = request_data.top_k
     if len(extra_body) > 0:
         body["extra_body"] = extra_body
     apply_nim_request_options(body, reasoning)
@@ -95,15 +96,3 @@ def apply_nim_request_options(
         body["extra_body"] = extra_body
     else:
         _ = body.pop("extra_body", None)
-
-
-def _set_extra(
-    extra_body: JsonObject, key: str, value: JsonValue, ignore_value: JsonValue = None
-) -> None:
-    if key in extra_body:
-        return
-    if value is None:
-        return
-    if ignore_value is not None and value == ignore_value:
-        return
-    extra_body[key] = value
