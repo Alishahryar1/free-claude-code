@@ -1,7 +1,7 @@
 """Tests for the local and Cloud Ollama OpenAI-compatible providers."""
 
 from collections.abc import AsyncIterator, Callable
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from openai import AsyncOpenAI
@@ -24,6 +24,7 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import thinking_content
@@ -184,7 +185,6 @@ def test_replay_is_independent_of_disabled_current_turn_reasoning(
 
 @pytest.mark.asyncio
 async def test_stream_messages_uses_shared_openai_chat_provider() -> None:
-    provider = _provider()
     chunk = MagicMock()
     chunk.choices = [
         MagicMock(
@@ -201,12 +201,8 @@ async def test_stream_messages_uses_shared_openai_chat_provider() -> None:
     async def stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(chunk)
 
-    with patch.object(
-        provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=SDKStreamDouble(stream()),
-    ) as create:
+    async with scripted_chat(_provider) as (provider, create):
+        create.return_value = SDKStreamDouble(stream())
         output = "".join(
             [
                 frame
@@ -225,7 +221,6 @@ async def test_stream_messages_uses_shared_openai_chat_provider() -> None:
 
 @pytest.mark.asyncio
 async def test_cloud_stream_maps_ollama_reasoning_delta_to_anthropic_thinking() -> None:
-    client = _cloud_provider()
     chunk = MagicMock()
     chunk.choices = [
         MagicMock(
@@ -242,12 +237,8 @@ async def test_cloud_stream_maps_ollama_reasoning_delta_to_anthropic_thinking() 
     async def stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(chunk)
 
-    with patch.object(
-        client._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=SDKStreamDouble(stream()),
-    ):
+    async with scripted_chat(_cloud_provider) as (client, create):
+        create.return_value = SDKStreamDouble(stream())
         output = "".join(
             [
                 frame

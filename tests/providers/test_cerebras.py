@@ -1,7 +1,7 @@
 """Tests for Cerebras Inference (OpenAI-compatible) provider."""
 
 from collections.abc import AsyncIterator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from openai import AsyncOpenAI
@@ -23,6 +23,7 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -72,11 +73,15 @@ def cerebras_config() -> ProviderConfig:
     )
 
 
-@pytest.fixture
-def cerebras_provider(cerebras_config: ProviderConfig) -> OpenAIChatProvider:
+def _make_provider(cerebras_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "cerebras", cerebras_config, admission=immediate_admission()
     )
+
+
+@pytest.fixture
+def cerebras_provider(cerebras_config: ProviderConfig) -> OpenAIChatProvider:
+    return _make_provider(cerebras_config)
 
 
 def test_init(cerebras_config: ProviderConfig) -> None:
@@ -221,7 +226,7 @@ def test_build_request_body_preserves_caller_extra_body(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(cerebras_provider: OpenAIChatProvider) -> None:
+async def test_stream_messages_text(cerebras_config: ProviderConfig) -> None:
     """Text content deltas are emitted as text blocks."""
     req = make_request()
 
@@ -241,9 +246,10 @@ async def test_stream_messages_text(cerebras_provider: OpenAIChatProvider) -> No
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        cerebras_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, cerebras_config) as (
+        cerebras_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
@@ -260,7 +266,7 @@ async def test_stream_messages_text(cerebras_provider: OpenAIChatProvider) -> No
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_reasoning(cerebras_provider: OpenAIChatProvider) -> None:
+async def test_stream_messages_reasoning(cerebras_config: ProviderConfig) -> None:
     """Cerebras reasoning deltas are emitted as thinking blocks."""
     req = make_request()
 
@@ -280,9 +286,10 @@ async def test_stream_messages_reasoning(cerebras_provider: OpenAIChatProvider) 
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        cerebras_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, cerebras_config) as (
+        cerebras_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [

@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import openai
 import pytest
@@ -29,6 +29,7 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 
@@ -274,16 +275,14 @@ async def test_stream_responses_without_session_header_sends_no_extra_headers(
 
 @pytest.mark.asyncio
 async def test_other_openai_chat_providers_do_not_send_affinity_headers() -> None:
-    provider = profiled_provider(
+    req = make_messages_request("grok-4.5")
+
+    async with scripted_chat(
+        profiled_provider,
         "xai",
         make_provider_config(api_key="test-xai-key", base_url=XAI_DEFAULT_BASE),
         admission=immediate_admission(provider_name="xai"),
-    )
-    req = make_messages_request("grok-4.5")
-
-    with patch.object(
-        provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    ) as (provider, mock_create):
         mock_create.return_value = SDKStreamDouble(_single_chunk_stream())
 
         events = [

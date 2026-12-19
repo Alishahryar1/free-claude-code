@@ -3,7 +3,7 @@
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 from openai.types.chat import ChatCompletionChunk
@@ -29,6 +29,7 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     messages_chat_body,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
@@ -43,12 +44,16 @@ def kilo_config() -> ProviderConfig:
     )
 
 
-@pytest.fixture
-def kilo_provider(kilo_config: ProviderConfig) -> KiloProvider:
+def _make_provider(kilo_config: ProviderConfig) -> KiloProvider:
     return KiloProvider(
         kilo_config,
         admission=immediate_admission(provider_name="kilo"),
     )
+
+
+@pytest.fixture
+def kilo_provider(kilo_config: ProviderConfig) -> KiloProvider:
+    return _make_provider(kilo_config)
 
 
 class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
@@ -253,7 +258,7 @@ def test_build_request_body_replays_opaque_reasoning_details_on_tool_turn(
     ids=["same-delta", "cross-delta"],
 )
 async def test_stream_uses_reasoning_field_without_duplicating_plain_details(
-    kilo_provider: KiloProvider,
+    kilo_config: ProviderConfig,
     reasoning_chunks: list[ChatCompletionChunk],
 ) -> None:
     encrypted = {"type": "reasoning.encrypted", "data": "opaque"}
@@ -270,12 +275,8 @@ async def test_stream_uses_reasoning_field_without_duplicating_plain_details(
             "messages": [{"role": "user", "content": "Hello"}],
         }
     )
-    with patch.object(
-        kilo_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=stream,
-    ):
+    async with scripted_chat(_make_provider, kilo_config) as (kilo_provider, create):
+        create.return_value = stream
         event_text = "".join(
             [
                 frame
@@ -320,7 +321,7 @@ async def test_stream_uses_reasoning_field_without_duplicating_plain_details(
 
 @pytest.mark.asyncio
 async def test_stream_restarts_reasoning_reconciliation_after_early_retry(
-    kilo_provider: KiloProvider,
+    kilo_config: ProviderConfig,
 ) -> None:
     abandoned = AsyncStream([_chunk(reasoning="discarded ")])
     recovered = AsyncStream(
@@ -335,12 +336,8 @@ async def test_stream_restarts_reasoning_reconciliation_after_early_retry(
             "messages": [{"role": "user", "content": "Hello"}],
         }
     )
-    with patch.object(
-        kilo_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        side_effect=[abandoned, recovered],
-    ) as create:
+    async with scripted_chat(_make_provider, kilo_config) as (kilo_provider, create):
+        create.side_effect = [abandoned, recovered]
         event_text = "".join(
             await collect_response(
                 kilo_provider.stream_messages(request, provider_call(request.model)),
@@ -358,7 +355,7 @@ async def test_stream_restarts_reasoning_reconciliation_after_early_retry(
 
 @pytest.mark.asyncio
 async def test_stream_hides_readable_reasoning_and_preserves_opaque_when_disabled(
-    kilo_provider: KiloProvider,
+    kilo_config: ProviderConfig,
 ) -> None:
     stream = AsyncStream(
         [
@@ -378,12 +375,8 @@ async def test_stream_hides_readable_reasoning_and_preserves_opaque_when_disable
             "messages": [{"role": "user", "content": "Hello"}],
         }
     )
-    with patch.object(
-        kilo_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=stream,
-    ):
+    async with scripted_chat(_make_provider, kilo_config) as (kilo_provider, create):
+        create.return_value = stream
         event_text = "".join(
             [
                 frame

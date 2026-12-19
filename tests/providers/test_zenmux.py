@@ -34,14 +34,14 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
 from tests.wire_payload import array_payload, object_payload, string_payload
 
 
-@pytest.fixture
-def zenmux_provider() -> OpenAIChatProvider:
+def _make_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "zenmux",
         make_provider_config(
@@ -50,6 +50,11 @@ def zenmux_provider() -> OpenAIChatProvider:
         ),
         admission=immediate_admission(provider_name="zenmux"),
     )
+
+
+@pytest.fixture
+def zenmux_provider() -> OpenAIChatProvider:
+    return _make_provider()
 
 
 _request = partial(minimal_messages_request, "deepseek/deepseek-v4-flash-free")
@@ -309,7 +314,6 @@ def test_reasoning_delta_prefers_reasoning_and_falls_back_to_reasoning_content(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("native_reasoning", ["plan ", None])
 async def test_stream_preserves_signed_details_without_duplicating_reasoning(
-    zenmux_provider: OpenAIChatProvider,
     native_reasoning: str | None,
 ) -> None:
     detail: JsonObject = {
@@ -328,12 +332,8 @@ async def test_stream_preserves_signed_details_without_duplicating_reasoning(
             _chunk(content="done", finish_reason="stop"),
         ]
     )
-    with patch.object(
-        zenmux_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=stream,
-    ):
+    async with scripted_chat(_make_provider) as (zenmux_provider, create):
+        create.return_value = stream
         event_text = "".join(
             [
                 frame

@@ -3,7 +3,7 @@
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import httpx2
 import openai
@@ -32,6 +32,7 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     messages_chat_body,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
@@ -159,8 +160,7 @@ def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("moonshotai/kimi-k2.6:free", **overrides)
 
 
-@pytest.fixture
-def open_router_provider() -> OpenRouterProvider:
+def _make_provider() -> OpenRouterProvider:
     return OpenRouterProvider(
         make_provider_config(
             api_key="test_openrouter_key",
@@ -168,6 +168,11 @@ def open_router_provider() -> OpenRouterProvider:
         ),
         admission=immediate_admission(),
     )
+
+
+@pytest.fixture
+def open_router_provider() -> OpenRouterProvider:
+    return _make_provider()
 
 
 def _chunk(
@@ -433,9 +438,7 @@ def test_reasoning_details_preserve_redacted_only_assistant_after_tool(
 
 
 @pytest.mark.asyncio
-async def test_stream_maps_reasoning_content_and_details(
-    open_router_provider: OpenRouterProvider,
-) -> None:
+async def test_stream_maps_reasoning_content_and_details() -> None:
     redacted = {"type": "reasoning.encrypted", "data": "opaque"}
     stream = AsyncStream(
         [
@@ -445,12 +448,8 @@ async def test_stream_maps_reasoning_content_and_details(
             _chunk(content="done", finish_reason="stop"),
         ]
     )
-    with patch.object(
-        open_router_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=stream,
-    ):
+    async with scripted_chat(_make_provider) as (open_router_provider, create):
+        create.return_value = stream
         events = [
             frame
             async for event in open_router_provider.stream_messages(

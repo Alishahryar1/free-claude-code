@@ -30,7 +30,7 @@ async def nim_chat(
     provider_config: ProviderConfig,
 ) -> AsyncIterator[tuple[NvidiaNimProvider, AsyncMock]]:
     async with scripted_chat(
-        lambda: NvidiaNimProvider(provider_config, admission=immediate_admission())
+        NvidiaNimProvider, provider_config, admission=immediate_admission()
     ) as chat:
         yield chat
 
@@ -40,6 +40,6 @@ async def mistral_chat(
     mistral_config: ProviderConfig,
 ) -> AsyncIterator[tuple[MistralProvider, AsyncMock]]:
     async with scripted_chat(
-        lambda: MistralProvider(mistral_config, admission=immediate_admission())
+        MistralProvider, mistral_config, admission=immediate_admission()
     ) as chat:
         yield chat

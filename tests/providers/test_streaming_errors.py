@@ -38,6 +38,7 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import assert_anthropic_stream_contract
@@ -635,89 +636,78 @@ class TestStreamingExceptionHandling:
         deltas: list[tuple[str | None, str | None]],
         expected: JsonValue,
     ) -> None:
-        provider = profiled_provider(
-            "qwencloud",
-            make_provider_config(api_key="test", base_url="https://provider.invalid"),
-        )
         chunks = [
             _make_chunk(reasoning_content=reasoning, content=content)
             for reasoning, content in deltas
         ] + [_make_chunk(finish_reason="stop")]
-        try:
 
-            def side_effect_2(**kwargs: object) -> AsyncStreamMock:
-                return AsyncStreamMock(chunks)
+        def reply(**kwargs: object) -> AsyncStreamMock:
+            return AsyncStreamMock(chunks)
 
-            with patch.object(
-                provider._client.chat.completions,
-                "create",
-                new_callable=AsyncMock,
-                side_effect=side_effect_2,
-            ):
-                # Empty placeholders do not create output items on either request.
-                for _ in range(2):
-                    if wire == "messages":
-                        stream = provider.stream_messages(
-                            _make_request(), provider_call("test-model")
-                        )
-                    else:
-                        stream = provider.stream_responses(
-                            OpenAIResponsesRequest(model="test-model", input="Hello"),
-                            provider_call("test-model"),
-                        )
-                    events = parse_sse_text(
-                        "".join(
-                            [frame async for frame in stream for frame in frame.frames]
-                        )
+        async with scripted_chat(
+            profiled_provider,
+            "qwencloud",
+            make_provider_config(api_key="test", base_url="https://provider.invalid"),
+        ) as (provider, create):
+            create.side_effect = reply
+            # Empty placeholders do not create output items on either request.
+            for _ in range(2):
+                if wire == "messages":
+                    stream = provider.stream_messages(
+                        _make_request(), provider_call("test-model")
                     )
-                    if wire == "messages":
-                        assert_anthropic_stream_contract(events)
-                        actual = [
-                            (
-                                "reasoning"
-                                if object_payload(start.data["content_block"])["type"]
-                                == "thinking"
-                                else object_payload(start.data["content_block"])[
-                                    "type"
-                                ],
-                                "".join(
-                                    string_payload(
+                else:
+                    stream = provider.stream_responses(
+                        OpenAIResponsesRequest(model="test-model", input="Hello"),
+                        provider_call("test-model"),
+                    )
+                events = parse_sse_text(
+                    "".join([frame async for frame in stream for frame in frame.frames])
+                )
+                if wire == "messages":
+                    assert_anthropic_stream_contract(events)
+                    actual = [
+                        (
+                            "reasoning"
+                            if object_payload(start.data["content_block"])["type"]
+                            == "thinking"
+                            else object_payload(start.data["content_block"])["type"],
+                            "".join(
+                                string_payload(
+                                    object_payload(event.data["delta"]).get(
+                                        "thinking",
                                         object_payload(event.data["delta"]).get(
-                                            "thinking",
-                                            object_payload(event.data["delta"]).get(
-                                                "text", ""
-                                            ),
-                                        )
+                                            "text", ""
+                                        ),
                                     )
-                                    for event in events
-                                    if event.event == "content_block_delta"
-                                    and event.data["index"] == start.data["index"]
-                                ),
-                            )
-                            for start in events
-                            if start.event == "content_block_start"
-                        ]
-                    else:
-                        assert events[-1].event == "response.completed"
-                        actual = [
-                            (
-                                "text"
-                                if object_payload(item)["type"] == "message"
-                                else item["type"],
-                                "".join(
-                                    string_payload(part["text"])
-                                    for part in object_array(
-                                        object_payload(item)["content"]
-                                    )
-                                ),
-                            )
-                            for item in object_array(
-                                object_payload(events[-1].data["response"])["output"]
-                            )
-                        ]
-                    assert actual == expected
-        finally:
-            await provider.cleanup()
+                                )
+                                for event in events
+                                if event.event == "content_block_delta"
+                                and event.data["index"] == start.data["index"]
+                            ),
+                        )
+                        for start in events
+                        if start.event == "content_block_start"
+                    ]
+                else:
+                    assert events[-1].event == "response.completed"
+                    actual = [
+                        (
+                            "text"
+                            if object_payload(item)["type"] == "message"
+                            else item["type"],
+                            "".join(
+                                string_payload(part["text"])
+                                for part in object_array(
+                                    object_payload(item)["content"]
+                                )
+                            ),
+                        )
+                        for item in object_array(
+                            object_payload(events[-1].data["response"])["output"]
+                        )
+                    ]
+                assert actual == expected
 
     @pytest.mark.asyncio
     async def test_stream_with_reasoning_content_suppressed_when_disabled(

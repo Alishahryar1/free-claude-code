@@ -1,7 +1,7 @@
 """Tests for the llama.cpp OpenAI-compatible provider."""
 
 from collections.abc import AsyncIterator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from httpx2 import Timeout
@@ -21,6 +21,7 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -28,13 +29,17 @@ from tests.wire_payload import array_payload, object_payload
 LLAMACPP_MODEL = "llamacpp-community/qwen2.5-7b-instruct"
 
 
-@pytest.fixture
-def provider() -> OpenAIChatProvider:
+def _make_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "llamacpp",
         make_provider_config(api_key="llamacpp", base_url="http://localhost:8080/v1"),
         admission=immediate_admission(),
     )
+
+
+@pytest.fixture
+def provider() -> OpenAIChatProvider:
+    return _make_provider()
 
 
 @pytest.mark.parametrize(
@@ -126,9 +131,7 @@ def test_replay_is_independent_of_current_turn_reasoning_control(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_uses_shared_openai_chat_provider(
-    provider: OpenAIChatProvider,
-) -> None:
+async def test_stream_messages_uses_shared_openai_chat_provider() -> None:
     chunk = MagicMock()
     chunk.choices = [
         MagicMock(
@@ -145,12 +148,8 @@ async def test_stream_messages_uses_shared_openai_chat_provider(
     async def stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(chunk)
 
-    with patch.object(
-        provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=SDKStreamDouble(stream()),
-    ) as create:
+    async with scripted_chat(_make_provider) as (provider, create):
+        create.return_value = SDKStreamDouble(stream())
         output = "".join(
             [
                 frame

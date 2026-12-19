@@ -31,6 +31,7 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     messages_chat_body,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import (
@@ -53,13 +54,17 @@ def cloudflare_config() -> ProviderConfig:
     )
 
 
-@pytest.fixture
-def cloudflare_provider(cloudflare_config: ProviderConfig) -> CloudflareProvider:
+def _make_provider(cloudflare_config: ProviderConfig) -> CloudflareProvider:
     return CloudflareProvider(
         cloudflare_config,
         account_id=_ACCOUNT_ID,
         admission=immediate_admission(),
     )
+
+
+@pytest.fixture
+def cloudflare_provider(cloudflare_config: ProviderConfig) -> CloudflareProvider:
+    return _make_provider(cloudflare_config)
 
 
 def _request(model: str = "@cf/moonshotai/kimi-k2.6") -> MessagesRequest:
@@ -237,7 +242,7 @@ async def test_lists_models_from_cloudflare_model_search_endpoint(
 
 @pytest.mark.asyncio
 async def test_stream_uses_openai_chat_completions(
-    cloudflare_provider: CloudflareProvider,
+    cloudflare_config: ProviderConfig,
 ) -> None:
     delta = SimpleNamespace(
         content="Hello from Cloudflare",
@@ -246,12 +251,11 @@ async def test_stream_uses_openai_chat_completions(
         tool_calls=None,
     )
 
-    with patch.object(
-        cloudflare_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=SDKStreamDouble(_stream(_chunk(delta))),
-    ) as mock_create:
+    async with scripted_chat(_make_provider, cloudflare_config) as (
+        cloudflare_provider,
+        mock_create,
+    ):
+        mock_create.return_value = SDKStreamDouble(_stream(_chunk(delta)))
         events = [
             frame
             async for event in cloudflare_provider.stream_messages(
@@ -273,7 +277,7 @@ async def test_stream_uses_openai_chat_completions(
 
 @pytest.mark.asyncio
 async def test_stream_maps_cloudflare_reasoning_delta_to_thinking(
-    cloudflare_provider: CloudflareProvider,
+    cloudflare_config: ProviderConfig,
 ) -> None:
     delta = SimpleNamespace(
         content=None,
@@ -282,12 +286,11 @@ async def test_stream_maps_cloudflare_reasoning_delta_to_thinking(
         tool_calls=None,
     )
 
-    with patch.object(
-        cloudflare_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=SDKStreamDouble(_stream(_chunk(delta))),
+    async with scripted_chat(_make_provider, cloudflare_config) as (
+        cloudflare_provider,
+        create,
     ):
+        create.return_value = SDKStreamDouble(_stream(_chunk(delta)))
         events = [
             frame
             async for event in cloudflare_provider.stream_messages(
@@ -307,7 +310,7 @@ async def test_stream_maps_cloudflare_reasoning_delta_to_thinking(
 
 @pytest.mark.asyncio
 async def test_stream_maps_openai_tool_calls_to_tool_use(
-    cloudflare_provider: CloudflareProvider,
+    cloudflare_config: ProviderConfig,
 ) -> None:
     tool_call = SimpleNamespace(
         index=0,
@@ -338,14 +341,13 @@ async def test_stream_maps_openai_tool_calls_to_tool_use(
         }
     )
 
-    with patch.object(
-        cloudflare_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=SDKStreamDouble(
-            _stream(_chunk(delta, finish_reason="tool_calls"))
-        ),
+    async with scripted_chat(_make_provider, cloudflare_config) as (
+        cloudflare_provider,
+        create,
     ):
+        create.return_value = SDKStreamDouble(
+            _stream(_chunk(delta, finish_reason="tool_calls"))
+        )
         events = [
             frame
             async for event in cloudflare_provider.stream_messages(
@@ -374,7 +376,7 @@ async def test_stream_maps_openai_tool_calls_to_tool_use(
 @pytest.mark.parametrize("wire", ["messages", "chat"])
 @pytest.mark.parametrize("numeric", [206, 0, -7, 1.25])
 async def test_numeric_text_reaches_translated_and_native_consumers(
-    cloudflare_provider: CloudflareProvider, wire: str, numeric: float | int
+    cloudflare_config: ProviderConfig, wire: str, numeric: float | int
 ) -> None:
     chunks = [
         sdk_chat_chunk(
@@ -384,12 +386,11 @@ async def test_numeric_text_reaches_translated_and_native_consumers(
     ]
     chunks.append(sdk_chat_chunk({"choices": [{"delta": {}, "finish_reason": "stop"}]}))
     closed = AsyncMock()
-    with patch.object(
-        cloudflare_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=SDKStreamDouble(_stream(*chunks), close=closed),
-    ) as create:
+    async with scripted_chat(_make_provider, cloudflare_config) as (
+        cloudflare_provider,
+        create,
+    ):
+        create.return_value = SDKStreamDouble(_stream(*chunks), close=closed)
         stream = (
             cloudflare_provider.stream_messages(
                 _request(), provider_call("@cf/moonshotai/kimi-k2.6")
@@ -435,19 +436,18 @@ async def test_numeric_text_reaches_translated_and_native_consumers(
 
 @pytest.mark.asyncio
 async def test_captured_cloudflare_numeric_stream(
-    cloudflare_provider: CloudflareProvider,
+    cloudflare_config: ProviderConfig,
 ) -> None:
     chunks = load_json_value(
         (Path(__file__).parent / "fixtures/cloudflare_numeric_content.json").read_text()
     )
-    with patch.object(
-        cloudflare_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=SDKStreamDouble(
-            _stream(*(sdk_chat_chunk(c) for c in object_array(chunks)))
-        ),
+    async with scripted_chat(_make_provider, cloudflare_config) as (
+        cloudflare_provider,
+        create,
     ):
+        create.return_value = SDKStreamDouble(
+            _stream(*(sdk_chat_chunk(c) for c in object_array(chunks)))
+        )
         frames = [
             frame
             async for packet in cloudflare_provider.stream_messages(

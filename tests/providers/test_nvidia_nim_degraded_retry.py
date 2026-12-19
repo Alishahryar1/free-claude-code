@@ -109,9 +109,9 @@ def _successful_stream(text: str = "Recovered") -> SDKStreamDouble[ChatCompletio
 async def degraded_chat() -> AsyncIterator[tuple[NvidiaNimProvider, AsyncMock]]:
     config = _config("https://integrate.api.nvidia.com/v1")
     async with scripted_chat(
-        lambda: NvidiaNimProvider(
-            config, admission=immediate_admission(provider_name="nvidia_nim")
-        )
+        NvidiaNimProvider,
+        config,
+        admission=immediate_admission(provider_name="nvidia_nim"),
     ) as chat:
         yield chat
 
@@ -325,9 +325,10 @@ async def test_degraded_wording_remains_non_retryable_for_other_providers() -> N
 
     assert classify(error).transient_status is None
 
-    async with scripted_chat(
-        lambda: OpenRouterProvider(config, admission=admission)
-    ) as (provider, create):
+    async with scripted_chat(OpenRouterProvider, config, admission=admission) as (
+        provider,
+        create,
+    ):
         create.side_effect = error
         with pytest.raises(ExecutionFailure) as exc_info:
             [

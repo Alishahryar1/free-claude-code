@@ -644,7 +644,7 @@ async def test_advertised_current_value_does_not_retry_or_cache() -> None:
 
 @pytest.mark.asyncio
 async def test_last_attempt_learns_but_does_not_exceed_budget() -> None:
-    async with scripted_chat(lambda: _provider(max_attempts=1)) as (provider, create):
+    async with scripted_chat(_provider, max_attempts=1) as (provider, create):
         policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
         create.side_effect = _vocabulary_error()
 

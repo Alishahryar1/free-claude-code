@@ -26,7 +26,7 @@ async def _failure_logs(
         log_api_error_tracebacks=verbose,
     )
     async with scripted_chat(
-        lambda: NvidiaNimProvider(config, admission=immediate_admission())
+        NvidiaNimProvider, config, admission=immediate_admission()
     ) as (provider, create):
         create.side_effect = error
         with caplog.at_level(logging.ERROR), pytest.raises(ExecutionFailure):

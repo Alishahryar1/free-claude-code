@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 from openai.types.chat import ChatCompletionChunk
@@ -23,6 +23,7 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
@@ -43,8 +44,7 @@ class AsyncStream(SDKStreamDouble[ChatCompletionChunk]):
         self.closed = True
 
 
-@pytest.fixture
-def minimax_provider() -> OpenAIChatProvider:
+def _make_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "minimax",
         make_provider_config(
@@ -53,6 +53,11 @@ def minimax_provider() -> OpenAIChatProvider:
         ),
         admission=immediate_admission(),
     )
+
+
+@pytest.fixture
+def minimax_provider() -> OpenAIChatProvider:
+    return _make_provider()
 
 
 def _chunk(
@@ -155,9 +160,7 @@ async def test_lists_models_from_openai_models_endpoint(
 
 
 @pytest.mark.asyncio
-async def test_stream_preserves_reasoning_content(
-    minimax_provider: OpenAIChatProvider,
-) -> None:
+async def test_stream_preserves_reasoning_content() -> None:
     request = MessagesRequest(
         model="MiniMax-M3",
         messages=[Message(role="user", content="hi")],
@@ -169,12 +172,8 @@ async def test_stream_preserves_reasoning_content(
         ]
     )
 
-    with patch.object(
-        minimax_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=stream,
-    ) as create:
+    async with scripted_chat(_make_provider) as (minimax_provider, create):
+        create.return_value = stream
         events = [
             frame
             async for event in minimax_provider.stream_messages(

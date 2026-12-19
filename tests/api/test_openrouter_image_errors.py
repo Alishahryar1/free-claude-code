@@ -13,6 +13,7 @@ from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.support import create_test_app
 from tests.providers.support import (
     SDKStreamDouble,
+    build_chat_provider,
     immediate_admission,
     make_provider_config,
     sdk_chat_chunk,
@@ -81,17 +82,17 @@ async def answered() -> AsyncIterator[ChatCompletionChunk]:
 
 
 def post(
-    provider: OpenRouterProvider,
     create: AsyncMock,
     wire: str,
     payload: Mapping[str, JsonValue],
 ) -> Response:
+    provider, sdk = build_chat_provider(openrouter)
     try:
         with (
             patch(
                 "free_claude_code.api.routes.resolve_provider", return_value=provider
             ),
-            patch.object(provider._client.chat.completions, "create", create),
+            patch.object(sdk.chat.completions, "create", create),
             TestClient(create_test_app()) as client,
         ):
             return client.post(f"/v1/{wire}", json=payload)
@@ -117,7 +118,7 @@ def test_openrouter_image_rejection_is_retried_with_a_note(
         ]
     )
 
-    response = post(openrouter(), create, wire, image_payload(wire, stream))
+    response = post(create, wire, image_payload(wire, stream))
 
     assert response.status_code == 200, response.text
     assert "I cannot see the image." in response.text
@@ -132,7 +133,7 @@ def test_openrouter_unrelated_404_keeps_the_image(wire: str, stream: bool) -> No
     body = {"code": 404, "message": "Model not found"}
     create = AsyncMock(side_effect=routing_error(body))
 
-    response = post(openrouter(), create, wire, image_payload(wire, stream))
+    response = post(create, wire, image_payload(wire, stream))
 
     assert response.status_code == 404
     assert response.headers["x-should-retry"] == "false"

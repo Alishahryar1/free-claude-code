@@ -153,15 +153,14 @@ def sdk_chat_chunk(value: object) -> ChatCompletionChunk:
     return chunk
 
 
-@asynccontextmanager
-async def scripted_chat[T: OpenAIChatProvider](
-    build: Callable[[], T],
-) -> AsyncGenerator[tuple[T, AsyncMock]]:
-    """Intercept this provider's completions without replacing its SDK setup."""
+def build_chat_provider[T: OpenAIChatProvider, **P](
+    build: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+) -> tuple[T, AsyncOpenAI]:
+    """Capture just the client created during this provider's construction."""
     clients: list[AsyncOpenAI] = []
 
-    def capture[**P](factory: Callable[P, AsyncOpenAI]) -> Callable[P, AsyncOpenAI]:
-        def create(*args: P.args, **kwargs: P.kwargs) -> AsyncOpenAI:
+    def capture[**C](factory: Callable[C, AsyncOpenAI]) -> Callable[C, AsyncOpenAI]:
+        def create(*args: C.args, **kwargs: C.kwargs) -> AsyncOpenAI:
             client = factory(*args, **kwargs)
             clients.append(client)
             return client
@@ -172,14 +171,31 @@ async def scripted_chat[T: OpenAIChatProvider](
         "free_claude_code.providers.openai_chat.provider.create_chat_client",
         capture(create_chat_client),
     ):
-        provider = build()
+        provider = build(*args, **kwargs)
+    (client,) = clients
+    return provider, client
+
+
+@asynccontextmanager
+async def provider_client[T: OpenAIChatProvider, **P](
+    build: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+) -> AsyncGenerator[tuple[T, AsyncOpenAI]]:
+    provider, client = build_chat_provider(build, *args, **kwargs)
     try:
-        (client,) = clients
+        yield provider, client
+    finally:
+        await provider.cleanup()
+
+
+@asynccontextmanager
+async def scripted_chat[T: OpenAIChatProvider, **P](
+    build: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+) -> AsyncGenerator[tuple[T, AsyncMock]]:
+    """Intercept only this provider's Chat completions."""
+    async with provider_client(build, *args, **kwargs) as (provider, client):
         create = AsyncMock()
         with patch.object(client.chat.completions, "create", create):
             yield provider, create
-    finally:
-        await provider.cleanup()
 
 
 def assert_chat_client(

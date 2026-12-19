@@ -23,6 +23,7 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     messages_chat_body,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -40,9 +41,13 @@ def groq_config() -> ProviderConfig:
     )
 
 
+def _make_provider(groq_config: ProviderConfig) -> GroqProvider:
+    return GroqProvider(groq_config, admission=immediate_admission())
+
+
 @pytest.fixture
 def groq_provider(groq_config: ProviderConfig) -> GroqProvider:
-    return GroqProvider(groq_config, admission=immediate_admission())
+    return _make_provider(groq_config)
 
 
 def test_init(groq_config: ProviderConfig) -> None:
@@ -253,7 +258,7 @@ def test_build_request_body_preserves_caller_extra_body(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(groq_provider: GroqProvider) -> None:
+async def test_stream_messages_text(groq_config: ProviderConfig) -> None:
     """Text content deltas are emitted as text blocks."""
     req = make_request()
 
@@ -273,9 +278,10 @@ async def test_stream_messages_text(groq_provider: GroqProvider) -> None:
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        groq_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, groq_config) as (
+        groq_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
@@ -292,7 +298,7 @@ async def test_stream_messages_text(groq_provider: GroqProvider) -> None:
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_reasoning_content(groq_provider: GroqProvider) -> None:
+async def test_stream_messages_reasoning_content(groq_config: ProviderConfig) -> None:
     """reasoning_content deltas are emitted as thinking blocks."""
     req = make_request()
 
@@ -312,9 +318,10 @@ async def test_stream_messages_reasoning_content(groq_provider: GroqProvider) ->
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        groq_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, groq_config) as (
+        groq_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [

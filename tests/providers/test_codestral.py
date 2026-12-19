@@ -25,6 +25,7 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -42,11 +43,15 @@ def codestral_config() -> ProviderConfig:
     )
 
 
-@pytest.fixture
-def codestral_provider(codestral_config: ProviderConfig) -> OpenAIChatProvider:
+def _make_provider(codestral_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "mistral_codestral", codestral_config, admission=immediate_admission()
     )
+
+
+@pytest.fixture
+def codestral_provider(codestral_config: ProviderConfig) -> OpenAIChatProvider:
+    return _make_provider(codestral_config)
 
 
 def test_init(codestral_config: ProviderConfig) -> None:
@@ -177,7 +182,7 @@ async def test_model_catalog_degrades_incomplete_capabilities_to_unknown(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(codestral_provider: OpenAIChatProvider) -> None:
+async def test_stream_messages_text(codestral_config: ProviderConfig) -> None:
     """Text content deltas are emitted as text blocks."""
     req = make_request()
 
@@ -197,9 +202,10 @@ async def test_stream_messages_text(codestral_provider: OpenAIChatProvider) -> N
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        codestral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, codestral_config) as (
+        codestral_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
@@ -217,7 +223,7 @@ async def test_stream_messages_text(codestral_provider: OpenAIChatProvider) -> N
 
 @pytest.mark.asyncio
 async def test_stream_messages_reasoning_content(
-    codestral_provider: OpenAIChatProvider,
+    codestral_config: ProviderConfig,
 ) -> None:
     """reasoning_content deltas are emitted as thinking blocks."""
     req = make_request()
@@ -238,9 +244,10 @@ async def test_stream_messages_reasoning_content(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        codestral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, codestral_config) as (
+        codestral_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [

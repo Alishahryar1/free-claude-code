@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from openai import AsyncOpenAI
@@ -27,6 +27,7 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -44,11 +45,15 @@ def sambanova_config() -> ProviderConfig:
     )
 
 
-@pytest.fixture
-def sambanova_provider(sambanova_config: ProviderConfig) -> OpenAIChatProvider:
+def _make_provider(sambanova_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "sambanova", sambanova_config, admission=immediate_admission()
     )
+
+
+@pytest.fixture
+def sambanova_provider(sambanova_config: ProviderConfig) -> OpenAIChatProvider:
+    return _make_provider(sambanova_config)
 
 
 def test_default_base_url_constant() -> None:
@@ -131,7 +136,7 @@ def test_build_request_body_uses_only_documented_reasoning_efforts(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(sambanova_provider: OpenAIChatProvider) -> None:
+async def test_stream_messages_text(sambanova_config: ProviderConfig) -> None:
     """Text content deltas are emitted as text blocks."""
     mock_chunk = MagicMock()
     mock_chunk.choices = [
@@ -149,9 +154,10 @@ async def test_stream_messages_text(sambanova_provider: OpenAIChatProvider) -> N
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        sambanova_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, sambanova_config) as (
+        sambanova_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
@@ -169,7 +175,7 @@ async def test_stream_messages_text(sambanova_provider: OpenAIChatProvider) -> N
 
 @pytest.mark.asyncio
 async def test_stream_messages_tool_call(
-    sambanova_provider: OpenAIChatProvider,
+    sambanova_config: ProviderConfig,
 ) -> None:
     mock_tc = MagicMock()
     mock_tc.index = 0
@@ -190,9 +196,10 @@ async def test_stream_messages_tool_call(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        sambanova_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, sambanova_config) as (
+        sambanova_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
@@ -213,7 +220,7 @@ async def test_stream_messages_tool_call(
 
 @pytest.mark.asyncio
 async def test_stream_messages_reasoning_content(
-    sambanova_provider: OpenAIChatProvider,
+    sambanova_config: ProviderConfig,
 ) -> None:
     """reasoning_content deltas are emitted as thinking blocks."""
     mock_chunk = MagicMock()
@@ -232,9 +239,10 @@ async def test_stream_messages_reasoning_content(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        sambanova_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, sambanova_config) as (
+        sambanova_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [

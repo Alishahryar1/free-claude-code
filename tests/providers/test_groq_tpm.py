@@ -347,7 +347,7 @@ async def test_tpm_correction_is_one_shot_per_request() -> None:
 
 @pytest.mark.asyncio
 async def test_tpm_correction_respects_physical_attempt_ceiling() -> None:
-    async with scripted_chat(lambda: _provider(max_attempts=1)) as (provider, create):
+    async with scripted_chat(_provider, max_attempts=1) as (provider, create):
         create.side_effect = _status_error()
 
         with pytest.raises(ExecutionFailure):

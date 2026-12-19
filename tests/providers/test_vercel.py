@@ -26,6 +26,7 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -43,13 +44,17 @@ def vercel_config() -> ProviderConfig:
     )
 
 
-@pytest.fixture
-def vercel_provider(vercel_config: ProviderConfig) -> OpenAIChatProvider:
+def _make_provider(vercel_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "vercel",
         vercel_config,
         admission=immediate_admission(),
     )
+
+
+@pytest.fixture
+def vercel_provider(vercel_config: ProviderConfig) -> OpenAIChatProvider:
+    return _make_provider(vercel_config)
 
 
 def test_default_base_url_constant() -> None:
@@ -169,7 +174,7 @@ def test_build_request_body_preserves_caller_extra_body(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(vercel_provider: OpenAIChatProvider) -> None:
+async def test_stream_messages_text(vercel_config: ProviderConfig) -> None:
     mock_chunk = MagicMock()
     mock_chunk.choices = [
         MagicMock(
@@ -186,9 +191,10 @@ async def test_stream_messages_text(vercel_provider: OpenAIChatProvider) -> None
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        vercel_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, vercel_config) as (
+        vercel_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
@@ -206,7 +212,7 @@ async def test_stream_messages_text(vercel_provider: OpenAIChatProvider) -> None
 
 @pytest.mark.asyncio
 async def test_stream_messages_reasoning_content(
-    vercel_provider: OpenAIChatProvider,
+    vercel_config: ProviderConfig,
 ) -> None:
     mock_chunk = MagicMock()
     mock_chunk.choices = [
@@ -224,9 +230,10 @@ async def test_stream_messages_reasoning_content(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        vercel_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, vercel_config) as (
+        vercel_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [

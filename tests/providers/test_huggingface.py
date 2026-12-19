@@ -31,6 +31,7 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -48,11 +49,15 @@ def huggingface_config() -> ProviderConfig:
     )
 
 
-@pytest.fixture
-def huggingface_provider(huggingface_config: ProviderConfig) -> OpenAIChatProvider:
+def _make_provider(huggingface_config: ProviderConfig) -> OpenAIChatProvider:
     return profiled_provider(
         "huggingface", huggingface_config, admission=immediate_admission()
     )
+
+
+@pytest.fixture
+def huggingface_provider(huggingface_config: ProviderConfig) -> OpenAIChatProvider:
+    return _make_provider(huggingface_config)
 
 
 def test_default_base_url_constant() -> None:
@@ -285,7 +290,7 @@ def test_build_request_body_keeps_top_level_reasoning_in_native_field(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(huggingface_provider: OpenAIChatProvider) -> None:
+async def test_stream_messages_text(huggingface_config: ProviderConfig) -> None:
     mock_chunk = MagicMock()
     mock_chunk.choices = [
         MagicMock(
@@ -302,9 +307,10 @@ async def test_stream_messages_text(huggingface_provider: OpenAIChatProvider) ->
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        huggingface_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, huggingface_config) as (
+        huggingface_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [
@@ -323,7 +329,7 @@ async def test_stream_messages_text(huggingface_provider: OpenAIChatProvider) ->
 
 @pytest.mark.asyncio
 async def test_stream_messages_reasoning_content(
-    huggingface_provider: OpenAIChatProvider,
+    huggingface_config: ProviderConfig,
 ) -> None:
     mock_chunk = MagicMock()
     mock_chunk.choices = [
@@ -341,9 +347,10 @@ async def test_stream_messages_reasoning_content(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        huggingface_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
+    async with scripted_chat(_make_provider, huggingface_config) as (
+        huggingface_provider,
+        mock_create,
+    ):
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
         events = [

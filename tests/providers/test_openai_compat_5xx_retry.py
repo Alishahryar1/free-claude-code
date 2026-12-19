@@ -34,7 +34,7 @@ async def retry_chat() -> AsyncIterator[tuple[NvidiaNimProvider, AsyncMock]]:
         http_connect_timeout=5.0,
     )
     async with scripted_chat(
-        lambda: NvidiaNimProvider(config, admission=immediate_admission())
+        NvidiaNimProvider, config, admission=immediate_admission()
     ) as chat:
         yield chat
 

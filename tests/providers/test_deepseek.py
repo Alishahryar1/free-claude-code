@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
+import pytest_asyncio
 from openai import AsyncOpenAI, BadRequestError
 from openai.types.chat import ChatCompletionChunk
 
@@ -37,6 +38,7 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     messages_chat_body,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import (
@@ -55,9 +57,21 @@ def deepseek_config() -> ProviderConfig:
     )
 
 
+def _make_provider(deepseek_config: ProviderConfig) -> DeepSeekProvider:
+    return DeepSeekProvider(deepseek_config, admission=immediate_admission())
+
+
 @pytest.fixture
 def deepseek_provider(deepseek_config: ProviderConfig) -> DeepSeekProvider:
-    return DeepSeekProvider(deepseek_config, admission=immediate_admission())
+    return _make_provider(deepseek_config)
+
+
+@pytest_asyncio.fixture
+async def deepseek_chat(
+    deepseek_config: ProviderConfig,
+) -> AsyncIterator[tuple[DeepSeekProvider, AsyncMock]]:
+    async with scripted_chat(_make_provider, deepseek_config) as chat:
+        yield chat
 
 
 def test_default_base_url_alias() -> None:
@@ -1203,8 +1217,9 @@ async def test_wire_messages_keep_prefix_and_effort_when_old_reasoning_is_absent
 
 @pytest.mark.asyncio
 async def test_stream_uses_chat_completions_and_maps_cache_usage(
-    deepseek_provider: DeepSeekProvider,
+    deepseek_chat: tuple[DeepSeekProvider, AsyncMock],
 ) -> None:
+    deepseek_provider, create = deepseek_chat
     request = MessagesRequest(
         model="m",
         messages=[Message(role="user", content="hi")],
@@ -1249,15 +1264,14 @@ async def test_stream_uses_chat_completions_and_maps_cache_usage(
             )
         )
 
-    create = AsyncMock(return_value=SDKStreamDouble(fake_stream()))
-    with patch.object(deepseek_provider._client.chat.completions, "create", create):
-        chunks = [
-            frame
-            async for chunk in deepseek_provider.stream_messages(
-                request, provider_call(request.model, request_id="r1", input_tokens=7)
-            )
-            for frame in chunk.frames
-        ]
+    create.return_value = SDKStreamDouble(fake_stream())
+    chunks = [
+        frame
+        async for chunk in deepseek_provider.stream_messages(
+            request, provider_call(request.model, request_id="r1", input_tokens=7)
+        )
+        for frame in chunk.frames
+    ]
 
     create.assert_awaited_once()
     await_args = create.await_args
@@ -1279,8 +1293,9 @@ async def test_stream_uses_chat_completions_and_maps_cache_usage(
 
 @pytest.mark.asyncio
 async def test_responses_stream_maps_deepseek_cache_usage(
-    deepseek_provider: DeepSeekProvider,
+    deepseek_chat: tuple[DeepSeekProvider, AsyncMock],
 ) -> None:
+    deepseek_provider, create = deepseek_chat
     request = OpenAIResponsesRequest(model="m", input="hi")
 
     async def fake_stream() -> AsyncIterator[ChatCompletionChunk]:
@@ -1324,15 +1339,14 @@ async def test_responses_stream_maps_deepseek_cache_usage(
             )
         )
 
-    create = AsyncMock(return_value=SDKStreamDouble(fake_stream()))
-    with patch.object(deepseek_provider._client.chat.completions, "create", create):
-        chunks = [
-            frame
-            async for chunk in deepseek_provider.stream_responses(
-                request, provider_call(request.model, request_id="r1", input_tokens=7)
-            )
-            for frame in chunk.frames
-        ]
+    create.return_value = SDKStreamDouble(fake_stream())
+    chunks = [
+        frame
+        async for chunk in deepseek_provider.stream_responses(
+            request, provider_call(request.model, request_id="r1", input_tokens=7)
+        )
+        for frame in chunk.frames
+    ]
 
     parsed = parse_sse_text("".join(chunks))
     completed = next(
@@ -2022,8 +2036,9 @@ def test_shared_conversion_rejects_assistant_image(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire_api", ["messages", "responses"])
 async def test_upstream_image_rejection_replaces_image_with_a_note(
-    deepseek_provider: DeepSeekProvider, wire_api: str
+    deepseek_chat: tuple[DeepSeekProvider, AsyncMock], wire_api: str
 ) -> None:
+    deepseek_provider, create = deepseek_chat
     if wire_api == "messages":
         request = MessagesRequest(
             model="deepseek-flash",
@@ -2105,19 +2120,11 @@ async def test_upstream_image_rejection_replaces_image_with_a_note(
             "Tell the user the image was not seen.]"
         ),
     }
-    try:
-        with patch.object(
-            deepseek_provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[error, SDKStreamDouble(answered())],
-        ) as create:
-            text = "".join([frame async for chunk in stream for frame in chunk.frames])
+    create.side_effect = [error, SDKStreamDouble(answered())]
+    text = "".join([frame async for chunk in stream for frame in chunk.frames])
 
-        assert "I cannot see the image." in text
-        assert [call.kwargs["messages"] for call in create.call_args_list] == [
-            [{"role": "user", "content": [image]}],
-            [{"role": "user", "content": [note]}],
-        ]
-    finally:
-        await deepseek_provider.cleanup()
+    assert "I cannot see the image." in text
+    assert [call.kwargs["messages"] for call in create.call_args_list] == [
+        [{"role": "user", "content": [image]}],
+        [{"role": "user", "content": [note]}],
+    ]

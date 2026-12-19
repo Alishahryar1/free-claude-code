@@ -3,7 +3,7 @@
 import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import httpx2
 import pytest
@@ -30,14 +30,14 @@ from tests.providers.support import (
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
 from tests.wire_payload import array_payload, object_payload, string_payload
 
 
-@pytest.fixture
-def cline_pass_provider() -> OpenAIChatProvider:
+def _make_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "cline_pass",
         make_provider_config(
@@ -46,6 +46,11 @@ def cline_pass_provider() -> OpenAIChatProvider:
         ),
         admission=immediate_admission(provider_name="cline_pass"),
     )
+
+
+@pytest.fixture
+def cline_pass_provider() -> OpenAIChatProvider:
+    return _make_provider()
 
 
 def _provider_with_transport(
@@ -296,9 +301,7 @@ def test_build_request_body_preserves_readable_and_native_reasoning(
 
 
 @pytest.mark.asyncio
-async def test_stream_uses_upstream_sse_and_preserves_reasoning_details(
-    cline_pass_provider: OpenAIChatProvider,
-) -> None:
+async def test_stream_uses_upstream_sse_and_preserves_reasoning_details() -> None:
     detail: JsonObject = {
         "type": "reasoning.text",
         "text": "plan ",
@@ -312,12 +315,8 @@ async def test_stream_uses_upstream_sse_and_preserves_reasoning_details(
             _chunk(content="done", finish_reason="stop"),
         ]
     )
-    create = AsyncMock(return_value=stream)
-    with patch.object(
-        cline_pass_provider._client.chat.completions,
-        "create",
-        create,
-    ):
+    async with scripted_chat(_make_provider) as (cline_pass_provider, create):
+        create.return_value = stream
         event_text = "".join(
             [
                 frame

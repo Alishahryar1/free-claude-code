@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Never, override
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import httpx2
 import pytest
+import pytest_asyncio
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
@@ -51,10 +52,12 @@ from tests.providers.support import (
     REASONING_ON,
     SDKStreamDouble,
     assert_chat_client_created,
+    build_chat_provider,
     continuation_seed,
     immediate_admission,
     make_provider_config,
     messages_chat_body,
+    provider_client,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_array, object_payload
@@ -77,17 +80,23 @@ def lmstudio_admission() -> ProviderAdmissionController:
     return immediate_admission()
 
 
+@pytest_asyncio.fixture
+async def lmstudio_sdk(
+    lmstudio_config: ProviderConfig, lmstudio_admission: ProviderAdmissionController
+) -> AsyncIterator[tuple[LMStudioProvider, AsyncOpenAI]]:
+    async with provider_client(
+        LMStudioProvider, lmstudio_config, admission=lmstudio_admission
+    ) as (provider, sdk):
+        with patch.object(sdk, "get", side_effect=httpx2.ConnectError("offline test")):
+            yield provider, sdk
+
+
 @pytest.fixture
 def lmstudio_provider(
-    lmstudio_config: ProviderConfig, lmstudio_admission: ProviderAdmissionController
-) -> Iterator[LMStudioProvider]:
-    provider = LMStudioProvider(lmstudio_config, admission=lmstudio_admission)
-    with patch.object(
-        provider._client,
-        "get",
-        side_effect=httpx2.ConnectError("offline test"),
-    ):
-        yield provider
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
+) -> LMStudioProvider:
+    provider, _ = lmstudio_sdk
+    return provider
 
 
 def metadata_response(context: int = 100_000) -> httpx2.Response:
@@ -264,8 +273,9 @@ def test_default_base_url_constant() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_context_metadata_wait_keeps_event_loop_responsive(
-    lmstudio_provider: LMStudioProvider, wire: str
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI], wire: str
 ) -> None:
+    lmstudio_provider, sdk = lmstudio_sdk
     events = []
     loop = asyncio.get_running_loop()
     response = httpx.Response(
@@ -290,7 +300,7 @@ async def test_context_metadata_wait_keeps_event_loop_responsive(
     stream = None
     with (
         patch("httpx.get", side_effect=synchronous_lookup),
-        patch.object(lmstudio_provider._client, "get", side_effect=asynchronous_lookup),
+        patch.object(sdk, "get", side_effect=asynchronous_lookup),
     ):
         try:
             with pytest.raises(ExecutionFailure) as error:
@@ -462,10 +472,11 @@ def test_startup_conversion_failure_skips_context_budget(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses", "gemini"])
 async def test_context_rejection_releases_admission_without_generation(
-    lmstudio_provider: LMStudioProvider,
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
     lmstudio_admission: ProviderAdmissionController,
     wire: str,
 ) -> None:
+    lmstudio_provider, sdk = lmstudio_sdk
     request = input_request(wire)
     with (
         patch.object(
@@ -476,9 +487,7 @@ async def test_context_rejection_releases_admission_without_generation(
             "start_execution",
             wraps=lmstudio_admission.start_execution,
         ) as admission,
-        patch.object(
-            lmstudio_provider._client.chat.completions, "create"
-        ) as generation,
+        patch.object(sdk.chat.completions, "create") as generation,
         pytest.raises(ExecutionFailure) as error,
     ):
         await anext(stream_request(lmstudio_provider, wire, request=request))
@@ -491,10 +500,11 @@ async def test_context_rejection_releases_admission_without_generation(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses", "gemini"])
 async def test_continuation_prefix_counts_before_generation(
-    lmstudio_provider: LMStudioProvider,
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
     lmstudio_admission: ProviderAdmissionController,
     wire: str,
 ) -> None:
+    lmstudio_provider, sdk = lmstudio_sdk
     request = input_request(wire)
     original = request.model_dump(mode="json")
     with (
@@ -508,9 +518,7 @@ async def test_continuation_prefix_counts_before_generation(
             "start_execution",
             wraps=lmstudio_admission.start_execution,
         ) as admission,
-        patch.object(
-            lmstudio_provider._client.chat.completions, "create"
-        ) as generation,
+        patch.object(sdk.chat.completions, "create") as generation,
         pytest.raises(ExecutionFailure) as error,
     ):
         await anext(
@@ -575,8 +583,11 @@ async def test_cancelling_primary_context_validation_closes_lookup(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(lmstudio_provider: LMStudioProvider) -> None:
+async def test_stream_messages_text(
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
+) -> None:
     """Text content deltas are emitted through the shared OpenAI-chat provider."""
+    lmstudio_provider, sdk = lmstudio_sdk
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -594,7 +605,7 @@ async def test_stream_messages_text(lmstudio_provider: LMStudioProvider) -> None
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
-        lmstudio_provider._client.chat.completions, "create", new_callable=AsyncMock
+        sdk.chat.completions, "create", new_callable=AsyncMock
     ) as mock_create:
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
@@ -613,8 +624,9 @@ async def test_stream_messages_text(lmstudio_provider: LMStudioProvider) -> None
 
 @pytest.mark.asyncio
 async def test_stream_messages_passes_exact_reasoning_budget_via_extra_body(
-    lmstudio_provider: LMStudioProvider,
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
 ) -> None:
+    lmstudio_provider, sdk = lmstudio_sdk
     req = make_request()
     policy = ReasoningPolicy.on(
         effort=ReasoningEffort.HIGH,
@@ -634,7 +646,7 @@ async def test_stream_messages_passes_exact_reasoning_budget_via_extra_body(
         yield sdk_chat_chunk(mock_chunk)
 
     with patch.object(
-        lmstudio_provider._client.chat.completions, "create", new_callable=AsyncMock
+        sdk.chat.completions, "create", new_callable=AsyncMock
     ) as mock_create:
         mock_create.return_value = SDKStreamDouble(mock_stream())
 
@@ -655,10 +667,15 @@ async def test_stream_messages_passes_exact_reasoning_budget_via_extra_body(
 
 
 @pytest.mark.asyncio
-async def test_cleanup(lmstudio_provider: LMStudioProvider) -> None:
-    assert not lmstudio_provider._client.is_closed()
-    await lmstudio_provider.cleanup()
-    assert lmstudio_provider._client.is_closed()
+async def test_cleanup(
+    lmstudio_config: ProviderConfig, lmstudio_admission: ProviderAdmissionController
+) -> None:
+    provider, sdk = build_chat_provider(
+        LMStudioProvider, lmstudio_config, admission=lmstudio_admission
+    )
+    assert not sdk.is_closed()
+    await provider.cleanup()
+    assert sdk.is_closed()
 
 
 # --- Context-budget validation (new: guards against LM Studio's silent
@@ -714,8 +731,9 @@ async def test_validate_context_budget_rejects_request_over_90_percent(
 
 @pytest.mark.asyncio
 async def test_loaded_context_length_reads_max_across_loaded_models(
-    lmstudio_provider: LMStudioProvider,
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
 ) -> None:
+    lmstudio_provider, sdk = lmstudio_sdk
     response = httpx2.Response(
         200,
         json={
@@ -726,9 +744,7 @@ async def test_loaded_context_length_reads_max_across_loaded_models(
             ]
         },
     )
-    with patch.object(
-        lmstudio_provider._client, "get", return_value=response
-    ) as mock_get:
+    with patch.object(sdk, "get", return_value=response) as mock_get:
         value = await lmstudio_provider._loaded_context_length()
 
     assert value == 40960
@@ -738,10 +754,11 @@ async def test_loaded_context_length_reads_max_across_loaded_models(
 
 @pytest.mark.asyncio
 async def test_loaded_context_length_fails_open_on_error(
-    lmstudio_provider: LMStudioProvider,
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
 ) -> None:
+    lmstudio_provider, sdk = lmstudio_sdk
     with patch.object(
-        lmstudio_provider._client,
+        sdk,
         "get",
         side_effect=httpx2.ConnectError("refused"),
     ):
@@ -750,12 +767,11 @@ async def test_loaded_context_length_fails_open_on_error(
 
 @pytest.mark.asyncio
 async def test_loaded_context_length_is_cached_within_ttl(
-    lmstudio_provider: LMStudioProvider,
+    lmstudio_sdk: tuple[LMStudioProvider, AsyncOpenAI],
 ) -> None:
+    lmstudio_provider, sdk = lmstudio_sdk
     response = metadata_response(40960)
-    with patch.object(
-        lmstudio_provider._client, "get", return_value=response
-    ) as mock_get:
+    with patch.object(sdk, "get", return_value=response) as mock_get:
         first = await lmstudio_provider._loaded_context_length()
         second = await lmstudio_provider._loaded_context_length()
 

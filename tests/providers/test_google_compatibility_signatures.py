@@ -1,9 +1,10 @@
 """Google compatibility signature behavior retained by Vertex."""
 
 from collections.abc import AsyncIterator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.reasoning import client_reasoning_policy
@@ -26,6 +27,7 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     messages_chat_body,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import (
@@ -40,13 +42,23 @@ def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("models/gemini-3.1-flash-lite", **overrides)
 
 
-@pytest.fixture
-def gemini_provider() -> GoogleOpenAIProvider:
+def _make_provider() -> GoogleOpenAIProvider:
     return GoogleOpenAIProvider(
         make_provider_config(api_key="test", base_url="https://google.invalid/v1"),
         profile=_PROFILE,
         admission=immediate_admission(),
     )
+
+
+@pytest.fixture
+def gemini_provider() -> GoogleOpenAIProvider:
+    return _make_provider()
+
+
+@pytest_asyncio.fixture
+async def gemini_chat() -> AsyncIterator[tuple[GoogleOpenAIProvider, AsyncMock]]:
+    async with scripted_chat(_make_provider) as chat:
+        yield chat
 
 
 def test_build_request_body_preserves_tool_call_extra_content(
@@ -205,7 +217,10 @@ def test_build_request_body_adds_current_turn_fallback_signature(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(gemini_provider: GoogleOpenAIProvider) -> None:
+async def test_stream_messages_text(
+    gemini_chat: tuple[GoogleOpenAIProvider, AsyncMock],
+) -> None:
+    gemini_provider, mock_create = gemini_chat
     req = make_request(thinking={"type": "enabled"})
 
     mock_chunk = MagicMock()
@@ -224,39 +239,35 @@ async def test_stream_messages_text(gemini_provider: GoogleOpenAIProvider) -> No
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        gemini_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in gemini_provider.stream_messages(
-                req, provider_call(req.model, reasoning=client_reasoning_policy(req))
-            )
-            for frame in event.frames
-        ]
-
-        assert any(
-            '"text_delta"' in event and "Hello back!" in event for event in events
+    events = [
+        frame
+        async for event in gemini_provider.stream_messages(
+            req, provider_call(req.model, reasoning=client_reasoning_policy(req))
         )
-        kwargs = mock_create.call_args.kwargs
-        assert "reasoning_effort" not in kwargs
-        extra_body = kwargs.get("extra_body")
-        assert is_wire_dict(extra_body)
-        literal_extra_body = extra_body.get("extra_body")
-        assert is_wire_dict(literal_extra_body)
-        google = literal_extra_body.get("google")
-        assert is_wire_dict(google)
-        thinking_config = google.get("thinking_config")
-        assert is_wire_dict(thinking_config)
-        assert thinking_config.get("include_thoughts") is True
+        for frame in event.frames
+    ]
+
+    assert any('"text_delta"' in event and "Hello back!" in event for event in events)
+    kwargs = mock_create.call_args.kwargs
+    assert "reasoning_effort" not in kwargs
+    extra_body = kwargs.get("extra_body")
+    assert is_wire_dict(extra_body)
+    literal_extra_body = extra_body.get("extra_body")
+    assert is_wire_dict(literal_extra_body)
+    google = literal_extra_body.get("google")
+    assert is_wire_dict(google)
+    thinking_config = google.get("thinking_config")
+    assert is_wire_dict(thinking_config)
+    assert thinking_config.get("include_thoughts") is True
 
 
 @pytest.mark.asyncio
 async def test_stream_messages_preserves_tool_call_extra_content(
-    gemini_provider: GoogleOpenAIProvider,
+    gemini_chat: tuple[GoogleOpenAIProvider, AsyncMock],
 ) -> None:
+    gemini_provider, mock_create = gemini_chat
     req = make_request()
 
     mock_tc = MagicMock()
@@ -283,18 +294,15 @@ async def test_stream_messages_preserves_tool_call_extra_content(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        gemini_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in gemini_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in gemini_provider.stream_messages(
+            req, provider_call(req.model)
+        )
+        for frame in event.frames
+    ]
 
     tool_starts = [
         event
@@ -312,9 +320,10 @@ async def test_stream_messages_preserves_tool_call_extra_content(
 
 @pytest.mark.asyncio
 async def test_colliding_stream_tool_id_rekeys_cached_thought_signature(
-    gemini_provider: GoogleOpenAIProvider,
+    gemini_chat: tuple[GoogleOpenAIProvider, AsyncMock],
 ) -> None:
     """Gemini metadata follows the public ID returned to the client."""
+    gemini_provider, create = gemini_chat
     history = [
         {"role": "user", "content": "Find files once."},
         {
@@ -366,19 +375,14 @@ async def test_colliding_stream_tool_id_rekeys_cached_thought_signature(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(chunk)
 
-    with patch.object(
-        gemini_provider._client.chat.completions,
-        "create",
-        new_callable=AsyncMock,
-        return_value=SDKStreamDouble(mock_stream()),
-    ):
-        events = [
-            frame
-            async for event in gemini_provider.stream_messages(
-                request, provider_call(request.model)
-            )
-            for frame in event.frames
-        ]
+    create.return_value = SDKStreamDouble(mock_stream())
+    events = [
+        frame
+        async for event in gemini_provider.stream_messages(
+            request, provider_call(request.model)
+        )
+        for frame in event.frames
+    ]
 
     starts = [
         event.data["content_block"]
@@ -436,8 +440,9 @@ async def test_colliding_stream_tool_id_rekeys_cached_thought_signature(
 
 @pytest.mark.asyncio
 async def test_stream_messages_reasoning_content(
-    gemini_provider: GoogleOpenAIProvider,
+    gemini_chat: tuple[GoogleOpenAIProvider, AsyncMock],
 ) -> None:
+    gemini_provider, mock_create = gemini_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -456,22 +461,19 @@ async def test_stream_messages_reasoning_content(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        gemini_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in gemini_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
-
-        assert any(
-            '"thinking_delta"' in event and "Thinking..." in event for event in events
+    events = [
+        frame
+        async for event in gemini_provider.stream_messages(
+            req, provider_call(req.model)
         )
+        for frame in event.frames
+    ]
+
+    assert any(
+        '"thinking_delta"' in event and "Thinking..." in event for event in events
+    )
 
 
 @pytest.mark.asyncio
