@@ -34,12 +34,14 @@ from tests.api.test_response_streams import _serve
 from tests.api.test_unified_thinking_recovery import completed_thinking_and_text
 from tests.provider_calls import provider_call
 from tests.providers.gemini_support import (
+    TOOLS,
     chat_response,
     collect,
     collect_frames,
     gemini_content,
     gemini_request,
     gemini_thought_text,
+    transport,
 )
 from tests.providers.history_support import events_for, history_harness
 from tests.providers.messages_support import (
@@ -49,7 +51,6 @@ from tests.providers.messages_support import (
     messages_sse,
     messages_transport,
 )
-from tests.providers.test_gemini_review_regressions import TOOLS, transport
 from tests.wire_payload import (
     array_payload,
     decode_object,

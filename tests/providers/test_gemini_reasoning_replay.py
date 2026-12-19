@@ -17,8 +17,8 @@ from tests.providers.gemini_support import (
     gemini_parts,
     gemini_request,
     gemini_thought_text,
+    transport,
 )
-from tests.providers.test_gemini_review_regressions import transport
 from tests.wire_payload import string_payload
 
 

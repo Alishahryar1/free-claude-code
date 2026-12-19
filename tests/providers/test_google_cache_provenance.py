@@ -16,7 +16,6 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.endpoint_types import HttpEndpoint
-from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
 from free_claude_code.providers.google_openai.thought_signatures import (
     GOOGLE_SKIP_THOUGHT_SIGNATURE_VALIDATOR,
 )
@@ -24,16 +23,14 @@ from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.openai_chat.transport import OpenAIChatTransport
 from tests.provider_calls import provider_call
 from tests.providers.gemini_support import (
+    CALL,
+    TOOLS,
     chat_response,
     collect,
     gemini_parts,
     gemini_request,
-)
-from tests.providers.test_gemini_review_regressions import (
-    CALL,
-    GOOGLE_PROFILE,
-    TOOLS,
     transport,
+    vertex_behavior,
 )
 from tests.wire_payload import (
     array_payload,
@@ -175,7 +172,7 @@ async def test_cache_restoration_uses_actual_connection_for_every_ingress(
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
-        behavior = GoogleChatBehavior(GOOGLE_PROFILE)
+        behavior = vertex_behavior()
         adapter = transport(client, behavior)
         await consume(adapter, wire)
         if change == "credential":
@@ -248,9 +245,8 @@ async def test_renewable_callback_is_resolved_once_per_attempt_and_pins_provenan
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
-        adapter = transport(
-            client, GoogleChatBehavior(GOOGLE_PROFILE), api_key_provider=credential
-        )
+        behavior = vertex_behavior()
+        adapter = transport(client, behavior, api_key_provider=credential)
         for index in range(1, 3):
             value, _ = await collect(
                 adapter.stream_gemini(
@@ -262,7 +258,7 @@ async def test_renewable_callback_is_resolved_once_per_attempt_and_pins_provenan
             )
             assert bundle is not None
             expected = replay_origin(
-                GOOGLE_PROFILE.provider_name,
+                behavior.profile.provider_name,
                 "chat",
                 "model",
                 client=client.with_options(api_key=f"synthetic-{index}"),
@@ -298,7 +294,7 @@ async def test_endpoint_snapshot_precedes_renewable_callback() -> None:
     ) as client:
         adapter = transport(
             client,
-            GoogleChatBehavior(GOOGLE_PROFILE),
+            vertex_behavior(),
             api_key_provider=unexpected_callback,
             endpoint_transport=wire,
         )
@@ -313,9 +309,9 @@ async def test_endpoint_snapshot_precedes_renewable_callback() -> None:
 
 
 def test_global_cache_bound_and_native_metadata_precedence() -> None:
-    behavior = GoogleChatBehavior(GOOGLE_PROFILE)
+    behavior = vertex_behavior()
     source = ReplayOrigin(
-        GOOGLE_PROFILE.provider_name, "chat", "endpoint", "account", "model"
+        behavior.profile.provider_name, "chat", "endpoint", "account", "model"
     )
     for index in range(4097):
         behavior.record_tool_call_extra_content(
@@ -363,7 +359,7 @@ async def test_concurrent_attempts_record_their_own_origin() -> None:
             finish="tool_calls",
         )
 
-    behavior = GoogleChatBehavior(GOOGLE_PROFILE)
+    behavior = vertex_behavior()
     wire = httpx2.MockTransport(reply)
     async with AsyncOpenAI(
         api_key="one",
@@ -377,7 +373,7 @@ async def test_concurrent_attempts_record_their_own_origin() -> None:
         )
         for selected, identity in ((client, "one"), (other, "two")):
             origin = replay_origin(
-                GOOGLE_PROFILE.provider_name, "chat", "model", client=selected
+                behavior.profile.provider_name, "chat", "model", client=selected
             )
             body: JsonObject = {
                 "messages": [{"role": "assistant", "tool_calls": [{"id": "call_a"}]}]
@@ -431,7 +427,7 @@ async def test_buffered_recovery_metadata_uses_replacement_credentials() -> None
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
-        behavior = GoogleChatBehavior(GOOGLE_PROFILE)
+        behavior = vertex_behavior()
         adapter = transport(client, behavior, api_key_provider=credential)
         value, _ = await collect(
             adapter.stream_gemini(gemini_request(tools=TOOLS), provider_call("model"))
@@ -441,13 +437,13 @@ async def test_buffered_recovery_metadata_uses_replacement_credentials() -> None
         )
         assert bundle is not None
         source = replay_origin(
-            GOOGLE_PROFILE.provider_name,
+            behavior.profile.provider_name,
             "chat",
             "model",
             client=client.with_options(api_key="key-1"),
         )
         replacement = replay_origin(
-            GOOGLE_PROFILE.provider_name,
+            behavior.profile.provider_name,
             "chat",
             "model",
             client=client.with_options(api_key="key-2"),

@@ -15,18 +15,17 @@ from free_claude_code.core.gemini.replay import (
 )
 from free_claude_code.core.history_replay import ReplayOrigin, ReplayRecord
 from free_claude_code.providers.deepseek.client import _PROFILE, DeepSeekChatBehavior
-from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
-from free_claude_code.providers.openai_chat import OpenAIChatTransport
-from free_claude_code.providers.openai_chat.client import OpenAIAsyncCredentialProvider
-from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.provider_calls import provider_call
 from tests.providers.gemini_support import (
+    CALL,
+    TOOLS,
     chat_response,
     collect,
     gemini_content,
     gemini_request,
+    transport,
+    vertex_behavior,
 )
-from tests.providers.support import immediate_admission
 from tests.providers.test_lmstudio import (
     completion_response,
     metadata_response,
@@ -38,34 +37,6 @@ from tests.wire_payload import (
     object_array,
     object_payload,
 )
-
-
-def transport(
-    client: AsyncOpenAI,
-    behavior: DeepSeekChatBehavior | GoogleChatBehavior,
-    *,
-    api_key_provider: OpenAIAsyncCredentialProvider | None = None,
-    endpoint_transport: httpx2.AsyncBaseTransport | None = None,
-) -> OpenAIChatTransport:
-    return OpenAIChatTransport(
-        client=client,
-        behavior=behavior,
-        admission=immediate_admission(),
-        read_timeout_s=2,
-        log_raw_sse_events=False,
-        log_api_error_tracebacks=False,
-        api_key_provider=api_key_provider,
-        endpoint_transport=endpoint_transport,
-    )
-
-
-TOOLS = [{"functionDeclarations": [{"name": "read"}]}]
-CALL = {
-    "index": 0,
-    "id": "call_a",
-    "type": "function",
-    "function": {"name": "read", "arguments": "{}"},
-}
 
 
 @pytest.mark.asyncio
@@ -166,7 +137,7 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
-        adapter = transport(client, GoogleChatBehavior(GOOGLE_PROFILE))
+        adapter = transport(client, vertex_behavior())
         value, _ = await collect(
             adapter.stream_gemini(gemini_request(tools=TOOLS), provider_call("model"))
         )

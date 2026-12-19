@@ -5,6 +5,7 @@ from collections.abc import AsyncIterable, AsyncIterator, Mapping, Sequence
 
 import httpx
 import httpx2
+from openai import AsyncOpenAI
 
 from free_claude_code.application.response_collection import collected_frames
 from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
@@ -17,7 +18,47 @@ from free_claude_code.core.gemini.response import GeminiResponseAccumulator
 from free_claude_code.core.json_types import DecimalJsonValue, JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
+from free_claude_code.providers.openai_chat import (
+    OpenAIChatBehavior,
+    OpenAIChatTransport,
+)
+from free_claude_code.providers.openai_chat.client import OpenAIAsyncCredentialProvider
+from free_claude_code.providers.vertex.client import _PROFILE as VERTEX_PROFILE
+from tests.providers.support import immediate_admission
 from tests.wire_payload import object_array, object_payload, string_payload
+
+
+def vertex_behavior() -> GoogleChatBehavior:
+    return GoogleChatBehavior(VERTEX_PROFILE)
+
+
+def transport(
+    client: AsyncOpenAI,
+    behavior: OpenAIChatBehavior,
+    *,
+    api_key_provider: OpenAIAsyncCredentialProvider | None = None,
+    endpoint_transport: httpx2.AsyncBaseTransport | None = None,
+) -> OpenAIChatTransport:
+    return OpenAIChatTransport(
+        client=client,
+        behavior=behavior,
+        admission=immediate_admission(),
+        read_timeout_s=2,
+        log_raw_sse_events=False,
+        log_api_error_tracebacks=False,
+        api_key_provider=api_key_provider,
+        endpoint_transport=endpoint_transport,
+    )
+
+
+TOOLS = [{"functionDeclarations": [{"name": "read"}]}]
+CALL = {
+    "index": 0,
+    "id": "call_a",
+    "type": "function",
+    "function": {"name": "read", "arguments": "{}"},
+}
 
 
 def gemini_request(**values: object) -> GeminiRequest:

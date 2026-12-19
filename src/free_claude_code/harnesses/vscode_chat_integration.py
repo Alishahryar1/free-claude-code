@@ -49,11 +49,13 @@ def model_entry(model: CatalogModel, proxy_root_url: str) -> JsonObject:
         "name": model.display_name,
         "url": proxy_root_url.rstrip("/") + "/v1/messages",
         "toolCalling": True,
-        "vision": ModelInputModality.IMAGE in (model.input_modalities or ()),
+        "vision": model.input_modalities is not None
+        and ModelInputModality.IMAGE in model.input_modalities,
         "maxInputTokens": context - output,
         "maxOutputTokens": output,
     }
-    if levels := reasoning_levels(model):
+    levels = reasoning_levels(model)
+    if len(levels) > 0:
         entry["supportsReasoningEffort"] = list(levels)
         entry["defaultReasoningEffort"] = DEFAULT_REASONING_LEVEL
     return entry
