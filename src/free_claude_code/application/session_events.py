@@ -75,7 +75,14 @@ class EventSubscription:
         self._publisher.unsubscribe(self)
         self.signal(_CLOSED)
 
-    def signal(self, item: _QueueItem) -> None:
+    def deliver(self, event: PublishedEvent) -> None:
+        try:
+            self._queue.put_nowait(event)
+        except asyncio.QueueFull:
+            self._publisher.unsubscribe(self)
+            self.signal(_Overflow(event.id))
+
+    def signal(self, item: _Closed | _Overflow) -> None:
         while True:
             try:
                 self._queue.get_nowait()
@@ -116,11 +123,7 @@ class EventPublisher:
         self._sequence += 1
         published = PublishedEvent(event=event, id=self._sequence, data={**data})
         for subscription in tuple(self._subscriptions):
-            try:
-                subscription._queue.put_nowait(published)
-            except asyncio.QueueFull:
-                self._subscriptions.discard(subscription)
-                subscription.signal(_Overflow(self._sequence))
+            subscription.deliver(published)
         return published
 
     def unsubscribe(self, subscription: EventSubscription) -> None:

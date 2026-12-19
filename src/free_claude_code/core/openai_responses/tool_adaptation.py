@@ -606,6 +606,33 @@ class ResponsesToolAdapter:
             }
         return value
 
+    def restore_argument_identity(self, data: JsonObject) -> None:
+        if not self._policy.flatten_namespaces:
+            return
+        identity = self._identity(data)
+        if identity is not None:
+            data["name"] = identity.name
+            if identity.namespace is not None:
+                data["namespace"] = identity.namespace
+
+    def restore_tool_settings(self, response: JsonObject) -> None:
+        """Restore only fields the upstream response actually echoed."""
+        use_original = (
+            self._policy.client_tool_search or self._policy.flatten_namespaces
+        )
+        if "tools" in response:
+            if use_original:
+                original = self.original.tools
+                response["tools"] = deepcopy(original) if original is not None else []
+            else:
+                response["tools"] = self.restore_tools(response["tools"])
+        if "tool_choice" in response:
+            response["tool_choice"] = (
+                self.original.tool_choice or "auto"
+                if use_original
+                else self.restore_choice(response["tool_choice"])
+            )
+
     def event_adapter(self) -> ResponsesToolEventAdapter | None:
         if (
             self._policy.client_tool_search
@@ -675,15 +702,8 @@ class ResponsesToolEventAdapter:
             and data.get("item_id") in self._custom_items | self._search_items
         ):
             return
-        if (
-            self._tools._policy.flatten_namespaces
-            and event_type == "response.function_call_arguments.done"
-        ):
-            identity = self._tools._identity(data)
-            if identity is not None:
-                data["name"] = identity.name
-                if identity.namespace is not None:
-                    data["namespace"] = identity.namespace
+        if event_type == "response.function_call_arguments.done":
+            self._tools.restore_argument_identity(data)
         response = data.get("response")
         if isinstance(response, dict):
             if isinstance(output := response.get("output"), list):
@@ -697,21 +717,7 @@ class ResponsesToolEventAdapter:
                         # An unusable call in a failed snapshot must not replace
                         # the provider's error or prevent safe model fallback.
                 response["output"] = restored
-            if "tools" in response:
-                original_empty_tools: list[JsonObject] = []
-                response["tools"] = (
-                    deepcopy(self._tools.original.tools) or original_empty_tools
-                    if self._tools._policy.client_tool_search
-                    or self._tools._policy.flatten_namespaces
-                    else self._tools.restore_tools(response["tools"])
-                )
-            if "tool_choice" in response:
-                response["tool_choice"] = (
-                    self._tools.original.tool_choice or "auto"
-                    if self._tools._policy.client_tool_search
-                    or self._tools._policy.flatten_namespaces
-                    else self._tools.restore_choice(response["tool_choice"])
-                )
+            self._tools.restore_tool_settings(response)
         yield self._emit(event_type, data)
 
     @staticmethod
