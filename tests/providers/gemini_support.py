@@ -8,6 +8,7 @@ import httpx2
 from openai import AsyncOpenAI
 
 from free_claude_code.application.response_collection import collected_frames
+from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.config.provider_catalog import GEMINI_DEFAULT_BASE
 from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.models import MessagesRequest
@@ -20,6 +21,7 @@ from free_claude_code.core.json_types import DecimalJsonValue, JsonObject, JsonV
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.gemini import GeminiProvider
+from free_claude_code.providers.google_openai import GoogleOpenAIProvider
 from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
 from free_claude_code.providers.openai_chat import (
     OpenAIChatBehavior,
@@ -34,6 +36,18 @@ from tests.wire_payload import object_array, object_payload, string_payload
 
 def vertex_behavior() -> GoogleChatBehavior:
     return GoogleChatBehavior(VERTEX_PROFILE)
+
+
+def google_compat_provider(
+    *, max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT
+) -> GoogleOpenAIProvider:
+    return GoogleOpenAIProvider(
+        make_provider_config(
+            api_key="test-key", base_url="https://provider.invalid/v1"
+        ),
+        profile=VERTEX_PROFILE,
+        admission=immediate_admission(max_attempts=max_attempts),
+    )
 
 
 def transport(

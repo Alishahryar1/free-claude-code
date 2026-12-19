@@ -27,19 +27,17 @@ from free_claude_code.core.openai_responses.provider_stream import (
 )
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.providers.google_openai import GoogleOpenAIProvider
 from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
-from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
 from tests.providers.chat_support import reasoning_chunks
+from tests.providers.gemini_support import google_compat_provider
 from tests.providers.history_support import (
     events_for,
     history_harness,
     native_reasoning,
     saved_reply,
 )
-from tests.providers.support import immediate_admission, make_provider_config
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -205,17 +203,8 @@ async def test_google_message_signature_round_trips_in_its_native_field(
         object_array(upstream[0]["choices"])[0]["finish_reason"] = "stop"
         upstream.reverse()
 
-    def factory() -> GoogleOpenAIProvider:
-        return GoogleOpenAIProvider(
-            make_provider_config(
-                api_key="test-key", base_url="https://provider.invalid/v1"
-            ),
-            profile=GOOGLE_PROFILE,
-            admission=immediate_admission(),
-        )
-
     async with history_harness(
-        "chat", lambda _: (200, upstream), chat_provider_factory=factory
+        "chat", lambda _: (200, upstream), chat_provider_factory=google_compat_provider
     ) as (send, bodies, _):
         saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
@@ -266,20 +255,13 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
             yield ("data: " + json.dumps(first[0]) + "\n\n").encode()
             await asyncio.sleep(0.9)
 
-    def factory() -> GoogleOpenAIProvider:
-        return GoogleOpenAIProvider(
-            make_provider_config(
-                api_key="test-key", base_url="https://provider.invalid/v1"
-            ),
-            profile=GOOGLE_PROFILE,
-            admission=immediate_admission(max_attempts=2),
-        )
-
     second = reasoning_chunks([({"content": "Recovered answer."}, "stop")])
     async with history_harness(
         "chat",
         lambda bodies: (200, Cutoff() if len(bodies) == 1 else second),
-        chat_provider_factory=factory if provider_kind == "google" else None,
+        chat_provider_factory=(lambda: google_compat_provider(max_attempts=2))
+        if provider_kind == "google"
+        else None,
         max_attempts=2,
     ) as (_, bodies, provider):
         assert isinstance(provider, OpenAIChatProvider)
@@ -324,19 +306,12 @@ async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
         ]
     )
 
-    def factory() -> GoogleOpenAIProvider:
-        return GoogleOpenAIProvider(
-            make_provider_config(
-                api_key="test-key", base_url="https://provider.invalid/v1"
-            ),
-            profile=GOOGLE_PROFILE,
-            admission=immediate_admission(max_attempts=1),
-        )
-
     async with history_harness(
         "chat",
         lambda _: (200, upstream),
-        chat_provider_factory=factory if provider_kind == "google" else None,
+        chat_provider_factory=(lambda: google_compat_provider(max_attempts=1))
+        if provider_kind == "google"
+        else None,
         max_attempts=1,
     ) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "hi"}]), wire)

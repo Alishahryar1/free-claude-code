@@ -27,6 +27,7 @@ from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.providers.admission import ProviderOperationKind
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
 from free_claude_code.providers.openai_chat.stream_output import (
     AnthropicChatStreamOutput,
 )
@@ -352,7 +353,7 @@ class TestStreamingExceptionHandling:
 
         create.return_value = stream
         with patch.object(
-            provider._behavior,
+            NvidiaNimChatBehavior,
             "normalize_stream",
             side_effect=ValueError("invalid stream wrapper"),
         ):

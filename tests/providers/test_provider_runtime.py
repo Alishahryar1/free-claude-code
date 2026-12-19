@@ -6,6 +6,7 @@ from typing import Never
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
+from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import (
     ApplicationUnavailableError,
@@ -71,9 +72,12 @@ from free_claude_code.providers.open_router import OpenRouterProvider
 from free_claude_code.providers.openai_api import OpenAIAPIProvider
 from free_claude_code.providers.openai_chat import (
     OPENAI_CHAT_PROFILES,
+    OpenAIChatBehavior,
     OpenAIChatProvider,
+    OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
+from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from free_claude_code.providers.opencode import OpenCodeProvider
 from free_claude_code.providers.runtime import (
     ProviderRuntime,
@@ -934,7 +938,7 @@ async def test_create_cloudflare_provider_uses_account_scoped_base_url() -> None
         CLOUDFLARE_ACCOUNT_ID="test-account",
     )
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI") as sdk:
         provider = await create_provider(
             "cloudflare",
             settings,
@@ -942,45 +946,53 @@ async def test_create_cloudflare_provider_uses_account_scoped_base_url() -> None
         )
 
     assert isinstance(provider, CloudflareProvider)
-    assert provider._base_url == (
+    assert sdk.call_args.kwargs["base_url"] == (
         "https://api.cloudflare.com/client/v4/accounts/test-account/ai/v1"
     )
 
 
 @pytest.mark.asyncio
-async def test_opencode_zen_provider_config_uses_explicit_id_and_name() -> None:
-    with patch("httpx.AsyncClient"):
+@pytest.mark.parametrize(
+    ("provider_id", "base_url"),
+    [
+        ("opencode_zen", "https://opencode.ai/zen/v1"),
+        ("opencode_go", "https://opencode.ai/zen/go/v1"),
+    ],
+)
+async def test_opencode_provider_configures_both_transports(
+    provider_id: str, base_url: str
+) -> None:
+    settings = _make_settings()
+    with (
+        patch(
+            "free_claude_code.providers.opencode.provider.OpenAIChatTransport",
+            wraps=OpenAIChatTransport,
+        ) as chat,
+        patch(
+            "free_claude_code.providers.opencode.provider.OpenAIResponsesTransport",
+            wraps=OpenAIResponsesTransport,
+        ) as responses,
+    ):
         provider = await create_provider(
-            "opencode_zen",
-            _make_settings(),
-            ProviderAdmissionRegistry(
-                ProviderAdmissionLimits.from_settings(_make_settings())
-            ),
+            provider_id,
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
         )
 
     assert isinstance(provider, OpenCodeProvider)
-    assert str(provider._client.base_url).rstrip("/") == "https://opencode.ai/zen/v1"
-    assert provider._opencode_profile.provider_name == "OPENCODE_ZEN"
-    assert provider._client.api_key == "test_opencode_key"
-    assert provider._responses._admission is provider._chat._admission
-
-
-@pytest.mark.asyncio
-async def test_opencode_go_provider_config_uses_correct_base_url_and_name() -> None:
-    with patch("httpx.AsyncClient"):
-        provider = await create_provider(
-            "opencode_go",
-            _make_settings(),
-            ProviderAdmissionRegistry(
-                ProviderAdmissionLimits.from_settings(_make_settings())
-            ),
-        )
-
-    assert isinstance(provider, OpenCodeProvider)
-    assert str(provider._client.base_url).rstrip("/") == "https://opencode.ai/zen/go/v1"
-    assert provider._opencode_profile.provider_name == "OPENCODE_GO"
-    assert provider._client.api_key == "test_opencode_key"
-    assert provider._responses._admission is provider._chat._admission
+    chat_args = chat.call_args.kwargs
+    responses_args = responses.call_args.kwargs
+    try:
+        assert isinstance(client := chat_args["client"], AsyncOpenAI)
+        assert isinstance(behavior := chat_args["behavior"], OpenAIChatBehavior)
+        assert str(client.base_url).rstrip("/") == base_url
+        assert client.api_key == "test_opencode_key"
+        assert behavior.profile.provider_name == provider_id.upper()
+        assert responses_args["provider_name"] == provider_id.upper()
+        assert responses_args["client"] is client
+        assert responses_args["admission"] is chat_args["admission"]
+    finally:
+        await provider.cleanup()
 
 
 def test_opencode_go_catalog_uses_opencode_api_key() -> None:

@@ -12,10 +12,11 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.gemini.replay import decode_bundle
 from free_claude_code.core.history_replay import ReplayOrigin
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.endpoint_types import HttpEndpoint
+from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
 from free_claude_code.providers.google_openai.thought_signatures import (
     GOOGLE_SKIP_THOUGHT_SIGNATURE_VALIDATOR,
 )
@@ -308,6 +309,22 @@ async def test_endpoint_snapshot_precedes_renewable_callback() -> None:
     assert requests[0].url.host == "endpoint.invalid"
 
 
+def replay_metadata(
+    behavior: GoogleChatBehavior, origin: ReplayOrigin, call_id: str
+) -> JsonValue:
+    body = behavior.prepare_history_body(
+        {
+            "messages": [
+                {"role": "assistant", "tool_calls": [{"id": call_id}]},
+                {"role": "user", "content": "Next turn"},
+            ]
+        },
+        origin,
+    )
+    message = object_array(body["messages"])[0]
+    return object_array(message["tool_calls"])[0].get("extra_content")
+
+
 def test_global_cache_bound_and_native_metadata_precedence() -> None:
     behavior = vertex_behavior()
     source = ReplayOrigin(
@@ -319,9 +336,14 @@ def test_global_cache_bound_and_native_metadata_precedence() -> None:
             {"google": {"thought_signature": str(index)}},
             origin=replace(source, connection=str(index % 2)),
         )
-    assert len(behavior._tool_call_extra_content_by_id) == 4096
-    assert not any(key[1] == "0" for key in behavior._tool_call_extra_content_by_id)
     origin = replace(source, connection="0")
+    assert replay_metadata(behavior, origin, "0") is None
+    assert replay_metadata(behavior, replace(source, connection="1"), "1") == {
+        "google": {"thought_signature": "1"}
+    }
+    assert replay_metadata(behavior, origin, "4096") == {
+        "google": {"thought_signature": "4096"}
+    }
     explicit = {
         "id": "4096",
         "extra_content": {"google": {"thought_signature": "explicit"}},
@@ -375,13 +397,9 @@ async def test_concurrent_attempts_record_their_own_origin() -> None:
             origin = replay_origin(
                 behavior.profile.provider_name, "chat", "model", client=selected
             )
-            body: JsonObject = {
-                "messages": [{"role": "assistant", "tool_calls": [{"id": "call_a"}]}]
+            assert replay_metadata(behavior, origin, "call_a") == {
+                "google": {"thought_signature": identity}
             }
-            prepared = behavior.prepare_history_body(body, origin)
-            message = object_array(prepared["messages"])[0]
-            call = object_array(message["tool_calls"])[0]
-            assert call["extra_content"] == {"google": {"thought_signature": identity}}
 
 
 @pytest.mark.asyncio
@@ -451,11 +469,8 @@ async def test_buffered_recovery_metadata_uses_replacement_credentials() -> None
         assert requests == ["Bearer key-1", "Bearer key-2"]
         assert bundle.records == ()
         assert bundle.calls[0].origin == replacement
-        assert (
-            replacement,
-            bundle.calls[0].call_id,
-        ) in behavior._tool_call_extra_content_by_id
-        assert (
-            source,
-            bundle.calls[0].call_id,
-        ) not in behavior._tool_call_extra_content_by_id
+        call_id = bundle.calls[0].call_id
+        assert replay_metadata(behavior, replacement, call_id) == {
+            "google": {"thought_signature": "recovered-signature"}
+        }
+        assert replay_metadata(behavior, source, call_id) is None

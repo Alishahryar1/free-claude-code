@@ -10,6 +10,7 @@ import httpx2
 import pytest
 from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
+from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor
@@ -1142,22 +1143,26 @@ async def test_warm_startup_rejects_unknown_and_route_specific_fields() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cleanup_attempts_both_owned_clients_when_generation_close_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    provider, _generation_requests, _catalog_requests = opencode_with_transports(
-        catalog_payload()
-    )
-    generation_close = AsyncMock(side_effect=RuntimeError("generation close failed"))
-    catalog_close = AsyncMock()
-    monkeypatch.setattr(provider._client, "close", generation_close)
-    monkeypatch.setattr(provider._catalog._client, "aclose", catalog_close)
+async def test_cleanup_closes_catalog_when_generation_close_fails() -> None:
+    generation = AsyncMock(spec=AsyncOpenAI)
+    generation.close.side_effect = RuntimeError("generation close failed")
+    catalog = AsyncMock(spec=httpx.AsyncClient)
+    with patch(
+        "free_claude_code.providers.opencode.provider.create_chat_client",
+        return_value=generation,
+    ):
+        provider = create_opencode_provider(
+            opencode_config(),
+            provider_id="opencode_zen",
+            admission=immediate_admission(),
+            catalog_client=catalog,
+        )
 
     with pytest.raises(RuntimeError, match="generation close failed"):
         await provider.cleanup()
 
-    generation_close.assert_awaited_once()
-    catalog_close.assert_awaited_once()
+    generation.close.assert_awaited_once()
+    catalog.aclose.assert_awaited_once()
 
 
 @pytest.mark.parametrize("provider_id", ["opencode_zen", "opencode_go"])
@@ -1274,7 +1279,7 @@ async def test_tool_only_history_sends_empty_reasoning_content_on_wire(
     wire = await capture_openai_chat_wire_body(
         prepare_history(
             body,
-            ReplayOrigin(provider._opencode_profile.provider_name, "chat", "", "", "m"),
+            ReplayOrigin(provider_id.upper(), "chat", "", "", "m"),
         )
     )
 

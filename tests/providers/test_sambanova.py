@@ -81,12 +81,10 @@ def test_init_uses_default_base_url_and_api_key(
 def test_init_strips_trailing_slash(sambanova_config: ProviderConfig) -> None:
     config = replace(sambanova_config, base_url=f"{SAMBANOVA_DEFAULT_BASE}/")
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = profiled_provider(
-            "sambanova", config, admission=immediate_admission()
-        )
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI") as sdk:
+        _ = profiled_provider("sambanova", config, admission=immediate_admission())
 
-    assert provider._base_url == SAMBANOVA_DEFAULT_BASE
+    assert sdk.call_args.kwargs["base_url"] == SAMBANOVA_DEFAULT_BASE
 
 
 def test_build_request_body_basic(sambanova_provider: OpenAIChatProvider) -> None:

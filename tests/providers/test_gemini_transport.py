@@ -19,7 +19,6 @@ from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
-from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
 from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
     OpenAIChatTransport,
@@ -27,7 +26,6 @@ from free_claude_code.providers.openai_chat import (
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
-from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.provider_calls import provider_call
 from tests.providers.chat_support import make_chat_transport
 from tests.providers.gemini_support import (
@@ -37,6 +35,7 @@ from tests.providers.gemini_support import (
     gemini_parts,
     gemini_request,
     gemini_thought_text,
+    vertex_behavior,
 )
 from tests.providers.history_support import events_for, history_harness
 from tests.providers.messages_support import (
@@ -492,7 +491,7 @@ async def test_google_replay_survives_client_replacement_and_preserves_edited_ar
             transport = OpenAIChatTransport(
                 client=client,
                 admission=immediate_admission(),
-                behavior=GoogleChatBehavior(GOOGLE_PROFILE),
+                behavior=vertex_behavior(),
                 read_timeout_s=2,
                 log_raw_sse_events=False,
                 log_api_error_tracebacks=False,

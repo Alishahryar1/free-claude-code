@@ -83,14 +83,14 @@ def test_init_uses_default_base_url_and_api_key(vercel_config: ProviderConfig) -
 def test_init_strips_trailing_slash(vercel_config: ProviderConfig) -> None:
     config = replace(vercel_config, base_url=f"{VERCEL_AI_GATEWAY_DEFAULT_BASE}/")
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = profiled_provider(
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI") as sdk:
+        _ = profiled_provider(
             "vercel",
             config,
             admission=immediate_admission(),
         )
 
-    assert provider._base_url == VERCEL_AI_GATEWAY_DEFAULT_BASE
+    assert sdk.call_args.kwargs["base_url"] == VERCEL_AI_GATEWAY_DEFAULT_BASE
 
 
 @pytest.mark.asyncio

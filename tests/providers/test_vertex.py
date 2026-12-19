@@ -251,7 +251,7 @@ def test_vertex_provider_supplies_renewable_token_callback_to_openai() -> None:
         provider = _provider(token_provider=token_provider)
 
     assert provider.profile.provider_name == "VERTEX"
-    assert provider._base_url == _GLOBAL_OPENAI_BASE
+    assert openai_client.call_args.kwargs["base_url"] == _GLOBAL_OPENAI_BASE
     assert openai_client.call_args.kwargs["api_key"] is token_provider
     assert openai_client.call_args.kwargs["default_headers"] == {
         "x-goog-user-project": _PROJECT_ID

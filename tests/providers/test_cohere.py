@@ -71,10 +71,10 @@ def test_init_uses_default_base_url_and_api_key(cohere_config: ProviderConfig) -
 def test_init_strips_trailing_slash(cohere_config: ProviderConfig) -> None:
     config = replace(cohere_config, base_url=f"{COHERE_DEFAULT_BASE}/")
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = profiled_provider("cohere", config, admission=immediate_admission())
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI") as sdk:
+        _ = profiled_provider("cohere", config, admission=immediate_admission())
 
-    assert provider._base_url == COHERE_DEFAULT_BASE
+    assert sdk.call_args.kwargs["base_url"] == COHERE_DEFAULT_BASE
 
 
 def test_build_request_body_sanitizes_documented_unsupported_fields(

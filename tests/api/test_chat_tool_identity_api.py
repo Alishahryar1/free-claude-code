@@ -17,13 +17,11 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
-from free_claude_code.providers.google_openai import GoogleOpenAIProvider
-from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.support import create_test_app
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.tool_streams import read_tools
+from tests.providers.gemini_support import google_compat_provider
 from tests.providers.history_support import history_harness, saved_reply
-from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_chat_tool_identity import call
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
@@ -68,8 +66,8 @@ def google_compat_api_response(
         )
 
     sdk = AsyncOpenAI(
-        api_key="fixture",
-        base_url="https://fixture.invalid/v1",
+        api_key="test-key",
+        base_url="https://provider.invalid/v1",
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     )
@@ -80,11 +78,7 @@ def google_compat_api_response(
     monkeypatch.setattr(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI", callback
     )
-    provider = GoogleOpenAIProvider(
-        make_provider_config(api_key="fixture", base_url="https://fixture.invalid/v1"),
-        profile=GOOGLE_PROFILE,
-        admission=immediate_admission(max_attempts=max_attempts),
-    )
+    provider = google_compat_provider(max_attempts=max_attempts)
     app = create_test_app(
         Settings(MODEL="vertex/test-model", ENABLE_WEB_SERVER_TOOLS=False),
         providers={"vertex": provider},
@@ -529,20 +523,13 @@ async def test_google_compat_metadata_replays_under_each_public_id(
         chat_chunk({}, "tool_calls"),
     ]
 
-    def gemini() -> GoogleOpenAIProvider:
-        return GoogleOpenAIProvider(
-            make_provider_config("fixture", "https://provider.invalid/v1"),
-            profile=GOOGLE_PROFILE,
-            admission=immediate_admission(max_attempts=2),
-        )
-
     async with history_harness(
         "chat",
         lambda bodies: (
             200,
             first if len(bodies) == 1 else [chat_chunk({"content": "done"}, "stop")],
         ),
-        chat_provider_factory=gemini,
+        chat_provider_factory=lambda: google_compat_provider(max_attempts=2),
     ) as (send, bodies, _):
         saved = await saved_reply(
             send(

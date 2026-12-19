@@ -31,6 +31,8 @@ from free_claude_code.providers.admission import (
 from free_claude_code.providers.mistral import MistralProvider
 from free_claude_code.providers.mistral.reasoning import normalize_mistral_stream
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
+from free_claude_code.providers.openai_chat import OpenAIChatBehavior
 from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
@@ -376,7 +378,7 @@ async def test_cancelled_normalizer_construction_cleanup_releases_admission() ->
 
         task = None
         with patch.object(
-            provider._behavior,
+            OpenAIChatBehavior,
             "normalize_stream",
             side_effect=ValueError("invalid normalization"),
         ):
@@ -425,7 +427,7 @@ async def test_cancelled_retry_cleanup_releases_recovery_ownership(
         task = None
         try:
             with patch.object(
-                provider._behavior,
+                OpenAIChatBehavior,
                 "normalize_stream",
                 side_effect=TimeoutError("retryable stream setup failure"),
             ):
@@ -539,7 +541,7 @@ async def test_normalization_failure_closes_response_before_retry(
             return _RejectingNormalizedStream(stream)
 
         with patch.object(
-            provider._behavior,
+            NvidiaNimChatBehavior,
             "normalize_stream",
             side_effect=side_effect_2,
         ):
@@ -591,7 +593,7 @@ async def test_rejected_first_stopped_chunk_returns_error_and_releases_admission
             return _RejectingNormalizedStream(stream)
 
         with patch.object(
-            provider._behavior,
+            NvidiaNimChatBehavior,
             "normalize_stream",
             side_effect=side_effect_2,
         ):
@@ -709,7 +711,7 @@ async def test_chunk_transform_failure_releases_response_without_retry(
     async with _harness("chat", handler) as (provider, client, admission):
         with (
             patch.object(
-                provider._behavior,
+                OpenAIChatBehavior,
                 "normalize_chunk",
                 side_effect=chat_failure("invalid text"),
             ),
@@ -735,22 +737,22 @@ async def test_normalizer_construction_failure_closes_response_before_retry() ->
         return _response(body)
 
     async with _harness("chat", handler) as (provider, client, admission):
-        normalize = provider._behavior.normalize_stream
+        normalize = OpenAIChatBehavior.normalize_stream
         calls = 0
 
         def fail_once(
-            stream: OpenAIStreamAdapter[ChatCompletionChunk], body: Mapping[str, object]
+            behavior: OpenAIChatBehavior,
+            stream: OpenAIStreamAdapter[ChatCompletionChunk],
+            body: Mapping[str, object],
         ) -> AsyncIterator[ChatCompletionChunk]:
             nonlocal calls
             calls += 1
             if calls == 1:
                 raise RetryableProviderProtocolError("invalid normalization")
             assert bodies[0].close_count == 1
-            return normalize(stream, body)
+            return normalize(behavior, stream, body)
 
-        with patch.object(
-            provider._behavior, "normalize_stream", side_effect=fail_once
-        ):
+        with patch.object(OpenAIChatBehavior, "normalize_stream", new=fail_once):
             async with asyncio.timeout(2):
                 frames = "".join(
                     [

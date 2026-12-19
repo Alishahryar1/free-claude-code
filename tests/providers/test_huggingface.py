@@ -83,12 +83,10 @@ def test_init_uses_default_base_url_and_api_key(
 def test_init_strips_trailing_slash(huggingface_config: ProviderConfig) -> None:
     config = replace(huggingface_config, base_url=f"{HUGGINGFACE_DEFAULT_BASE}/")
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = profiled_provider(
-            "huggingface", config, admission=immediate_admission()
-        )
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI") as sdk:
+        _ = profiled_provider("huggingface", config, admission=immediate_admission())
 
-    assert provider._base_url == HUGGINGFACE_DEFAULT_BASE
+    assert sdk.call_args.kwargs["base_url"] == HUGGINGFACE_DEFAULT_BASE
 
 
 @pytest.mark.asyncio

@@ -11,22 +11,19 @@ from free_claude_code.application.reasoning import client_reasoning_policy
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import ReplayOrigin
-from free_claude_code.core.json_types import is_wire_dict
+from free_claude_code.core.json_types import JsonObject, is_wire_dict
 from free_claude_code.providers.google_openai import (
     GOOGLE_SKIP_THOUGHT_SIGNATURE_VALIDATOR,
     GoogleOpenAIProvider,
 )
 from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
-from free_claude_code.providers.history_replay import replay_origin
-from free_claude_code.providers.vertex.client import _PROFILE
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import google_compat_provider, vertex_behavior
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
     assert_cleanup_closes_client,
-    immediate_admission,
-    make_provider_config,
-    messages_chat_body,
+    completed_chat_stream,
     scripted_chat,
     sdk_chat_chunk,
 )
@@ -42,27 +39,19 @@ def make_request(**overrides: object) -> MessagesRequest:
     return make_messages_request("models/gemini-3.1-flash-lite", **overrides)
 
 
-def _make_provider() -> GoogleOpenAIProvider:
-    return GoogleOpenAIProvider(
-        make_provider_config(api_key="test", base_url="https://google.invalid/v1"),
-        profile=_PROFILE,
-        admission=immediate_admission(),
-    )
-
-
 @pytest.fixture
-def gemini_provider() -> GoogleOpenAIProvider:
-    return _make_provider()
+def behavior() -> GoogleChatBehavior:
+    return vertex_behavior()
 
 
 @pytest_asyncio.fixture
 async def gemini_chat() -> AsyncIterator[tuple[GoogleOpenAIProvider, AsyncMock]]:
-    async with scripted_chat(_make_provider) as chat:
+    async with scripted_chat(google_compat_provider) as chat:
         yield chat
 
 
 def test_build_request_body_preserves_tool_call_extra_content(
-    gemini_provider: GoogleOpenAIProvider,
+    behavior: GoogleChatBehavior,
 ) -> None:
     req = make_request(
         system=None,
@@ -95,7 +84,7 @@ def test_build_request_body_preserves_tool_call_extra_content(
         ],
     )
 
-    body = messages_chat_body(gemini_provider, req)
+    body = behavior.build_messages_body(req, reasoning=client_reasoning_policy(req))
 
     tool_call = array_payload(
         object_payload(array_payload(body["messages"])[1])["tool_calls"]
@@ -105,19 +94,17 @@ def test_build_request_body_preserves_tool_call_extra_content(
     }
 
 
-def cache_origin(provider: GoogleOpenAIProvider) -> ReplayOrigin:
-    return replay_origin(
-        "VERTEX", "chat", make_request().model, client=provider._client
-    )
+def cache_origin() -> ReplayOrigin:
+    return ReplayOrigin("VERTEX", "chat", "endpoint", "account", make_request().model)
 
 
 def test_build_request_body_uses_cached_tool_call_signature(
-    gemini_provider: GoogleOpenAIProvider,
+    behavior: GoogleChatBehavior,
 ) -> None:
-    gemini_provider._behavior.record_tool_call_extra_content(
+    behavior.record_tool_call_extra_content(
         "function-call-1",
         {"google": {"thought_signature": "sig-from-cache"}},
-        origin=cache_origin(gemini_provider),
+        origin=cache_origin(),
     )
     req = make_request(
         system=None,
@@ -147,11 +134,9 @@ def test_build_request_body_uses_cached_tool_call_signature(
         ],
     )
 
-    body = messages_chat_body(gemini_provider, req)
+    body = behavior.build_messages_body(req, reasoning=client_reasoning_policy(req))
 
-    body = gemini_provider._behavior.prepare_history_body(
-        body, cache_origin(gemini_provider)
-    )
+    body = behavior.prepare_history_body(body, cache_origin())
 
     messages = object_array(body["messages"])
     tool_call = object_array(messages[1]["tool_calls"])[0]
@@ -161,7 +146,7 @@ def test_build_request_body_uses_cached_tool_call_signature(
 
 
 def test_build_request_body_adds_current_turn_fallback_signature(
-    gemini_provider: GoogleOpenAIProvider,
+    behavior: GoogleChatBehavior,
 ) -> None:
     req = make_request(
         system=None,
@@ -202,11 +187,9 @@ def test_build_request_body_adds_current_turn_fallback_signature(
         ],
     )
 
-    body = messages_chat_body(gemini_provider, req)
+    body = behavior.build_messages_body(req, reasoning=client_reasoning_policy(req))
 
-    body = gemini_provider._behavior.prepare_history_body(
-        body, cache_origin(gemini_provider)
-    )
+    body = behavior.prepare_history_body(body, cache_origin())
 
     messages = object_array(body["messages"])
     tool_calls = object_array(messages[1]["tool_calls"])
@@ -312,10 +295,60 @@ async def test_stream_messages_preserves_tool_call_extra_content(
     assert any(
         '"extra_content"' in event and "sig-stream" in event for event in tool_starts
     )
-    assert isinstance(gemini_provider._behavior, GoogleChatBehavior)
-    assert gemini_provider._behavior._tool_call_extra_content_by_id[
-        (cache_origin(gemini_provider), "function-call-1")
-    ] == {"google": {"thought_signature": "sig-stream"}}
+    await assert_replayed_signature(
+        gemini_provider, mock_create, req, "function-call-1"
+    )
+
+
+async def assert_replayed_signature(
+    provider: GoogleOpenAIProvider,
+    create: AsyncMock,
+    request: MessagesRequest,
+    public_id: str,
+) -> None:
+    replay = make_request(
+        system=None,
+        messages=[
+            *request.messages,
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": public_id,
+                        "name": "Glob",
+                        "input": {"pattern": "*.py"},
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": public_id,
+                        "content": "[]",
+                    }
+                ],
+            },
+        ],
+    )
+    sent: list[JsonObject] = []
+
+    def reply(
+        *, messages: list[JsonObject], **_: object
+    ) -> SDKStreamDouble[ChatCompletionChunk]:
+        sent.extend(messages)
+        return completed_chat_stream()
+
+    create.side_effect = reply
+    async for _ in provider.stream_messages(replay, provider_call(replay.model)):
+        pass
+    [replayed_call] = object_array(sent[-2]["tool_calls"])
+    assert replayed_call["id"] == public_id
+    assert replayed_call["extra_content"] == {
+        "google": {"thought_signature": "sig-stream"}
+    }
 
 
 @pytest.mark.asyncio
@@ -394,48 +427,7 @@ async def test_colliding_stream_tool_id_rekeys_cached_thought_signature(
     [start] = starts
     public_id = string_payload(object_payload(start)["id"])
     assert public_id != "function-call-1"
-    assert isinstance(gemini_provider._behavior, GoogleChatBehavior)
-    assert gemini_provider._behavior._tool_call_extra_content_by_id[
-        (cache_origin(gemini_provider), public_id)
-    ] == {"google": {"thought_signature": "sig-stream"}}
-
-    replay = make_request(
-        system=None,
-        messages=[
-            *request.messages,
-            {
-                "role": "assistant",
-                "content": [
-                    {
-                        "type": "tool_use",
-                        "id": public_id,
-                        "name": "Glob",
-                        "input": {"pattern": "*.py"},
-                    }
-                ],
-            },
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": public_id,
-                        "content": "[]",
-                    }
-                ],
-            },
-        ],
-    )
-    body = messages_chat_body(gemini_provider, replay)
-    body = gemini_provider._behavior.prepare_history_body(
-        body, cache_origin(gemini_provider)
-    )
-    messages = object_array(body["messages"])
-    replayed_call = object_array(messages[-2]["tool_calls"])[0]
-    assert replayed_call["id"] == public_id
-    assert replayed_call["extra_content"] == {
-        "google": {"thought_signature": "sig-stream"}
-    }
+    await assert_replayed_signature(gemini_provider, create, request, public_id)
 
 
 @pytest.mark.asyncio
@@ -477,5 +469,5 @@ async def test_stream_messages_reasoning_content(
 
 
 @pytest.mark.asyncio
-async def test_cleanup(gemini_provider: GoogleOpenAIProvider) -> None:
-    await assert_cleanup_closes_client(gemini_provider)
+async def test_cleanup() -> None:
+    await assert_cleanup_closes_client(google_compat_provider())
