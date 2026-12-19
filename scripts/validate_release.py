@@ -7,8 +7,21 @@ import subprocess
 import tarfile
 import tomllib
 import zipfile
+from datetime import date, datetime, time
 from email.parser import BytesParser
 from pathlib import Path
+
+type TomlValue = (
+    str
+    | int
+    | float
+    | bool
+    | date
+    | datetime
+    | time
+    | list[TomlValue]
+    | dict[str, TomlValue]
+)
 
 MACOS_TEMPLATES = {
     f"src/free_claude_code/assets/macos/fcc-desktop-{architecture}"
@@ -23,7 +36,7 @@ def require_files(names: set[str], expected: set[str]) -> None:
 
 
 def validate(directory: Path, version: str) -> None:
-    project: dict[str, object] = tomllib.loads(
+    project: dict[str, TomlValue] = tomllib.loads(
         Path("pyproject.toml").read_text(encoding="utf-8")
     )["project"]
     name = project["name"]

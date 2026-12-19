@@ -47,8 +47,8 @@ def archive(
 class FakeGitHub(timing.GitHub):
     def __init__(
         self,
-        runs: Sequence[timing._WorkflowRun] = (),
-        artifacts: dict[int, list[timing._Artifact]] | None = None,
+        runs: Sequence[timing.WorkflowRun] = (),
+        artifacts: dict[int, list[timing.WorkflowArtifact]] | None = None,
         blobs: dict[int, bytes] | None = None,
     ) -> None:
         super().__init__("owner/repo")
@@ -59,12 +59,12 @@ class FakeGitHub(timing.GitHub):
         self.queried_history = False
 
     @override
-    def successful_runs(self) -> list[timing._WorkflowRun]:
+    def successful_runs(self) -> list[timing.WorkflowRun]:
         self.queried_history = True
         return self.runs
 
     @override
-    def artifacts(self, run_id: int) -> list[timing._Artifact]:
+    def artifacts(self, run_id: int) -> list[timing.WorkflowArtifact]:
         return self.by_run.get(run_id, [])
 
     @override
@@ -73,7 +73,7 @@ class FakeGitHub(timing.GitHub):
         return self.blobs[artifact_id]
 
 
-def prior(run: timing.Run, attempt: int = 1) -> timing._WorkflowRun:
+def prior(run: timing.Run, attempt: int = 1) -> timing.WorkflowRun:
     return {
         "id": run.run_id,
         "run_attempt": attempt,
@@ -83,7 +83,9 @@ def prior(run: timing.Run, attempt: int = 1) -> timing._WorkflowRun:
     }
 
 
-def artifact(artifact_id: int, name: str, expired: bool = False) -> timing._Artifact:
+def artifact(
+    artifact_id: int, name: str, expired: bool = False
+) -> timing.WorkflowArtifact:
     return {"id": artifact_id, "name": name, "expired": expired}
 
 

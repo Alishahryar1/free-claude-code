@@ -17,7 +17,7 @@ from typing import TypedDict, TypeGuard, cast
 from .ci_shards import MAX_SHARDS, RUNNERS
 
 
-class _WorkflowRun(TypedDict):
+class WorkflowRun(TypedDict):
     id: int
     created_at: str
     status: str
@@ -25,18 +25,18 @@ class _WorkflowRun(TypedDict):
     run_attempt: int
 
 
-class _Artifact(TypedDict):
+class WorkflowArtifact(TypedDict):
     id: int
     name: str
     expired: bool
 
 
 class _RunPage(TypedDict):
-    workflow_runs: list[_WorkflowRun]
+    workflow_runs: list[WorkflowRun]
 
 
 class _ArtifactPage(TypedDict):
-    artifacts: list[_Artifact]
+    artifacts: list[WorkflowArtifact]
 
 
 SUITES = ("pytest", "playwright")
@@ -262,7 +262,7 @@ class GitHub:
             timeout=30,
         ).stdout
 
-    def successful_runs(self) -> list[_WorkflowRun]:
+    def successful_runs(self) -> list[WorkflowRun]:
         page = cast(
             _RunPage,
             load_json(
@@ -273,7 +273,7 @@ class GitHub:
         )
         return page["workflow_runs"]
 
-    def artifacts(self, run_id: int) -> list[_Artifact]:
+    def artifacts(self, run_id: int) -> list[WorkflowArtifact]:
         pages = cast(
             list[_ArtifactPage],
             load_json(

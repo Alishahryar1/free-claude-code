@@ -95,6 +95,25 @@ def test_complete_release_passes(
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        "",
+        'dynamic="version"',
+        'dynamic=["description"]',
+        'version="1.2.3"\ndynamic=["version"]',
+    ],
+)
+def test_release_requires_dynamic_version_metadata(
+    release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path, metadata: str
+) -> None:
+    repo, _, _ = release
+    write(repo, "pyproject.toml", f'[project]\nname="free-claude-code"\n{metadata}\n')
+    result = validate(release, tmp_path)
+    assert result.returncode != 0
+    assert "Release source must use dynamic version metadata" in result.stdout
+
+
 @pytest.mark.parametrize("archive", [1, 2])
 @pytest.mark.parametrize(
     "suffix",
