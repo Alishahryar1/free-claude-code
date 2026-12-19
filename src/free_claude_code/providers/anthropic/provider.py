@@ -164,8 +164,7 @@ class AnthropicProvider(BaseProvider):
                     + quote(model, safe=""),
                     headers=self._snapshot.headers,
                 )
-                response.raise_for_status()
-                return response.json()
+                return response.raise_for_status().json()
 
             try:
                 item = await self._admission.start_execution(model=None).run_call(

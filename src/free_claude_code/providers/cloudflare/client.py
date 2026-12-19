@@ -161,11 +161,10 @@ class CloudflareProvider(OpenAIChatProvider):
                 headers=self._model_list_headers(),
             )
             try:
-                response.raise_for_status()
+                return response.raise_for_status()
             except Exception:
                 await maybe_await_aclose(response)
                 raise
-            return response
 
         execution = self._admission.start_execution(model=None)
         response = await execution.run_call(

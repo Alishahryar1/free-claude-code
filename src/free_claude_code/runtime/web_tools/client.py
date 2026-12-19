@@ -208,9 +208,8 @@ class HTTPWebToolsClient:
                 params={"q": query},
             ) as response,
         ):
-            response.raise_for_status()
             body_bytes = await _read_response_body_capped(
-                response, constants.MAX_WEB_FETCH_RESPONSE_BYTES
+                response.raise_for_status(), constants.MAX_WEB_FETCH_RESPONSE_BYTES
             )
         text = body_bytes.decode("utf-8", errors="replace")
         parser = SearchResultParser()

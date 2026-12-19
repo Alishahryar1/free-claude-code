@@ -253,9 +253,8 @@ class OpenCodeCatalog:
                 headers={"Accept": "application/json", "User-Agent": "opencode"},
             )
             try:
-                response.raise_for_status()
                 try:
-                    payload: object = response.json()
+                    payload: object = response.raise_for_status().json()
                 except ValueError as exc:
                     raise _catalog_error(
                         self._provider_name,

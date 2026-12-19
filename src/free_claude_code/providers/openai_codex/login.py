@@ -188,8 +188,7 @@ async def request_device_authorization(
         OPENAI_DEVICE_USER_CODE_URL,
         json={"client_id": OPENAI_OAUTH_CLIENT_ID},
     )
-    response.raise_for_status()
-    payload: JsonValue = response.json()
+    payload: JsonValue = response.raise_for_status().json()
     if not isinstance(payload, dict):
         raise OpenAILoginError("OpenAI returned an invalid device-code response.")
     device_auth_id = payload.get("device_auth_id")

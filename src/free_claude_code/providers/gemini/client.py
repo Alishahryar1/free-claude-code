@@ -120,8 +120,9 @@ class GeminiProvider(BaseProvider):
                     if page_token not in (None, "")
                     else {},
                 )
-                response.raise_for_status()
-                payload: DecimalJsonValue = response.json(parse_float=Decimal)
+                payload: DecimalJsonValue = response.raise_for_status().json(
+                    parse_float=Decimal
+                )
                 if not isinstance(payload, dict) or not isinstance(
                     payload.get("models"), list
                 ):

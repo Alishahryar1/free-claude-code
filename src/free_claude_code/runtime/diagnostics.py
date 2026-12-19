@@ -295,8 +295,7 @@ def model_discovery_report(settings: Settings) -> JsonObject:
             trust_env=False,
             follow_redirects=False,
         )
-        response.raise_for_status()
-        payload: JsonValue = response.json()
+        payload: JsonValue = response.raise_for_status().json()
     except httpx.HTTPError, httpx.InvalidURL, ValueError:
         return unavailable
     if not isinstance(payload, dict) or payload.get("status") != "running":

@@ -48,8 +48,7 @@ async def list_messages_models(
             response = await client.get(
                 base_url.rstrip("/") + "/models", headers=headers, params=params
             )
-            response.raise_for_status()
-            page: JsonValue = response.json()
+            page: JsonValue = response.raise_for_status().json()
             return page
 
         page = await admission.start_execution(model=None).run_call(

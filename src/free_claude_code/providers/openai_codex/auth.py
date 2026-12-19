@@ -457,8 +457,7 @@ class OpenAIAuthManager:
                 "code_verifier": grant.code_verifier,
             },
         )
-        response.raise_for_status()
-        payload: JsonValue = response.json()
+        payload: JsonValue = response.raise_for_status().json()
         return _credentials_from_token_response(payload)
 
     async def _refresh_locked(self, current: _Credentials) -> _Credentials:
@@ -492,8 +491,7 @@ class OpenAIAuthManager:
                     "OpenAI sign-in expired. Reconnect the account in Admin."
                 )
                 raise OpenAIReconnectRequired(self._last_error)
-            response.raise_for_status()
-            payload: JsonValue = response.json()
+            payload: JsonValue = response.raise_for_status().json()
             refreshed = _credentials_from_token_response(payload, previous=current)
             await asyncio.to_thread(self._write_credentials_unlocked, refreshed)
             self._credentials = refreshed
