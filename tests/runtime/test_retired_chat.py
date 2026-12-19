@@ -264,7 +264,7 @@ def test_concurrent_cleanups_leave_no_history() -> None:
     directory, owned = _history()
     ready = threading.Barrier(4)
 
-    def cleanup(_) -> None:
+    def cleanup(_: int) -> None:
         ready.wait(timeout=5)
         remove_retired_chat_history()
 

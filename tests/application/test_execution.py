@@ -365,7 +365,7 @@ async def test_fallback_receives_its_own_cached_capability_in_stream(
     fallback = MetadataProvider(["verdict"])
     providers = {"provider": primary, "fallback": fallback}
 
-    async def resolve(name: str, _api_key_number) -> MetadataProvider:
+    async def resolve(name: str, _api_key_number: int) -> MetadataProvider:
         resolved.add(name)
         return providers[name]
 

@@ -41,11 +41,13 @@ from free_claude_code.harnesses import (
     jetbrains_acp_integration,
     vscode_chat_integration,
 )
+from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.credential_validation import (
     CredentialCheck,
     CredentialStatus,
 )
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.asgi import RuntimeASGIApp
@@ -135,7 +137,7 @@ def admin_client_files() -> None:
 def provider_load_guard(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     attempted: list[str] = []
 
-    def forbidden(provider_id: str, *_args) -> Never:
+    def forbidden(provider_id: str, *_args: object) -> Never:
         attempted.append(provider_id)
         raise AssertionError(f"Browser fixture loaded real provider: {provider_id}")
 
@@ -280,9 +282,9 @@ def admin_base_url(
     async def fixture_provider(
         provider_id: str,
         _settings: Settings,
-        _admission_registry,
-        _api_key_number,
-        _history_cache=None,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> BaseProvider:
         if provider_id not in providers:
             raise AssertionError(f"Missing browser fixture provider: {provider_id}")

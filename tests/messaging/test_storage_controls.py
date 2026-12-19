@@ -354,7 +354,7 @@ async def test_committed_barrier_survives_postcommit_failure(
         processed.append(claim.node.node_id)
         await asyncio.Event().wait()
 
-    async def fail_effect(*_args) -> Never:
+    async def fail_effect(*_args: object) -> Never:
         effect_started.set()
         await effect_release.wait()
         if failure == "callback":

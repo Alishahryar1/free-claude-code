@@ -494,7 +494,7 @@ async def test_sampling_correction_respects_stream_commitment(
 async def test_stream_failure_without_a_parameter_is_not_guessed() -> None:
     calls = 0
 
-    def handler(_request) -> httpx2.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
         calls += 1
         return _failure({**_rejection("temperature"), "param": None}, "failed")

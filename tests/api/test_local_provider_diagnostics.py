@@ -173,7 +173,7 @@ def test_local_probe_returns_safe_failure_categories(
 ) -> None:
     private = "CREDENTIAL[unrecognized-format-987654321]"
 
-    def fail(_request) -> Never:
+    def fail(_request: httpx.Request) -> Never:
         raise failure(f"Request failed with {private}")
 
     response, requests = local_probe(fail)

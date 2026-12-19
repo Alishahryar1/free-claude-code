@@ -161,7 +161,7 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
         connectors.append(value)
         return value
 
-    async def chunks(_size) -> AsyncIterator[bytes]:
+    async def chunks(_size: int) -> AsyncIterator[bytes]:
         entered.set()
         await asyncio.Event().wait()
         yield b""
@@ -339,7 +339,7 @@ async def test_fetch_charset_and_content_type_handling(
 
     from free_claude_code.application.web_tools.ports import WebFetchEgressPolicy
 
-    async def chunks(_size) -> AsyncIterator[bytes]:
+    async def chunks(_size: int) -> AsyncIterator[bytes]:
         yield body
 
     def raise_for_unread_encoding() -> str:

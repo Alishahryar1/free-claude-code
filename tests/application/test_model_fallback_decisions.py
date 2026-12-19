@@ -371,7 +371,9 @@ async def test_lmstudio_budget_rejection_of_a_continuation_keeps_the_seed() -> N
     async with provider_with_http(handler) as lmstudio:
 
         async def open_candidate(
-            index: int, _candidate, continuation: ContinuationSeed | None
+            index: int,
+            _candidate: ProviderModelCandidate,
+            continuation: ContinuationSeed | None,
         ) -> AsyncIterator[StreamOutput]:
             seeds.append(
                 continuation.readable_text("text") if continuation is not None else None

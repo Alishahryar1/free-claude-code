@@ -468,7 +468,7 @@ def test_concurrent_loaders_produce_one_valid_managed_file(
     legacy.parent.mkdir(parents=True)
     legacy.write_text("MODEL=deepseek/concurrent\n", encoding="utf-8")
 
-    def initialize_and_read(_index) -> ManagedConfigSnapshot:
+    def initialize_and_read(_index: int) -> ManagedConfigSnapshot:
         store = ManagedConfigStore()
         store.initialize({})
         return store.read({})

@@ -14,6 +14,11 @@ from free_claude_code.api.handlers import MessagesHandler, TokenCountHandler
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import AnthropicStreamLedger
 from free_claude_code.core.anthropic.models import Message, MessagesRequest
+from free_claude_code.core.anthropic.tokens import (
+    CountMessages,
+    CountSystem,
+    CountTools,
+)
 from tests.mock_calls import positional_arguments
 from tests.web_tools_support import StubWebToolsClient
 
@@ -236,7 +241,9 @@ def test_count_tokens_unexpected_error_default_logs_exclude_exception_text() -> 
     assert settings.log_api_error_tracebacks is False
     secret = "count-tokens-leak-xyz"
 
-    def boom(*_a, **_kw) -> Never:
+    def boom(
+        _messages: CountMessages, _system: CountSystem, _tools: CountTools
+    ) -> Never:
         raise ValueError(secret)
 
     service = TokenCountHandler(

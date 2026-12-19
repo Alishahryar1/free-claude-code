@@ -292,7 +292,7 @@ async def test_text_cutoff_continues_one_response_and_preserves_tools(
 async def test_released_tool_finishes_handoff_without_another_request(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(_bodies) -> tuple[int, list[JsonObject]]:
+    def reply(_bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         events = tool_events(protocol, '{"path":"kept"}')
         return 200, events[:-1]
 

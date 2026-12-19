@@ -25,7 +25,7 @@ def test_failed_acquisition_closes_handle_and_allows_retry(
             raise failure
         return False
 
-    def sleep(_) -> Never:
+    def sleep(_: float) -> Never:
         raise failure
 
     try:

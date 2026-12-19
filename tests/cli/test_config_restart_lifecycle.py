@@ -107,7 +107,7 @@ def test_harness_waits_through_owner_apply_restart(
     monkeypatch.setattr(common, "PROXY_PREFLIGHT_TIMEOUT_SECONDS", 0.1)
     monkeypatch.setattr(common, "SERVER_STARTUP_POLL_SECONDS", 0.01)
 
-    def unexpected_spawn(_env) -> Never:
+    def unexpected_spawn(_env: Mapping[str, str]) -> Never:
         pytest.fail("The existing FCC process must own its restart")
 
     monkeypatch.setattr(common, "_spawn_server", unexpected_spawn)

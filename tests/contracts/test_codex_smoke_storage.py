@@ -3,6 +3,7 @@
 import sqlite3
 from contextlib import closing, nullcontext
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -57,7 +58,13 @@ def test_child_review_smoke_reads_canonical_database_without_creating_files(
         replace_SmokeServerDriver,
     )
 
-    async def completed_review(*_) -> str:
+    async def completed_review(
+        _base_url: str,
+        _workspace: Path,
+        _release: Event,
+        _finished: Event,
+        _timeout_s: float,
+    ) -> str:
         return "session"
 
     monkeypatch.setattr(smoke, "_exercise_child_review", completed_review)

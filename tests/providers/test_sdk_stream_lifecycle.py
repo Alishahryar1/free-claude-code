@@ -719,7 +719,7 @@ async def test_chunk_transform_failure_releases_response_without_retry(
     body = ResponseBody(_chat_chunk(True))
     requests = 0
 
-    def handler(_) -> httpx2.Response:
+    def handler(_: httpx2.Request) -> httpx2.Response:
         nonlocal requests
         requests += 1
         return _response(body)

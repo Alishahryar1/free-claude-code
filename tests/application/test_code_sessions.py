@@ -738,7 +738,7 @@ async def test_forced_interrupt_clears_pending_child_review_liveness(
     await packets.review()
     assert (await service.get_detail(session.id)).active_review_ids
 
-    async def unavailable(_turn_id) -> Never:
+    async def unavailable(_turn_id: str) -> Never:
         raise CodeUnavailableError("Native interrupt transport failed")
 
     monkeypatch.setattr(connection, "interrupt", unavailable)

@@ -309,7 +309,7 @@ def test_unchanged_permission_repair_failure_is_not_reported_as_success(
     vscode.configure(path, URL, "secret", (MODEL,))
     before = path.read_bytes()
 
-    def fail(_path) -> Never:
+    def fail(_path: Path) -> Never:
         raise PermissionError("permission repair failed")
 
     monkeypatch.setattr(vscode, "ensure_private_permissions", fail)

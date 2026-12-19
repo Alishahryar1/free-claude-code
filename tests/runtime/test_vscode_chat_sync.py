@@ -11,9 +11,12 @@ import pytest_asyncio
 from free_claude_code.application.model_catalog import CatalogModel
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
+from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import load_json_value
 from free_claude_code.harnesses import vscode_chat_integration as vscode
+from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
@@ -41,7 +44,13 @@ async def runtime(request: pytest.FixtureRequest) -> AsyncIterator[ApplicationRu
         return_value=frozenset({ProviderModelInfo("one")})
     )
 
-    async def construct(provider_id: str, *_) -> MagicMock:
+    async def construct(
+        provider_id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> MagicMock:
         if provider_id in {"lmstudio", "llamacpp", "ollama"}:
             raise ConnectionError()
         return provider

@@ -201,7 +201,7 @@ async def test_gemini_exhausted_attempts_resolve_each_failure_once(
 ) -> None:
     calls = []
 
-    def reply(_request) -> httpx.Response:
+    def reply(_request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(503, json={"error": {"message": "busy"}})
 

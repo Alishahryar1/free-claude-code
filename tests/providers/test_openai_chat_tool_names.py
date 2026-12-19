@@ -117,7 +117,9 @@ def test_chat_name_encoding_runs_after_provider_postprocessors() -> None:
     request = _request(original)
     observed: list[str] = []
 
-    def observe_names(body: JsonObject, _request, _reasoning) -> None:
+    def observe_names(
+        body: JsonObject, _request: MessagesRequest, _reasoning: ReasoningPolicy
+    ) -> None:
         observed.append(
             string_payload(
                 object_payload(object_array(body["tools"])[0]["function"])["name"]
