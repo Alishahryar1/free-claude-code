@@ -15,7 +15,11 @@ from uuid import NAMESPACE_URL, uuid5
 from free_claude_code.config.server_urls import same_proxy_url
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.text import text_or
-from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
+from free_claude_code.harnesses.config_file import (
+    atomic_write_text,
+    decode_json,
+    xdg_config_home,
+)
 
 _IDENTITY = (
     "https://github.com/Alishahryar1/free-claude-code/integrations/claude-desktop"
@@ -47,9 +51,7 @@ def config_root() -> Path:
     elif sys.platform == "darwin":
         parent = home / "Library/Application Support"
     else:
-        parent = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
-        if not parent.is_absolute():
-            parent = home / ".config"
+        parent = xdg_config_home(home)
     return parent / "Claude-3p"
 
 
@@ -104,7 +106,7 @@ def check_unmanaged() -> None:
             )
             for path in candidates:
                 try:
-                    path.stat()
+                    _ = path.stat()
                 except FileNotFoundError:
                     continue
                 raise ManagedDesktopError

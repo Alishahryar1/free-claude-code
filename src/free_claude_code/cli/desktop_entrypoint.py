@@ -20,7 +20,7 @@ def launch(argv: Sequence[str] | None = None) -> None:
         from free_claude_code.cli.macos_app import install
 
         try:
-            install()
+            _ = install()
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f"Could not install the macOS app: {error}", file=sys.stderr)
             raise SystemExit(1) from error

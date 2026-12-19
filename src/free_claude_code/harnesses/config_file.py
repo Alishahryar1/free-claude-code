@@ -11,6 +11,11 @@ import json5
 from free_claude_code.core.json_types import JsonObject, JsonValue
 
 
+def xdg_config_home(home: Path) -> Path:
+    root = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    return root if root.is_absolute() else home / ".config"
+
+
 def _unique_object(pairs: list[tuple[str, JsonValue]]) -> JsonObject:
     document: JsonObject = {}
     for key, value in pairs:

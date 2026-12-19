@@ -10,7 +10,11 @@ from free_claude_code.config.server_urls import same_proxy_url
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.text import text_or
 from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
-from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
+from free_claude_code.harnesses.config_file import (
+    atomic_write_text,
+    decode_json,
+    xdg_config_home,
+)
 
 _ENV = "claudeCode.environmentVariables"
 _LOGIN = "claudeCode.disableLoginPrompt"
@@ -24,9 +28,7 @@ def settings_path() -> Path:
     elif sys.platform == "darwin":
         root = home / "Library/Application Support"
     else:
-        root = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
-        if not root.is_absolute():
-            root = home / ".config"
+        root = xdg_config_home(home)
     return root / "Code/User/settings.json"
 
 
