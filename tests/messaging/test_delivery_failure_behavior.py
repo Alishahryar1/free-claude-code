@@ -33,7 +33,7 @@ OK = object()
 @pytest.fixture
 def sleeps(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     sleep = AsyncMock()
-    monkeypatch.setattr(telegram_io.asyncio, "sleep", sleep)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
     return sleep
 
 
@@ -194,8 +194,8 @@ async def test_unmodified_message_is_ignored_in_any_case(sleeps: AsyncMock) -> N
     assert len(calls) == 1
 
 
-async def _queue_pause(error: Exception) -> float:
-    """Fail one queued job with ``error``; return the pause it left behind."""
+async def _next_delivery_delays(error: Exception, sleeps: AsyncMock) -> list[float]:
+    """Measure the delay applied to the next delivery after a failed job."""
     limiter = MessagingRateLimiter(rate_limit=100, rate_window=1.0)
     limiter.start()
     try:
@@ -205,17 +205,21 @@ async def _queue_pause(error: Exception) -> float:
 
         with pytest.raises(type(error)):
             await limiter.enqueue(fail)
-        await asyncio.sleep(0)
-        loop = asyncio.get_running_loop()
-        return max(0.0, limiter._paused_until - loop.time())
+
+        async def succeed() -> None:
+            return None
+
+        await limiter.enqueue(succeed)
+        return _delays(sleeps)
     finally:
         await limiter.shutdown(timeout=1)
 
 
 @pytest.mark.asyncio
-async def test_platform_rate_limit_pauses_the_queue_for_its_wait() -> None:
-    pause = await _queue_pause(PlatformRateLimited(5))
-
+async def test_platform_rate_limit_pauses_the_queue_for_its_wait(
+    sleeps: AsyncMock,
+) -> None:
+    (pause,) = await _next_delivery_delays(PlatformRateLimited(5), sleeps)
     assert 4 < pause <= 5
 
 
@@ -230,8 +234,10 @@ async def test_platform_rate_limit_pauses_the_queue_for_its_wait() -> None:
     ],
     ids=["wait-wording", "flood-wording", "raw-retry-after", "unrelated"],
 )
-async def test_other_errors_do_not_pause_the_queue(error: Exception) -> None:
-    assert await _queue_pause(error) == 0
+async def test_other_errors_do_not_pause_the_queue(
+    error: Exception, sleeps: AsyncMock
+) -> None:
+    assert await _next_delivery_delays(error, sleeps) == []
 
 
 @dataclass

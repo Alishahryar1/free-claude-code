@@ -12,6 +12,7 @@ from free_claude_code.messaging.models import IncomingMessage, MessageScope
 from free_claude_code.messaging.trees import QueueEntry
 from free_claude_code.messaging.trees import manager as manager_module
 from free_claude_code.messaging.trees.manager import TreeQueueManager
+from free_claude_code.messaging.trees.runtime import MessageTree
 from free_claude_code.messaging.trees.transitions import (
     AdmissionRejection,
     CancellationReason,
@@ -182,19 +183,19 @@ async def test_terminal_operation_serializes_with_successor_task_publication(
         "status-child",
         parent_reference_id="root",
     )
-    tree = manager._repository.get_tree(root.claim.identity)
-    assert tree is not None
-    original_finish = tree.finish_and_claim_next
+    original_finish = MessageTree.finish_and_claim_next
 
-    async def pause_after_successor_selection(claim_id: str) -> CompletionResult:
-        completion = await original_finish(claim_id)
+    async def pause_after_successor_selection(
+        tree: MessageTree, claim_id: str
+    ) -> CompletionResult:
+        completion = await original_finish(tree, claim_id)
         if completion.next_claim is not None:
             successor_selected.set()
             await release_successor_publication.wait()
         return completion
 
     monkeypatch.setattr(
-        tree,
+        MessageTree,
         "finish_and_claim_next",
         pause_after_successor_selection,
     )

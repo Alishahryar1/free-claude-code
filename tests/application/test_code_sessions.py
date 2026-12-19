@@ -1,6 +1,7 @@
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Sequence
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Never, Unpack, override
@@ -2459,6 +2460,24 @@ async def test_buffer_staging_and_each_flush_preserve_commit_and_observer_order(
         await subscription.aclose()
 
 
+@asynccontextmanager
+async def _published_events(
+    service: CodeService,
+) -> AsyncGenerator[list[PublishedEvent]]:
+    """Read the events visible to a subscriber over a completed operation."""
+    subscription, _ = await service.subscribe()
+    published: list[PublishedEvent] = []
+    async with aclosing(subscription):
+        yield published
+        if subscription.cursor == service.cursor:
+            return
+        async with asyncio.timeout(3):
+            async for event in subscription:
+                published.append(event)
+                if event.id == service.cursor:
+                    break
+
+
 @pytest.mark.asyncio
 async def test_failed_terminal_bundle_retains_committed_records_and_staged_output(
     code: tuple[CodeService, FakeHarness, Path],
@@ -2477,9 +2496,8 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
     before = await service.get_detail(session.id)
     await connection.text("turn-1", "answer", "unsaved")
     await asyncio.wait_for(flush_timer[0].wait(), 3)
-    save, publish = code_store.save_progress, service._events.publish
+    save = code_store.save_progress
     attempted: list[tuple[CodeSession, ProgressChanges]] = []
-    published: list[tuple[str, JsonObject]] = []
 
     async def reject_terminal(
         session: CodeSession, revision: int, **values: Unpack[ProgressChanges]
@@ -2490,14 +2508,10 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
             raise CodeUnavailableError("Terminal commit failed")
         await save(session, revision, **values)
 
-    def observe(event: str, data: JsonObject) -> PublishedEvent:
-        published.append((event, data))
-        return publish(event, data)
-
     monkeypatch.setattr(code_store, "save_progress", reject_terminal)
-    monkeypatch.setattr(service._events, "publish", observe)
-    await connection.finish("turn-1")
-    await asyncio.wait_for(service.wait_idle(session.id), 3)
+    async with _published_events(service) as published:
+        await connection.finish("turn-1")
+        await asyncio.wait_for(service.wait_idle(session.id), 3)
     assert len(attempted) == 1
     candidate_session, values = attempted[0]
     assert candidate_session.revision == before.session.revision + 1
@@ -2515,11 +2529,11 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
     assert [item.text for item in owner.state.pending_items] == ["unsaved"]
     assert connection.closed
     assert len(published) > 0 and all(
-        event == "session.notice" for event, _ in published
+        event.event == "session.notice" for event in published
     )
     assert all(
-        data["run"] == require_present(before.run).model_dump(mode="json")
-        for _, data in published
+        event.data["run"] == require_present(before.run).model_dump(mode="json")
+        for event in published
     )
     with pytest.raises(CodeUnavailableError):
         await service.get_detail(session.id)
@@ -2559,9 +2573,8 @@ async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_v
     await packets.spawn()
     await second.text("turn-2", "reply", "pending")
     await asyncio.wait_for(flush_timer[0].wait(), 3)
-    save, publish = code_store.save_progress, service._events.publish
+    save = code_store.save_progress
     writes: list[tuple[CodeItem, ...]] = []
-    published: list[tuple[str, JsonObject]] = []
 
     async def observe_save(
         session: CodeSession, revision: int, **values: Unpack[ProgressChanges]
@@ -2574,33 +2587,32 @@ async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_v
             raise CodeUnavailableError("Review flush failed")
         await save(session, revision, **values)
 
-    def observe(event: str, data: JsonObject) -> PublishedEvent:
-        published.append((event, data))
-        return publish(event, data)
-
     monkeypatch.setattr(code_store, "save_progress", observe_save)
-    monkeypatch.setattr(service._events, "publish", observe)
-    await packets.review()
+    async with _published_events(service) as published:
+        await packets.review()
+        if fail:
+            await asyncio.wait_for(service.wait_idle(session.id), 3)
     assert len(writes) == 1
     assert {item.id for item in writes[0]} == {
         review.id,
         next(item.id for item in writes[0] if item.text == "pending"),
     }
     if fail:
-        await asyncio.wait_for(service.wait_idle(session.id), 3)
         assert second.closed
-        assert all(event != "item.updated" for event, _ in published)
-        assert published[-1][1]["active_review_ids"] == []
+        assert all(event.event != "item.updated" for event in published)
+        assert published[-1].data["active_review_ids"] == []
         assert {
             item.id for item in service._owners[session.id].state.pending_items
         } == {item.id for item in writes[0]}
     else:
-        assert [event for event, _ in published] == ["item.updated", "item.updated"]
-        assert [data["version"] for _, data in published] == [
+        assert [event.event for event in published] == ["item.updated", "item.updated"]
+        assert [event.data["version"] for event in published] == [
             before.version + 2,
             before.version + 3,
         ]
-        assert all(data["active_review_ids"] == [review.id] for _, data in published)
+        assert all(
+            event.data["active_review_ids"] == [review.id] for event in published
+        )
         assert next(item for item in writes[0] if item.id == review.id) == review
     monkeypatch.setattr(code_store, "save_progress", save)
 
