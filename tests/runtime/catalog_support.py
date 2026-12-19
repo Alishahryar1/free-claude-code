@@ -1,13 +1,56 @@
 """Wait for owned work in tests without imposing it on catalog consumers."""
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Never
 
 import pytest
 
+from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.async_rwlock import AsyncReadWriteLock
+from free_claude_code.core.openai_responses import OpenAIResponsesRequest
+from free_claude_code.providers.base import BaseProvider
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.providers.support import make_provider_config
+
+
+class CatalogProvider(BaseProvider):
+    """A provider with controllable model discovery and no inference support."""
+
+    def __init__(
+        self,
+        listing: frozenset[ProviderModelInfo]
+        | Exception
+        | Callable[[], Awaitable[frozenset[ProviderModelInfo]]] = frozenset(),
+    ) -> None:
+        super().__init__(
+            make_provider_config(api_key="test", base_url="https://provider.invalid/v1")
+        )
+        self.listing = listing
+        self.list_calls = 0
+        self.cleanup_calls = 0
+
+    async def cleanup(self) -> None:
+        self.cleanup_calls += 1
+
+    async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
+        self.list_calls += 1
+        if isinstance(self.listing, Exception):
+            raise self.listing
+        if callable(self.listing):
+            return await self.listing()
+        return self.listing
+
+    def stream_messages(self, request: MessagesRequest, call: ProviderCall) -> Never:
+        pytest.fail("Catalog discovery must not issue a Messages request")
+
+    def stream_responses(
+        self, request: OpenAIResponsesRequest, call: ProviderCall
+    ) -> Never:
+        pytest.fail("Catalog discovery must not issue a Responses request")
 
 
 async def finish_discovery(manager: ProviderRuntimeManager) -> None:

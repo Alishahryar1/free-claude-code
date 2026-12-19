@@ -3,7 +3,7 @@
 import asyncio
 import threading
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -17,14 +17,13 @@ from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
-from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.runtime.catalog_support import finish_discovery
+from tests.runtime.catalog_support import CatalogProvider, finish_discovery
 from tests.web_tools_support import StubWebToolsClient
 
 
@@ -42,14 +41,13 @@ def _settings() -> Settings:
 @pytest.mark.asyncio
 async def test_http_and_admin_serve_while_selected_catalog_is_held() -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(spec=BaseProvider)
 
     async def list_models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("one")})
 
-    provider.list_model_infos = AsyncMock(side_effect=list_models)
+    provider = CatalogProvider(list_models)
 
     manager = ProviderRuntimeManager(
         _settings(),
@@ -93,17 +91,14 @@ async def test_http_and_admin_serve_while_selected_catalog_is_held() -> None:
 @pytest.mark.asyncio
 async def test_independent_provider_and_cancelled_waiter_share_initialization() -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    slow, fast = MagicMock(spec=BaseProvider), MagicMock(spec=BaseProvider)
 
     async def slow_models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("slow")})
 
-    slow.list_model_infos = AsyncMock(side_effect=slow_models)
-    fast.list_model_infos = AsyncMock(
-        return_value=frozenset({ProviderModelInfo("one")})
-    )
+    slow = CatalogProvider(slow_models)
+    fast = CatalogProvider(frozenset({ProviderModelInfo("one")}))
 
     async def construct(
         provider_id: str,
@@ -111,7 +106,7 @@ async def test_independent_provider_and_cancelled_waiter_share_initialization() 
         _admission_registry: ProviderAdmissionRegistry,
         _api_key_number: int,
         _history_cache: HistoryModeCache,
-    ) -> MagicMock:
+    ) -> CatalogProvider:
         return slow if provider_id == "groq" else fast
 
     manager = ProviderRuntimeManager(
@@ -139,7 +134,7 @@ async def test_independent_provider_and_cancelled_waiter_share_initialization() 
         assert not waiting[1].done()
         release.set()
         assert await waiting[1] is slow
-        assert slow.list_model_infos.await_count == 1
+        assert slow.list_calls == 1
     finally:
         release.set()
         await asyncio.gather(*waiting, return_exceptions=True)
@@ -172,11 +167,7 @@ async def test_wait_timeout_does_not_cancel_initializer_and_settled_work_still_w
 async def test_failed_discovery_construction_recovers_in_same_generation(
     refresh: bool,
 ) -> None:
-    cleanup = AsyncMock()
-    provider = MagicMock(spec=BaseProvider, cleanup=cleanup)
-    provider.list_model_infos = AsyncMock(
-        return_value=frozenset({ProviderModelInfo("one")})
-    )
+    provider = CatalogProvider(frozenset({ProviderModelInfo("one")}))
     attempts = 0
 
     async def construct(
@@ -185,7 +176,7 @@ async def test_failed_discovery_construction_recovers_in_same_generation(
         _admission_registry: ProviderAdmissionRegistry,
         _api_key_number: int,
         _history_cache: HistoryModeCache,
-    ) -> MagicMock:
+    ) -> CatalogProvider:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
@@ -216,7 +207,7 @@ async def test_failed_discovery_construction_recovers_in_same_generation(
         assert attempts == 2
     finally:
         await manager.close()
-    cleanup.assert_awaited_once_with()
+    assert provider.cleanup_calls == 1
 
 
 @pytest.mark.asyncio
@@ -225,7 +216,7 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
     monkeypatch: pytest.MonkeyPatch, cancel: bool
 ) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(spec=BaseProvider)
+    provider = CatalogProvider()
     attempts = 0
     construction = None
 
@@ -235,7 +226,7 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
         _admission_registry: ProviderAdmissionRegistry,
         _api_key_number: int,
         _history_cache: HistoryModeCache,
-    ) -> MagicMock:
+    ) -> CatalogProvider:
         nonlocal attempts, construction
         attempts += 1
         if attempts == 1:
@@ -313,16 +304,16 @@ async def test_cancellation_drains_the_actual_worker() -> None:
 @pytest.mark.asyncio
 async def test_late_retired_discovery_cannot_replace_current_metadata() -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    providers = []
+    generations = 0
 
     def factory(
         settings: Settings,
         admission_registry: ProviderAdmissionRegistry,
         history_cache: object = None,
     ) -> ProviderRuntime:
-        provider = MagicMock(spec=BaseProvider)
-        providers.append(provider)
-        ordinal = len(providers)
+        nonlocal generations
+        generations += 1
+        ordinal = generations
 
         async def models() -> frozenset[ProviderModelInfo]:
             if ordinal == 1:
@@ -330,7 +321,7 @@ async def test_late_retired_discovery_cannot_replace_current_metadata() -> None:
                 await release.wait()
             return frozenset({ProviderModelInfo(f"model-{ordinal}")})
 
-        provider.list_model_infos = AsyncMock(side_effect=models)
+        provider = CatalogProvider(models)
 
         return ProviderRuntime(
             settings,
@@ -368,14 +359,13 @@ async def test_catalog_publication_exposes_configured_models_before_discovery(
     entered, release = asyncio.Event(), asyncio.Event()
     path = tmp_path / "catalog.json"
     path.write_text("prior complete catalog", encoding="utf-8")
-    provider = MagicMock(spec=BaseProvider)
 
     async def models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("new-model")})
 
-    provider.list_model_infos = AsyncMock(side_effect=models)
+    provider = CatalogProvider(models)
 
     manager = ProviderRuntimeManager(
         _settings(),
@@ -421,7 +411,6 @@ async def test_catalog_wait_follows_replacement(
         nonlocal count
         count += 1
         old = count == 1
-        provider = MagicMock(spec=BaseProvider)
 
         async def models() -> frozenset[ProviderModelInfo]:
             if old:
@@ -429,7 +418,7 @@ async def test_catalog_wait_follows_replacement(
                 await release.wait()
             return frozenset({ProviderModelInfo("old" if old else "current")})
 
-        provider.list_model_infos = AsyncMock(side_effect=models)
+        provider = CatalogProvider(models)
 
         return ProviderRuntime(
             settings,
@@ -481,14 +470,13 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
 ) -> None:
     existing_tasks = asyncio.all_tasks()
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(spec=BaseProvider)
 
     async def models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("one")})
 
-    provider.list_model_infos = AsyncMock(side_effect=models)
+    provider = CatalogProvider(models)
 
     manager = ProviderRuntimeManager(
         _settings(),

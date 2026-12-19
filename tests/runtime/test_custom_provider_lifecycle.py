@@ -9,6 +9,7 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.custom import CustomProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.runtime.test_provider_manager import FakeRuntime, RuntimeFactory
@@ -64,7 +65,7 @@ async def test_manual_inventory_is_immediate_and_does_not_construct_client() -> 
             for item in catalog.models
         )
         await manager.refresh_provider(ID)
-        factory.runtimes[0].provider.list_model_infos.assert_not_called()
+        assert factory.runtimes[0].provider.list_calls == 0
     finally:
         await manager.close()
 
@@ -80,11 +81,10 @@ async def test_changed_endpoint_cannot_inherit_catalog_but_rename_can() -> None:
     def blocked(
         settings: Settings,
         admission_registry: ProviderAdmissionRegistry,
-        history_cache: object = None,
+        history_cache: HistoryModeCache,
     ) -> FakeRuntime:
-        runtime = factory(settings, admission_registry)
-        assert isinstance(runtime, FakeRuntime)
-        runtime.provider.list_model_infos.side_effect = wait
+        runtime = factory(settings, admission_registry, history_cache)
+        runtime.provider.listing = wait
         return runtime
 
     manager = ProviderRuntimeManager(settings(), runtime_factory=blocked)

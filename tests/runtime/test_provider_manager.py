@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import MutableMapping
-from typing import cast, override
+from typing import Never, override
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
@@ -13,24 +13,34 @@ from free_claude_code.application.ports import ModelCatalogPort
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
+from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.mock_calls import keyword_arguments, positional_arguments
 from tests.providers.support import bound_controller
-from tests.runtime.catalog_support import finish_discovery, finish_publication
+from tests.runtime.catalog_support import (
+    CatalogProvider,
+    finish_discovery,
+    finish_publication,
+)
 
 
 class FakeRuntime(ProviderRuntime):
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    def __init__(
+        self,
+        settings: Settings,
+        admission_registry: ProviderAdmissionRegistry,
+        history_cache: HistoryModeCache,
+    ) -> None:
+        super().__init__(settings, admission_registry, history_cache)
         self.cleanup_calls = 0
         self.cleanup_error: Exception | None = None
         self.cleanup_started: asyncio.Event | None = None
         self.cleanup_release: asyncio.Event | None = None
-        self.provider = MagicMock()
-        self.provider.list_model_infos = AsyncMock(return_value=frozenset())
+        self.provider = CatalogProvider()
 
     @override
     def is_cached(self, provider_id: str, api_key_number: int = 1) -> bool:
@@ -42,7 +52,7 @@ class FakeRuntime(ProviderRuntime):
     ) -> BaseProvider:
         if provider_id in {"lmstudio", "llamacpp", "ollama"}:
             raise ConnectionError("Local fixture is offline")
-        return cast(BaseProvider, self.provider)
+        return self.provider
 
     @override
     async def cleanup(self) -> None:
@@ -63,12 +73,12 @@ class RuntimeFactory:
     def __call__(
         self,
         settings: Settings,
-        admission_registry: object,
-        history_cache: object = None,
-    ) -> ProviderRuntime:
+        admission_registry: ProviderAdmissionRegistry,
+        history_cache: HistoryModeCache,
+    ) -> FakeRuntime:
         if self.error is not None:
             raise self.error
-        runtime = FakeRuntime(settings)
+        runtime = FakeRuntime(settings, admission_registry, history_cache)
         self.runtimes.append(runtime)
         return runtime
 
@@ -104,7 +114,7 @@ async def test_discovery_error_follows_attempt_and_generation_without_losing_cac
     manager = ProviderRuntimeManager(settings, runtime_factory=factory)
     provider = factory.runtimes[0].provider
     manager.cache_model_infos("nvidia_nim", {ProviderModelInfo("one")})
-    provider.list_model_infos.side_effect = httpx2.ProxyError("secret-canary")
+    provider.listing = httpx2.ProxyError("secret-canary")
     try:
         with patch(
             "free_claude_code.runtime.provider_manager.logger.warning"
@@ -124,7 +134,7 @@ async def test_discovery_error_follows_attempt_and_generation_without_losing_cac
             await release.wait()
             return frozenset({ProviderModelInfo("two")})
 
-        provider.list_model_infos.side_effect = held
+        provider.listing = held
         refresh = asyncio.create_task(manager.refresh_provider("nvidia_nim"))
         await entered.wait()
         local_states = dict.fromkeys(("lmstudio", "llamacpp", "ollama"), "unavailable")
@@ -139,7 +149,7 @@ async def test_discovery_error_follows_attempt_and_generation_without_losing_cac
             "nvidia_nim": "ready",
             **local_states,
         }
-        provider.list_model_infos.side_effect = httpx2.ProxyError("secret-canary")
+        provider.listing = httpx2.ProxyError("secret-canary")
         await manager.refresh_provider("nvidia_nim")
         await manager.replace(settings, commit=AsyncMock())
         assert manager.catalog_status()["provider_errors"] == {}
@@ -192,14 +202,16 @@ async def test_custom_tail_edit_preserves_metadata_and_first_key_change_evicts_i
             }
         )
 
-    async def held_models() -> None:
-        await asyncio.Event().wait()
+    async def held_models() -> Never:
+        await asyncio.Future[Never]()
 
     def factory(
-        config: Settings, registry: object, history_cache: object = None
+        config: Settings,
+        registry: ProviderAdmissionRegistry,
+        history_cache: HistoryModeCache,
     ) -> FakeRuntime:
-        runtime = FakeRuntime(config)
-        runtime.provider.list_model_infos = AsyncMock(side_effect=held_models)
+        runtime = FakeRuntime(config, registry, history_cache)
+        runtime.provider.listing = held_models
         return runtime
 
     manager = ProviderRuntimeManager(
@@ -233,10 +245,8 @@ async def test_connected_provider_refresh_and_eviction_are_targeted() -> None:
         runtime_factory=factory,
         connected_provider_ids=lambda: tuple(connected),
     )
-    factory.runtimes[0].provider.list_model_infos = AsyncMock(
-        return_value=frozenset(
-            {ProviderModelInfo(model_id="gpt-visible", supports_thinking=True)}
-        )
+    factory.runtimes[0].provider.listing = frozenset(
+        {ProviderModelInfo(model_id="gpt-visible", supports_thinking=True)}
     )
 
     connected.add("openai")
@@ -262,9 +272,7 @@ async def test_catalog_publication_tracks_warm_refresh_and_direct_cache() -> Non
         runtime_factory=factory,
         model_catalog_publisher=publisher,
     )
-    factory.runtimes[0].provider.list_model_infos = AsyncMock(
-        return_value=frozenset({ProviderModelInfo("warm-model")})
-    )
+    factory.runtimes[0].provider.listing = frozenset({ProviderModelInfo("warm-model")})
 
     await manager.refresh_model_list_cache()
     await finish_publication(manager)
@@ -293,9 +301,7 @@ async def test_failed_startup_discovery_still_ensures_a_fresh_catalog() -> None:
         runtime_factory=factory,
         model_catalog_publisher=publisher,
     )
-    factory.runtimes[0].provider.list_model_infos = AsyncMock(
-        side_effect=RuntimeError("upstream unavailable")
-    )
+    factory.runtimes[0].provider.listing = RuntimeError("upstream unavailable")
 
     result = await manager.refresh_model_list_cache()
 
@@ -321,8 +327,8 @@ async def test_catalog_publication_tracks_connected_account_changes() -> None:
     await finish_publication(manager)
     publisher.events.clear()
     publisher.snapshots.clear()
-    factory.runtimes[0].provider.list_model_infos = AsyncMock(
-        return_value=frozenset({ProviderModelInfo("gpt-connected")})
+    factory.runtimes[0].provider.listing = frozenset(
+        {ProviderModelInfo("gpt-connected")}
     )
 
     connected.add("openai")
@@ -369,8 +375,7 @@ async def test_catalog_publication_tracks_replacement_and_its_refresh() -> None:
 async def test_catalog_publication_failure_is_warning_only_and_secret_safe() -> None:
     factory = RuntimeFactory()
     secret = "private-catalog-write-detail"
-    publisher = MagicMock()
-    publisher.publish.side_effect = PermissionError(secret)
+    publisher = MagicMock(publish=MagicMock(side_effect=PermissionError(secret)))
     manager = ProviderRuntimeManager(
         _settings("nvidia_nim/one"),
         runtime_factory=factory,
@@ -441,13 +446,12 @@ async def test_replacement_keeps_leased_generation_open_until_final_release() ->
 async def test_hot_replacement_shares_admission_and_retires_clients() -> None:
     first_settings = _settings("nvidia_nim/one")
     second_settings = _settings("nvidia_nim/two")
-    clients: list[MagicMock] = []
+    client_closes: list[AsyncMock] = []
 
     def create_client(*_args: object, **_kwargs: object) -> MagicMock:
-        client = MagicMock()
-        client.close = AsyncMock()
-        clients.append(client)
-        return client
+        close = AsyncMock()
+        client_closes.append(close)
+        return MagicMock(close=close)
 
     with patch(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
@@ -471,17 +475,17 @@ async def test_hot_replacement_shares_admission_and_retires_clients() -> None:
                 old_provider._admission
             )
             assert (await old_lease.resolve_provider("nvidia_nim")) is old_provider
-            clients[0].close.assert_not_awaited()
+            client_closes[0].assert_not_awaited()
 
             await new_lease.release()
             await old_lease.release()
 
-            clients[0].close.assert_awaited_once()
-            clients[1].close.assert_not_awaited()
+            client_closes[0].assert_awaited_once()
+            client_closes[1].assert_not_awaited()
             refresh.assert_awaited_once()
             await manager.close()
 
-        clients[1].close.assert_awaited_once()
+        client_closes[1].assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -975,7 +979,7 @@ async def test_generation_lease_keeps_its_model_metadata_after_replacement() -> 
             )
         },
     )
-    factory.runtimes[0].provider.list_model_infos.return_value = frozenset(
+    factory.runtimes[0].provider.listing = frozenset(
         {
             ProviderModelInfo(
                 "old-model", context_window_tokens=32_000, max_output_tokens=4_096
@@ -990,7 +994,7 @@ async def test_generation_lease_keeps_its_model_metadata_after_replacement() -> 
         commit=AsyncMock(),
     )
 
-    factory.runtimes[-1].provider.list_model_infos.return_value = frozenset(
+    factory.runtimes[-1].provider.listing = frozenset(
         {ProviderModelInfo("old-model", max_output_tokens=16384)}
     )
     new_lease = await manager.acquire()

@@ -1,6 +1,5 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 from typing import override
@@ -14,15 +13,11 @@ from free_claude_code.application.connected_accounts import (
 )
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.admin.credentials import CredentialSubmission
 from free_claude_code.config.admin.persistence import PreparedAdminUpdate
 from free_claude_code.config.api_keys import normalize_api_keys
 from free_claude_code.config.loader import ManagedConfigSnapshot, settings_from_env
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.openai_responses import OpenAIResponsesRequest
-from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.messaging.command_context import StopOutcome
 from free_claude_code.messaging.platforms.ports import (
     InboundMessageHandler,
@@ -39,7 +34,7 @@ from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.providers.support import make_provider_config
+from tests.runtime.catalog_support import CatalogProvider
 
 
 class TrackingRuntime(ProviderRuntime):
@@ -56,43 +51,6 @@ class TrackingRuntime(ProviderRuntime):
     async def cleanup(self) -> None:
         self.cleanup_calls += 1
         await super().cleanup()
-
-
-class AdminModelProvider(BaseProvider):
-    def __init__(
-        self,
-        model_infos: frozenset[ProviderModelInfo] = frozenset(),
-        *,
-        error: Exception | None = None,
-    ) -> None:
-        super().__init__(
-            make_provider_config(
-                api_key="test",
-                base_url="https://provider.invalid/v1",
-            )
-        )
-        self._model_infos = model_infos
-        self._error = error
-
-    async def cleanup(self) -> None:
-        return None
-
-    async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
-        if self._error is not None:
-            raise self._error
-        return self._model_infos
-
-    async def stream_messages(
-        self, request: MessagesRequest, call: ProviderCall
-    ) -> AsyncIterator[StreamOutput]:
-        if False:
-            yield StreamOutput(("",))
-
-    async def stream_responses(
-        self, request: OpenAIResponsesRequest, call: ProviderCall
-    ) -> AsyncIterator[StreamOutput]:
-        if False:
-            yield StreamOutput(("",))
 
 
 class TrackingFactory:
@@ -253,7 +211,7 @@ def _runtime_with_admin_provider(
 
 @pytest.mark.asyncio
 async def test_provider_check_caches_and_returns_sorted_models() -> None:
-    provider = AdminModelProvider(
+    provider = CatalogProvider(
         frozenset(
             {
                 ProviderModelInfo("vendor/model-b"),
@@ -278,8 +236,8 @@ async def test_provider_check_caches_and_returns_sorted_models() -> None:
 
 @pytest.mark.asyncio
 async def test_provider_check_returns_stable_failure_for_application_error() -> None:
-    provider = AdminModelProvider(
-        error=ApplicationUnavailableError(
+    provider = CatalogProvider(
+        ApplicationUnavailableError(
             "NVIDIA_NIM_API_KEY is not set. Add it in the Admin UI."
         )
     )
@@ -301,9 +259,7 @@ async def test_provider_check_never_returns_unrecognized_credentials(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     secret = "CREDENTIAL[unrecognized-format-987654321]"
-    provider = AdminModelProvider(
-        error=RuntimeError(f"Provider rejected credential {secret}")
-    )
+    provider = CatalogProvider(RuntimeError(f"Provider rejected credential {secret}"))
     runtime, manager = _runtime_with_admin_provider(provider)
 
     with caplog.at_level(logging.WARNING):
@@ -1263,7 +1219,7 @@ async def test_folder_picker_is_stopped_before_http_shutdown_drains(
 
     from free_claude_code.cli.uvicorn_server import RuntimeServer
 
-    runtime, _manager = _runtime_with_admin_provider(AdminModelProvider())
+    runtime, _manager = _runtime_with_admin_provider(CatalogProvider())
     started = asyncio.Event()
     signals = []
 
