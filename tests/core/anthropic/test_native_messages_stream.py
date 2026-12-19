@@ -15,7 +15,7 @@ from free_claude_code.core.anthropic.sse_aggregation import (
     aggregate_anthropic_sse_to_message,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
-from tests.wire_payload import object_payload
+from tests.wire_payload import object_array, object_payload
 
 _START: JsonObject = {
     "type": "message_start",
@@ -81,7 +81,11 @@ async def test_native_citations_survive_block_completion_and_fragmented_aggregat
 
     message, error, complete = await aggregate_anthropic_sse_to_message(stream())
     assert complete and error is None
-    assert message["content"][0]["citations"] == [citation]
+    assert message["id"] == "upstream-id"
+    assert message["model"] == "public"
+    assert message["native_extension"] == "kept"
+    assert message["usage"] == {"input_tokens": 3, "output_tokens": 2}
+    assert object_array(message["content"])[0]["citations"] == [citation]
 
 
 def test_relay_preserves_native_identity_and_extensions_without_mutating_input() -> (
@@ -272,4 +276,4 @@ async def test_zero_argument_tool_resolves_empty_json_delta_to_start_input() -> 
 
     message, error, complete = await aggregate_anthropic_sse_to_message(stream())
     assert complete and error is None
-    assert message["content"][0]["input"] == {}
+    assert object_array(message["content"])[0]["input"] == {}

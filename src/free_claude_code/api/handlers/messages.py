@@ -336,7 +336,7 @@ class MessagesHandler:
         )
 
 
-def _stream_error_fields(error: dict[str, object]) -> tuple[str, str]:
+def _stream_error_fields(error: Mapping[str, object]) -> tuple[str, str]:
     raw_type = error.get("type")
     error_type = (
         raw_type.strip()

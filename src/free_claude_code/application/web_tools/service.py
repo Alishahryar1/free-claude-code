@@ -35,7 +35,12 @@ from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.gemini.web_search_replay import signed_gemini_turn
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    json_array,
+    json_object,
+)
 from free_claude_code.core.stream_output import (
     CompletedCall,
     StreamOutput,
@@ -165,7 +170,12 @@ class WebToolService:
         )
         if stream_error is not None:
             raise _execution_failure_from_stream_error(stream_error)
-        tool_calls = _tool_calls(message)
+        message_content = json_array(message["content"])
+        tool_calls = [
+            block
+            for block in message_content
+            if isinstance(block, dict) and block.get("type") == "tool_use"
+        ]
         if tool_calls and stop_reason != "tool_use":
             raise _protocol_failure(
                 "Upstream model returned tool candidates without a tool-use stop.",
@@ -222,8 +232,7 @@ class WebToolService:
             for packet in packets:
                 yield packet
             return
-        provider_usage = _provider_usage(message)
-        message_content: list[JsonObject] = message["content"]
+        provider_usage = json_object(message["usage"])
         preserve_signed_turn = (
             bool(client_calls) and signed_gemini_turn(message_content) is not None
         )
@@ -474,19 +483,7 @@ def _without_tool_candidates(chunks: Iterable[str]) -> Iterator[StreamOutput]:
         yield StreamOutput((format_sse_event(event.event, data),))
 
 
-def _tool_calls(message: Mapping[str, object]) -> list[dict[str, object]]:
-    content = message.get("content")
-    if not isinstance(content, list):
-        return []
-    calls: list[dict[str, object]] = []
-    for block in content:
-        if not isinstance(block, dict) or block.get("type") != "tool_use":
-            continue
-        calls.append({str(key): value for key, value in block.items()})
-    return calls
-
-
-def _search_query(arguments: object, *, request_id: str) -> str:
+def _search_query(arguments: JsonValue, *, request_id: str) -> str:
     if not isinstance(arguments, dict) or set(arguments) != {"query"}:
         raise _protocol_failure(
             "Upstream model returned malformed arguments for automatic WebSearch.",
@@ -499,13 +496,6 @@ def _search_query(arguments: object, *, request_id: str) -> str:
             request_id=request_id,
         )
     return query.strip()
-
-
-def _provider_usage(message: Mapping[str, object]) -> dict[str, object]:
-    usage = message.get("usage")
-    if not isinstance(usage, dict):
-        return {}
-    return {str(key): value for key, value in usage.items()}
 
 
 def _integer_field(values: Mapping[str, object], key: str) -> int | None:
