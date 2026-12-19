@@ -188,8 +188,6 @@ class MessageTreeGraph:
     @classmethod
     def from_snapshot(cls, snapshot: TreeSnapshot) -> MessageTreeGraph:
         root_data = snapshot.nodes[snapshot.root_id]
-        if not isinstance(root_data, dict):
-            raise ValueError("Tree snapshot contains an invalid root node")
         if node_scope_from_snapshot(root_data) not in (None, snapshot.scope):
             raise ValueError("Tree snapshot contains a cross-scope node")
         root_node = node_from_snapshot(root_data, snapshot.scope)
@@ -202,8 +200,6 @@ class MessageTreeGraph:
         for snapshot_node_id, node_data in snapshot.nodes.items():
             if snapshot_node_id == snapshot.root_id:
                 continue
-            if not isinstance(node_data, dict):
-                raise ValueError("Tree snapshot contains an invalid node")
             if node_scope_from_snapshot(node_data) not in (None, snapshot.scope):
                 raise ValueError("Tree snapshot contains a cross-scope node")
             node = node_from_snapshot(node_data, snapshot.scope)

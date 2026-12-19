@@ -2,7 +2,7 @@ import asyncio
 import json
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import closing, suppress
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -26,6 +26,7 @@ from free_claude_code.runtime.sqlite_database import (
     required_column,
 )
 from tests.assertions import require_present
+from tests.wire_payload import object_payload
 
 pytestmark = pytest.mark.asyncio
 
@@ -50,7 +51,7 @@ def tree(
 
 
 @pytest_asyncio.fixture
-async def storage(tmp_path: Path):
+async def storage(tmp_path: Path) -> AsyncIterator[SQLiteMessagingStore]:
     database = SQLiteDatabase(tmp_path / "fcc.db", tmp_path / "code.lock")
     await database.start()
     try:
@@ -140,7 +141,7 @@ async def test_pending_import_keeps_restart_repair_information(
     ]["state"] == "in_progress"
 
 
-def pending_to_legacy(snapshot: TreeSnapshot):
+def pending_to_legacy(snapshot: TreeSnapshot) -> JsonObject:
     return {"trees": {snapshot.root_id: snapshot.to_json()}}
 
 
@@ -170,9 +171,9 @@ async def test_historical_formats_and_message_log_preserve_resume_and_order(
     storage: SQLiteMessagingStore, tmp_path: Path, wrapped: bool, dictionary: bool
 ) -> None:
     original = tree()
+    original.nodes["root"]["incoming"] = {"platform": "telegram", "chat_id": "chat"}
     legacy = original.to_json()
     del legacy["scope"]
-    legacy["nodes"]["root"]["incoming"] = {"platform": "telegram", "chat_id": "chat"}
     trees = {"old": legacy} if dictionary else [legacy]
     conversation: JsonObject = {"trees": trees}
     payload: JsonObject = {"conversation": conversation} if wrapped else conversation
@@ -291,7 +292,7 @@ def _receipt_count(connection: sqlite3.Connection) -> int:
     return required_column(row, 0, int)
 
 
-async def import_receipt(database: SQLiteDatabase):
+async def import_receipt(database: SQLiteDatabase) -> dict[str, object]:
     def read(connection: sqlite3.Connection) -> dict[str, object]:
         row = query_rows(connection, "SELECT * FROM messaging_legacy_import").fetchone()
         assert row is not None
@@ -318,25 +319,29 @@ async def test_import_rejects_storage_invalid_tree_without_reserving_references(
     storage: SQLiteMessagingStore, tmp_path: Path, field: str, value: str
 ) -> None:
     before, after = tree(root="before"), tree(root="after")
-    invalid = tree(root=value if field == "root_id" else "bad").to_json()
-    root: str = invalid["root_id"]
+    root = value if field == "root_id" else "bad"
+    invalid = tree(
+        platform=value if field == "platform" else "telegram",
+        chat=value if field == "chat_id" else "chat",
+        root=root,
+    )
     child = value if field == "node_id" else "child"
-    invalid["nodes"][child] = {
+    invalid.nodes[child] = {
         "node_id": child,
         "parent_id": root,
-        "parent_reference_id": invalid["nodes"][root]["status_message_id"],
+        "parent_reference_id": invalid.nodes[root]["status_message_id"],
         "status_message_id": "shared-reference",
         "state": "completed",
         "session_id": "native-child",
     }
-    if field in {"platform", "chat_id"}:
-        invalid["scope"][field] = value
-    elif field not in {"root_id", "node_id"}:
-        invalid["nodes"][child][field] = value
+    if field not in {"root_id", "node_id", "platform", "chat_id"}:
+        invalid.nodes[child][field] = value
     # A rejected tree must not claim a reference needed by a later valid tree.
     after.nodes["after"]["status_message_id"] = "shared-reference"
     source = tmp_path / "sessions.json"
-    original = json.dumps({"trees": [before.to_json(), invalid, after.to_json()]})
+    original = json.dumps(
+        {"trees": [before.to_json(), invalid.to_json(), after.to_json()]}
+    )
     source.write_text(original)
 
     assert await import_legacy(storage.database, source)
@@ -416,19 +421,26 @@ async def test_import_message_storage_validation_and_successful_duplicate_owners
     assert receipt["skipped"] == int(rejected)
 
 
-@pytest.mark.parametrize("last_invalid", [False, True])
+@pytest.mark.parametrize("damage", [None, "session", "node"])
 async def test_import_last_tree_identity_wins_even_when_unrecoverable(
-    storage: SQLiteMessagingStore, tmp_path: Path, last_invalid: bool
+    storage: SQLiteMessagingStore, tmp_path: Path, damage: str | None
 ) -> None:
     first, last = tree(), tree()
-    last.nodes["root"]["session_id"] = "\ud800" if last_invalid else "last-session"
+    last.nodes["root"]["session_id"] = (
+        "\ud800" if damage == "session" else "last-session"
+    )
+    record = last.to_json()
+    if damage == "node":
+        object_payload(record["nodes"])["root"] = None
     source = tmp_path / "sessions.json"
-    source.write_text(json.dumps({"trees": [first.to_json(), last.to_json()]}))
+    source.write_text(json.dumps({"trees": [first.to_json(), record]}))
     assert await import_legacy(storage.database, source)
     assert (await storage.load_conversation_snapshot()).trees == (
-        {} if last_invalid else {last.identity: last}
+        {last.identity: last} if damage is None else {}
     )
-    assert (await import_receipt(storage.database))["skipped"] == 1 + int(last_invalid)
+    assert (await import_receipt(storage.database))["skipped"] == 1 + int(
+        damage is not None
+    )
     await storage.commit_trees((tree(root="fresh"),))
 
 

@@ -7,7 +7,7 @@ from free_claude_code.messaging.trees.graph import MessageTreeGraph
 from free_claude_code.messaging.trees.node import MessageNode, MessageState
 from free_claude_code.messaging.trees.queue import MessageNodeQueue
 from free_claude_code.messaging.trees.snapshot import (
-    TreeSnapshot,
+    ConversationSnapshot,
     node_from_snapshot,
     node_to_snapshot,
 )
@@ -163,9 +163,9 @@ def test_graph_reference_subtree_can_remove_exact_nodes_and_status_lookups() -> 
 
 
 def test_tree_snapshot_rejects_invalid_wire_shapes() -> None:
-    assert TreeSnapshot.from_json(None) is None
-    assert TreeSnapshot.from_json({"root_id": "root", "nodes": []}) is None
-    assert TreeSnapshot.from_json({"nodes": {}}) is None
+    assert ConversationSnapshot.from_legacy_trees(
+        [None, {"root_id": "root", "nodes": []}, {"nodes": {}}]
+    ).is_empty
 
 
 def test_node_queue_is_unique_fifo_and_supports_atomic_removal() -> None:
