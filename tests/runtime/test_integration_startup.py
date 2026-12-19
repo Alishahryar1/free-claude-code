@@ -456,12 +456,15 @@ async def test_desktop_startup_rotates_selected_profile_and_disconnect_stays_off
     runtime: ApplicationRuntime,
 ) -> None:
     root = desktop.config_root()
-    desktop.configure(
-        root,
-        "http://localhost:9999",
-        "old-token",
-        True,
-        disconnect_path=claude_desktop_disconnect_path(),
+    assert (
+        desktop.configure(
+            root,
+            "http://localhost:9999",
+            "old-token",
+            True,
+            disconnect_path=claude_desktop_disconnect_path(),
+        )["connected"]
+        is True
     )
     profile = root / "configLibrary" / f"{desktop.FCC_ID}.json"
     config = decode_object(profile.read_text())

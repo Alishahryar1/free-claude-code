@@ -57,11 +57,11 @@ def test_missing_file_noops_and_unset_model(tmp_path: Path) -> None:
     assert result == {"connected": True, "paths": {"codex_config": str(path.resolve())}}
     assert "model" not in tomllib.loads(path.read_text())
     before = path.stat().st_mtime_ns
-    operate(path, True)
+    assert operate(path, True)["connected"] is True
     assert path.stat().st_mtime_ns == before
-    operate(path, False)
+    assert operate(path, False)["connected"] is False
     before = path.stat().st_mtime_ns
-    operate(path, False)
+    assert operate(path, False)["connected"] is False
     assert path.stat().st_mtime_ns == before
 
 
@@ -70,13 +70,13 @@ def test_inline_tables_merge_without_losing_extra_values(tmp_path: Path) -> None
     _ = path.write_text(
         'model_providers = {fcc = {name = "Old", extra = 7, auth = {command = "old", keep = true}}, other = {name = "Other"}} # Keep comment\n'
     )
-    operate(path, True)
+    assert operate(path, True)["connected"] is True
     data = tomllib.loads(path.read_text())
     assert data["model_providers"]["fcc"]["extra"] == 7
     assert data["model_providers"]["fcc"]["auth"]["keep"] is True
     assert "# Keep comment" in path.read_text()
     assert operate(path)["connected"] is True
-    operate(path, False)
+    assert operate(path, False)["connected"] is False
     assert tomllib.loads(path.read_text())["model_providers"] == {
         "other": {"name": "Other"}
     }
@@ -171,7 +171,7 @@ def test_changed_connection_fields_are_detected(
     tmp_path: Path, old: str, new: str
 ) -> None:
     path = tmp_path / "config.toml"
-    operate(path, True)
+    assert operate(path, True)["connected"] is True
     content = path.read_text()
     assert old in content
     _ = path.write_text(content.replace(old, new))
@@ -182,13 +182,13 @@ def test_disconnect_keeps_global_selections_for_another_provider(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "config.toml"
-    operate(path, True)
+    assert operate(path, True)["connected"] is True
     _ = path.write_text(
         path.read_text()
         .replace('model_provider = "fcc"', 'model_provider = "other"')
         .replace("catalog.json", "other.json")
     )
-    operate(path, False)
+    assert operate(path, False)["connected"] is False
     data = tomllib.loads(path.read_text())
     assert data["model_provider"] == "other"
     catalog_path: str = data["model_catalog_json"]
@@ -246,7 +246,7 @@ def test_symlink_unicode_and_path_display(tmp_path: Path) -> None:
     )
     assert path.is_symlink()
     assert tomllib.loads(target.read_text(encoding="utf-8"))["model"] == "模型"
-    operate(path, False)
+    assert operate(path, False)["connected"] is False
     assert path.is_symlink()
     assert "# Keep 😀" in target.read_text(encoding="utf-8")
 

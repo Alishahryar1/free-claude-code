@@ -71,7 +71,10 @@ async def runtime(request: pytest.FixtureRequest) -> AsyncIterator[ApplicationRu
         transcriber=None,
     )
     if getattr(request, "param", False):
-        vscode.configure(vscode.config_path(), "http://127.0.0.1:1", "old", ())
+        assert (
+            vscode.configure(vscode.config_path(), "http://127.0.0.1:1", "old", ())
+            is True
+        )
     await app.start()
     try:
         yield app

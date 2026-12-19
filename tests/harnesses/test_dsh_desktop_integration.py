@@ -119,7 +119,7 @@ def test_connect_status_disconnect_and_reconnect(home: Path) -> None:
 def test_status_requires_all_fcc_keys_and_connect_replaces_them(
     home: Path, field: str
 ) -> None:
-    connect(home)
+    assert connect(home)["connected"] is True
     patch = home / "profiles/desktop/cordis.patch.yml"
     credentials = home / ".credentials.yaml"
     rows = read(patch)
@@ -145,7 +145,7 @@ def test_status_requires_all_fcc_keys_and_connect_replaces_them(
 
 
 def test_status_compares_current_catalog_url_and_token(home: Path) -> None:
-    connect(home)
+    assert connect(home)["connected"] is True
     for url, token, models in [
         (URL + "-changed", TOKEN, catalog()),
         (URL, "rotated", catalog()),
@@ -178,13 +178,13 @@ def test_other_settings_accounts_comments_tags_and_peer_files_are_preserved(
     peer.parent.mkdir()
     _ = peer.write_text("unreadable unrelated profile, even if it names " + REF)
     before = object_array(read(patch))
-    connect(home)
-    connect(home, token="rotated", model="fixture/new")
+    assert connect(home)["connected"] is True
+    assert connect(home, token="rotated", model="fixture/new")["connected"] is True
     assert object_payload(read(credentials))["refs"] == {
         "OTHER_KEY": "keep-secret",
         REF: "rotated",
     }
-    desktop.disconnect(home)
+    assert desktop.disconnect(home)["connected"] is False
     after = object_array(read(patch))
     assert after[1] == before[1]
     previous = object_payload(before[0]["config"])["computed"]
@@ -224,7 +224,7 @@ def test_disconnect_removes_all_fcc_copies_and_preserves_other_default(
         }
     )
     write(patch, rows)
-    desktop.disconnect(home)
+    assert desktop.disconnect(home)["connected"] is False
     assert ROUTE not in patch.read_text()
     assert config(read(patch), "agent-default-model") == {
         "provider": "other",
@@ -237,7 +237,7 @@ def test_partial_write_is_disconnected_and_connect_can_repair(
     home: Path, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     if operation == "disconnect":
-        connect(home)
+        assert connect(home)["connected"] is True
     original = dsh_files.write_yaml
 
     def fail(
@@ -297,7 +297,7 @@ def test_connect_honors_native_profile_lock(
 def test_refresh_replaces_old_derived_timeout_and_preserves_other_settings(
     home: Path,
 ) -> None:
-    connect(home)
+    assert connect(home)["connected"] is True
     patch = home / "profiles/desktop/cordis.patch.yml"
     rows = read(patch)
     llm = config(rows, "llm-pi-ai")

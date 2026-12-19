@@ -289,11 +289,14 @@ def test_complete_report_reads_real_files_without_mutation(
     settings = store.read().settings
     assert settings.proxy_auth_token == "managed-secret"
     claude = diagnostics.claude_integration
-    claude.configure(
-        claude.settings_path(),
-        local_proxy_root_url(settings),
-        settings.proxy_auth_token,
-        connected=True,
+    assert (
+        claude.configure(
+            claude.settings_path(),
+            local_proxy_root_url(settings),
+            settings.proxy_auth_token,
+            connected=True,
+        )["connected"]
+        is True
     )
     copilot_path = paths.github_copilot_auth_path()
     copilot_path.parent.mkdir(parents=True)

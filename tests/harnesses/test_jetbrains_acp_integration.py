@@ -232,7 +232,10 @@ def test_status_and_disconnect_do_not_discover_or_run_programs(
 ) -> None:
     config, registry, systems = files
     install(registry, systems)
-    jb.configure(config, "http://localhost:8082", "token", True)
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
     monkeypatch.setattr(jb, "registry_path", lambda: pytest.fail("registry access"))
 
     def replace_run(*a: object, **k: object) -> Never:
@@ -252,7 +255,10 @@ def test_unusable_installation_preserves_connected_entry(
 ) -> None:
     config, registry, systems = files
     _, script = install(registry, systems)
-    jb.configure(config, "http://localhost:8082", "token", True)
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
     before = config.read_bytes()
     package = script.parent.parent / "package.json"
     metadata = decode_object(package.read_text())
@@ -304,7 +310,10 @@ def test_platform_layout_and_launch(
     assert system_root() == tmp_path / cache / "JetBrains"
     config, registry, systems = files
     node, script = install(registry, systems)
-    jb.configure(config, "http://localhost:8082", "token", True)
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
     entry = object_payload(decode_object(config.read_text())["agent_servers"])[
         "Claude Code (FCC)"
     ]
@@ -317,7 +326,10 @@ def test_previous_ide_is_preferred_and_system_node_is_fallback(
 ) -> None:
     config, registry, systems = files
     node, script = install(registry, systems, ide="Z IDE")
-    jb.configure(config, "http://localhost:8082", "token", True)
+    assert (
+        jb.configure(config, "http://localhost:8082", "token", True)["connected"]
+        is True
+    )
     install(registry, systems, ide="A IDE")
     assert not jb.refresh_connected(config, "http://localhost:8082", "token")
     system = config.parent / "system node.exe"

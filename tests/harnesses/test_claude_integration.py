@@ -28,7 +28,7 @@ def test_vscode_operations_preserve_global_state(tmp_path: Path) -> None:
     saved = state_path.read_bytes()
     modified = state_path.stat().st_mtime_ns
     assert operate(path) == {"connected": True}
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert state_path.stat().st_mtime_ns == modified
     assert operate(path, False) == {"connected": False}
     assert state_path.read_bytes() == saved
@@ -40,10 +40,10 @@ def test_connection_is_independent_of_onboarding(
 ) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     _ = state_path.write_text(json.dumps({"hasCompletedOnboarding": flag}))
     assert operate(path) == {"connected": True}
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert json.loads(state_path.read_text())["hasCompletedOnboarding"] == flag
     assert operate(path) == {"connected": True}
 
@@ -51,12 +51,12 @@ def test_connection_is_independent_of_onboarding(
 def test_vscode_operations_do_not_create_global_state(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert operate(path) == {"connected": True}
     assert not state_path.exists()
     assert operate(path, False) == {"connected": False}
     assert not state_path.exists()
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert not state_path.exists()
 
 
@@ -66,7 +66,7 @@ def test_invalid_global_state_does_not_affect_vscode(
 ) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     settings_before = path.read_bytes()
     _ = state_path.write_text(source)
     for action in (None, True):
@@ -175,14 +175,14 @@ def test_missing_file_and_idempotent_operations(tmp_path: Path) -> None:
     assert operate(path) == {"connected": False}
     assert operate(path, False) == {"connected": False}
     assert not path.parent.exists()
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     before = path.stat().st_mtime_ns
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert path.stat().st_mtime_ns == before
-    operate(path, False)
+    assert operate(path, False) == {"connected": False}
     assert json.loads(path.read_text()) == {}
     before = path.stat().st_mtime_ns
-    operate(path, False)
+    assert operate(path, False) == {"connected": False}
     assert path.stat().st_mtime_ns == before
 
 
@@ -193,7 +193,7 @@ def test_escaped_unicode_survives_connect_and_disconnect(
     path = tmp_path / "settings.json"
     data: JsonObject = {"keep": "\U0001f600"}
     if not connected:
-        operate(path, True)
+        assert operate(path, True) == {"connected": True}
         data.update(decode_object(path.read_text(encoding="utf-8")))
     _ = path.write_text(json.dumps(data), encoding="utf-8")
     assert operate(path, connected) == {"connected": connected}
@@ -211,7 +211,7 @@ def test_settings_symlink_is_preserved(
         target.parent.mkdir()
         _ = target.write_text('{"keep": true}')
         if not connected:
-            operate(target, True)
+            assert operate(target, True) == {"connected": True}
     try:
         link.symlink_to(Path("dotfiles/settings.json"))
     except OSError as exc:
@@ -309,7 +309,7 @@ def test_partial_or_different_setup_is_disconnected(
     tmp_path: Path, field: str, value: str
 ) -> None:
     path = tmp_path / "settings.json"
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     data = load_json_value(path.read_text())
     next(
         entry
@@ -318,7 +318,7 @@ def test_partial_or_different_setup_is_disconnected(
     )["value"] = value
     _ = path.write_text(json.dumps(data))
     assert operate(path) == {"connected": False}
-    operate(path, False)
+    assert operate(path, False) == {"connected": False}
     assert load_json_value(path.read_text()) == {}
 
 

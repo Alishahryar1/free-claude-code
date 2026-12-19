@@ -143,12 +143,20 @@ def test_explicit_index_cannot_change_for_known_item(
     completed: bool, kind: str
 ) -> None:
     buffer = ResponsesToolCallBuffer()
-    buffer.feed(
-        "response.output_item.added",
-        {"output_index": 0, "item": item(0, "in_progress", "")},
+    assert (
+        buffer.feed(
+            "response.output_item.added",
+            {"output_index": 0, "item": item(0, "in_progress", "")},
+        )
+        == []
     )
     if completed:
-        buffer.feed("response.output_item.done", {"output_index": 0, "item": item(0)})
+        assert (
+            buffer.feed(
+                "response.output_item.done", {"output_index": 0, "item": item(0)}
+            )
+            != []
+        )
     payload = (
         {"output_index": 1, "item": item(0)}
         if kind.endswith(".done")
@@ -227,9 +235,12 @@ def test_completion_cannot_change_an_observed_execution_identity(
     field: str, value: str
 ) -> None:
     buffer = ResponsesToolCallBuffer()
-    buffer.feed(
-        "response.output_item.added",
-        {"output_index": 0, "item": item(0, "in_progress", "")},
+    assert (
+        buffer.feed(
+            "response.output_item.added",
+            {"output_index": 0, "item": item(0, "in_progress", "")},
+        )
+        == []
     )
     with pytest.raises(ExecutionFailure):
         _ = buffer.feed(
@@ -240,7 +251,10 @@ def test_completion_cannot_change_an_observed_execution_identity(
 
 def test_distinct_response_items_cannot_share_an_execution_call_id() -> None:
     buffer = ResponsesToolCallBuffer()
-    buffer.feed("response.output_item.done", {"output_index": 0, "item": item(0)})
+    assert (
+        buffer.feed("response.output_item.done", {"output_index": 0, "item": item(0)})
+        != []
+    )
     with pytest.raises(ExecutionFailure):
         _ = buffer.feed(
             "response.output_item.done",
@@ -272,7 +286,10 @@ def test_every_snapshot_preserves_accepted_call_execution_fields(
 ) -> None:
     buffer = ResponsesToolCallBuffer()
     original = item(0)
-    buffer.feed("response.output_item.done", {"output_index": 0, "item": original})
+    assert (
+        buffer.feed("response.output_item.done", {"output_index": 0, "item": original})
+        != []
+    )
     changed = {**original, "status": status, field: value}
     with pytest.raises(ExecutionFailure, match="changed an already completed"):
         _ = buffer.feed(
@@ -294,7 +311,10 @@ def test_unchanged_accepted_call_is_not_reemitted_by_a_snapshot(
     kind: str, status: str
 ) -> None:
     buffer = ResponsesToolCallBuffer()
-    buffer.feed("response.output_item.done", {"output_index": 0, "item": item(0)})
+    assert (
+        buffer.feed("response.output_item.done", {"output_index": 0, "item": item(0)})
+        != []
+    )
     snapshot: JsonObject = {
         "response": {"status": kind.split(".")[-1], "output": [item(0, status)]}
     }
@@ -305,7 +325,10 @@ def test_unchanged_accepted_call_is_not_reemitted_by_a_snapshot(
 
 def test_repeated_item_done_cannot_change_a_call_into_a_non_call() -> None:
     buffer = ResponsesToolCallBuffer()
-    buffer.feed("response.output_item.done", {"output_index": 0, "item": item(0)})
+    assert (
+        buffer.feed("response.output_item.done", {"output_index": 0, "item": item(0)})
+        != []
+    )
     with pytest.raises(ExecutionFailure, match="changed an already completed"):
         _ = buffer.feed(
             "response.output_item.done",

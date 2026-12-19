@@ -95,7 +95,7 @@ def test_duplicate_markers_fail_but_disconnect_recovers_name_collision(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "models.json"
-    vscode.configure(path, URL, "secret", (MODEL,))
+    assert vscode.configure(path, URL, "secret", (MODEL,)) is True
     owned = array_payload(load_json_value(path.read_text()))[0]
     _ = path.write_text(json.dumps([owned, owned]))
     with pytest.raises(ValueError):
@@ -142,7 +142,7 @@ def test_comment_input_and_order_are_preserved_semantically(tmp_path: Path) -> N
     path = tmp_path / "models.json"
     _ = path.write_text('[/* comment */ {"vendor":"other", "name":"Other",},]')
     second = replace(MODEL, wire_slug="custom/z", display_name="Custom Z")
-    vscode.configure(path, URL, "secret", (MODEL, second))
+    assert vscode.configure(path, URL, "secret", (MODEL, second)) is True
     assert [
         m["id"]
         for m in object_array(
@@ -177,13 +177,16 @@ def test_refresh_preserves_native_preferences_and_replaces_generated_capabilitie
 ) -> None:
     path = tmp_path / "models.json"
     removed = replace(MODEL, wire_slug="nim/removed")
-    vscode.configure(path, URL, "old", (MODEL, removed))
+    assert vscode.configure(path, URL, "old", (MODEL, removed)) is True
     data = load_json_value(path.read_text())
     preferences = {MODEL.wire_slug: {"reasoningEffort": "high"}}
     object_array(data)[0]["settings"] = preferences
     object_array(object_array(data)[0]["models"])[0]["maxOutputTokens"] = 777
     _ = path.write_text(json.dumps(data))
-    vscode.configure(path, URL, "new", (replace(MODEL, supports_reasoning=False),))
+    assert (
+        vscode.configure(path, URL, "new", (replace(MODEL, supports_reasoning=False),))
+        is True
+    )
     saved = array_payload(load_json_value(path.read_text()))[0]
     assert object_payload(saved)["settings"] == preferences
     assert [m["id"] for m in object_array(object_payload(saved)["models"])] == [
@@ -204,7 +207,7 @@ def test_connect_and_unchanged_refresh_make_existing_file_private(
     path = tmp_path / "models.json"
     _ = path.write_text("[]")
     if already_connected:
-        vscode.configure(path, URL, "secret", (MODEL,))
+        assert vscode.configure(path, URL, "secret", (MODEL,)) is True
     path.chmod(0o644)
     before = path.stat().st_mtime_ns
     assert vscode.configure(path, URL, "secret", (MODEL,)) is not already_connected
@@ -306,7 +309,7 @@ def test_unchanged_permission_repair_failure_is_not_reported_as_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "models.json"
-    vscode.configure(path, URL, "secret", (MODEL,))
+    assert vscode.configure(path, URL, "secret", (MODEL,)) is True
     before = path.read_bytes()
 
     def fail(_path: Path) -> Never:

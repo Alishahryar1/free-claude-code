@@ -64,14 +64,22 @@ def test_cleanup_disconnects_native_connections_and_preserves_unrelated_settings
     write_previous_connection(paths.antigravity, paths.antigravity_state)
     paths.claude_vscode.parent.mkdir()
     _ = paths.claude_vscode.write_text('{"editor.fontSize": 17}')
-    claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)
+    assert (
+        claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)["connected"]
+        is True
+    )
     paths.codex.parent.mkdir()
     _ = paths.codex.write_text(
         '# Keep comment\nmodel="my-model"\n[model_providers.other]\nname="Other"\n'
     )
-    codex_integration.configure(paths.codex, paths.codex_catalog, URL, True)
+    assert (
+        codex_integration.configure(paths.codex, paths.codex_catalog, URL, True)[
+            "connected"
+        ]
+        is True
+    )
     _ = paths.vscode_chat.write_text('[{"vendor":"other","name":"Keep"}]')
-    vscode_chat_integration.configure(paths.vscode_chat, URL, TOKEN, [])
+    assert vscode_chat_integration.configure(paths.vscode_chat, URL, TOKEN, []) is True
     paths.jetbrains.parent.mkdir()
     _ = paths.jetbrains.write_text(
         json.dumps(
@@ -83,8 +91,11 @@ def test_cleanup_disconnects_native_connections_and_preserves_unrelated_settings
             }
         )
     )
-    claude_desktop_integration.configure(
-        paths.desktop, URL, TOKEN, True, disconnect_path=paths.desktop_disconnect
+    assert (
+        claude_desktop_integration.configure(
+            paths.desktop, URL, TOKEN, True, disconnect_path=paths.desktop_disconnect
+        )["connected"]
+        is True
     )
     mode = paths.desktop / "claude_desktop_config.json"
     _ = mode.write_text(json.dumps({"deploymentMode": "3p", "keep": True}))
@@ -152,7 +163,10 @@ def test_missing_native_configurations_create_no_files(tmp_path: Path) -> None:
 def test_manually_changed_vscode_connection_is_preserved(
     paths: IntegrationPaths, change: str
 ) -> None:
-    claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)
+    assert (
+        claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)["connected"]
+        is True
+    )
     before = paths.claude_vscode.read_text().replace(
         TOKEN if change == "token" else URL,
         "another-token" if change == "token" else "https://other.example",
@@ -181,8 +195,16 @@ def test_cleanup_of_connection_from_process_override(
     keep_override: bool,
 ) -> None:
     monkeypatch.setenv(key, value)
-    claude_integration.configure(paths.claude_vscode, connected_url, TOKEN, True)
-    vscode_chat_integration.configure(paths.vscode_chat, connected_url, TOKEN, [])
+    assert (
+        claude_integration.configure(paths.claude_vscode, connected_url, TOKEN, True)[
+            "connected"
+        ]
+        is True
+    )
+    assert (
+        vscode_chat_integration.configure(paths.vscode_chat, connected_url, TOKEN, [])
+        is True
+    )
     before = paths.claude_vscode.read_bytes()
     chat_before = paths.vscode_chat.read_bytes()
     env_before = paths.env.read_bytes()
@@ -211,8 +233,11 @@ def test_cleanup_of_connection_from_process_override(
 def test_unmarked_vscode_settings_are_preserved_without_blocking(
     paths: IntegrationPaths, key: str, value: bool | str | None
 ) -> None:
-    claude_integration.configure(
-        paths.claude_vscode, "https://other.example", "unrelated-token", True
+    assert (
+        claude_integration.configure(
+            paths.claude_vscode, "https://other.example", "unrelated-token", True
+        )["connected"]
+        is True
     )
     document = decode_object(paths.claude_vscode.read_text())
     if key == "claudeCode.disableLoginPrompt":
@@ -248,7 +273,10 @@ def test_unmarked_vscode_settings_are_preserved_without_blocking(
 def test_vscode_cleanup_uses_gateway_identity_without_optional_flags(
     paths: IntegrationPaths, change: str, remove: bool, mismatch: str | None
 ) -> None:
-    claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)
+    assert (
+        claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)["connected"]
+        is True
+    )
     document = decode_object(paths.claude_vscode.read_text())
     document["editor.fontSize"] = 17
     if change in {"login", "both"}:
@@ -314,8 +342,15 @@ def test_cleanup_fails_when_path_access_cannot_be_confirmed(
 ) -> None:
     blocked: Path = getattr(paths, field)
     if field == "desktop":
-        claude_desktop_integration.configure(
-            paths.desktop, URL, TOKEN, True, disconnect_path=paths.desktop_disconnect
+        assert (
+            claude_desktop_integration.configure(
+                paths.desktop,
+                URL,
+                TOKEN,
+                True,
+                disconnect_path=paths.desktop_disconnect,
+            )["connected"]
+            is True
         )
     elif field == "dsh":
         paths.dsh.mkdir()
@@ -363,7 +398,12 @@ def test_cleanup_fails_when_path_access_cannot_be_confirmed(
 def test_equivalent_loopback_connection_is_disconnected(
     paths: IntegrationPaths, connected_url: str
 ) -> None:
-    claude_integration.configure(paths.claude_vscode, connected_url, TOKEN, True)
+    assert (
+        claude_integration.configure(paths.claude_vscode, connected_url, TOKEN, True)[
+            "connected"
+        ]
+        is True
+    )
     disconnect_integrations(paths)
     assert json.loads(paths.claude_vscode.read_text()) == {}
 
@@ -371,7 +411,10 @@ def test_equivalent_loopback_connection_is_disconnected(
 def test_missing_identity_does_not_claim_gateway_settings(
     paths: IntegrationPaths,
 ) -> None:
-    claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)
+    assert (
+        claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)["connected"]
+        is True
+    )
     paths.env.unlink()
     before = paths.claude_vscode.read_bytes()
     with pytest.raises(IntegrationCleanupError, match="Claude Code in VS Code"):
@@ -383,7 +426,10 @@ def test_missing_identity_does_not_claim_gateway_settings(
 def test_invalid_connection_settings_abort_without_modifying_apps(
     paths: IntegrationPaths, content: str
 ) -> None:
-    claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)
+    assert (
+        claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)["connected"]
+        is True
+    )
     _ = paths.env.write_text(content)
     before = paths.claude_vscode.read_bytes()
     with pytest.raises(IntegrationCleanupError, match="connection settings"):

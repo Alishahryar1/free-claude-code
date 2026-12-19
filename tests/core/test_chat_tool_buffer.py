@@ -82,7 +82,7 @@ def test_unsuccessful_choice_does_not_publish_calls_even_with_valid_json(
 
 def test_reused_indexes_keep_distinct_ids_and_unique_public_indexes() -> None:
     buffer = ChatToolCallBuffer()
-    buffer.feed(event([call(0, "a", "{}", "a"), call(0, "b", "{}", "b")]))
+    assert buffer.feed(event([call(0, "a", "{}", "a"), call(0, "b", "{}", "b")])) == []
     calls = [
         item
         for item in buffer.feed(event(finish="tool_calls"))
@@ -93,8 +93,8 @@ def test_reused_indexes_keep_distinct_ids_and_unique_public_indexes() -> None:
 
 def test_failed_call_does_not_discard_later_text() -> None:
     buffer = ChatToolCallBuffer()
-    buffer.feed(event([call(0, "read", "{", "a")]))
-    buffer.feed(event(content="later"))
+    assert buffer.feed(event([call(0, "read", "{", "a")])) == []
+    assert buffer.feed(event(content="later")) == []
     result = buffer.abandon()
     assert [
         object_payload(object_array(item["choices"])[0]["delta"])["content"]
@@ -159,7 +159,7 @@ def test_choice_completion_identities_remain_bounded_after_output_drains(
 
 def test_native_choice_cannot_change_after_termination() -> None:
     buffer = ChatToolCallBuffer(native=True)
-    buffer.feed(event(finish="stop"))
+    assert buffer.feed(event(finish="stop")) != []
     with pytest.raises(ExecutionFailure):
         _ = buffer.feed(event(content="late"))
 

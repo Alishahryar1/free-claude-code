@@ -60,7 +60,7 @@ def test_repeated_finish_is_an_accounting_frame_without_changing_input(
     native: bool, reason: str
 ) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal(reason))
+    assert buffer.feed(terminal(reason)) != []
     trailer = accounting(reason)
     trailer["provider_extension"] = {"keep": 7}
     original = deepcopy(trailer)
@@ -84,7 +84,7 @@ def test_empty_optional_fields_do_not_create_late_content(
     native: bool, delta: JsonObject
 ) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     trailer = accounting()
     object_array(trailer["choices"])[0]["delta"] = delta
     assert frames(buffer.feed(trailer)) == [{**trailer, "choices": []}]
@@ -122,7 +122,7 @@ def test_accounting_does_not_hide_late_content_or_contradictions(
     native: bool, change: JsonObject
 ) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     invalid = accounting()
     object_array(invalid["choices"])[0].update(change)
     # A valid active choice comes first: rejection must precede its state mutation.
@@ -140,7 +140,7 @@ def test_empty_repeated_choice_requires_accounting(
     native: bool, usage: JsonValue
 ) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     with pytest.raises(ExecutionFailure):
         _ = buffer.feed({**terminal(), "usage": usage})
 
@@ -171,7 +171,7 @@ def test_mixed_accounting_and_active_tool_keeps_usage_and_source_order(
     native: bool,
 ) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     assert buffer.feed(event([call(0, "read", "{", "a")], choice=1)) == []
     mixed = accounting()
     array_payload(mixed["choices"]).append(
@@ -203,10 +203,10 @@ def test_accounting_is_idempotent_but_finished_identity_retention_remains_bounde
 ) -> None:
     budget = RetentionBudget(max_records=4)
     buffer = ChatToolCallBuffer(native=native, budget=budget)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     retained = (budget.bytes, budget.records)
     for _ in range(20):
-        buffer.feed(accounting())
+        assert buffer.feed(accounting()) != []
         assert (budget.bytes, budget.records) == retained
     with pytest.raises(ToolBufferLimitError):
         for index in range(1, 6):
