@@ -148,7 +148,7 @@ def test_only_leading_pings_then_all_candidates_fail_returns_json_error() -> Non
     assert "upstream-evidence" in response.text
     assert calls == ["primary", "primary", "backup", "backup"]
     assert all(wire.closed for wire in wires)
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 @pytest.mark.asyncio
@@ -238,7 +238,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
         assert len(calls) == (1 if disconnect else 4)
         assert len(wires) == len(calls)
         assert all(wire.closed for wire in wires)
-        assert manager._current.active_leases == 0
+        assert manager.active_leases_by_generation() == {}
         # With concurrency one, a new operation can finish only if the old permit was released.
         with bind_stream_delivery(StreamDeliveryState()):
             execution = p._admission.start_execution()
@@ -343,4 +343,4 @@ def test_count_generate_and_continue_native_tool_history_with_recovery() -> None
         {**body, "model": "primary"},
         {**continuation, "model": "primary"},
     ]
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}

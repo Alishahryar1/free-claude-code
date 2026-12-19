@@ -60,6 +60,14 @@ def post_config(
 class ApiTestRuntime(ProviderRuntimeManager):
     """API-only tests supply metadata explicitly; startup/discovery has separate tests."""
 
+    def active_leases_by_generation(self) -> dict[int, int]:
+        """Include requests still holding a replaced provider generation."""
+        return {
+            generation.generation_id: generation.active_leases
+            for generation in (self._current, *self._retired.values())
+            if generation.active_leases != 0
+        }
+
     @override
     def _catalog_task(
         self,
@@ -154,9 +162,9 @@ def runtime_for_app(app: FastAPI) -> ApplicationRuntime:
     return runtime
 
 
-def provider_manager_for_app(app: FastAPI) -> ProviderRuntimeManager:
+def provider_manager_for_app(app: FastAPI) -> ApiTestRuntime:
     """Return the provider manager supplied by :func:`create_test_app`."""
     manager = app_services(app).requests
-    if not isinstance(manager, ProviderRuntimeManager):
-        raise TypeError("Test app does not use ProviderRuntimeManager")
+    if not isinstance(manager, ApiTestRuntime):
+        raise TypeError("Test app does not use ApiTestRuntime")
     return manager

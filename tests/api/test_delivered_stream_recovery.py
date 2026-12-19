@@ -850,7 +850,7 @@ def test_http_recovery_then_real_harness_tool_result_has_no_private_history() ->
     assert without_empty_reasoning(sent[2]["messages"]) == history
     assert "previous provider stream" not in str(sent[2])
     assert all(wire.closed for wire in wires)
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 @pytest.mark.asyncio

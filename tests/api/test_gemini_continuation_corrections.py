@@ -86,7 +86,7 @@ def test_corrected_continuation_and_followup_preserve_actual_context(
         followup = client.post(path, json=request)
         _ = response_value(followup, wire, True)
         assert "FOLLOWUP_OK" in followup.text
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(corrected) == 1 + interrupt_again
     assert [
         object_payload(row)["role"] for row in array_payload(corrected[0]["contents"])

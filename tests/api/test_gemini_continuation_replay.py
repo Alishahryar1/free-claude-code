@@ -177,7 +177,7 @@ def test_recovered_signed_answer_replays_exact_history(
         second = client.post(path, json=request)
         _ = response_value(second, wire, True)
         assert "FOLLOWUP_OK" in second.text
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(requests) == interruptions + 2
 
 
@@ -236,5 +236,5 @@ def test_recovered_signed_tool_call_accepts_its_result(
         response = client.post(path, json=request)
         _ = response_value(response, wire, True)
         assert "TOOL_RESULT_OK" in response.text
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 3

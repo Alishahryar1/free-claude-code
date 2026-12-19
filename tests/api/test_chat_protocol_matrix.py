@@ -91,7 +91,7 @@ def test_chat_http_dispatch_preserves_controls_credentials_and_public_model(
                 )["content"]
                 == "Hello"
             )
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(sent) == 1
     body, headers = sent[0]
     assert body["model"] == "backend"

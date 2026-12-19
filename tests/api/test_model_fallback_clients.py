@@ -90,7 +90,7 @@ def test_native_fallback_closes_source_preserves_options_and_filters_candidates(
     assert_completed(events, "messages")
     assert public_text(events, "messages") == "Hello world."
     assert object_payload(events[0].data["message"])["model"] == request["model"]
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 @pytest.mark.asyncio

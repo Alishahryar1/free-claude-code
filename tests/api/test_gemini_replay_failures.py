@@ -93,6 +93,6 @@ def test_failed_signed_continuation_stops_and_releases_attempt(
         )
         assert "test-native-signature" not in response.text
         assert "fcc:history:" not in response.text
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(calls) == 2
     assert len(closed) == 2

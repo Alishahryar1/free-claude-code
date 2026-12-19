@@ -132,7 +132,7 @@ def test_generation_routes_use_the_selected_backend_and_release_lease(
     assert len(calls) == 1
     assert calls[0][0].model == "backend"
     assert calls[0][1].response_model == "public-model"
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 @pytest.mark.parametrize("credential", ["header", "query", "bearer"])

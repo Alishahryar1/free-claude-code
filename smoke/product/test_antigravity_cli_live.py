@@ -380,7 +380,7 @@ def test_native_launcher_session_tools_and_resume(
         }[wire] in followup
         assert all(body["model"] == "agy-backend:variant" for body in sent)
         assert f"/v1beta/models/{selected}:streamGenerateContent" in ingress
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
         assert load_json_value(native_settings.read_text()) == original
         assert not connection.exists()
         assert all(

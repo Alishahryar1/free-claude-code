@@ -126,7 +126,7 @@ def test_native_count_rejects_bad_shapes_and_releases_lease(
             "/v1/messages/count_tokens", json={**count_body(), **update}
         )
     assert response.status_code == status, response.text
-    assert manager._current.active_leases == 0
+    assert manager.active_leases_by_generation() == {}
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), "\ud800"])
@@ -140,7 +140,7 @@ def test_native_count_rejects_non_finite_or_non_utf8_json(value: float | str) ->
         )
     assert response.status_code == 400, response.text
     assert response.json()["error"]["type"] == "invalid_request_error"
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 def test_native_count_proxy_auth_and_local_estimator_failure_release() -> None:
@@ -174,7 +174,7 @@ def test_native_count_proxy_auth_and_local_estimator_failure_release() -> None:
     assert accepted.status_code == 200, accepted.text
     assert failed.status_code == 500, failed.text
     assert "private-estimate-token" not in str(error_log.call_args_list)
-    assert provider_manager_for_app(app)._current.active_leases == 0
+    assert provider_manager_for_app(app).active_leases_by_generation() == {}
 
 
 def test_native_count_estimator_receives_payload_without_mutation_and_traces_alias() -> (
@@ -249,7 +249,7 @@ async def test_native_count_retains_generation_while_waiting_for_encoder(
 
     app = create_test_app(Settings(MODEL="anthropic/selected"))
     manager = provider_manager_for_app(app)
-    old_generation = manager._current
+    old_generation = manager.current_generation_id
     try:
         with patch.object(ProviderGenerationLease, "wait_for_token_estimation", wait):
             async with httpx.AsyncClient(
@@ -260,15 +260,14 @@ async def test_native_count_retains_generation_while_waiting_for_encoder(
                 )
                 await asyncio.wait_for(entered.wait(), 2)
                 await manager.replace(Settings(MODEL="nvidia_nim/other"), commit=commit)
-                assert old_generation.active_leases == 1
+                assert manager.active_leases_by_generation() == {old_generation: 1}
                 if cancel:
                     await cancel_and_assert_cancelled(task)
                 else:
                     proceed.set()
                     response = await asyncio.wait_for(task, 2)
                     assert response.status_code == 200, response.text
-        assert old_generation.active_leases == 0
-        assert manager._current.active_leases == 0
+        assert manager.active_leases_by_generation() == {}
     finally:
         proceed.set()
         await manager.close()

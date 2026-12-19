@@ -282,7 +282,7 @@ def test_sdk_recovers_and_replays_native_generation(
                     model="public", contents=[*history, followup], config=config
                 )
             assert result.text == "FOLLOWUP_OK"
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 3
 
 
@@ -394,5 +394,5 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
             )
             assert followup.text == "FOLLOWUP_OK"
             assert executed == [1.5]
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 4

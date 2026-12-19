@@ -74,7 +74,7 @@ def test_truncated_text_continues_without_duplicate_output(
         response = client.post(path, json=body)
         value = response_value(response, wire, True)
         assert not bool(value.get("error")), response.text
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 2
     assert "The answer is " in json.dumps(bodies[1])
     if wire == "chat":

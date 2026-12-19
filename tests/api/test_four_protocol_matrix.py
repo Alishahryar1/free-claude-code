@@ -742,7 +742,7 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
         assert "Find 17." in json.dumps(first)
         path, body = ingress_request(wire, streaming, reply_history(first, wire))
         _ = response_value(client.post(path, json=body), wire, streaming)
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 2
     assert "tool-value" in json.dumps(bodies[1])
     if protocol == "gemini":

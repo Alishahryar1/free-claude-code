@@ -72,7 +72,7 @@ def test_caller_native_signature_is_rejected_before_inference(
                 ]
             },
         )
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert response.status_code == 400, response.text
     assert "Caller-native Gemini signatures" in response.json()["error"]["message"]
     assert sent == []
@@ -217,7 +217,7 @@ def test_full_http_to_upstream_matrix_keeps_route_controls_and_credentials(
             assert object_payload(object_array(value["candidates"])[0]["content"])[
                 "parts"
             ] == [{"text": "Hello"}]
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
         # An auxiliary/unknown model uses the same configured default route.
         assert (
             client.post(
@@ -323,7 +323,7 @@ def test_gemini_http_fallback_keeps_one_response_across_egresses(
     suffix = "streamGenerateContent?alt=sse" if streaming else "generateContent"
     with TestClient(app) as client:
         response = client.post(f"/v1beta/models/public:{suffix}", json=payload)
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     if structured and streaming:
         assert [body["model"] for body in sent] == ["first"]
         if streaming:
