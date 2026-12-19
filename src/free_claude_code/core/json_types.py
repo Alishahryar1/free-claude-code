@@ -4,16 +4,19 @@ import json
 from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal
 
-type JsonScalar = bool | int | float | str | None
+# Keep null in the type argument so helpers can infer it for ordinary JSON.
 type JsonTree[ExtraScalar] = (
-    JsonScalar
+    bool
+    | int
+    | float
+    | str
     | ExtraScalar
     | Sequence[JsonTree[ExtraScalar]]
     | Mapping[str, JsonTree[ExtraScalar]]
 )
 type JsonValue = JsonTree[None]
 type JsonObject = dict[str, JsonValue]
-type DecimalJsonValue = JsonTree[Decimal]
+type DecimalJsonValue = JsonTree[Decimal | None]
 type DecimalJsonObject = dict[str, DecimalJsonValue]
 
 

@@ -24,7 +24,7 @@ def catalog(name: str = "fixture/model"):
     return ModelCatalog((CatalogModel(name, name, name, True),), name)
 
 
-type YamlValue = JsonTree[TaggedScalar]
+type YamlValue = JsonTree[TaggedScalar | None]
 type YamlMapping = dict[str, YamlValue]
 
 

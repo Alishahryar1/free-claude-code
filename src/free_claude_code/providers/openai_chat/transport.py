@@ -138,10 +138,11 @@ def _reserved_anthropic_tool_ids(request: MessagesRequest) -> frozenset[str]:
     )
 
 
-type _SDKRequestBody = dict[str, JsonTree[Omit]]
+type _SDKValue = JsonTree[Omit | None]
+type _SDKRequestBody = dict[str, _SDKValue]
 
 
-def _sdk_create_body(create_body: Mapping[str, JsonTree[Omit]]) -> _SDKRequestBody:
+def _sdk_create_body(create_body: Mapping[str, _SDKValue]) -> _SDKRequestBody:
     """Move fields the SDK does not declare into ``extra_body``."""
     sdk_fields = CompletionCreateParamsStreaming.__annotations__
     passthrough = {"extra_body", "extra_headers"}
@@ -371,7 +372,7 @@ class OpenAIChatTransport:
             # A borrowed view pins the same credential for provenance and
             # inference, without owning or closing the provider's HTTP pool.
             client = self._client.with_options(api_key=await self._api_key_provider())
-        sdk_headers: dict[str, JsonTree[Omit]] | None = None
+        sdk_headers: dict[str, _SDKValue] | None = None
         if extra_headers or endpoint is not None:
             sdk_headers = {
                 **json_object(create_body.get("extra_headers") or {}),

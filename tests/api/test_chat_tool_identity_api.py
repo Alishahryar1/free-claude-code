@@ -28,6 +28,7 @@ from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
     decode_object,
+    int_payload,
     object_array,
     object_payload,
     response_object,
@@ -187,22 +188,22 @@ def test_google_compat_parallel_calls_reach_public_api(
             if object_payload(item)["type"] == "tool_use"
         ]
     elif wire == "messages":
-        calls = {}
+        calls: dict[int, dict[str, str]] = {}
         events = parse_sse_text(response.text)
         assert events[-1].event == "message_stop"
         for event in events:
             data = event.data
-            block = data.get("content_block", {})
-            if object_payload(block).get("type") == "tool_use":
-                calls[data["index"]] = {
-                    "id": object_payload(block)["id"],
-                    "name": object_payload(block)["name"],
+            block = object_payload(data.get("content_block", {}))
+            if block.get("type") == "tool_use":
+                calls[int_payload(data["index"])] = {
+                    "id": string_payload(block["id"]),
+                    "name": string_payload(block["name"]),
                     "arguments": "",
                 }
-            if object_payload(data.get("delta", {})).get("type") == "input_json_delta":
-                calls[data["index"]]["arguments"] += string_payload(
-                    object_payload(data["delta"])["partial_json"]
-                )
+            delta = object_payload(data.get("delta", {}))
+            if delta.get("type") == "input_json_delta":
+                call = calls[int_payload(data["index"])]
+                call["arguments"] += string_payload(delta["partial_json"])
         values = [
             (item["id"], item["name"], load_json_value(item["arguments"]))
             for item in calls.values()
