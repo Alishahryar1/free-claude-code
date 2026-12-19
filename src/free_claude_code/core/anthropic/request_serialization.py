@@ -44,6 +44,8 @@ def serialize_tool_result_content(content: object) -> str:
         return ""
     if isinstance(content, str):
         return content
+    if isinstance(content, dict) and content.get("type") == "document":
+        return document_text(content)
     if isinstance(content, dict):
         return json.dumps(content, ensure_ascii=False)
     if isinstance(content, list):

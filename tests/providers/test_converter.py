@@ -1922,7 +1922,19 @@ def test_convert_user_documents_become_text_without_raw_bytes() -> None:
     ]
 
 
-def test_convert_tool_result_document_does_not_dump_base64() -> None:
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (
+            [{"type": "text", "text": "PDF:"}, PDF_DOCUMENT],
+            "PDF:\n[document omitted: application/pdf]",
+        ),
+        (PDF_DOCUMENT, "[document omitted: application/pdf]"),
+    ],
+)
+def test_convert_tool_result_document_does_not_dump_base64(
+    content: JsonValue, expected: str
+) -> None:
     messages = [
         MockMessage(
             "assistant",
@@ -1934,7 +1946,7 @@ def test_convert_tool_result_document_does_not_dump_base64() -> None:
                 MockBlock(
                     type="tool_result",
                     tool_use_id="t1",
-                    content=[{"type": "text", "text": "PDF:"}, PDF_DOCUMENT],
+                    content=content,
                 )
             ],
         ),
@@ -1945,5 +1957,5 @@ def test_convert_tool_result_document_does_not_dump_base64() -> None:
     assert result[-1] == {
         "role": "tool",
         "tool_call_id": "t1",
-        "content": "PDF:\n[document omitted: application/pdf]",
+        "content": expected,
     }
