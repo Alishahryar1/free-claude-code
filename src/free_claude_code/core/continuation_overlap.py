@@ -7,6 +7,7 @@ from typing import Literal
 
 import simplejson
 
+from .chat_completions.response import chat_delta
 from .failures import ExecutionFailure, FailureKind
 from .gemini.response import gemini_finished, gemini_parts
 from .json_types import (
@@ -180,7 +181,7 @@ class ContinuationOverlap:
         if "choices" in data:
             texts = []
             for choice in json_objects(data["choices"]):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 fields = (
                     ("content",)
                     if self._channel == "text"
@@ -429,7 +430,7 @@ class ContinuationOverlap:
         ):
             if "choices" in frame.data:
                 for choice in json_objects(frame.data["choices"]):
-                    delta = json_object(choice.get("delta") or {})
+                    delta = chat_delta(choice)
                     if choice.get("finish_reason") is not None or any(
                         value
                         for key, value in delta.items()

@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 
+from .chat_completions.response import chat_delta
 from .continuation_request import ContinuationRequest
 from .history_replay import (
     HistoryReplayError,
@@ -37,7 +38,7 @@ def _carrier_fields(
         if isinstance(item, dict) and item.get("type") == "reasoning":
             yield item, "encrypted_content"
     for choice in json_objects(payload.get("choices") or []):
-        delta = json_object(choice.get("delta") or {})
+        delta = chat_delta(choice)
         for detail in json_array(delta.get("reasoning_details") or []):
             if isinstance(detail, dict) and detail.get("type") == "reasoning.encrypted":
                 yield detail, "data"

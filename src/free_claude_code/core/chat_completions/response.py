@@ -11,11 +11,17 @@ from ..json_types import (
     DecimalJsonObject,
     DecimalJsonValue,
     JsonObject,
+    JsonTree,
     json_array,
     json_index,
     json_object,
     json_objects,
 )
+
+
+def chat_delta[T](choice: Mapping[str, JsonTree[T]]) -> dict[str, JsonTree[T]]:
+    """A stop choice can omit its delta or carry an empty placeholder."""
+    return json_object(choice.get("delta") or {})
 
 
 def chat_frame(payload: JsonObject) -> str:
@@ -231,7 +237,7 @@ class ChatResponseAccumulator:
                     else:
                         logprobs[key] = deepcopy(value)
             message = json_object(target["message"])
-            for key, value in json_object(choice.get("delta") or {}).items():
+            for key, value in chat_delta(choice).items():
                 if value is None:
                     message.setdefault(key, None)
                     continue

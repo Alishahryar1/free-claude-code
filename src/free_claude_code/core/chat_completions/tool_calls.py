@@ -19,7 +19,7 @@ from ..failures import ExecutionFailure, FailureKind
 from ..openai_tool_names import OpenAIToolNameCodec
 from ..stream_recovery import SourceRecoverySnapshot, StreamFailureContext
 from ..tool_call_buffer import OrderedToolCallBuffer, RetentionBudget
-from .response import chat_failure
+from .response import chat_delta, chat_failure
 
 
 class AmbiguousToolCallIdentityError(ExecutionFailure):
@@ -249,7 +249,7 @@ class ChatToolCallBuffer:
             choice_index = json_index(choice.get("index", 0))
             if choice_index in self._finished:
                 raise chat_failure("Chat choice changed after completion")
-            delta = dict(json_object(choice.get("delta") or {}))
+            delta = dict(chat_delta(choice))
             calls: JsonValue = delta.pop("tool_calls", None) or []
             if delta.get("refusal"):
                 self._refused_choices.add(choice_index)
@@ -321,7 +321,7 @@ class ChatToolCallBuffer:
     ) -> list[ChatSourceOutput | CompletedChatBatch]:
         data = deepcopy(dict(payload))
         has_calls = any(
-            json_object(choice.get("delta") or {}).get("tool_calls")
+            chat_delta(choice).get("tool_calls")
             for choice in json_objects(data.get("choices", []))
         )
         if self._native_group is None and not has_calls:
@@ -338,9 +338,7 @@ class ChatToolCallBuffer:
             choice_index = json_index(choice.get("index", 0))
             if choice_index in self._finished:
                 raise chat_failure("Chat choice changed after completion")
-            for fragment in json_objects(
-                json_object(choice.get("delta") or {}).get("tool_calls") or []
-            ):
+            for fragment in json_objects(chat_delta(choice).get("tool_calls") or []):
                 resolver = self._identities.setdefault(
                     choice_index, ToolCallIdentityResolver(self._buffer.budget)
                 )
@@ -386,7 +384,7 @@ class ChatToolCallBuffer:
         seen: set[tuple[int, int]] = set()
         for data in group.frames:
             for choice in json_objects(data.get("choices", [])):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 raw_fragments = delta.get("tool_calls")
                 if raw_fragments is None:
                     continue
@@ -544,9 +542,7 @@ def _native_parts(payload: Mapping[str, JsonValue]) -> list[JsonObject]:
     """Separate standard content from calls without guessing opaque associations."""
     data = dict(payload)
     choices = list(json_objects(data.get("choices") or []))
-    if not any(
-        json_object(choice.get("delta") or {}).get("tool_calls") for choice in choices
-    ):
+    if not any(chat_delta(choice).get("tool_calls") for choice in choices):
         return [data]
     if any(
         key
@@ -576,7 +572,7 @@ def _native_parts(payload: Mapping[str, JsonValue]) -> list[JsonObject]:
                 "refusal",
                 "tool_calls",
             }
-            for key in json_object(choice.get("delta") or {})
+            for key in chat_delta(choice)
         )
         for choice in choices
     ):
@@ -589,7 +585,7 @@ def _native_parts(payload: Mapping[str, JsonValue]) -> list[JsonObject]:
     }
     result: list[JsonObject] = []
     for choice in choices:
-        delta = dict(json_object(choice.get("delta") or {}))
+        delta = dict(chat_delta(choice))
         calls = delta.pop("tool_calls", None)
         if not calls:
             result.append({**(base if result else envelope), "choices": [choice]})

@@ -7,7 +7,7 @@ from typing import Literal
 
 import simplejson
 
-from .chat_completions.response import ChatResponseAccumulator
+from .chat_completions.response import ChatResponseAccumulator, chat_delta
 from .gemini.response import gemini_parts
 from .history_replay import (
     protected_reasoning,
@@ -176,7 +176,7 @@ class DeliveredResponse:
         if data.get("usage") is not None:
             self.header["usage"] = deepcopy(data["usage"])
         for choice in json_objects(data.get("choices", [])):
-            delta = json_object(choice.get("delta") or {})
+            delta = chat_delta(choice)
             if count_progress and any(
                 value for key, value in delta.items() if key != "role"
             ):

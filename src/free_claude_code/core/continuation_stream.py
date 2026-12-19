@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4, uuid5
 
+from .chat_completions.response import chat_delta
 from .continuation_overlap import ContinuationOverlap
 from .delivered_response import (
     DeliveredResponse,
@@ -106,7 +107,7 @@ class ContinuationStream:
             return []
         if self.delivered.wire_api == "chat":
             for choice in json_objects(payload.get("choices", [])):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 if (
                     choice.get("logprobs") is not None
                     or choice.get("index") != 0
@@ -142,7 +143,7 @@ class ContinuationStream:
                 if key in self.delivered.header and key in data:
                     data[key] = self.delivered.header[key]
             for choice in json_objects(data.get("choices", [])):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 for detail in json_objects(delta.get("reasoning_details", [])):
                     if isinstance(detail.get("id"), str):
                         detail["id"] = self._item_id(detail["id"])
@@ -188,7 +189,7 @@ class ContinuationStream:
                 and not self.made_progress
                 and not any(
                     any(
-                        json_object(choice.get("delta") or {}).get(key)
+                        chat_delta(choice).get(key)
                         for key in (
                             "content",
                             "reasoning",

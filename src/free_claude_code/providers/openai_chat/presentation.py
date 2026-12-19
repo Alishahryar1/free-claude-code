@@ -10,7 +10,7 @@ from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
 
 from free_claude_code.core.anthropic import ContentType, ThinkTagParser
 from free_claude_code.core.anthropic.streaming import map_stop_reason
-from free_claude_code.core.chat_completions.response import NativeChatRelay
+from free_claude_code.core.chat_completions.response import NativeChatRelay, chat_delta
 from free_claude_code.core.chat_completions.tool_calls import (
     ChatSourceOutput,
     ChatToolCallBuffer,
@@ -397,7 +397,7 @@ class NativeChatStreamPresenter(_ChatPresentation):
             finish_reason = choice.get("finish_reason")
             if isinstance(finish_reason, str):
                 self._finish_reason = finish_reason
-            delta = json_object(choice.get("delta") or {})
+            delta = chat_delta(choice)
             self._generated |= any(
                 value for key, value in delta.items() if key != "role"
             )

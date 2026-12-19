@@ -9,6 +9,7 @@ from typing import Literal
 import simplejson
 
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
+from free_claude_code.core.chat_completions.response import chat_delta
 from free_claude_code.core.continuation_stream import ContinuationStream
 from free_claude_code.core.delivered_response import DeliveredResponse
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
@@ -17,7 +18,6 @@ from free_claude_code.core.json_types import (
     DecimalJsonObject,
     DecimalJsonValue,
     json_array,
-    json_object,
     json_objects,
     json_text,
     optional_string,
@@ -253,8 +253,7 @@ class PacketPublication:
             if self._wire_api == "chat" and not self._chat_role_published:
                 self._chat_role_published = any(
                     choice.get("index") == 0
-                    and json_object(choice.get("delta") or {}).get("role")
-                    == "assistant"
+                    and chat_delta(choice).get("role") == "assistant"
                     for choice in json_objects(payload.get("choices", []))
                 )
             self._delivered.observe(payload, count_progress=not synthetic)
@@ -285,7 +284,7 @@ class PacketPublication:
         if self._wire_api == "chat":
             changed = False
             for choice in json_objects(payload.get("choices", [])):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 if (
                     self._continuation.active
                     and self._chat_role_published
@@ -383,7 +382,7 @@ class PacketPublication:
                 choice.get("finish_reason") is None
                 and all(
                     key == "role" or value in (None, "", [], {})
-                    for key, value in json_object(choice.get("delta") or {}).items()
+                    for key, value in chat_delta(choice).items()
                 )
                 for choice in json_objects(payload.get("choices", []))
             )

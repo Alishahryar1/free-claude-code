@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from free_claude_code.core.chat_completions.response import chat_delta
 from free_claude_code.core.continuation_request import (
     ContinuationRequest,
     UpstreamProtocol,
@@ -127,7 +128,7 @@ class SourceRecoveryState:
                 self.unsafe_reason = "native_content"
                 self._handoff_blocked = True
             for choice in choices:
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 if protected_reasoning({"extra_content": delta.get("extra_content")}):
                     self.unsafe_reason = "native_content"
                 details = delta.get("reasoning_details")
