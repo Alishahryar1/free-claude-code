@@ -19,7 +19,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.paths import github_copilot_auth_path
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 
 from .broker import CopilotBroker, CopilotLease
@@ -433,7 +433,7 @@ class CopilotAuthManager:
 
     def _read_state(self) -> None:
         try:
-            payload: object = json.loads(self._state_path.read_text(encoding="utf-8"))
+            payload = load_json_value(self._state_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return
         if not isinstance(payload, dict) or payload.get("schema_version") != 1:

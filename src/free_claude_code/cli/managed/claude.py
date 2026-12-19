@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from loguru import logger
 
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.harnesses.claude import (
     CLAUDE_BINARY_NAME,
     build_claude_proxy_env,
@@ -166,7 +166,7 @@ def parse_managed_claude_stdout_line(
     """Parse one Claude Code stream-json stdout line."""
 
     try:
-        parsed: JsonValue = json.loads(line)
+        parsed = load_json_value(line)
     except json.JSONDecodeError:
         if state.log_raw_cli_diagnostics:
             logger.debug("Non-JSON output: {}", line)
@@ -194,7 +194,7 @@ def parse_managed_claude_stdout_line(
     yield event
 
 
-def extract_managed_claude_session_id(event: object) -> str | None:
+def extract_managed_claude_session_id(event: JsonValue) -> str | None:
     """Extract a Claude Code session ID from supported stream-json event shapes."""
 
     if not isinstance(event, dict):

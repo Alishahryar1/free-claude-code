@@ -1,11 +1,10 @@
 """OpenAI-chat streamed usage request and extraction helpers."""
 
 import json
-from collections.abc import Mapping
 
 import openai
 
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, is_wire_mapping, wire_field
 
 _USAGE_OPTION_KEYS = ("stream_options", "include_usage")
 _USAGE_REJECTION_WORDS = (
@@ -59,37 +58,25 @@ def is_stream_usage_rejection(error: Exception) -> bool:
     return any(word in text for word in _USAGE_REJECTION_WORDS)
 
 
+def _usage_field(usage: object, name: str) -> object:
+    if is_wire_mapping(usage):
+        return usage.get(name)
+    value = getattr(usage, name, None)
+    if value is not None:
+        return value
+    extra = getattr(usage, "model_extra", None)
+    return extra.get(name) if is_wire_mapping(extra) else None
+
+
 def usage_int(usage_info: object, key: str) -> int | None:
     """Extract an integer usage field from OpenAI SDK objects or plain dicts."""
-    if usage_info is None:
-        return None
-    if isinstance(usage_info, Mapping):
-        value = usage_info.get(key)
-    else:
-        value = getattr(usage_info, key, None)
-        if value is None:
-            extra = getattr(usage_info, "model_extra", None)
-            if isinstance(extra, Mapping):
-                value = extra.get(key)
+    value = _usage_field(usage_info, key)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def nested_usage_int(usage_info: object, parent: str, key: str) -> int | None:
     """Extract one nested integer from SDK usage objects or plain mappings."""
-    if usage_info is None:
-        return None
-    if isinstance(usage_info, Mapping):
-        details = usage_info.get(parent)
-    else:
-        details = getattr(usage_info, parent, None)
-        if details is None:
-            extra = getattr(usage_info, "model_extra", None)
-            if isinstance(extra, Mapping):
-                details = extra.get(parent)
-    if isinstance(details, Mapping):
-        value = details.get(key)
-    else:
-        value = getattr(details, key, None)
+    value = wire_field(_usage_field(usage_info, parent), key)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 

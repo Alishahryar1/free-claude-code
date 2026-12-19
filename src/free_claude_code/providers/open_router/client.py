@@ -1,6 +1,5 @@
 """OpenRouter provider implementation."""
 
-from collections.abc import Mapping
 from typing import override
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -8,7 +7,7 @@ from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKEN
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.diagnostics import extract_upstream_error_detail
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import is_wire_mapping, load_json_value
 from free_claude_code.core.reasoning import ReasoningEffort
 from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
@@ -113,12 +112,12 @@ def _image_routing_rejected(error: Exception) -> bool:
     """Whether OpenRouter found no endpoint for the model that accepts images."""
     if getattr(error, "status_code", None) != 404:
         return False
-    body = getattr(error, "body", None)
-    if isinstance(body, Mapping) and "error" in body:
+    body: object = getattr(error, "body", None)
+    if is_wire_mapping(body) and "error" in body:
         if any(field in body for field in ("code", "message", "metadata")):
             return False
         body = body["error"]
-    if not isinstance(body, Mapping):
+    if not is_wire_mapping(body):
         return False
     code = body.get("code")
     if not isinstance(code, int) or code != 404:
@@ -127,6 +126,6 @@ def _image_routing_rejected(error: Exception) -> bool:
         return False
     metadata = body.get("metadata")
     return (
-        isinstance(metadata, Mapping)
+        is_wire_mapping(metadata)
         and metadata.get("failed_routing_step") == "Filter by Image Support"
     )

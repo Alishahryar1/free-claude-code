@@ -27,6 +27,7 @@ from free_claude_code.core.diagnostics import (
     safe_exception_message,
 )
 from free_claude_code.core.gemini import gemini_error_payload
+from free_claude_code.core.json_types import JsonValue
 from free_claude_code.core.openai_responses import openai_error_payload
 from free_claude_code.core.trace import (
     extract_claude_session_id_from_headers,
@@ -118,7 +119,7 @@ def create_app(services: ApiServices) -> FastAPI:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         """Log request shape for 422 debugging without content values."""
-        body: object
+        body: JsonValue
         try:
             body = await request.json()
         except Exception as error:

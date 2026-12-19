@@ -73,6 +73,11 @@ def is_wire_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
     return isinstance(value, Mapping)
 
 
+def is_wire_list(value: object) -> TypeGuard[Sequence[object]]:
+    """Read an SDK list before inspecting the shape of individual elements."""
+    return isinstance(value, list)
+
+
 def wire_field(item: object, name: str) -> object:
     """Read one field from an SDK object or an already serialized mapping."""
     if is_wire_mapping(item):

@@ -1,12 +1,13 @@
 """Model Studio chat transport with native DashScope model discovery."""
 
-from typing import override
+from collections.abc import Mapping, Sequence
+from typing import TypeGuard, override
 from urllib.parse import urljoin
 
 from openai import AsyncOpenAI
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import is_wire_list, is_wire_mapping
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -66,7 +67,7 @@ class AlibabaCloudProvider(OpenAIChatProvider):
     async def _list_models_payload(self) -> object:
         # An absolute URL avoids the OpenAI SDK appending to /compatible-mode/v1.
         url = urljoin(self._base_url, "/api/v1/models")
-        models: list[JsonObject] = []
+        models: list[dict[object, object]] = []
         seen_ids: set[str] = set()
         expected_total: int | None = None
         for page in range(1, 101):
@@ -83,10 +84,10 @@ class AlibabaCloudProvider(OpenAIChatProvider):
                 operation_kind=ProviderOperationKind.MODEL_DISCOVERY,
                 provider_failure_override=self._behavior.failure_override,
             )
-            if not isinstance(payload, dict) or payload.get("success") is not True:
+            if not is_wire_mapping(payload) or payload.get("success") is not True:
                 raise ModelListResponseError("ALIBABA_CLOUD model discovery failed")
             output = payload.get("output")
-            if not isinstance(output, dict):
+            if not is_wire_mapping(output):
                 raise ModelListResponseError(
                     "ALIBABA_CLOUD model-list output is missing"
                 )
@@ -98,9 +99,7 @@ class AlibabaCloudProvider(OpenAIChatProvider):
                 or type(output.get("page_no")) is not int
                 or output["page_no"] != page
                 or (expected_total is not None and total != expected_total)
-                or not isinstance(items, list)
-                or not items
-                or any(not isinstance(item, dict) for item in items)
+                or not _model_rows(items)
                 or len(seen_ids) + len(items) > total
             ):
                 raise ModelListResponseError(
@@ -109,7 +108,7 @@ class AlibabaCloudProvider(OpenAIChatProvider):
             expected_total = total
             for item in items:
                 model_id = item.get("model")
-                if not isinstance(model_id, str) or not model_id.strip():
+                if not isinstance(model_id, str) or model_id.strip() == "":
                     raise ModelListResponseError(
                         "ALIBABA_CLOUD model-list item is missing its model id"
                     )
@@ -121,24 +120,22 @@ class AlibabaCloudProvider(OpenAIChatProvider):
                 # Count all catalog entries before selecting our HTTP chat subset.
                 capabilities = item.get("capabilities")
                 if (
-                    not isinstance(capabilities, list)
-                    or any(not isinstance(value, str) for value in capabilities)
-                    or not _CHAT_CAPABILITIES.intersection(capabilities)
+                    not _string_list(capabilities)
+                    or _CHAT_CAPABILITIES.isdisjoint(capabilities)
                     or any(value.startswith("Realtime-") for value in capabilities)
                 ):
                     continue
                 metadata = item.get("inference_metadata")
                 modalities = (
                     metadata.get("request_modality")
-                    if isinstance(metadata, dict)
+                    if is_wire_mapping(metadata)
                     else None
                 )
                 models.append(
                     {
                         **item,
                         "input_modalities": [value.lower() for value in modalities]
-                        if isinstance(modalities, list)
-                        and all(isinstance(value, str) for value in modalities)
+                        if _string_list(modalities)
                         else None,
                     }
                 )
@@ -147,3 +144,15 @@ class AlibabaCloudProvider(OpenAIChatProvider):
         raise ModelListResponseError(
             "ALIBABA_CLOUD model-list pagination exceeded 100 pages"
         )
+
+
+def _model_rows(value: object) -> TypeGuard[Sequence[Mapping[object, object]]]:
+    return (
+        is_wire_list(value)
+        and len(value) > 0
+        and all(is_wire_mapping(item) for item in value)
+    )
+
+
+def _string_list(value: object) -> TypeGuard[Sequence[str]]:
+    return is_wire_list(value) and all(isinstance(item, str) for item in value)
