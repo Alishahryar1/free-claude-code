@@ -2,7 +2,7 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Never
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from free_claude_code.harnesses import claude_integration, claude_onboarding
 from free_claude_code.runtime.application import ApplicationRuntime
 from tests.api.support import create_test_app, runtime_for_app
+from tests.wire_payload import object_payload
 
 ROOT = "/admin/api/integrations/claude-onboarding"
 VSCODE = "/admin/api/integrations/claude-vscode"
@@ -35,8 +36,15 @@ def test_passive_status_and_independent_completion(
     monkeypatch.setattr(
         runtime.provider_manager, "wait_for_model_catalog", mock_wait_for_model_catalog
     )
-    runtime.integrations._claude_update.state = "failed"
-    runtime.integrations._claude_update.message = "VS Code unavailable"
+    refresh = Mock(side_effect=OSError("VS Code unavailable"))
+    monkeypatch.setattr(claude_integration, "refresh_connected", refresh)
+    assert client.post(f"{VSCODE}/refresh").status_code == 200
+    assert client.portal is not None
+    client.portal.call(runtime.integrations.wait_background_tasks)
+    refresh.assert_called_once()
+    before_update = object_payload(runtime.integrations.snapshot()["claude-vscode"])
+    assert before_update["state"] == "failed"
+    assert before_update["message"] is not None
     result = client.get(ROOT)
     assert result.status_code == 200
     assert result.headers["cache-control"] == "no-store"
@@ -58,8 +66,7 @@ def test_passive_status_and_independent_completion(
         "changed": False,
     }
     assert path.stat().st_mtime_ns == before
-    assert runtime.integrations._claude_update.state == "failed"
-    assert runtime.integrations._claude_update.message == "VS Code unavailable"
+    assert runtime.integrations.snapshot()["claude-vscode"] == before_update
     mock_wait_for_model_catalog.assert_not_awaited()
 
 

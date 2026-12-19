@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,6 +15,7 @@ from free_claude_code.application.errors import (
     InvalidRequestError,
 )
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.readiness import InitializationWait
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_tasks import run_sync_owned
@@ -30,6 +30,7 @@ from free_claude_code.runtime.application import (
 from free_claude_code.runtime.asgi import RuntimeASGIApp
 from free_claude_code.runtime.bootstrap import _create_transcriber, build_asgi_app
 from free_claude_code.runtime.configuration import ConfigurationService
+from free_claude_code.runtime.messaging_service import MessagingService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.api.support import create_test_app
 from tests.assertions import record_extra
@@ -413,7 +414,8 @@ def test_bootstrap_configures_default_log_and_publishes_only_services(
         level=settings.log_level,
         verbose_third_party=settings.log_raw_api_payloads,
     )
-    api_app = cast(FastAPI, asgi_app.app)
+    api_app = asgi_app.app
+    assert isinstance(api_app, FastAPI)
     assert set(api_app.state._state) == {"services"}
 
 
@@ -421,14 +423,16 @@ def test_bootstrap_app_transparently_exposes_fastapi_interface() -> None:
     with patch("free_claude_code.runtime.bootstrap.configure_logging"):
         asgi_app = build_asgi_app(_settings())
 
-    api_app = cast(FastAPI, asgi_app.app)
+    api_app = asgi_app.app
+    assert isinstance(api_app, FastAPI)
     assert asgi_app.router is api_app.router
     assert asgi_app.routes is api_app.routes
     assert asgi_app.state is api_app.state
     assert asgi_app.openapi == api_app.openapi
 
 
-def test_bootstrap_wires_the_codex_catalog_publisher() -> None:
+@pytest.mark.asyncio
+async def test_bootstrap_wires_the_codex_catalog_publisher() -> None:
     publisher = MagicMock()
     publisher.publish = MagicMock()
 
@@ -449,7 +453,11 @@ def test_bootstrap_wires_the_codex_catalog_publisher() -> None:
 
     publisher_type.assert_called_once_with()
     publisher.publish.assert_not_called()
-    assert manager._model_catalog_publisher is publisher
+    try:
+        await manager.wait_for_catalog_file(InitializationWait())
+        publisher.publish.assert_called_once_with(manager.catalog_snapshot())
+    finally:
+        await asgi_app.runtime.close()
 
 
 def test_bootstrap_honors_process_log_file_override(
@@ -474,6 +482,8 @@ async def test_bootstrap_constructs_fresh_runtime_owned_transcribers() -> None:
     assert isinstance(first, TranscriptionService)
     assert isinstance(second, TranscriptionService)
     assert first is not second
+    await first.close()
+    await second.close()
 
 
 @pytest.mark.asyncio
@@ -489,7 +499,13 @@ async def test_bootstrap_constructs_isolated_runtime_resource_graphs(
         }
     )
 
-    with patch("free_claude_code.runtime.bootstrap.configure_logging"):
+    with (
+        patch("free_claude_code.runtime.bootstrap.configure_logging"),
+        patch(
+            "free_claude_code.runtime.application.MessagingService",
+            wraps=MessagingService,
+        ) as messaging,
+    ):
         first = build_asgi_app(settings)
         second = build_asgi_app(settings)
 
@@ -507,19 +523,10 @@ async def test_bootstrap_constructs_isolated_runtime_resource_graphs(
         assert bound_controller(first_provider._admission) is not bound_controller(
             second_provider._admission
         )
-        assert (
-            first.runtime._messaging._transcriber
-            is second.runtime._messaging._transcriber
-            is None
-        )
-        assert first.runtime._messaging._transcriber_factory is not None
-        assert second.runtime._messaging._transcriber_factory is not None
-        first_voice = await first.runtime._messaging._transcriber_factory(settings)
-        second_voice = await second.runtime._messaging._transcriber_factory(settings)
-        assert first_voice is not None and second_voice is not None
-        assert first_voice is not second_voice
-        await first_voice.close()
-        await second_voice.close()
+        assert messaging.call_count == 2
+        for creation in messaging.call_args_list:
+            assert creation.kwargs["transcriber"] is None
+            assert creation.kwargs["transcriber_factory"] is _create_transcriber
     finally:
         await first_lease.release()
         await second_lease.release()
@@ -538,9 +545,13 @@ async def test_bootstrap_selects_nvidia_transcriber_without_loading_riva() -> No
         }
     )
 
-    transcriber = await _create_transcriber(settings)
+    with patch(
+        "free_claude_code.providers.nvidia_nim.voice.NvidiaNimTranscriber",
+        wraps=NvidiaNimTranscriber,
+    ) as nim:
+        transcriber = await _create_transcriber(settings)
     assert isinstance(transcriber, NvidiaNimTranscriber)
-    assert transcriber._key == "nvapi-first"
+    nim.assert_called_once_with(model=settings.whisper_model, api_key="nvapi-first")
     await transcriber.close()
 
 
@@ -553,9 +564,15 @@ async def test_bootstrap_supplies_only_first_key_to_local_model_downloads() -> N
             "HUGGINGFACE_API_KEY": ["hf-first", "hf-tail"],
         }
     )
-    transcriber = await _create_transcriber(settings)
+    with patch(
+        "free_claude_code.messaging.transcription.TranscriptionService",
+        wraps=TranscriptionService,
+    ) as local:
+        transcriber = await _create_transcriber(settings)
     assert isinstance(transcriber, TranscriptionService)
-    assert transcriber._huggingface_api_key == "hf-first"
+    local.assert_called_once_with(
+        model=settings.whisper_model, device="cpu", huggingface_api_key="hf-first"
+    )
     await transcriber.close()
 
 

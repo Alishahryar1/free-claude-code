@@ -1,16 +1,15 @@
 """Safe default logging tests for the application runtime owner."""
 
+import asyncio
 import logging
 from typing import Never
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
 from free_claude_code.config.settings import Settings
-from free_claude_code.runtime.application import ApplicationRuntime
-from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.lifecycle import best_effort
-from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from free_claude_code.runtime.messaging_service import MessagingService
 
 
 @pytest.mark.asyncio
@@ -25,10 +24,13 @@ async def test_messaging_start_failure_default_logs_exclude_traceback(
             "log_api_error_tracebacks": False,
         }
     )
-    runtime = ApplicationRuntime(
-        ProviderRuntimeManager(settings),
-        configuration=AsyncMock(spec=ConfigurationService),
+    messaging = MessagingService(
+        settings=lambda: settings,
+        database=None,
+        http_ready=asyncio.Event(),
+        is_draining=lambda: False,
         transcriber=None,
+        transcriber_factory=None,
     )
 
     with (
@@ -38,7 +40,9 @@ async def test_messaging_start_failure_default_logs_exclude_traceback(
         ),
         caplog.at_level(logging.ERROR),
     ):
-        await runtime._messaging._start_messaging_if_configured()
+        messaging.start()
+        await messaging.wait_background_tasks()
+        assert messaging.snapshot()["state"] == "failed"
 
     blob = " | ".join(record.getMessage() for record in caplog.records)
     assert "SECRET_RUNTIME_DETAIL" not in blob
