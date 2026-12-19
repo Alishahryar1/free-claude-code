@@ -4,6 +4,7 @@ import json
 import time
 from collections.abc import Mapping
 from copy import deepcopy
+from decimal import Decimal
 from uuid import uuid4
 
 from ..failures import ExecutionFailure, FailureKind
@@ -20,7 +21,9 @@ from ..json_types import (
 )
 
 
-def chat_delta[T](choice: Mapping[str, JsonTree[T]]) -> dict[str, JsonTree[T]]:
+def chat_delta[T: Decimal | None](
+    choice: Mapping[str, JsonTree[T]],
+) -> dict[str, JsonTree[T]]:
     """A stop choice can omit its delta or carry an empty placeholder."""
     return json_object_or_empty(choice.get("delta"))
 

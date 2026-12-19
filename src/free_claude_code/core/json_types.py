@@ -27,38 +27,44 @@ def load_json_value(data: str | bytes | bytearray) -> JsonValue:
     return value
 
 
-def json_object[T](value: JsonTree[T]) -> dict[str, JsonTree[T]]:
+def json_object[T: Decimal | None](value: JsonTree[T]) -> dict[str, JsonTree[T]]:
     if not isinstance(value, dict):
         raise TypeError("Expected a JSON object")
     return value
 
 
-def json_objects[T](value: JsonTree[T]) -> Iterator[dict[str, JsonTree[T]]]:
+def json_objects[T: Decimal | None](
+    value: JsonTree[T],
+) -> Iterator[dict[str, JsonTree[T]]]:
     for item in json_array(value):
         yield json_object(item)
 
 
-def json_array[T](value: JsonTree[T]) -> list[JsonTree[T]]:
+def json_array[T: Decimal | None](value: JsonTree[T]) -> list[JsonTree[T]]:
     if not isinstance(value, list):
         raise TypeError("Expected a JSON array")
     return value
 
 
-def json_object_or_empty[T](value: JsonTree[T] | None) -> dict[str, JsonTree[T]]:
+def json_object_or_empty[T: Decimal | None](
+    value: JsonTree[T] | None,
+) -> dict[str, JsonTree[T]]:
     """Accept empty provider placeholders only where the object is optional."""
     return json_object(value) if bool(value) else {}
 
 
-def json_array_or_empty[T](value: JsonTree[T] | None) -> list[JsonTree[T]]:
+def json_array_or_empty[T: Decimal | None](
+    value: JsonTree[T] | None,
+) -> list[JsonTree[T]]:
     """Accept empty provider placeholders only where the array is optional."""
     return json_array(value) if bool(value) else []
 
 
-def json_objects_or_empty[T](
+def json_objects_or_empty[T: Decimal | None](
     value: JsonTree[T] | None,
 ) -> Iterator[dict[str, JsonTree[T]]]:
-    if bool(value):
-        yield from json_objects(value)
+    for item in json_array_or_empty(value):
+        yield json_object(item)
 
 
 def normalize_empty_array_field(payload: JsonObject, key: str) -> None:

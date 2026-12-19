@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping
 from copy import deepcopy
+from decimal import Decimal
 from hashlib import sha256
 
 from free_claude_code.core.json_types import load_json_value
@@ -26,7 +27,9 @@ from ..recovery_limits import RECOVERY_RETENTION_BYTES
 from .replay import CallReplay, ReplayBundle, encode_bundle
 
 
-def gemini_parts[T](payload: Mapping[str, JsonTree[T]]) -> list[dict[str, JsonTree[T]]]:
+def gemini_parts[T: Decimal | None](
+    payload: Mapping[str, JsonTree[T]],
+) -> list[dict[str, JsonTree[T]]]:
     return [
         part
         for candidate in json_objects(payload.get("candidates", []))
@@ -36,7 +39,7 @@ def gemini_parts[T](payload: Mapping[str, JsonTree[T]]) -> list[dict[str, JsonTr
     ]
 
 
-def gemini_finished[T](payload: Mapping[str, JsonTree[T]]) -> bool:
+def gemini_finished[T: Decimal | None](payload: Mapping[str, JsonTree[T]]) -> bool:
     return any(
         candidate.get("finishReason")
         for candidate in json_objects(payload.get("candidates", []))
