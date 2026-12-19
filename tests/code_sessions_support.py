@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from dataclasses import dataclass
 from typing import override
+from unittest.mock import AsyncMock, Mock
 
 from free_claude_code.application.code_sessions.models import (
     CodeCatalog,
@@ -24,29 +25,35 @@ from free_claude_code.application.code_sessions.ports import EventSink, HarnessS
 from free_claude_code.config.model_refs import split_provider_model_ref
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.runtime.codex_app_server import CodexAppServer
-from free_claude_code.runtime.codex_protocol import CodexProtocol
+from free_claude_code.runtime.codex_protocol import CodexProtocol, object_value
 from tests.assertions import require_present
 
 
-class CodexPackets:
-    """Feed native packets through the real adapter without starting a process."""
+class CodexPackets(CodexAppServer):
+    """Drive the real RPC and notification handlers using an in-memory peer."""
 
-    def __init__(self, connection: FakeConnection):
+    def __init__(self, connection: FakeConnection) -> None:
+        super().__init__([], {}, "", connection.sink)
         self.connection = connection
-        metadata = self.metadata
-
-        class PacketServer(CodexAppServer):
-            @override
-            async def rpc(self, method: str, params: JsonObject) -> JsonObject:
-                return await metadata(method, params)
-
-        self.native = PacketServer([], {}, "", connection.sink)
-        self.native.generation = connection.generation
-        self.native._protocol = CodexProtocol(connection.generation)
+        self.generation = connection.generation
+        self._protocol = CodexProtocol(connection.generation)
         self.parents: dict[str, str] = {}
+        self._drain = AsyncMock()
+        self._process = Mock(stdin=Mock(drain=self._drain))
+        self._alive = True
 
-    async def metadata(self, method: str, params: JsonObject) -> JsonObject:
-        assert method == "thread/read" and params["includeTurns"] is False
+    @override
+    async def _write(self, message: JsonObject) -> None:
+        await super()._write(message)
+        if message["method"] == "thread/resume":
+            result: JsonObject = {"thread": {"id": self.connection.thread_id}}
+        else:
+            assert message["method"] == "thread/read"
+            result = self._metadata(object_value(message["params"]))
+        await self._packet({"id": message["id"], "result": result})
+
+    def _metadata(self, params: JsonObject) -> JsonObject:
+        assert params["includeTurns"] is False
         identity = params["threadId"]
         assert isinstance(identity, str)
         parent = self.parents.get(identity)
@@ -60,18 +67,38 @@ class CodexPackets:
         }
 
     async def send(self, method: str, params: JsonObject) -> None:
-        if self.native.thread_id is None:
-            future = asyncio.get_running_loop().create_future()
-            self.native._pending["register"] = ("thread/resume", future)
-            await self.native._packet(
-                {
-                    "id": "register",
-                    "result": {"thread": {"id": self.connection.thread_id}},
-                }
+        if self.thread_id is None:
+            _ = await self.rpc("thread/resume", {"threadId": self.connection.thread_id})
+        await self._packet({"method": method, "params": params})
+        self._queue.put_nowait(None)
+        await self._dispatch()
+
+    async def disconnect_during_child_lookup(
+        self, child: str, failure: OSError
+    ) -> None:
+        self._drain.reset_mock()
+        self._drain.side_effect = failure
+        await self._packet(
+            {
+                "method": "guardianWarning",
+                "params": {"threadId": child, "message": "Child warning"},
+            }
+        )
+        self._queue.put_nowait(
+            HarnessEvent(
+                self.generation,
+                self.thread_id,
+                "closed",
+                message="Native process ended",
             )
-        await self.native._packet({"method": method, "params": params})
-        self.native._queue.put_nowait(None)
-        await self.native._dispatch()
+        )
+        self._queue.put_nowait(None)
+        try:
+            await self._dispatch()
+            self._drain.assert_awaited_once()
+        finally:
+            for _, future in self._pending.values():
+                _ = future.cancel()
 
     async def spawn(self, child: str = "child", parent: str | None = None) -> None:
         self.parents[child] = (

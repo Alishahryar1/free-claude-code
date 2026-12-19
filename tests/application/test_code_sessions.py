@@ -5,7 +5,7 @@ from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Never, Unpack, override
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -27,7 +27,6 @@ from free_claude_code.application.code_sessions.models import (
 from free_claude_code.application.session_events import PublishedEvent
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
-from free_claude_code.runtime.codex_app_server import CodexAppServer
 from free_claude_code.runtime.codex_protocol import CodexProtocol
 from tests.assertions import (
     cancel_and_assert_cancelled,
@@ -357,8 +356,7 @@ def flush_timer(
 )
 async def test_child_lookup_pipe_failure_delivers_queued_close(
     code: tuple[CodeService, FakeHarness, Path],
-    monkeypatch: pytest.MonkeyPatch,
-    failure: type[Exception],
+    failure: type[OSError],
     finished: bool,
     status: str,
 ) -> None:
@@ -374,37 +372,14 @@ async def test_child_lookup_pipe_failure_delivers_queued_close(
     await packets.review()
     if finished:
         await connection.finish("turn-1")
-    native = packets.native
-    monkeypatch.setattr(type(native), "rpc", CodexAppServer.rpc)
-    native._alive = True
-    native._process = Mock(
-        stdin=Mock(drain=AsyncMock(side_effect=failure("Pipe closed")))
+    await packets.disconnect_during_child_lookup(
+        "unregistered-child", failure("Pipe closed")
     )
-    await native._packet(
-        {
-            "method": "guardianWarning",
-            "params": {"threadId": "unregistered-child", "message": "Child warning"},
-        }
-    )
-    native._queue.put_nowait(
-        HarnessEvent(
-            connection.generation,
-            connection.thread_id,
-            "closed",
-            message="Native process ended",
-        )
-    )
-    native._queue.put_nowait(None)
-    try:
-        await native._dispatch()
-        detail = await service.get_detail(session.id)
-        assert detail.active_review_ids == ()
-        assert require_present(detail.run).status == status
-        assert [item.kind for item in detail.items] == ["user", "subagent_auto_review"]
-        assert not detail.items[-1].complete
-    finally:
-        for _, future in native._pending.values():
-            _ = future.cancel()
+    detail = await service.get_detail(session.id)
+    assert detail.active_review_ids == ()
+    assert require_present(detail.run).status == status
+    assert [item.kind for item in detail.items] == ["user", "subagent_auto_review"]
+    assert not detail.items[-1].complete
 
 
 @pytest.mark.asyncio
