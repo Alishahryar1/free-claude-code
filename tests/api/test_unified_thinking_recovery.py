@@ -1,6 +1,7 @@
 """One history policy applies to initial requests, continuation, and fallback."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from copy import deepcopy
 
 import pytest
@@ -32,7 +33,7 @@ from tests.wire_payload import (
 )
 
 
-def history():
+def history() -> list[JsonObject]:
     return [
         {"role": "user", "content": "First question"},
         {
@@ -46,7 +47,7 @@ def history():
     ]
 
 
-def interrupted():
+def interrupted() -> list[JsonObject]:
     return followed_by_text(reasoning_events(field="content", closed=False), "Hello ")
 
 
@@ -61,7 +62,7 @@ def assert_modes(bodies: list[JsonObject]) -> None:
 
 @pytest.mark.asyncio
 async def test_continuation_negotiates_all_modes_then_next_request_uses_cache() -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1:
             return 200, interrupted()
         if len(bodies) in {2, 3}:
@@ -87,14 +88,18 @@ async def test_continuation_negotiates_all_modes_then_next_request_uses_cache() 
 async def test_fallback_restarts_modes_from_original_history_and_delivered_prefix(
     target: str,
 ) -> None:
-    def first_reply(bodies: list[JsonObject]):
+    def first_reply(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1:
             return 200, interrupted()
         if len(bodies) in {2, 3}:
             return 400, {"message": "Rejected"}
         return 200, text_events("responses", "world ", complete=False)
 
-    def second_reply(bodies: list[JsonObject]):
+    def second_reply(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) < 3:
             return 400, {"message": "Rejected"}
         return 200, text_events(target, "again.")
@@ -137,19 +142,8 @@ async def test_repeated_thinking_alone_does_not_complete_a_continuation(
     assert "without adding output" in output
 
 
-def completed_thinking_and_text(field: str, suffix: str = ""):
-    reasoning = reasoning_events(field=field)
-    for event in reasoning:
-        if isinstance(event.get("delta"), str):
-            event["delta"] = "Find 17." + suffix
-        items = (
-            [event["item"]]
-            if "item" in event
-            else event.get("response", {}).get("output", [])
-        )
-        for item in items:
-            for part in item.get(field) or []:
-                part["text"] = "Find 17." + suffix
+def completed_thinking_and_text(field: str, suffix: str = "") -> list[JsonObject]:
+    reasoning = reasoning_events(field=field, delta="Find 17." + suffix)
     text = text_events("responses", "world.")
     for event in text:
         if "output_index" in event:
@@ -239,7 +233,7 @@ async def test_second_cutoff_retains_answer_after_matched_thinking(
 async def test_interleaved_thinking_continuation_keeps_new_part_and_answer(
     second_cutoff: bool,
 ) -> None:
-    def upstream(*, continued: bool, complete: bool):
+    def upstream(*, continued: bool, complete: bool) -> list[JsonObject]:
         template = reasoning_events()
         item: JsonObject = {
             "type": "reasoning",
@@ -352,7 +346,7 @@ async def test_followup_does_not_restore_thinking_removed_by_overlap(
 ) -> None:
     first = followed_by_text(reasoning_events(field=field, closed=False), "Hello ")
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         return 200, (
             first
             if len(bodies) == 1
@@ -367,7 +361,7 @@ async def test_followup_does_not_restore_thinking_removed_by_overlap(
         assert_completed(events, wire)
         if wire == "messages":
 
-            async def stream():
+            async def stream() -> AsyncIterator[str]:
                 yield raw
 
             message, error, stopped = await aggregate_anthropic_sse_to_message(stream())
@@ -405,7 +399,7 @@ async def test_followup_does_not_restore_thinking_removed_by_overlap(
 async def test_late_summary_alias_replays_only_thinking_delivered_after_overlap(
     wire: WireProtocol,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) > 2:
             return 200, text_events("chat", "Next")
         text = "Plan" if len(bodies) == 1 else "PlanAct"
@@ -427,7 +421,7 @@ async def test_late_summary_alias_replays_only_thinking_delivered_after_overlap(
         assert_completed(events, wire)
         if wire == "messages":
 
-            async def stream():
+            async def stream() -> AsyncIterator[str]:
                 yield raw
 
             message, error, stopped = await aggregate_anthropic_sse_to_message(stream())
@@ -477,7 +471,7 @@ async def test_completed_alias_can_resume_as_typed_summary_without_repeating_it(
         ]
     )[:-1]
     second = _chat_reasoning_events([summary])
-    second[-1]["choices"][0]["delta"] = {"content": "world."}
+    object_array(second[-1]["choices"])[0]["delta"] = {"content": "world."}
     async with _harness(
         "chat",
         lambda bodies: (200, first if len(bodies) == 1 else second),
@@ -516,7 +510,7 @@ async def test_equal_late_alias_records_held_by_tool_gate_keep_independent_range
         ]
     }
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, _chat_reasoning_events([scalar, typed])[:-1]
         if len(bodies) > 2:
@@ -552,7 +546,7 @@ async def test_equal_late_alias_records_held_by_tool_gate_keep_independent_range
         assert_completed(events, wire)
         if wire == "messages":
 
-            async def stream():
+            async def stream() -> AsyncIterator[str]:
                 yield raw
 
             message, error, stopped = await aggregate_anthropic_sse_to_message(stream())

@@ -380,7 +380,7 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
         ]
     )
     # Leave the parser in thinking mode so its final flush also has no owner.
-    events[-1]["choices"][0]["delta"] = {}
+    object_array(events[-1]["choices"])[0]["delta"] = {}
     async with _harness("chat", lambda _: (200, events)) as (_, bodies, provider):
         value, chunks = await collect(
             provider.stream_gemini(

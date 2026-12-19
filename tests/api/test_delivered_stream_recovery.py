@@ -256,7 +256,7 @@ def assert_completed(events: list[SSEEvent], wire: str) -> None:
 async def test_text_cutoff_continues_one_response_and_preserves_tools(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         return 200, text_events(
             protocol,
             "Hello " if len(bodies) == 1 else "world.",
@@ -292,7 +292,7 @@ async def test_text_cutoff_continues_one_response_and_preserves_tools(
 async def test_released_tool_finishes_handoff_without_another_request(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(_bodies):
+    def reply(_bodies) -> tuple[int, list[JsonObject]]:
         events = tool_events(protocol, '{"path":"kept"}')
         return 200, events[:-1]
 
@@ -320,7 +320,7 @@ async def test_released_tool_finishes_handoff_without_another_request(
         )
 
 
-def after_text(protocol: str, tail: list[JsonObject]):
+def after_text(protocol: str, tail: list[JsonObject]) -> list[JsonObject]:
     events = text_events(protocol, "Before. ")
     events = events[:-1] if protocol != "messages" else events[:-2]
     tail = deepcopy(tail if protocol == "chat" else tail[1:])
@@ -341,7 +341,7 @@ def after_text(protocol: str, tail: list[JsonObject]):
 async def test_partial_call_after_public_text_is_discarded_before_continuation(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, after_text(protocol, partial_tool(protocol))
         assert "abandoned" not in str(bodies[-1])
@@ -383,7 +383,7 @@ async def test_partial_call_after_public_text_is_discarded_before_continuation(
 async def test_repeated_interruption_uses_latest_prefix_and_one_budget(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         index = len(bodies) - 1
         return 200, text_events(
             protocol, ["One ", "two ", "three."][index], complete=index == 2
@@ -422,7 +422,7 @@ async def test_repeated_interruption_uses_latest_prefix_and_one_budget(
 async def test_exact_overlap_filter_preserves_nonmatching_text(
     protocol: str, wire: WireProtocol, candidate: str, expected: str
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         return 200, text_events(
             protocol,
             "Hello " if len(bodies) == 1 else candidate,
@@ -484,7 +484,7 @@ async def test_exact_replay_without_new_output_is_not_success(
 async def test_partial_overlap_across_single_character_chunks(
     protocol: str, wire: WireProtocol, prefix: str, candidate: str, expected: str
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events(protocol, prefix, complete=False)
         events = text_events(protocol, candidate)
@@ -607,7 +607,7 @@ async def test_stopped_continuation_cannot_request_another_body_correction(
 
     monkeypatch.setattr(RequestCorrector, "correct", correction)
 
-    def adapter(kind: str, payload: JsonObject):
+    def adapter(kind: str, payload: JsonObject) -> JsonObject:
         if kind == "response.completed":
             raise RetryableProviderProtocolError("malformed terminal snapshot")
         return payload
@@ -727,7 +727,7 @@ async def test_cancellation_during_continuation_closes_both_attempts() -> None:
     )
     try:
 
-        async def read():
+        async def read() -> list[str | bytes | memoryview]:
             return [chunk async for chunk in response.body_iterator]
 
         task = asyncio.create_task(read())
@@ -971,7 +971,7 @@ async def test_partial_replay_without_new_output_is_not_success(
 async def test_malformed_messages_block_index_can_retry(
     wire: WireProtocol, invalid_index: JsonValue
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         events = text_events("messages", "recovered")
         if len(bodies) == 1:
             block_start = next(
@@ -995,7 +995,7 @@ async def test_malformed_messages_block_index_can_retry(
 async def test_seeded_text_start_participates_in_overlap_filter(
     wire: WireProtocol,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("messages", "The answer is", complete=False)
         events = text_events("messages", " 42")
@@ -1070,7 +1070,7 @@ async def test_completed_unsigned_messages_thinking_continues(
 ) -> None:
     thought = "Look at the request first."
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         start = _events_for("messages")[0]
         if len(bodies) == 1:
             return 200, [
@@ -1179,7 +1179,7 @@ async def test_continuation_with_signed_thinking_is_not_combined(
     wire: WireProtocol,
 ) -> None:
     # A readable carrier keeps the untrimmed thought, so it would repeat history.
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         start = _events_for("messages")[0]
         if len(bodies) == 1:
             return 200, [start, *unsigned_thinking("Earlier.")]
@@ -1204,7 +1204,7 @@ async def test_continuation_with_signed_thinking_is_not_combined(
 async def test_continuation_call_is_not_published_before_later_protected_state(
     wire: WireProtocol,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("messages", "Intro", complete=False)
         calls = tool_events("messages", '{"path":"x"}')
@@ -1235,7 +1235,7 @@ async def test_continuation_call_is_not_published_before_later_protected_state(
 async def test_unsupported_native_content_is_not_dropped_by_recovery(
     wire: WireProtocol,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, [
                 *text_events("messages", "Intro", complete=False),

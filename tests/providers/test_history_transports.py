@@ -529,7 +529,7 @@ async def test_responses_messages_roundtrip_preserves_bound_reasoning(
         {"type": "response.completed", "response": completed},
     ]
 
-    def responder(bodies: list[JsonObject]):
+    def responder(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) > 1:
             replayed = [
                 x
@@ -594,7 +594,9 @@ async def test_old_raw_thinking_recovers_named_rejections_within_budget(
     ]
     original = deepcopy(history)
 
-    def responder(bodies: list[JsonObject]):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         body = bodies[-1]
         items = [
             x
@@ -717,7 +719,9 @@ async def test_legacy_responses_id_then_cipher_rejection_recovers_without_changi
 ):
     wire = "responses"
 
-    def responder(bodies: list[JsonObject]):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1:
             return 400, {
                 "code": "invalid_value",
@@ -759,7 +763,9 @@ async def test_legacy_responses_id_then_cipher_rejection_recovers_without_changi
 async def test_explicit_legacy_rejection_corrects_only_history_before_commit(
     protocol: str,
 ) -> None:
-    def responder(bodies: list[JsonObject]):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1:
             return 400, {
                 "code": "invalid_encrypted_content"
@@ -803,7 +809,9 @@ async def test_stream_history_rejection_respects_the_public_commit_boundary(
         "message": "The encrypted content or signature could not be verified.",
     }
 
-    def responder(bodies: list[JsonObject]):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) > 1:
             return 200, _events_for(protocol)
         if protocol == "messages":
@@ -870,7 +878,7 @@ async def test_successful_fallback_preserves_raw_state_and_gets_unmodified_input
         @override
         async def stream_messages(
             self, request: MessagesRequest | OpenAIResponsesRequest, call: ProviderCall
-        ):
+        ) -> AsyncIterator[StreamOutput]:
             assert isinstance(request, MessagesRequest)
             request.messages[0].content = "primary mutation"
             async for event in super().stream_messages(request, call):
@@ -938,7 +946,7 @@ async def test_history_corrections_exhaust_the_shared_attempt_budget() -> None:
     history += [{"role": "user", "content": "continue"}]
     original = deepcopy(history)
 
-    def responder(bodies: object):
+    def responder(bodies: object) -> tuple[int, JsonObject]:
         return 400, {
             "code": "invalid_encrypted_content",
             "param": "input[0].encrypted_content",
@@ -953,7 +961,9 @@ async def test_history_corrections_exhaust_the_shared_attempt_budget() -> None:
         assert history == original
 
 
-def _chat_reasoning_events(deltas: Sequence[Mapping[str, JsonValue]]):
+def _chat_reasoning_events(
+    deltas: Sequence[Mapping[str, JsonValue]],
+) -> list[JsonObject]:
     template = _events_for("chat")[0]
     return [
         {**template, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]}
@@ -1028,14 +1038,14 @@ async def test_chat_buffered_content_preserves_reasoning_through_next_request(
         },
     ]
     events = _chat_reasoning_events(deltas)
-    events[-1]["choices"][0].update(delta={}, finish_reason=finish)
+    object_array(events[-1]["choices"])[0].update(delta={}, finish_reason=finish)
     schema = {
         "type": "object",
         "properties": {"query": {"type": "string"}},
         "required": ["query"],
     }
 
-    def send(history: list[JsonObject]):
+    def send(history: list[JsonObject]) -> AsyncIterator[StreamOutput]:
         if wire == "messages":
             return provider.stream_messages(
                 MessagesRequest.model_validate(
@@ -1119,7 +1129,7 @@ async def test_chat_encrypted_only_completion_does_not_add_blank_text(
 ) -> None:
     details = [{"type": "reasoning.encrypted", "data": "opaque-only", "index": 0}]
     events = _chat_reasoning_events([{"reasoning_details": details}])
-    events[-1]["choices"][0]["delta"] = {}
+    object_array(events[-1]["choices"])[0]["delta"] = {}
     async with _harness("chat", lambda bodies: (200, events)) as (send, _, _):
         saved = await _saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
@@ -1156,7 +1166,7 @@ async def test_chat_pending_reasoning_is_discarded_on_failure_or_retry(
             {"error": {"type": "invalid_request_error", "message": "stream failed"}}
         )
 
-    def responder(bodies: list[JsonObject]):
+    def responder(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         return 200, events if len(bodies) == 1 else _events_for("chat")
 
     async with _harness("chat", responder) as (send, bodies, _):
@@ -1175,7 +1185,7 @@ async def test_chat_pending_reasoning_is_discarded_on_failure_or_retry(
             await response.aclose()
         if wire == "messages":
 
-            async def replay_frames():
+            async def replay_frames() -> AsyncIterator[str]:
                 yield output
 
             message, _, saw_stop = await aggregate_anthropic_sse_to_message(

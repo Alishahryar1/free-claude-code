@@ -1,5 +1,6 @@
 """Recovery observes native reasoning without changing its wire or replay meaning."""
 
+from collections.abc import AsyncIterator
 from copy import deepcopy
 
 import pytest
@@ -23,7 +24,13 @@ from tests.wire_payload import (
 )
 
 
-def reasoning_events(*, field: str = "summary", seeded: str = "", closed: bool = True):
+def reasoning_events(
+    *,
+    field: str = "summary",
+    seeded: str = "",
+    closed: bool = True,
+    delta: str = "Find 17.",
+) -> list[JsonObject]:
     events = deepcopy(_events_for("responses"))
     part_type = "summary_text" if field == "summary" else "reasoning_text"
     for event in events:
@@ -42,20 +49,19 @@ def reasoning_events(*, field: str = "summary", seeded: str = "", closed: bool =
             text = (
                 seeded
                 if string_payload(event["type"]).endswith(".added")
-                else seeded + "Find 17."
+                else seeded + delta
             )
             if text:
                 item[field] = [{"type": part_type, "text": text}]
-        if (
-            event["type"] == "response.reasoning_summary_text.delta"
-            and field == "content"
-        ):
-            event["type"] = "response.reasoning_text.delta"
-            event["content_index"] = event.pop("summary_index")
+        if event["type"] == "response.reasoning_summary_text.delta":
+            event["delta"] = delta
+            if field == "content":
+                event["type"] = "response.reasoning_text.delta"
+                event["content_index"] = event.pop("summary_index")
     return events if closed else events[:3]
 
 
-def followed_by_text(events: list[JsonObject], text: str):
+def followed_by_text(events: list[JsonObject], text: str) -> list[JsonObject]:
     result = deepcopy(events)
     tail = text_events("responses", text, complete=False)[1:]
     for event in tail:
@@ -233,7 +239,7 @@ async def test_synthetic_reasoning_closure_preserves_followup_history(
         reasoning_events(field=field, seeded=seeded, closed=False), "Hello "
     )
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, first
         return 200, text_events("responses", "world." if len(bodies) == 2 else "Next.")
@@ -272,7 +278,7 @@ async def test_readable_reasoning_survives_repeated_continuation_and_followup(
 ) -> None:
     second = followed_by_text(reasoning_events()[:-1], "middle ")
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "First ", complete=False)
         if len(bodies) == 2:
@@ -289,7 +295,7 @@ async def test_readable_reasoning_survives_repeated_continuation_and_followup(
             output = object_payload(events[-1].data["response"])["output"]
         else:
 
-            async def chunks():
+            async def chunks() -> AsyncIterator[str]:
                 yield raw
 
             message, error, stopped = await aggregate_anthropic_sse_to_message(chunks())
@@ -325,7 +331,7 @@ async def test_native_failure_snapshot_preserves_error_and_blocks_recovery(
         "message": "Model failed to continue.",
     }
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = text_events("responses", "Unpublished failure snapshot")

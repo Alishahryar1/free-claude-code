@@ -72,7 +72,7 @@ def test_complete_prefix_match_releases_other_channels_before_item_closes(
     assert overlap.feed(more) == [more]
 
 
-def retained_parts(prefix: str, parts: list[str]):
+def retained_parts(prefix: str, parts: list[str]) -> list[str]:
     text = "".join(parts)
     overlap = max(
         size
@@ -192,7 +192,7 @@ def test_interleaved_parts_wait_for_the_earlier_open_part() -> None:
     released = []
     for event in [*source[:3], *later]:
         ready = overlap.feed(event)
-        if event in later and event["type"].endswith(".done"):
+        if event in later and string_payload(event["type"]).endswith(".done"):
             assert ready == []
         released.extend(ready)
     for event in [*earlier_done, *source[8:]]:

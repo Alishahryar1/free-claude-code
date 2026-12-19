@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from copy import deepcopy
 from typing import Never
 from unittest.mock import patch
@@ -64,7 +64,7 @@ def test_messages_custom_tool_type_is_translated_to_native_gemini(
 
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(request: httpx.Request | httpx2.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return _sse([{"text": "hello"}])
 
@@ -237,7 +237,7 @@ def test_matrix_requires_the_handler_for_its_protocol(
 
 def ingress_request(
     wire: str, streaming: bool, history: Sequence[Mapping[str, JsonValue]] | None = None
-):
+) -> tuple[str, JsonObject]:
     tools = (
         [{"name": "read", "input_schema": SCHEMA}]
         if wire == "messages"
@@ -282,7 +282,7 @@ def response_value(response: httpx.Response, wire: str, streaming: bool):
         return events[-1].data["response"]
     if wire == "messages":
 
-        async def stream():
+        async def stream() -> AsyncIterator[str]:
             yield response.text
 
         message, error, stopped = asyncio.run(
@@ -607,15 +607,15 @@ def test_messages_lifecycle_ignores_unused_block_index(
     assert "Hello" in json.dumps(result)
 
 
-def reply_history(value: JsonObject, wire: str):
-    initial = {"role": "user", "content": "hello"}
+def reply_history(value: JsonObject, wire: str) -> list[JsonObject]:
+    initial: JsonObject = {"role": "user", "content": "hello"}
     if wire == "messages":
         call = next(
             block
             for block in object_array(value["content"])
-            if object_payload(block)["type"] == "tool_use"
+            if block["type"] == "tool_use"
         )
-        assert object_payload(call)["input"] == {"path": "kept"}
+        assert call["input"] == {"path": "kept"}
         return [
             initial,
             {"role": "assistant", "content": value["content"]},
@@ -624,7 +624,7 @@ def reply_history(value: JsonObject, wire: str):
                 "content": [
                     {
                         "type": "tool_result",
-                        "tool_use_id": object_payload(call)["id"],
+                        "tool_use_id": call["id"],
                         "content": "tool-value",
                     }
                 ],
@@ -634,44 +634,40 @@ def reply_history(value: JsonObject, wire: str):
         call = next(
             item
             for item in object_array(value["output"])
-            if object_payload(item)["type"] == "function_call"
+            if item["type"] == "function_call"
         )
-        assert json.loads(string_payload(object_payload(call)["arguments"])) == {
-            "path": "kept"
-        }
+        assert json.loads(string_payload(call["arguments"])) == {"path": "kept"}
         return [
             initial,
             *object_array(value["output"]),
             {
                 "type": "function_call_output",
-                "call_id": object_payload(call)["call_id"],
+                "call_id": call["call_id"],
                 "output": "tool-value",
             },
         ]
     if wire == "chat":
-        message = object_payload(array_payload(value["choices"])[0])["message"]
-        call = array_payload(object_payload(message)["tool_calls"])[0]
+        message = object_payload(object_array(value["choices"])[0]["message"])
+        call = object_array(message["tool_calls"])[0]
         assert json.loads(
-            string_payload(
-                object_payload(object_payload(call)["function"])["arguments"]
-            )
+            string_payload(object_payload(call["function"])["arguments"])
         ) == {"path": "kept"}
         return [
             initial,
             message,
             {
                 "role": "tool",
-                "tool_call_id": object_payload(call)["id"],
+                "tool_call_id": call["id"],
                 "content": "tool-value",
             },
         ]
-    content = object_payload(array_payload(value["candidates"])[0])["content"]
+    content = object_payload(object_array(value["candidates"])[0]["content"])
     call = next(
-        object_payload(part)["functionCall"]
-        for part in object_array(object_payload(content)["parts"])
+        object_payload(part["functionCall"])
+        for part in object_array(content["parts"])
         if "functionCall" in part
     )
-    assert object_payload(call)["args"] == {"path": "kept"}
+    assert call["args"] == {"path": "kept"}
     return [
         {"role": "user", "parts": [{"text": "hello"}]},
         content,
@@ -680,7 +676,7 @@ def reply_history(value: JsonObject, wire: str):
             "parts": [
                 {
                     "functionResponse": {
-                        "id": object_payload(call)["id"],
+                        "id": call["id"],
                         "name": "read",
                         "response": {"output": "tool-value"},
                     }
@@ -705,7 +701,9 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         bodies.append(decode_object(request.content))
         events = source_events(protocol)
         raw = "".join(

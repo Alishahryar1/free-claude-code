@@ -69,7 +69,7 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
     reasoning = reasoning_events(field=field, closed=closed)
     first = followed_by_text(reasoning[:-1] if closed else reasoning, "Hello ")
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         return 200, (
             first
             if len(bodies) == 1
@@ -136,7 +136,7 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
 async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
     native_first: bool,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) > 2:
             return 200, text_events("chat", "Next")
         thought = "Plan" if len(bodies) == 1 else "PlanAct"
@@ -230,7 +230,7 @@ async def test_public_continuation_uses_delivered_thinking_without_native_copies
 ) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         first = len(sent) == 1
         if invisible_retry and len(sent) == 2:
@@ -341,7 +341,7 @@ async def test_large_delivered_reasoning_prevents_unsafe_public_continuation() -
 async def test_public_continuation_retains_unencrypted_responses_reasoning(
     visible: bool,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         first = len(bodies) == 1
         events = text_events(
             "responses",

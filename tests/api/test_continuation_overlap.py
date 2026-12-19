@@ -28,7 +28,7 @@ from tests.wire_payload import (
 
 def responses_parts(
     parts: list[str], *, separate_items: bool = False, representation: str = "deltas"
-):
+) -> list[JsonObject]:
     """Describe one answer with consistent source snapshots at every level."""
     template = text_events("responses", "")
     items = []
@@ -169,7 +169,7 @@ def assert_completion_text_agrees(events: list[SSEEvent]) -> None:
 async def test_split_replay_has_one_answer_across_representations(
     separate_items: bool, representation: str
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         return 200, responses_parts(
@@ -218,7 +218,7 @@ async def test_split_replay_has_one_answer_across_representations(
 async def test_responses_continuation_preserves_text_with_provider_index_encodings(
     index_case: str, index_value: JsonValue
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = text_events("responses", "Hello world.")
@@ -265,7 +265,7 @@ async def test_responses_continuation_preserves_text_with_provider_index_encodin
 async def test_split_pure_replay_is_not_public_progress(
     representation: str, input_tokens: int | float
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             events = text_events("responses", "Hello ", complete=False)
             usage = object_payload(object_payload(events[0]["response"])["usage"])
@@ -292,7 +292,7 @@ async def test_split_pure_replay_is_not_public_progress(
 async def test_messages_replay_across_blocks_uses_the_same_rule(
     wire: WireProtocol, seeded: bool
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("messages", "abcabc", complete=False)
         template = text_events("messages", "")
@@ -524,7 +524,7 @@ async def test_cancellation_drops_ambiguous_replay_and_closes_the_source() -> No
 async def test_snapshot_text_is_published_once_before_another_interruption(
     representation: str,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         if len(bodies) == 2:
