@@ -48,7 +48,7 @@ async def catalog_runtime() -> AsyncIterator[tuple[ApplicationRuntime, asyncio.E
     async def construct(provider_id: str, *_) -> MagicMock:
         provider = MagicMock(spec=BaseProvider)
 
-        async def models():
+        async def models() -> frozenset[ProviderModelInfo]:
             if provider_id == "groq":
                 entered.set()
                 await release.wait()

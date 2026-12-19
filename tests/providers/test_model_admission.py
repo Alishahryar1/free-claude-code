@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from free_claude_code.providers.admission import (
+    ProviderAttempt,
     ProviderExecution,
     ProviderOperationKind,
 )
@@ -12,7 +13,7 @@ from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from tests.providers.test_provider_admission import _controller, _open, _status_error
 
 
-async def admit(execution: ProviderExecution):
+async def admit(execution: ProviderExecution) -> ProviderAttempt:
     return await execution.open_attempt(
         ProviderOperationKind.MODEL_DISCOVERY
         if execution.model is None

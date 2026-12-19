@@ -181,7 +181,9 @@ def test_summary_replay_can_be_followed_by_independent_full_text_in_same_item() 
     assert object_payload(output)["summary"] == [{"type": "summary_text", "text": ""}]
 
 
-def reasoning_part(field: str, index: int, text: str, *, done: bool = False):
+def reasoning_part(
+    field: str, index: int, text: str, *, done: bool = False
+) -> JsonObject:
     return {
         "type": f"response.reasoning{'_summary' if field == 'summary' else ''}_text.{'done' if done else 'delta'}",
         "item_id": "rs",

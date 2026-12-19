@@ -78,7 +78,9 @@ async def test_classifier_fallback_keeps_manual_thinking_compatible(
         ],
     )
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(
+        provider_id: str, _api_key_number: int
+    ) -> ControlledFallbackProvider | CustomProvider:
         return primary if provider_id == "nvidia_nim" else fallback
 
     handler = MessagesHandler(
@@ -148,7 +150,9 @@ async def test_fallback_effort_replaces_budget_and_preserves_wire_options(
         ],
     )
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(
+        provider_id: str, _api_key_number: int
+    ) -> ControlledFallbackProvider | CustomProvider:
         return primary if provider_id == "nvidia_nim" else fallback
 
     executor = ProviderExecutor(

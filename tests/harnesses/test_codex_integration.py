@@ -12,7 +12,7 @@ from tests.wire_payload import object_payload
 URL = "http://127.0.0.1:8082"
 
 
-def operate(path: Path, connected: bool | None = None):
+def operate(path: Path, connected: bool | None = None) -> JsonObject:
     return codex_integration.configure(
         path, path.parent / "catalog.json", URL, connected
     )
@@ -241,7 +241,9 @@ def test_symlink_unicode_and_path_display(tmp_path: Path) -> None:
         if getattr(exc, "winerror", None) == 1314:
             pytest.skip("Windows symlink creation requires Developer Mode or privilege")
         raise
-    assert operate(path, True)["paths"]["codex_config"] == str(target.resolve())
+    assert object_payload(operate(path, True)["paths"])["codex_config"] == str(
+        target.resolve()
+    )
     assert path.is_symlink()
     assert tomllib.loads(target.read_text(encoding="utf-8"))["model"] == "模型"
     operate(path, False)

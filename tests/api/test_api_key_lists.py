@@ -30,7 +30,7 @@ def client_for(app: FastAPI) -> TestClient:
     return TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
 
 
-def edit(client: TestClient, key: str, entries: list[JsonObject]):
+def edit(client: TestClient, key: str, entries: list[JsonObject]) -> JsonObject:
     field = next(
         field
         for field in array_payload(
@@ -123,7 +123,9 @@ async def test_intervening_managed_write_during_probe_cannot_publish_or_overwrit
     store = ManagedConfigStore()
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def held_checks(settings: object, submissions: object):
+    async def held_checks(
+        settings: object, submissions: object
+    ) -> tuple[CredentialCheck, ...]:
         started.set()
         await release.wait()
         return ()

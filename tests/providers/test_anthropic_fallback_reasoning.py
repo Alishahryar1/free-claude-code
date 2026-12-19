@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from tests.providers.support import without_empty_reasoning
 from tests.providers.test_anthropic_native_transport import collect
@@ -15,7 +16,7 @@ from tests.wire_payload import decode_object, object_payload
 
 def model_metadata(
     *, adaptive: bool = True, supported_efforts: list[str] | None = None
-):
+) -> JsonObject:
     return {
         "id": "claude-test",
         "max_tokens": 10000,

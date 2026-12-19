@@ -53,9 +53,13 @@ async def test_ready_heartbeat_flood_cannot_evade_timeout(timeout: float | int) 
 async def test_each_real_event_gets_new_allowance_and_consumer_time_is_excluded() -> (
     None
 ):
-    events = [{"type": "started"}, {"usage": {"tokens": 0}}, {"opaque": "state"}]
+    events: list[JsonObject] = [
+        {"type": "started"},
+        {"usage": {"tokens": 0}},
+        {"opaque": "state"},
+    ]
 
-    async def source():
+    async def source() -> AsyncGenerator[JsonObject]:
         for event in events:
             yield {"type": "ping"}
             await asyncio.sleep(0.005)

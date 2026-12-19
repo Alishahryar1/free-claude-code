@@ -260,7 +260,7 @@ async def test_runtime_asgi_app_starts_and_closes_owner_once(
     )
     sent: list[Message] = []
 
-    async def receive():
+    async def receive() -> Message:
         return next(received)
 
     async def send(message: Message) -> None:
@@ -352,7 +352,7 @@ async def test_runtime_asgi_app_reports_incomplete_owned_shutdown() -> None:
     )
     sent: list[Message] = []
 
-    async def receive():
+    async def receive() -> Message:
         return next(received)
 
     async def send(message: Message) -> None:
@@ -375,7 +375,7 @@ async def test_runtime_asgi_app_reports_concise_startup_failure() -> None:
     app = RuntimeASGIApp(AsyncMock(), runtime)
     sent: list[Message] = []
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "lifespan.startup"}
 
     async def send(message: Message) -> None:

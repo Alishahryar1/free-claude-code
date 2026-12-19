@@ -119,7 +119,7 @@ async def test_discovery_error_follows_attempt_and_generation_without_losing_cac
 
         entered, release = asyncio.Event(), asyncio.Event()
 
-        async def held():
+        async def held() -> frozenset[ProviderModelInfo]:
             entered.set()
             await release.wait()
             return frozenset({ProviderModelInfo("two")})

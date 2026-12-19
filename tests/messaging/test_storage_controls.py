@@ -2,13 +2,14 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Never
 from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
 
+from free_claude_code.messaging.command_context import StopOutcome
 from free_claude_code.messaging.models import IncomingMessage
 from free_claude_code.messaging.platforms.ports import MessagingStartupNotice
 from free_claude_code.messaging.trees import MessagingStorageError, TreeQueueManager
@@ -27,7 +28,9 @@ def message(node: str) -> IncomingMessage:
     )
 
 
-async def control(workflow: MessagingWorkflow, operation: str):
+async def control(
+    workflow: MessagingWorkflow, operation: str
+) -> StopOutcome | frozenset[str]:
     if operation == "stop":
         return await workflow.stop_all_tasks()
     return await workflow.clear_chat("telegram", "chat")
@@ -157,7 +160,15 @@ async def interrupted_workflow(
     mock_platform: MockPlatform,
     mock_cli_manager: MockCliManager,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> AsyncIterator[
+    tuple[
+        MessagingWorkflow,
+        SQLiteMessagingStore,
+        asyncio.Event,
+        list[FailureResult],
+        set[str],
+    ]
+]:
     monkeypatch.setattr(
         "free_claude_code.messaging.trees.manager.CANCEL_TASK_DRAIN_TIMEOUT_S", 0.01
     )

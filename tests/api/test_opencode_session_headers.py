@@ -1,7 +1,7 @@
 """Session identity across real ingress, routing, provider, and SDK boundaries."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 
@@ -13,6 +13,7 @@ from openai import AsyncOpenAI
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.opencode import create_opencode_provider
+from free_claude_code.providers.opencode.provider import OpenCodeProvider
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_opencode import (
@@ -41,11 +42,15 @@ def successful_response(request: httpx2.Request) -> httpx2.Response:
 async def wire_client(
     provider_id: str = "opencode_zen",
     handler: Callable[[httpx2.Request], Awaitable[httpx2.Response]] | None = None,
-):
+) -> AsyncGenerator[
+    tuple[
+        httpx.AsyncClient, OpenCodeProvider, list[httpx2.Request], list[httpx.Request]
+    ]
+]:
     requests = []
     catalog_requests = []
 
-    async def generation(request: httpx2.Request):
+    async def generation(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if handler is not None:
             return await handler(request)
@@ -123,7 +128,7 @@ async def wire_client(
         await provider_manager_for_app(app).close()
 
 
-def payload(ingress: str, provider_id: str, selector: str):
+def payload(ingress: str, provider_id: str, selector: str) -> JsonObject:
     request: JsonObject = {"model": f"{provider_id}/{selector}", "stream": True}
     if ingress == "responses":
         request["input"] = "hello"
@@ -142,7 +147,7 @@ def payload(ingress: str, provider_id: str, selector: str):
 async def test_upstream_receives_one_original_client_user_agent(
     provider_id: str, selector: str, ingress: str, header_name: str, user_agent: str
 ) -> None:
-    async def upstream(request: httpx2.Request):
+    async def upstream(request: httpx2.Request) -> httpx2.Response:
         if request.headers.get_list("user-agent") != [user_agent]:
             return httpx2.Response(
                 403,
@@ -333,7 +338,7 @@ async def test_concurrent_conversations_keep_their_session_ids_during_retry(
     attempts = []
     user_agents = []
 
-    async def upstream(request: httpx2.Request):
+    async def upstream(request: httpx2.Request) -> httpx2.Response:
         session = request.headers.get("x-opencode-session")
         attempts.append(session)
         user_agents.append(request.headers.get_list("user-agent"))

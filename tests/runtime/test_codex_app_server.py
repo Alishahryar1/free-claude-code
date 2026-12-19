@@ -712,7 +712,7 @@ async def test_turn_start_resets_sticky_effort_and_preserves_client_identity(
     native.thread_id = "thread"
     requests = []
 
-    async def rpc(method: str, params: JsonObject):
+    async def rpc(method: str, params: JsonObject) -> JsonObject:
         assert method == "turn/start"
         requests.append(params)
         return {"turn": {"id": "turn"}}

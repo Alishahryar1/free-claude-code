@@ -15,7 +15,7 @@ ENV = "claudeCode.environmentVariables"
 LOGIN = "claudeCode.disableLoginPrompt"
 
 
-def operate(path: Path, connected: bool | None = None):
+def operate(path: Path, connected: bool | None = None) -> JsonObject:
     result = claude_integration.configure(path, URL, TOKEN, connected)
     return {"connected": result["connected"]}
 

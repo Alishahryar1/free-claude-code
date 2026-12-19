@@ -4,6 +4,7 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from free_claude_code.messaging.models import MessageScope
+from free_claude_code.messaging.trees import QueueDecision
 from free_claude_code.messaging.trees.node import MessageNode, MessageState
 from free_claude_code.messaging.trees.runtime import MessageTree
 
@@ -27,7 +28,7 @@ async def _add(
     status_message_id: str,
     parent_id: str = "root",
     parent_reference_id: str | None = None,
-):
+) -> QueueDecision:
     return await tree.add_and_enqueue(
         node_id,
         _SCOPE,
@@ -215,7 +216,7 @@ async def test_concurrent_duplicate_enqueue_produces_one_claim_only() -> None:
     tree = _tree()
     gate = asyncio.Event()
 
-    async def enqueue():
+    async def enqueue() -> QueueDecision:
         await gate.wait()
         return await tree.enqueue_or_claim("root")
 

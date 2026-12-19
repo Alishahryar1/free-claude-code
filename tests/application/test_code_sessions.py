@@ -59,7 +59,7 @@ async def code(
         await close_code_database(service)
 
 
-async def session_for(code: tuple[CodeService, FakeHarness, Path]):
+async def session_for(code: tuple[CodeService, FakeHarness, Path]) -> CodeSession:
     service, _, directory = code
     return await service.create_session(new_id(), str(directory))
 
@@ -2306,7 +2306,7 @@ async def test_cancelled_http_admission_still_commits_and_executes_once(
             run: CodeRun,
             item: CodeItem,
             expected_revision: int,
-        ):
+        ) -> tuple[CodeSession, CodeRun]:
             result = await super().admit_run(session, run, item, expected_revision)
             committed.set()
             await release.wait()

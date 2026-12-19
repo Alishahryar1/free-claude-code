@@ -11,7 +11,7 @@ from free_claude_code.api.stream_delivery import PublicResponseStream
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.continuation_stream import ContinuationStream
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import DecimalJsonObject, JsonObject
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     current_stream_delivery,
@@ -245,7 +245,9 @@ async def test_public_transform_failure_preserves_returned_packets_and_emits_err
     delivery: StreamDeliveryState | None = None
     observed_prefixes: list[str] = []
 
-    def prepare(self: ContinuationStream, payload: JsonObject):
+    def prepare(
+        self: ContinuationStream, payload: JsonObject
+    ) -> list[DecimalJsonObject]:
         if payload["type"] == "response.output_text.done":
             assert delivery is not None
             prefix = delivery.prefix

@@ -40,7 +40,7 @@ from tests.wire_payload import (
 ORIGIN = ReplayOrigin("provider", "chat", "https://source.invalid", "account", "model")
 
 
-def generated():
+def generated() -> list[JsonObject]:
     # Persisted v1 fixture, written before unsigned replay emission was removed.
     return [
         {"text": "native thought", "thought": True},

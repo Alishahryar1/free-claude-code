@@ -221,7 +221,7 @@ def admin_base_url(
 
     async def verified_credentials(
         settings: object, submissions: Sequence[CredentialSubmission]
-    ):
+    ) -> tuple[CredentialCheck, ...]:
         return tuple(
             CredentialCheck(
                 submission.key,

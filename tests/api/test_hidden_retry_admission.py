@@ -8,7 +8,7 @@ from typing import override
 
 import httpx
 import pytest
-from starlette.responses import StreamingResponse
+from starlette.responses import Response, StreamingResponse
 
 from free_claude_code.api.response_streams import (
     anthropic_sse_streaming_response,
@@ -37,7 +37,7 @@ from tests.providers.test_request_recovery_transitions import Wire
 from tests.wire_payload import decode_object
 
 
-async def _response(source: AsyncIterator[StreamOutput], wire: str):
+async def _response(source: AsyncIterator[StreamOutput], wire: str) -> Response:
     options = {"pre_start_error_response": _json_error, "request_id": "stopped"}
     return await (
         anthropic_sse_streaming_response(
@@ -173,7 +173,7 @@ async def test_stopped_first_responses_event_releases_admission(
         lambda bodies: (200, [event] if len(bodies) == 1 else events_for("responses")),
     ) as (send, bodies, transport):
 
-        def adapter(kind: object, payload: JsonObject):
+        def adapter(kind: object, payload: JsonObject) -> JsonObject:
             if len(bodies) == 1:
                 raise RetryableProviderProtocolError(
                     "terminal adapter rejected snapshot"

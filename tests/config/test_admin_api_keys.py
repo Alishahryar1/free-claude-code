@@ -29,7 +29,9 @@ def service(monkeypatch: pytest.MonkeyPatch) -> ConfigurationService:
     return ConfigurationService(store)
 
 
-async def key_edit(service: ConfigurationService, key: str, entries: list[JsonObject]):
+async def key_edit(
+    service: ConfigurationService, key: str, entries: list[JsonObject]
+) -> JsonObject:
     public = await service.admin_config()
     field = next(
         item
@@ -180,7 +182,7 @@ async def test_locked_lists_allow_check_submission_but_reject_mutation(
         SecretStr("one"),
         SecretStr("two"),
     )
-    edit["entries"].reverse()
+    array_payload(edit["entries"]).reverse()
     rejected = await service.prepare(
         {"OPENAI_API_KEY": edit}, service._store.read().settings
     )

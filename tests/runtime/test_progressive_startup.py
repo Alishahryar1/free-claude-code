@@ -43,7 +43,7 @@ async def test_http_and_admin_serve_while_selected_catalog_is_held() -> None:
     entered, release = asyncio.Event(), asyncio.Event()
     provider = MagicMock(spec=BaseProvider)
 
-    async def list_models():
+    async def list_models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("one")})
@@ -103,7 +103,7 @@ async def test_independent_provider_and_cancelled_waiter_share_initialization() 
     entered, release = asyncio.Event(), asyncio.Event()
     slow, fast = MagicMock(spec=BaseProvider), MagicMock(spec=BaseProvider)
 
-    async def slow_models():
+    async def slow_models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("slow")})
@@ -323,7 +323,7 @@ async def test_late_retired_discovery_cannot_replace_current_metadata() -> None:
         providers.append(provider)
         ordinal = len(providers)
 
-        async def models():
+        async def models() -> frozenset[ProviderModelInfo]:
             if ordinal == 1:
                 entered.set()
                 await release.wait()
@@ -378,7 +378,7 @@ async def test_catalog_publication_exposes_configured_models_before_discovery(
     path.write_text("prior complete catalog", encoding="utf-8")
     provider = MagicMock(spec=BaseProvider)
 
-    async def models():
+    async def models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("new-model")})
@@ -440,7 +440,7 @@ async def test_catalog_wait_follows_replacement(
         old = count == 1
         provider = MagicMock(spec=BaseProvider)
 
-        async def models():
+        async def models() -> frozenset[ProviderModelInfo]:
             if old:
                 entered.set()
                 await release.wait()
@@ -505,7 +505,7 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
     entered, release = asyncio.Event(), asyncio.Event()
     provider = MagicMock(spec=BaseProvider)
 
-    async def models():
+    async def models() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("one")})

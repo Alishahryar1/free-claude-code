@@ -4,7 +4,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from tests.wire_payload import object_array, object_payload
 
 
-def credential_edit(projection: JsonObject, value: JsonValue):
+def credential_edit(projection: JsonObject, value: JsonValue) -> JsonObject:
     if isinstance(value, dict):
         return value
     if value is None:

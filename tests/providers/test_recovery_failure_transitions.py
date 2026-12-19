@@ -1,6 +1,7 @@
 """What one retryable failure does to its model's recovery episode."""
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,6 +15,7 @@ from free_claude_code.providers.admission import (
     ProviderAttempt,
     ProviderExecution,
     ProviderExecutionState,
+    ProviderFailureDecision,
     ProviderOperationKind,
 )
 from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
@@ -51,19 +53,21 @@ def _controller(*, max_attempts: int = 3) -> ProviderAdmissionController:
     )
 
 
-async def _attempt(execution: ProviderExecution):
+async def _attempt(execution: ProviderExecution) -> ProviderAttempt:
     return await execution.open_attempt(ProviderOperationKind.GENERATION)
 
 
-async def _fail(attempt: ProviderAttempt, error: HTTPStatusError):
+async def _fail(
+    attempt: ProviderAttempt, error: HTTPStatusError
+) -> tuple[ProviderFailureDecision, list[Mapping[str, object]]]:
     """Fail one attempt and return its decision and the recovery traces it made."""
     with patch.object(admission, "trace_event") as trace:
         decision = await attempt.fail(error)
     await attempt.aclose()
     rows = [
-        call.kwargs
-        for call in trace.call_args_list
-        if keyword_arguments(call)["event"] in _RECOVERY_EVENTS
+        row
+        for row in map(keyword_arguments, trace.call_args_list)
+        if row["event"] in _RECOVERY_EVENTS
     ]
     return decision, rows
 

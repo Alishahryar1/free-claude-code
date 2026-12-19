@@ -321,7 +321,7 @@ async def test_other_endpoints_do_not_emit_inference_outcomes(
         await send({"type": "http.response.start", "status": 200})
         await send({"type": "http.response.body", "body": b"{}"})
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "http.disconnect"}
 
     async def send(message: object) -> None:
@@ -347,7 +347,7 @@ async def test_delivery_outcomes_preserve_control_flow(
         await send({"type": "http.response.body", "body": b"{}"})
         await receive()
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "http.disconnect"}
 
     async def send(message: Message) -> None:
@@ -406,7 +406,7 @@ async def test_wire_observation_preserves_split_utf8_body(
             await send({"type": "http.response.body", "body": chunk, "more_body": True})
         await send({"type": "http.response.body", "body": b""})
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "http.disconnect"}
 
     async def send(message: Message) -> None:
@@ -441,7 +441,7 @@ async def test_successful_named_events_skip_json_decoding(
         )
         await send({"type": "http.response.body", "body": frame})
 
-    async def receive():
+    async def receive() -> Message:
         return {"type": "http.disconnect"}
 
     async def send(message: object) -> None:
@@ -477,7 +477,7 @@ async def test_overlapping_requests_keep_separate_outcomes(
         await send({"type": "http.response.start", "status": 200})
         await send({"type": "http.response.body", "body": b"{}"})
 
-    async def receive():
+    async def receive() -> Message:
         await asyncio.Event().wait()
         return {"type": "http.disconnect"}
 

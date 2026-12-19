@@ -9,7 +9,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq, TaggedScalar
 
 from free_claude_code.application.model_catalog import CatalogModel, ModelCatalog
-from free_claude_code.core.json_types import JsonTree
+from free_claude_code.core.json_types import JsonObject, JsonTree
 from free_claude_code.harnesses import dsh_desktop_integration as desktop
 from free_claude_code.harnesses import dsh_files
 from tests.wire_payload import object_array, object_payload
@@ -57,18 +57,18 @@ def home(tmp_path: Path) -> Path:
     return root
 
 
-def connect(home: Path, token: str = TOKEN, model: str = "fixture/model"):
+def connect(home: Path, token: str = TOKEN, model: str = "fixture/model") -> JsonObject:
     return desktop.configure(home, URL, token, catalog(model))
 
 
-def status(home: Path):
+def status(home: Path) -> JsonObject:
     return desktop.status(home, URL, TOKEN, catalog())
 
 
 def test_connect_status_disconnect_and_reconnect(home: Path) -> None:
-    assert not status(home)["connected"]
+    assert status(home)["connected"] is False
     result = connect(home)
-    assert result["connected"]
+    assert result["connected"] is True
     patch = home / "profiles/desktop/cordis.patch.yml"
     provider = object_payload(
         object_payload(config(read(patch), "llm-pi-ai")["providers"])[ROUTE]
@@ -86,14 +86,14 @@ def test_connect_status_disconnect_and_reconnect(home: Path) -> None:
         "model": "fixture/model",
     }
     assert TOKEN not in patch.read_text() + json.dumps(result)
-    assert status(home)["connected"]
-    assert not connect(home)["changed"]
-    assert not desktop.disconnect(home)["connected"]
+    assert status(home)["connected"] is True
+    assert connect(home)["changed"] is False
+    assert desktop.disconnect(home)["connected"] is False
     assert ROUTE not in patch.read_text()
     assert REF not in (home / ".credentials.yaml").read_text()
-    assert not status(home)["connected"]
-    assert not desktop.disconnect(home)["connected"]
-    assert connect(home)["connected"]
+    assert status(home)["connected"] is False
+    assert desktop.disconnect(home)["connected"] is False
+    assert connect(home)["connected"] is True
 
 
 @pytest.mark.parametrize(
@@ -136,9 +136,9 @@ def test_status_requires_all_fcc_keys_and_connect_replaces_them(
     else:
         object_payload(providers[ROUTE])[field] = [] if field == "models" else "changed"
     write(patch, rows)
-    assert not status(home)["connected"]
-    assert connect(home)["connected"]
-    assert status(home)["connected"]
+    assert status(home)["connected"] is False
+    assert connect(home)["connected"] is True
+    assert status(home)["connected"] is True
 
 
 def test_status_compares_current_catalog_url_and_token(home: Path) -> None:
@@ -148,7 +148,7 @@ def test_status_compares_current_catalog_url_and_token(home: Path) -> None:
         (URL, "rotated", catalog()),
         (URL, TOKEN, catalog("fixture/new")),
     ]:
-        assert not desktop.status(home, url, token, models)["connected"]
+        assert desktop.status(home, url, token, models)["connected"] is False
 
 
 def test_other_settings_accounts_comments_tags_and_peer_files_are_preserved(
@@ -241,17 +241,17 @@ def test_partial_write_is_disconnected_and_connect_can_repair(
         scoped.setattr(dsh_files, "write_yaml", fail)
         with pytest.raises(PermissionError):
             connect(home) if operation == "connect" else desktop.disconnect(home)
-    assert not status(home)["connected"]
-    assert connect(home)["connected"]
-    assert not desktop.disconnect(home)["connected"]
+    assert status(home)["connected"] is False
+    assert connect(home)["connected"] is True
+    assert desktop.disconnect(home)["connected"] is False
 
 
 def test_absent_home_status_disconnect_and_refresh_create_nothing(
     tmp_path: Path,
 ) -> None:
     home = tmp_path / "absent"
-    assert not status(home)["connected"]
-    assert not desktop.disconnect(home)["connected"]
+    assert status(home)["connected"] is False
+    assert desktop.disconnect(home)["connected"] is False
     assert not desktop.refresh_connected(home, URL, TOKEN, catalog())
     assert not home.exists()
 
@@ -296,9 +296,9 @@ def test_refresh_replaces_old_derived_timeout_and_preserves_other_settings(
     providers["other"] = {"models": ["unchanged"]}
     llm["anotherSetting"] = "unchanged"
     write(patch, rows)
-    assert not status(home)["connected"]
+    assert status(home)["connected"] is False
     assert desktop.refresh_connected(home, URL, TOKEN, catalog())
-    assert status(home)["connected"]
+    assert status(home)["connected"] is True
     refreshed = config(read(patch), "llm-pi-ai")
     refreshed_providers = object_payload(refreshed["providers"])
     assert (

@@ -148,7 +148,9 @@ def test_warning_save_refreshes_masks_and_is_clean_then_rechecks_retained_rows(
 ) -> None:
     checked = []
 
-    async def warnings(settings: object, submissions: Sequence[CredentialSubmission]):
+    async def warnings(
+        settings: object, submissions: Sequence[CredentialSubmission]
+    ) -> tuple[CredentialCheck, ...]:
         checked.append([key.get_secret_value() for key in submissions[0].credentials])
         return tuple(
             CredentialCheck(
@@ -306,7 +308,7 @@ def test_custom_warning_save_and_rename_retain_masked_rows(
 ) -> None:
     async def unavailable(
         settings: object, submissions: Sequence[CredentialSubmission]
-    ):
+    ) -> tuple[CredentialCheck, ...]:
         return tuple(
             CredentialCheck(
                 submission.key,
@@ -353,7 +355,7 @@ def test_saved_warning_followed_by_reload_failure_requires_fresh_masks(
 ) -> None:
     async def unavailable(
         settings: object, submissions: Sequence[CredentialSubmission]
-    ):
+    ) -> tuple[CredentialCheck, ...]:
         return tuple(
             CredentialCheck(
                 submission.key,

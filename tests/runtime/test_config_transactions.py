@@ -8,7 +8,9 @@ import pytest
 
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.config.loader import ManagedConfigSnapshot, ManagedConfigStore
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.harnesses import claude_integration
+from free_claude_code.providers.credential_validation import CredentialCheck
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
@@ -35,12 +37,12 @@ async def test_integration_write_finishes_before_configuration_publication(
 
     def held(
         path: Path, proxy_root_url: str, auth_token: str, connected: bool | None = None
-    ):
+    ) -> JsonObject:
         entered.set()
         assert release.wait(5)
         return configure(path, proxy_root_url, auth_token, connected)
 
-    async def apply_config():
+    async def apply_config() -> JsonObject:
         apply_started.set()
         return await runtime.apply_admin_config({})
 
@@ -72,7 +74,7 @@ async def test_integration_write_finishes_before_configuration_publication(
     finally:
         release.set()
         await asyncio.gather(
-            writer, *([apply] if apply else []), return_exceptions=True
+            writer, *([apply] if apply is not None else []), return_exceptions=True
         )
         await runtime.close()
 
@@ -89,7 +91,7 @@ async def test_credential_validation_does_not_block_integrations(
     runtime = ApplicationRuntime(manager, configuration=configuration, transcriber=None)
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def check(*_args):
+    async def check(*_args) -> tuple[CredentialCheck, ...]:
         entered.set()
         await release.wait()
         return ()
@@ -175,7 +177,7 @@ async def test_cancelled_commit_settles_before_shutdown(
     configuration.prepare.return_value = prepared
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def commit(_prepared):
+    async def commit(_prepared) -> JsonObject:
         entered.set()
         await release.wait()
         if fail:
@@ -241,7 +243,7 @@ async def test_cancellation_at_finalization_handoff_prevents_persistence(
     )
     updates = {"PORT": "8123"} if restart_required else {"MODEL": "nvidia_nim/new"}
 
-    async def run_apply():
+    async def run_apply() -> JsonObject:
         if previous_cancellation:
             caller = asyncio.current_task()
             assert caller is not None
@@ -250,7 +252,7 @@ async def test_cancellation_at_finalization_handoff_prevents_persistence(
                 await asyncio.sleep(0)
         return await runtime.apply_admin_config(updates)
 
-    async def check_credentials(*_args):
+    async def check_credentials(*_args) -> tuple[CredentialCheck, ...]:
         if cancel_during_apply:
             # Queue cancellation before finalization, with the caller's wakeup after it.
             asyncio.get_running_loop().call_soon(apply.cancel)

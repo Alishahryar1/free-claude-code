@@ -47,7 +47,7 @@ class CodeControl:
 
         async def admit(
             session: CodeSession, run: CodeRun, item: CodeItem, expected_revision: int
-        ):
+        ) -> tuple[CodeSession, CodeRun]:
             await self.admission.wait()
             return await original(session, run, item, expected_revision)
 

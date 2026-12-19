@@ -26,7 +26,7 @@ async def mistral_wire(
 ) -> AsyncGenerator[tuple[httpx.AsyncClient, list[httpx2.Request]]]:
     requests = []
 
-    async def generation(request: httpx2.Request):
+    async def generation(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if handler is not None:
             return await handler(request, len(requests))

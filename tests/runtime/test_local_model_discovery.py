@@ -103,7 +103,7 @@ async def test_cancelled_local_waiter_preserves_probe_and_refresh_recovers_inven
 ):
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def held():
+    async def held() -> frozenset[ProviderModelInfo]:
         entered.set()
         await release.wait()
         return frozenset({ProviderModelInfo("installed")})
@@ -142,7 +142,7 @@ async def test_shutdown_cancels_owned_local_probes_and_cleans_providers() -> Non
     cancelled = set()
     ready = asyncio.Event()
 
-    def held(name: str):
+    def held(name: str) -> Callable[[], Awaitable[None]]:
         async def list_models() -> None:
             started.add(name)
             if started == set(LOCAL_IDS):
@@ -177,7 +177,7 @@ async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_read
     cancelled = set()
     all_started = asyncio.Event()
 
-    def held(name: str):
+    def held(name: str) -> Callable[[], Awaitable[None]]:
         async def list_models() -> None:
             entered.add(name)
             if len(entered) == len(LOCAL_IDS):
@@ -372,7 +372,7 @@ async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_
     async def offline() -> Never:
         raise httpx.ConnectError("private-address")
 
-    async def list_models():
+    async def list_models() -> Never:
         return await controller.start_execution().run_call(
             offline, operation_kind=ProviderOperationKind.MODEL_DISCOVERY
         )
@@ -433,7 +433,7 @@ async def test_local_deadline_preserves_actual_failure_during_admission_backoff(
             raise httpx.ConnectError("private-host") from failure
         raise failure
 
-    async def list_models():
+    async def list_models() -> Never:
         return await controller.start_execution().run_call(
             broken, operation_kind=ProviderOperationKind.MODEL_DISCOVERY
         )

@@ -41,7 +41,7 @@ def call(
     name: str | None = None,
     arguments: str = "",
     tool_id: int | str | None = None,
-):
+) -> JsonObject:
     return {
         "index": index,
         "id": tool_id,

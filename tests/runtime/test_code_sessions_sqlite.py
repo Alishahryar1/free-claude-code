@@ -187,7 +187,7 @@ async def _admit(
     run_id: str | None = None,
     text: str = "message",
     sequence: int = 1,
-):
+) -> tuple[CodeSession, CodeRun]:
     run_id = run_id or str(uuid.uuid4())
     run = CodeRun(id=run_id, session_id=session.id, text=text, model=session.model)
     item = CodeItem(
@@ -220,7 +220,7 @@ async def store(
     await result.database.close()
 
 
-async def _session(store: SQLiteCodeStore):
+async def _session(store: SQLiteCodeStore) -> CodeSession:
     return await store.create(
         CodeSession(id=str(uuid.uuid4()), cwd="/work", model="provider/model")
     )

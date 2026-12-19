@@ -12,13 +12,14 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.providers import admission_capacity as capacity_module
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
+    ProviderAttempt,
     ProviderOperationKind,
 )
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 
 
-async def admit(controller: ProviderAdmissionController):
+async def admit(controller: ProviderAdmissionController) -> ProviderAttempt:
     return await controller.start_execution().open_attempt(
         ProviderOperationKind.GENERATION
     )

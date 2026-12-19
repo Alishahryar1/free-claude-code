@@ -365,7 +365,7 @@ async def test_fallback_receives_its_own_cached_capability_in_stream(
     fallback = MetadataProvider(["verdict"])
     providers = {"provider": primary, "fallback": fallback}
 
-    async def resolve(name: str, _api_key_number):
+    async def resolve(name: str, _api_key_number) -> MetadataProvider:
         resolved.add(name)
         return providers[name]
 
@@ -813,7 +813,7 @@ async def test_primary_canonical_startup_failure_selects_fallback() -> None:
     fallback = ControlledProvider(["fallback-frame"])
     providers = {"provider": primary, "fallback": fallback}
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(provider_id: str, _api_key_number: int) -> FakeProvider:
         return providers[provider_id]
 
     executor = ProviderExecutor(
@@ -847,7 +847,7 @@ async def test_nonretryable_stream_construction_failure_selects_fallback() -> No
     fallback = ControlledProvider(["fallback-frame"])
     providers = {"provider": primary, "fallback": fallback}
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(provider_id: str, _api_key_number: int) -> FakeProvider:
         return providers[provider_id]
 
     executor = ProviderExecutor(
@@ -901,7 +901,7 @@ async def test_lazy_fallback_startup_application_error_stops_unchanged() -> None
     fallback = ApplicationErrorValidationProvider(startup_error)
     providers = {"provider": primary, "fallback": fallback}
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(provider_id: str, _api_key_number: int) -> FakeProvider:
         return providers[provider_id]
 
     executor = ProviderExecutor(
@@ -938,7 +938,7 @@ async def test_candidate_requests_are_isolated_from_provider_mutation() -> None:
     providers = {"provider": primary, "fallback": fallback}
     routed = _routed_request(_target("fallback", "model"))
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(provider_id: str, _api_key_number: int) -> FakeProvider:
         return providers[provider_id]
 
     executor = ProviderExecutor(
@@ -1126,7 +1126,7 @@ async def test_fallback_waits_for_provider_cleanup_and_obeys_cancellation(
         request_id="cleanup-wait",
     )
 
-    async def read():
+    async def read() -> StreamOutput:
         return await anext(stream)
 
     async with asyncio.timeout(2):

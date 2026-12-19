@@ -48,6 +48,11 @@ from tests.providers.support import (
 if TYPE_CHECKING:
     from loguru import Message
 
+    from free_claude_code.providers.lmstudio import LMStudioProvider
+    from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+    from free_claude_code.providers.open_router import OpenRouterProvider
+    from free_claude_code.providers.openai_chat import OpenAIChatProvider
+
 # Set deterministic process overrides before any test resolves Settings.
 os.environ.setdefault("NVIDIA_NIM_API_KEY", "test_key")
 os.environ.setdefault("MODEL", "nvidia_nim/test-model")
@@ -157,7 +162,7 @@ def provider_config() -> ProviderConfig:
 
 
 @pytest.fixture
-def nim_provider(provider_config: ProviderConfig):
+def nim_provider(provider_config: ProviderConfig) -> NvidiaNimProvider:
     from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 
     return NvidiaNimProvider(
@@ -167,14 +172,14 @@ def nim_provider(provider_config: ProviderConfig):
 
 
 @pytest.fixture
-def open_router_provider(provider_config: ProviderConfig):
+def open_router_provider(provider_config: ProviderConfig) -> OpenRouterProvider:
     from free_claude_code.providers.open_router import OpenRouterProvider
 
     return OpenRouterProvider(provider_config, admission=immediate_admission())
 
 
 @pytest.fixture
-def lmstudio_provider(provider_config: ProviderConfig):
+def lmstudio_provider(provider_config: ProviderConfig) -> LMStudioProvider:
     from free_claude_code.providers.lmstudio import LMStudioProvider
 
     lmstudio_config = make_provider_config(
@@ -191,7 +196,7 @@ def lmstudio_provider(provider_config: ProviderConfig):
 
 
 @pytest.fixture
-def llamacpp_provider(provider_config: object):
+def llamacpp_provider(provider_config: object) -> OpenAIChatProvider:
     from free_claude_code.providers.openai_chat import create_openai_chat_provider
 
     llamacpp_config = make_provider_config(
@@ -288,7 +293,7 @@ async def messaging_store_factory(
         *,
         storage_path: str | Path | None = None,
         managed_message_cap: int | None = None,
-    ):
+    ) -> SQLiteMessagingStore:
         path = Path(storage_path) if storage_path is not None else tmp_path / "fcc.db"
         database_path = path.with_suffix(".db")
         database = databases.get(database_path)
@@ -317,7 +322,9 @@ async def database_factory() -> AsyncIterator[DatabaseFactory]:
 
     databases = []
 
-    def create(path: Path, lock_path: Path, *, legacy_path: Path | None = None):
+    def create(
+        path: Path, lock_path: Path, *, legacy_path: Path | None = None
+    ) -> SQLiteDatabase:
         database = SQLiteDatabase(path, lock_path, legacy_path=legacy_path)
         databases.append(database)
         return database

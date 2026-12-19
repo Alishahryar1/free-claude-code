@@ -37,7 +37,7 @@ def model(model_id: str = "qwen-coder", **metadata: JsonValue) -> JsonObject:
 
 def page(
     models: list[JsonObject], *, number: int = 1, total: bool | int | str | None = None
-):
+) -> JsonObject:
     return {
         "success": True,
         "output": {

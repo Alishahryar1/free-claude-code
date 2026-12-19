@@ -167,7 +167,7 @@ class FakeHarness:
         self.deleting = asyncio.Event()
         self.delete_before_error = False
 
-    def availability(self):
+    def availability(self) -> tuple[bool, str | None]:
         return True, None
 
     def catalog(self) -> CodeCatalog:
@@ -203,7 +203,7 @@ class FakeHarness:
             mode,
         )
 
-    async def open_history(self, cwd: str, sink: EventSink):
+    async def open_history(self, cwd: str, sink: EventSink) -> FakeConnection:
         return await (await self.prepare(self.model, None, "config")).open(cwd, sink)
 
     async def wait_inputs(self, count: int) -> None:
@@ -221,7 +221,7 @@ class FakeSelection:
     reasoning_effort: str | None
     mode: CodeMode
 
-    async def open(self, cwd: str, sink: EventSink):
+    async def open(self, cwd: str, sink: EventSink) -> FakeConnection:
         connection = FakeConnection(self.harness, sink, self.catalog)
         self.harness.connections.append(connection)
         return connection
@@ -262,7 +262,7 @@ class FakeConnection:
             self.thread_id, permission_defaults=self.harness.permission_defaults
         )
 
-    async def resume_thread(self, thread_id: str):
+    async def resume_thread(self, thread_id: str) -> NativeThread:
         self.resumed.append(thread_id)
         self.thread_id = thread_id
         return await self.read_thread(thread_id)
@@ -287,7 +287,7 @@ class FakeConnection:
         selection: HarnessSelection,
         client_id: str,
         permission_defaults: JsonObject,
-    ):
+    ) -> str:
         self.inputs.append((client_id, text, selection.model))
         self.efforts.append(selection.reasoning_effort)
         self.modes.append(selection.mode)
@@ -401,7 +401,7 @@ class FakeConnection:
             )
         )
 
-    def prepare_answer(self, request_id: str | int, answer: JsonObject):
+    def prepare_answer(self, request_id: str | int, answer: JsonObject) -> JsonObject:
         if request_id not in self.requests:
             raise CodeConflictError("Prompt resolved.")
         return dict(answer)

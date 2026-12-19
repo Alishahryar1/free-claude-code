@@ -9,7 +9,7 @@ from free_claude_code.api.request_outcomes import _observe_event
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.continuation_stream import ContinuationStream
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import DecimalJsonObject, JsonObject
 from free_claude_code.core.request_outcomes import (
     RequestOutcome,
     current_request_outcome,
@@ -223,7 +223,9 @@ async def test_cap_failure_formatting_does_not_reenter_a_failed_mapper(
     )
     original = ContinuationStream.prepare
 
-    def prepare(self: ContinuationStream, payload: JsonObject):
+    def prepare(
+        self: ContinuationStream, payload: JsonObject
+    ) -> list[DecimalJsonObject]:
         if payload["type"] == "response.output_text.done":
             raise ValueError("public processing failed")
         return original(self, object_payload(payload))

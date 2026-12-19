@@ -29,7 +29,7 @@ NOTE = (
 WIRES = [("messages", False), ("messages", True), ("responses", True)]
 
 
-def image_payload(wire: str, stream: bool):
+def image_payload(wire: str, stream: bool) -> JsonObject:
     payload: JsonObject = {"model": "open_router/test-model", "stream": stream}
     if wire == "messages":
         content = [

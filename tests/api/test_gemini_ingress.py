@@ -27,7 +27,7 @@ from tests.wire_payload import object_array, object_payload, response_object
 PREFIXES = ("/v1beta/models", "/v1/models")
 
 
-def body():
+def body() -> JsonObject:
     return {"contents": [{"role": "user", "parts": [{"text": "Hello"}]}]}
 
 

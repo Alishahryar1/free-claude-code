@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from free_claude_code.api.dependencies import app_services
 from free_claude_code.application.code_sessions import CodeService
 from free_claude_code.application.errors import ApplicationUnavailableError
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
 from tests.api.support import create_test_app, runtime_for_app
 from tests.code_sessions_support import CodexPackets, FakeHarness, close_code_database
@@ -51,14 +52,14 @@ async def code_api(
 
 async def create_session(
     code_api: tuple[httpx.AsyncClient, CodeService, FakeHarness, Path, FastAPI],
-):
+) -> JsonObject:
     client, _, _, folder, _ = code_api
     response = await client.post(
         "/admin/api/code/sessions",
         json={"session_id": str(uuid.uuid4()), "cwd": str(folder), "harness": "codex"},
     )
     assert response.status_code == 201
-    return response_payload(response)
+    return response_object(response)
 
 
 @pytest.mark.asyncio
@@ -69,9 +70,9 @@ async def test_detail_exposes_child_review_liveness_without_native_source(
     session = await create_session(code_api)
     path = f"/admin/api/code/sessions/{session['id']}"
     await code.send(
-        session["id"],
+        string_payload(session["id"]),
         str(uuid.uuid4()),
-        session["revision"],
+        int_payload(session["revision"]),
         "Delegate",
         expected_epoch=code.epoch,
     )
@@ -125,7 +126,7 @@ async def test_mode_is_saved_but_native_defaults_stay_private(
         )
         assert rejected.status_code == 422
     await code.send(
-        session["id"],
+        string_payload(session["id"]),
         str(uuid.uuid4()),
         int_payload(response_object(changed)["revision"]),
         "hello",
@@ -135,7 +136,9 @@ async def test_mode_is_saved_but_native_defaults_stay_private(
     detail = response_object(await client.get(path))
     assert object_payload(detail["run"])["mode"] == "auto_review"
     assert "native_permission_defaults" not in object_payload(detail["session"])
-    assert (await code.get_detail(session["id"])).session.native_permission_defaults
+    assert (
+        await code.get_detail(string_payload(session["id"]))
+    ).session.native_permission_defaults
     rejected = await client.patch(
         path,
         json={
@@ -181,9 +184,9 @@ async def test_context_usage_and_raw_provider_capacity_are_public_session_state(
     session = await create_session(code_api)
     assert session["context_used_tokens"] is None
     await code.send(
-        session["id"],
+        string_payload(session["id"]),
         str(uuid.uuid4()),
-        session["revision"],
+        int_payload(session["revision"]),
         "hello",
         expected_epoch=code.epoch,
     )

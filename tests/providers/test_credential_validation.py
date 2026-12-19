@@ -13,6 +13,7 @@ from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings, env_api_keys
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers import credential_validation as validation
+from free_claude_code.providers.credential_validation import CredentialCheck
 
 # Minimal published response shapes, independent of the implementation registry.
 CASES: list[tuple[str, str, JsonValue, int | None]] = [
@@ -121,7 +122,9 @@ def _settings(provider_id: str) -> Settings:
     return settings_from_env({descriptor.credential_env: "secret-not-a-known-format"})
 
 
-async def _check_credentials(settings: Settings, keys: tuple[str, ...]):
+async def _check_credentials(
+    settings: Settings, keys: tuple[str, ...]
+) -> tuple[CredentialCheck, ...]:
     submissions = tuple(
         CredentialSubmission(key, env_api_keys(settings, key))
         for key in dict.fromkeys(keys)
@@ -423,7 +426,9 @@ async def test_checks_are_concurrent_but_bounded(
     peak = 0
     started = []
 
-    async def check(settings: object, key: str, probe: object, credential: object):
+    async def check(
+        settings: object, key: str, probe: object, credential: object
+    ) -> CredentialCheck:
         nonlocal active, peak
         active += 1
         peak = max(peak, active)

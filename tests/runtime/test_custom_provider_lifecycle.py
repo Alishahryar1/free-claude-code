@@ -73,7 +73,7 @@ async def test_changed_endpoint_cannot_inherit_catalog_but_rename_can() -> None:
     factory = RuntimeFactory()
     release = asyncio.Event()
 
-    async def wait():
+    async def wait() -> frozenset[ProviderModelInfo]:
         await release.wait()
         return frozenset()
 
