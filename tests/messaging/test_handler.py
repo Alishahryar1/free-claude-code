@@ -173,34 +173,46 @@ async def test_user_prompt_and_status_are_recorded_for_global_clear(
     )
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("target", "expected"),
+    ("kind", "position", "expected"),
     [
-        (None, "Launching"),
-        (
-            ReplyTarget(
-                node_id="parent",
-                reference_id="parent",
-                reference_kind=MessageReferenceKind.PROMPT,
-                queue_position=None,
-            ),
-            "Continuing",
-        ),
-        (
-            ReplyTarget(
-                node_id="parent",
-                reference_id="status-parent",
-                reference_kind=MessageReferenceKind.STATUS,
-                queue_position=3,
-            ),
-            "position 3",
-        ),
+        (None, None, "Launching"),
+        (MessageReferenceKind.PROMPT, None, "Continuing"),
+        (MessageReferenceKind.STATUS, None, "Continuing"),
+        (MessageReferenceKind.PROMPT, 3, "Queued"),
+        (MessageReferenceKind.STATUS, 3, "Queued"),
     ],
 )
-def test_initial_status_uses_immutable_reply_advice(
-    handler: MessagingWorkflow, target: ReplyTarget | None, expected: str
+async def test_initial_status_uses_reply_advice(
+    handler: MessagingWorkflow,
+    mock_platform: MockPlatform,
+    incoming_message_factory: IncomingMessageFactory,
+    kind: MessageReferenceKind | None,
+    position: int | None,
+    expected: str,
 ) -> None:
-    assert expected in handler.turn_intake._get_initial_status(target)
+    target = None
+    if kind is not None:
+        target = ReplyTarget(
+            node_id="parent",
+            reference_id="parent"
+            if kind is MessageReferenceKind.PROMPT
+            else "status-parent",
+            reference_kind=kind,
+            queue_position=position,
+        )
+    incoming = incoming_message_factory(
+        reply_to_message_id=target.reference_id if target is not None else None
+    )
+    mock_platform.queue_send_message.return_value = None
+    with patch.object(handler.tree_queue, "resolve_reply", return_value=target):
+        await handler.handle_message(incoming)
+
+    mock_platform.queue_send_message.assert_awaited_once()
+    assert expected in mock_platform.last_sent_text
+    if position is not None:
+        assert f"position {position}" in mock_platform.last_sent_text
 
 
 @pytest.mark.asyncio
@@ -547,9 +559,8 @@ async def test_cancelled_reply_stop_finishes_after_voice_join_and_lock_wait(
 
     mock_platform.cancel_pending_voice.side_effect = cancel_voice
     resolve = AsyncMock(return_value=None)
-    await handler._state_lock.acquire()
-    try:
-        with patch.object(handler.tree_queue, "resolve_node_id", resolve):
+    with patch.object(handler.tree_queue, "resolve_node_id", resolve):
+        async with handler._state_lock:
             stop_task = asyncio.create_task(handler.stop_reply(_SCOPE, "voice"))
             await voice_returned.wait()
             await asyncio.sleep(0)
@@ -558,12 +569,8 @@ async def test_cancelled_reply_stop_finishes_after_voice_join_and_lock_wait(
             await asyncio.sleep(0)
 
             assert not stop_task.done()
-            handler._state_lock.release()
-            with pytest.raises(asyncio.CancelledError):
-                await stop_task
-    finally:
-        if handler._state_lock.locked():
-            handler._state_lock.release()
+        with pytest.raises(asyncio.CancelledError):
+            await stop_task
     await asyncio.sleep(0)
 
     assert stop_task.cancelling() == 2
@@ -585,9 +592,8 @@ async def test_cancelled_reply_stop_preserves_later_operation_failure(
 
     mock_platform.cancel_pending_voice.side_effect = cancel_voice
     resolve = AsyncMock(side_effect=failure)
-    await handler._state_lock.acquire()
-    try:
-        with patch.object(handler.tree_queue, "resolve_node_id", resolve):
+    with patch.object(handler.tree_queue, "resolve_node_id", resolve):
+        async with handler._state_lock:
             stop_task = asyncio.create_task(handler.stop_reply(_SCOPE, "voice"))
             await voice_returned.wait()
             await asyncio.sleep(0)
@@ -595,12 +601,8 @@ async def test_cancelled_reply_stop_preserves_later_operation_failure(
             await asyncio.sleep(0)
 
             assert not stop_task.done()
-            handler._state_lock.release()
-            with pytest.raises(RuntimeError) as raised:
-                await stop_task
-    finally:
-        if handler._state_lock.locked():
-            handler._state_lock.release()
+        with pytest.raises(RuntimeError) as raised:
+            await stop_task
 
     assert raised.value is failure
     assert stop_task.cancelling() == 1
@@ -1661,12 +1663,9 @@ async def test_startup_notice_cancellation_after_receipt_finishes_compensation(
     ):
         task = asyncio.create_task(handler.publish_startup_notice(_startup_notice()))
         await send_started.wait()
-        await handler._state_lock.acquire()
-        try:
+        async with handler._state_lock:
             release_send.set()
             await finalizer_started.wait()
-        finally:
-            handler._state_lock.release()
         cancel_pending(task)
 
         with pytest.raises(asyncio.CancelledError):
@@ -2460,13 +2459,12 @@ async def test_cancelled_reply_clear_finishes_voice_only_owner_after_lock_wait(
             tree_matched=False,
         )
     )
-    await handler._state_lock.acquire()
-    try:
-        with patch.object(
-            handler.tree_queue,
-            "remove_message_subtree",
-            remove_subtree,
-        ):
+    with patch.object(
+        handler.tree_queue,
+        "remove_message_subtree",
+        remove_subtree,
+    ):
+        async with handler._state_lock:
             clear_task = asyncio.create_task(handler.clear_reply(_SCOPE, "voice"))
             await voice_returned.wait()
             await asyncio.sleep(0)
@@ -2474,12 +2472,8 @@ async def test_cancelled_reply_clear_finishes_voice_only_owner_after_lock_wait(
             await asyncio.sleep(0)
 
             assert not clear_task.done()
-            handler._state_lock.release()
-            with pytest.raises(asyncio.CancelledError):
-                await clear_task
-    finally:
-        if handler._state_lock.locked():
-            handler._state_lock.release()
+        with pytest.raises(asyncio.CancelledError):
+            await clear_task
     await asyncio.sleep(0)
 
     remove_subtree.assert_awaited_once_with(

@@ -436,7 +436,7 @@ async def test_cancelled_retry_cleanup_releases_recovery_ownership(
                 assert admission._episodes["model"].leader is not None
                 await cancel_and_assert_cancelled(task)
             assert admission._episodes == {}
-            assert admission._capacity._active_attempts == 0
+            await _assert_admission_available(admission)
             async with asyncio.timeout(2):
                 assert "recovered" in await consume()
             assert not client.is_closed()

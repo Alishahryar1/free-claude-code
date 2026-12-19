@@ -32,6 +32,7 @@ from tests.assertions import cancel_and_assert_cancelled
 from tests.mock_calls import keyword_arguments
 from tests.providers.admission_support import (
     admission_controller,
+    assert_single_slot_available,
     http_status_error,
     open_generation_attempt,
 )
@@ -751,7 +752,7 @@ async def test_cancelled_probe_capacity_wait_remains_abandonable() -> None:
     )
     await replacement.accept()
     await replacement.aclose()
-    assert controller._capacity._active_attempts == 0
+    await assert_single_slot_available(controller)
 
 
 @pytest.mark.asyncio
@@ -781,7 +782,7 @@ async def test_cancelled_probe_close_releases_slot_and_transfers_leadership() ->
     replacement = await asyncio.wait_for(follower, 1)
     await replacement.accept()
     await replacement.aclose()
-    assert controller._capacity._active_attempts == 0
+    await assert_single_slot_available(controller)
 
 
 @pytest.mark.asyncio

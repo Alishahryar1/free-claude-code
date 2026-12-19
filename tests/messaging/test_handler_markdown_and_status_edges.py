@@ -15,12 +15,10 @@ from free_claude_code.messaging.trees import (
     CancellationResult,
     CancellationUiOwner,
     FailureResult,
-    MessageReferenceKind,
     NodeClaim,
     NodeUiTarget,
     QueueDecision,
     QueueEntry,
-    ReplyTarget,
     TreeIdentity,
     TreeSnapshot,
 )
@@ -160,37 +158,6 @@ def test_render_markdown_to_mdv2_table_inside_list_keeps_bullet_prefix() -> None
     assert "```" in out
     assert out.lstrip().startswith("\\-")
     assert out.find("\\-") < out.find("```")
-
-
-def test_get_initial_status_branches() -> None:
-    platform = MagicMock()
-    cli_manager = MockCliManager()
-    session_store = MagicMock()
-    handler = MessagingWorkflow(platform, cli_manager, session_store)
-
-    s1 = handler.turn_intake._get_initial_status(
-        ReplyTarget(
-            node_id="p",
-            reference_id="p",
-            reference_kind=MessageReferenceKind.PROMPT,
-            queue_position=3,
-        )
-    )
-    assert "Queued" in s1
-    assert "position 3" in s1 or "position 3" in s1.replace("\\", "")
-
-    s2 = handler.turn_intake._get_initial_status(
-        ReplyTarget(
-            node_id="p",
-            reference_id="status-p",
-            reference_kind=MessageReferenceKind.STATUS,
-            queue_position=None,
-        )
-    )
-    assert "Continuing" in s2
-
-    s3 = handler.turn_intake._get_initial_status(None)
-    assert "Launching" in s3
 
 
 @pytest.mark.asyncio

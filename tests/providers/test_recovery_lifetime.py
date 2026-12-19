@@ -22,6 +22,7 @@ from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
 from tests.assertions import cancel_and_assert_cancelled
 from tests.providers.admission_support import (
     admission_controller,
+    assert_single_slot_available,
     http_status_error,
     open_generation_attempt,
 )
@@ -74,7 +75,7 @@ async def test_idle_abandonment_preserves_backoff_then_expires() -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_between_resolved_attempts_releases_leader() -> None:
-    controller = admission_controller()
+    controller = admission_controller(max_concurrency=1)
     entered = asyncio.Event()
 
     class ClosingResource:
@@ -106,7 +107,7 @@ async def test_cancel_between_resolved_attempts_releases_leader() -> None:
     )
     await next_attempt.accept()
     await next_attempt.aclose()
-    assert controller._capacity._active_attempts == 0
+    await assert_single_slot_available(controller)
     assert controller._episodes == {}
 
 
@@ -231,7 +232,7 @@ async def test_live_members_and_reserved_probes_survive_deadlines(
     await probe.aclose()
     await probe.aclose()
     assert controller._episodes == {}
-    assert controller._capacity._active_attempts == 0
+    await assert_single_slot_available(controller)
 
 
 @pytest.mark.asyncio
@@ -252,7 +253,7 @@ async def test_terminal_execution_cannot_open_queued_attempt(probe: bool) -> Non
     await blocker.aclose()
     assert controller._episodes == {}
     assert execution.attempts_started == int(probe)
-    assert controller._capacity._active_attempts == 0
+    await assert_single_slot_available(controller)
 
 
 @pytest.mark.asyncio

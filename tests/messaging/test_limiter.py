@@ -1,12 +1,13 @@
 import asyncio
-import contextlib
 import time
 from collections.abc import AsyncIterator
 from typing import Never
+from unittest.mock import call, patch
 
 import pytest
 import pytest_asyncio
 
+from free_claude_code.core.rate_limit import StrictSlidingWindowLimiter
 from free_claude_code.messaging.delivery_failures import PlatformRateLimited
 from free_claude_code.messaging.limiter import MessagingRateLimiter
 from tests.assertions import cancel_and_assert_cancelled, cancel_pending
@@ -37,14 +38,14 @@ class TestMessagingRateLimiter:
     @pytest.mark.asyncio
     async def test_instances_are_independent(self, limiters: _Limiters) -> None:
         """Each messaging runtime receives independent limiter state."""
-        limiter1 = limiters.create(rate_limit=1, rate_window=0.5)
-        limiter2 = limiters.create(rate_limit=99, rate_window=99.0)
-
-        assert limiter1 is not limiter2
-        assert limiter1.limiter._rate_limit == 1
-        assert limiter1.limiter._rate_window == 0.5
-        assert limiter2.limiter._rate_limit == 99
-        assert limiter2.limiter._rate_window == 99.0
+        with patch(
+            "free_claude_code.messaging.limiter.SlidingWindowLimiter",
+            wraps=StrictSlidingWindowLimiter,
+        ) as create_window:
+            limiter1 = limiters.create(rate_limit=1, rate_window=0.5)
+            limiter2 = limiters.create(rate_limit=99, rate_window=99.0)
+        assert create_window.call_args_list == [call(1, 0.5), call(99, 99.0)]
+        assert limiter1.limiter is not limiter2.limiter
 
         await limiter1.shutdown(timeout=0.1)
 
@@ -128,62 +129,47 @@ class TestMessagingRateLimiter:
     async def test_platform_rate_limit_pauses_the_worker(
         self, limiters: _Limiters
     ) -> None:
-        """A platform rate limit holds later work for its retry_after."""
-        limiter = limiters.create(rate_limit=1, rate_window=1.0)
-        call_count = 0
+        """The platform cooldown delays the next call even with spare local capacity."""
+        limiter = limiters.create(rate_limit=2, rate_window=1.0)
 
-        async def mock_fail() -> Never:
-            nonlocal call_count
-            call_count += 1
+        async def limited() -> Never:
             raise PlatformRateLimited(1)
 
-        async def mock_success() -> str:
-            nonlocal call_count
-            call_count += 1
-            return "success"
+        with pytest.raises(PlatformRateLimited):
+            await limiter.enqueue(limited, dedup_key="key1")
 
-        with contextlib.suppress(PlatformRateLimited):
-            await limiter.enqueue(mock_fail, dedup_key="key1")
-
-        assert limiter._paused_until > 0
-
-        start = time.time()
-        await limiter.enqueue(mock_success, dedup_key="key2")
-        duration = time.time() - start
-
-        assert duration >= 0.9, (
-            f"Should have waited for the rate limit, but took {duration:.2f}s"
+        started = time.monotonic()
+        assert (
+            await limiter.enqueue(
+                lambda: asyncio.sleep(0, result="success"), dedup_key="key2"
+            )
+            == "success"
         )
-        assert call_count == 2
+        assert time.monotonic() - started >= 0.9
 
     @pytest.mark.asyncio
-    async def test_flood_wording_alone_does_not_pause(
-        self, limiters: _Limiters
+    @pytest.mark.parametrize(
+        "error",
+        [
+            Exception("Flood wait: retry after 2 seconds"),
+            ValueError("some regular error"),
+        ],
+    )
+    async def test_untyped_failure_does_not_pause_the_next_message(
+        self, limiters: _Limiters, error: Exception
     ) -> None:
-        """Only a typed platform rate limit pauses; error text does not."""
-        limiter = limiters.create(rate_limit=1, rate_window=1.0)
+        limiter = limiters.create(rate_limit=2, rate_window=1.0)
 
-        async def mock_flood() -> Never:
-            raise Exception("Flood wait: retry after 2 seconds")
+        async def fail() -> Never:
+            raise error
 
-        with contextlib.suppress(Exception):
-            await limiter.enqueue(mock_flood, dedup_key="retry_parse")
-
-        assert limiter._paused_until == 0
-
-    @pytest.mark.asyncio
-    async def test_non_flood_exception_no_pause(self, limiters: _Limiters) -> None:
-        """Non-flood exception doesn't trigger pause."""
-        limiter = limiters.create(rate_limit=1, rate_window=1.0)
-
-        async def mock_error() -> Never:
-            raise ValueError("some regular error")
-
-        with contextlib.suppress(ValueError):
-            await limiter.enqueue(mock_error, dedup_key="non_flood")
-
-        # Should NOT have paused since it's not a flood error
-        assert limiter._paused_until == 0
+        with pytest.raises(type(error)) as raised:
+            await limiter.enqueue(fail)
+        assert raised.value is error
+        async with asyncio.timeout(1):
+            assert (
+                await limiter.enqueue(lambda: asyncio.sleep(0, result="sent")) == "sent"
+            )
 
     @pytest.mark.asyncio
     async def test_proactive_strict_sliding_window(self, limiters: _Limiters) -> None:
@@ -317,20 +303,19 @@ class TestMessagingRateLimiter:
         self, limiters: _Limiters
     ) -> None:
         limiter = limiters.create(rate_limit=1, rate_window=1.0)
-        await limiter._condition.acquire()
 
         async def succeed() -> str:
             return "unexpected"
 
-        enqueue_task = asyncio.create_task(
-            limiter.enqueue(succeed, dedup_key="shutdown-race")
-        )
-        await asyncio.sleep(0)
-        shutdown_task = asyncio.create_task(limiter.shutdown(timeout=0.1))
-        await asyncio.sleep(0)
-        assert limiter._closed is True
+        async with limiter._condition:
+            enqueue_task = asyncio.create_task(
+                limiter.enqueue(succeed, dedup_key="shutdown-race")
+            )
+            await asyncio.sleep(0)
+            shutdown_task = asyncio.create_task(limiter.shutdown(timeout=0.1))
+            await asyncio.sleep(0)
+            assert limiter._closed is True
 
-        limiter._condition.release()
         await shutdown_task
 
         with pytest.raises(RuntimeError, match="is closed"):
@@ -390,13 +375,11 @@ class TestMessagingRateLimiter:
         while "queued" not in limiter._queue_map:
             await asyncio.sleep(0)
 
-        await limiter._condition.acquire()
-        shutdown_task = asyncio.create_task(limiter.shutdown())
-        await asyncio.sleep(0)
-        assert limiter._closed is True
-
-        await cancel_and_assert_cancelled(shutdown_task)
-        limiter._condition.release()
+        async with limiter._condition:
+            shutdown_task = asyncio.create_task(limiter.shutdown())
+            await asyncio.sleep(0)
+            assert limiter._closed is True
+            await cancel_and_assert_cancelled(shutdown_task)
 
         await limiter.shutdown(timeout=0.1)
         results = await asyncio.gather(active, queued, return_exceptions=True)
@@ -410,7 +393,7 @@ class TestMessagingRateLimiter:
     async def test_cancelled_operation_does_not_stop_owned_worker(
         self, limiters: _Limiters
     ) -> None:
-        limiter = limiters.create(rate_limit=2, rate_window=1.0)
+        limiter = limiters.create(rate_limit=3, rate_window=1.0)
 
         async def cancelled_operation() -> None:
             raise asyncio.CancelledError
@@ -428,5 +411,5 @@ class TestMessagingRateLimiter:
 
         assert isinstance(results[0], asyncio.CancelledError)
         assert results[1] == "delivered"
-        assert limiter._worker_task is not None
-        assert not limiter._worker_task.done()
+        async with asyncio.timeout(2):
+            assert await limiter.enqueue(successful_operation) == "delivered"
