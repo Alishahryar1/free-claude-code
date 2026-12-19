@@ -103,7 +103,7 @@ def prepare_fallback_request[
         request.reasoning_effort = None
         request.model_fields_set.discard("reasoning_effort")
     elif request.reasoning is not None:
-        request.reasoning.pop("effort", None)
+        _ = request.reasoning.pop("effort", None)
     return request
 
 

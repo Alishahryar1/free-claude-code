@@ -188,11 +188,11 @@ def cleanup_previous_connection(path: Path, state: Path) -> bool:
             if len(retained) > 0:
                 config["customModels"] = retained
             else:
-                config.pop("customModels", None)
+                _ = config.pop("customModels", None)
             if len(config) > 0:
                 updated["customModelsConfig"] = config
             else:
-                updated.pop("customModelsConfig", None)
+                _ = updated.pop("customModelsConfig", None)
         if updated.get("modelProvider") == "gemini":
             del updated["modelProvider"]
             updated.update(connection.previous_provider)

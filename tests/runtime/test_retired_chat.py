@@ -86,7 +86,7 @@ def _history() -> tuple[Path, list[Path]]:
     owned = [database]
     for suffix in ("-wal", "-shm", "-journal"):
         sidecar = directory / f"chat.db{suffix}"
-        sidecar.write_bytes(b"old private sidecar")
+        _ = sidecar.write_bytes(b"old private sidecar")
         owned.append(sidecar)
     return directory, owned
 
@@ -107,7 +107,7 @@ async def test_startup_removes_retired_history_and_preserves_other_files() -> No
     ):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"keep this file")
+        _ = path.write_bytes(b"keep this file")
         preserved[path] = path.read_bytes()
     await _start_and_close(runtime)
     assert [path for path in owned if path.exists()] == []
@@ -219,7 +219,7 @@ async def test_redirected_directory_is_left_untouched(
     outside = tmp_path / "outside"
     outside.mkdir()
     database = outside / "chat.db"
-    database.write_bytes(b"not owned by FCC")
+    _ = database.write_bytes(b"not owned by FCC")
     try:
         (root / "chat").symlink_to(outside, target_is_directory=True)
     except OSError as exc:

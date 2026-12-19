@@ -70,7 +70,7 @@ def test_invalid_onboarding_is_scoped_and_does_not_change_connection(
     client, _, path = onboarding
     assert client.post(f"{VSCODE}/connect").status_code == 200
     source = '{"onboarding-secret": invalid}'
-    path.write_text(source)
+    _ = path.write_text(source)
     response = client.request("POST" if action != "" else "GET", ROOT + action)
     assert response.status_code == 400
     assert response.headers["cache-control"] == "no-store"

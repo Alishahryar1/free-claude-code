@@ -66,7 +66,7 @@ def merge_custom_provider(
                     "Change these Model Config settings before removing the provider: "
                     + ", ".join(references)
                 )
-            definitions.pop(provider_id, None)
+            _ = definitions.pop(provider_id, None)
             target[CUSTOM_PROVIDERS_ENV] = encode_custom_providers(
                 tuple(definitions.values())
             )

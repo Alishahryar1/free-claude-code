@@ -42,7 +42,7 @@ def installed_desktop(
     home.mkdir()
     env = os.environ | {"HOME": str(home)}
     # CI's legacy preference option conflicts with the explicit managed-only flag.
-    env.pop("UV_PYTHON_PREFERENCE", None)
+    _ = env.pop("UV_PYTHON_PREFERENCE", None)
     output = ROOT / "test-results/native"
     output.mkdir(parents=True, exist_ok=True)
     dist = output / "dist"
@@ -118,7 +118,7 @@ def installed_desktop(
             ("lifecycle_probe.py", "fcc_native_probe.py"),
         ):
             shutil.copyfile(Path(__file__).with_name(source), packages / target)
-        (packages / "zzz_fcc_native_probe.pth").write_text(
+        _ = (packages / "zzz_fcc_native_probe.pth").write_text(
             "import fcc_native_probe; fcc_native_probe.install()\n"
         )
 

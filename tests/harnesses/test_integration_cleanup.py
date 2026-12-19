@@ -47,7 +47,9 @@ def paths_at(root: Path) -> IntegrationPaths:
 def paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> IntegrationPaths:
     paths = paths_at(tmp_path)
     paths.env.parent.mkdir()
-    paths.env.write_text(f"PORT=8082\nANTHROPIC_AUTH_TOKEN={TOKEN}\nMODEL=invalid\n")
+    _ = paths.env.write_text(
+        f"PORT=8082\nANTHROPIC_AUTH_TOKEN={TOKEN}\nMODEL=invalid\n"
+    )
     for key in ("HOST", "PORT", "ANTHROPIC_AUTH_TOKEN"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(claude_desktop_integration, "check_unmanaged", lambda: None)
@@ -58,20 +60,20 @@ def test_cleanup_disconnects_native_connections_and_preserves_unrelated_settings
     paths: IntegrationPaths,
 ) -> None:
     paths.antigravity.parent.mkdir()
-    paths.antigravity.write_text('{"modelProvider":"", "keep": true}')
+    _ = paths.antigravity.write_text('{"modelProvider":"", "keep": true}')
     write_previous_connection(paths.antigravity, paths.antigravity_state)
     paths.claude_vscode.parent.mkdir()
-    paths.claude_vscode.write_text('{"editor.fontSize": 17}')
+    _ = paths.claude_vscode.write_text('{"editor.fontSize": 17}')
     claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)
     paths.codex.parent.mkdir()
-    paths.codex.write_text(
+    _ = paths.codex.write_text(
         '# Keep comment\nmodel="my-model"\n[model_providers.other]\nname="Other"\n'
     )
     codex_integration.configure(paths.codex, paths.codex_catalog, URL, True)
-    paths.vscode_chat.write_text('[{"vendor":"other","name":"Keep"}]')
+    _ = paths.vscode_chat.write_text('[{"vendor":"other","name":"Keep"}]')
     vscode_chat_integration.configure(paths.vscode_chat, URL, TOKEN, [])
     paths.jetbrains.parent.mkdir()
-    paths.jetbrains.write_text(
+    _ = paths.jetbrains.write_text(
         json.dumps(
             {
                 "agent_servers": {
@@ -85,14 +87,14 @@ def test_cleanup_disconnects_native_connections_and_preserves_unrelated_settings
         paths.desktop, URL, TOKEN, True, disconnect_path=paths.desktop_disconnect
     )
     mode = paths.desktop / "claude_desktop_config.json"
-    mode.write_text(json.dumps({"deploymentMode": "3p", "keep": True}))
+    _ = mode.write_text(json.dumps({"deploymentMode": "3p", "keep": True}))
     profile = paths.dsh / "profiles/desktop/cordis.patch.yml"
     profile.parent.mkdir(parents=True)
-    profile.write_text(
+    _ = profile.write_text(
         f"- id: llm-pi-ai\n  config:\n    providers:\n      {DSH_PROVIDER_ID}:\n        baseURL: http://127.0.0.1:8082/v1\n      other:\n        keep: true\n- id: agent-default-model\n  config:\n    provider: {DSH_PROVIDER_ID}\n    model: test\n"
     )
     credentials = paths.dsh / ".credentials.yaml"
-    credentials.write_text(
+    _ = credentials.write_text(
         f"version: 1\nrefs:\n  FCC_DSH_DESKTOP_API_KEY: {TOKEN}\n  OTHER: keep\n"
     )
 
@@ -155,7 +157,7 @@ def test_manually_changed_vscode_connection_is_preserved(
         TOKEN if change == "token" else URL,
         "another-token" if change == "token" else "https://other.example",
     )
-    paths.claude_vscode.write_text(before)
+    _ = paths.claude_vscode.write_text(before)
     with pytest.raises(IntegrationCleanupError, match="Claude Code in VS Code"):
         disconnect_integrations(paths)
     assert paths.claude_vscode.read_text() == before
@@ -234,7 +236,7 @@ def test_unmarked_vscode_settings_are_preserved_without_blocking(
                     if object_payload(entry)["name"] == key
                 )
             )["value"] = value
-    paths.claude_vscode.write_text(json.dumps(document))
+    _ = paths.claude_vscode.write_text(json.dumps(document))
     before = paths.claude_vscode.read_bytes()
     disconnect_integrations(paths)
     assert paths.claude_vscode.read_bytes() == before
@@ -279,7 +281,7 @@ def test_vscode_cleanup_uses_gateway_identity_without_optional_flags(
                 if object_payload(entry)["name"] == name
             )
         )["value"] = value
-    paths.claude_vscode.write_text(json.dumps(document))
+    _ = paths.claude_vscode.write_text(json.dumps(document))
     before = paths.claude_vscode.read_bytes()
 
     if mismatch is None:
@@ -317,11 +319,11 @@ def test_cleanup_fails_when_path_access_cannot_be_confirmed(
         )
     elif field == "dsh":
         paths.dsh.mkdir()
-        (paths.dsh / ".credentials.yaml").write_text(
+        _ = (paths.dsh / ".credentials.yaml").write_text(
             f"version: 1\nrefs:\n  FCC_DSH_DESKTOP_API_KEY: {TOKEN}\n"
         )
     elif field == "desktop_disconnect":
-        blocked.write_text(
+        _ = blocked.write_text(
             json.dumps(
                 {"root": str(paths.desktop.resolve()), "return_to_sign_in": True}
             )
@@ -382,7 +384,7 @@ def test_invalid_connection_settings_abort_without_modifying_apps(
     paths: IntegrationPaths, content: str
 ) -> None:
     claude_integration.configure(paths.claude_vscode, URL, TOKEN, True)
-    paths.env.write_text(content)
+    _ = paths.env.write_text(content)
     before = paths.claude_vscode.read_bytes()
     with pytest.raises(IntegrationCleanupError, match="connection settings"):
         disconnect_integrations(paths)
@@ -394,7 +396,7 @@ def test_invalid_settings_error_does_not_disclose_source_text(
     paths: IntegrationPaths,
 ) -> None:
     paths.claude_vscode.parent.mkdir()
-    paths.claude_vscode.write_text('{"secret": "cleanup-secret", invalid}')
+    _ = paths.claude_vscode.write_text('{"secret": "cleanup-secret", invalid}')
     with pytest.raises(IntegrationCleanupError) as error:
         disconnect_integrations(paths)
     assert "cleanup-secret" not in str(error.value)
@@ -424,7 +426,7 @@ def test_orphan_dsh_credential_is_removed_without_creating_profile(
 ) -> None:
     paths.dsh.mkdir()
     credentials = paths.dsh / ".credentials.yaml"
-    credentials.write_text(
+    _ = credentials.write_text(
         f"version: 1\nrefs:\n  FCC_DSH_DESKTOP_API_KEY: {TOKEN}\n  OTHER: keep\n"
     )
     disconnect_integrations(paths)

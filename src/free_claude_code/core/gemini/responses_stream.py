@@ -304,5 +304,5 @@ def _usage(value: JsonValue, *, has_reasoning: bool) -> JsonObject:
     if isinstance(output, int) and isinstance(thoughts, int):
         result["candidatesTokenCount"] = max(0, output - thoughts)
     elif has_reasoning:
-        result.pop("candidatesTokenCount", None)
+        _ = result.pop("candidatesTokenCount", None)
     return result

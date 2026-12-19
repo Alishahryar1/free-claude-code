@@ -186,7 +186,7 @@ def test_codex_cli_catalog_is_private_and_does_not_replace_external_catalog(
 ) -> None:
     stable = codex_model_catalog_path()
     stable.parent.mkdir(parents=True, exist_ok=True)
-    stable.write_text('{"external":"unchanged"}')
+    _ = stable.write_text('{"external":"unchanged"}')
     private_paths: list[Path] = []
 
     def inspect(command: list[str], env: object) -> None:

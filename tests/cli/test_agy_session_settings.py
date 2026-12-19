@@ -14,7 +14,7 @@ from tests.wire_payload import decode_object, object_payload, string_payload
 def test_fresh_launch_uses_temporary_settings(launch_capture: LaunchCapture) -> None:
     path = antigravity.config_path()
     path.parent.mkdir(parents=True)
-    path.write_text('{"modelProvider":"", "model":"personal"}')
+    _ = path.write_text('{"modelProvider":"", "model":"personal"}')
     before = path.read_bytes()
     launch_capture.versions["agy"] = "1.5.9"
     files = []

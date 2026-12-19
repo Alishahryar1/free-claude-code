@@ -59,7 +59,7 @@ def write_codex_model_catalog(
     catalog_path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = catalog_path.with_name(f".{catalog_path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temp_path.write_bytes(content)
+        _ = temp_path.write_bytes(content)
         temp_path.replace(catalog_path)
     finally:
         temp_path.unlink(missing_ok=True)

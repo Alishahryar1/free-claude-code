@@ -23,7 +23,7 @@ def test_connect_refresh_disconnect_preserves_other_groups_and_options(
 ) -> None:
     path = tmp_path / "chatLanguageModels.json"
     other = {"name": "Other", "vendor": "customendpoint", "apiKey": "other"}
-    path.write_text(json.dumps([other]))
+    _ = path.write_text(json.dumps([other]))
     assert vscode.status(path)["connected"] is False
     assert vscode.configure(path, URL, "secret", (MODEL,))
     data = load_json_value(path.read_text())
@@ -34,7 +34,7 @@ def test_connect_refresh_disconnect_preserves_other_groups_and_options(
     object_payload(array_payload(data)[1]).update(
         name="My FCC", settings={"keep": True}, url="old", apiKey="old"
     )
-    path.write_text(json.dumps(data))
+    _ = path.write_text(json.dumps(data))
     assert vscode.configure(path, URL, "new", (MODEL,), only_existing=True)
     saved = load_json_value(path.read_text())
     assert object_array(saved)[1]["settings"] == {"keep": True}
@@ -70,7 +70,7 @@ def test_missing_file_read_refresh_disconnect_never_creates_it(tmp_path: Path) -
 )
 def test_invalid_document_is_never_overwritten(tmp_path: Path, source: str) -> None:
     path = tmp_path / "models.json"
-    path.write_text(source)
+    _ = path.write_text(source)
     for operation in (
         lambda: vscode.status(path),
         lambda: vscode.disconnect(path),
@@ -84,7 +84,7 @@ def test_invalid_document_is_never_overwritten(tmp_path: Path, source: str) -> N
 def test_conflict_does_not_claim_an_unmarked_group(tmp_path: Path) -> None:
     path = tmp_path / "models.json"
     source = '[{"name":"Free Claude Code","vendor":"customendpoint"}]'
-    path.write_text(source)
+    _ = path.write_text(source)
     with pytest.raises(ValueError):
         vscode.configure(path, URL, "secret", (MODEL,))
     assert path.read_text() == source
@@ -97,11 +97,11 @@ def test_duplicate_markers_fail_but_disconnect_recovers_name_collision(
     path = tmp_path / "models.json"
     vscode.configure(path, URL, "secret", (MODEL,))
     owned = array_payload(load_json_value(path.read_text()))[0]
-    path.write_text(json.dumps([owned, owned]))
+    _ = path.write_text(json.dumps([owned, owned]))
     with pytest.raises(ValueError):
         vscode.disconnect(path)
     other = {"vendor": "customendpoint", "name": object_payload(owned)["name"]}
-    path.write_text(json.dumps([owned, other]))
+    _ = path.write_text(json.dumps([owned, other]))
     with pytest.raises(ValueError):
         vscode.configure(path, URL, "secret", (MODEL,))
     assert vscode.status(path)["connected"] is True
@@ -140,7 +140,7 @@ def test_token_allocation_and_capabilities(
 
 def test_comment_input_and_order_are_preserved_semantically(tmp_path: Path) -> None:
     path = tmp_path / "models.json"
-    path.write_text('[/* comment */ {"vendor":"other", "name":"Other",},]')
+    _ = path.write_text('[/* comment */ {"vendor":"other", "name":"Other",},]')
     second = replace(MODEL, wire_slug="custom/z", display_name="Custom Z")
     vscode.configure(path, URL, "secret", (MODEL, second))
     assert [
@@ -182,7 +182,7 @@ def test_refresh_preserves_native_preferences_and_replaces_generated_capabilitie
     preferences = {MODEL.wire_slug: {"reasoningEffort": "high"}}
     object_array(data)[0]["settings"] = preferences
     object_array(object_array(data)[0]["models"])[0]["maxOutputTokens"] = 777
-    path.write_text(json.dumps(data))
+    _ = path.write_text(json.dumps(data))
     vscode.configure(path, URL, "new", (replace(MODEL, supports_reasoning=False),))
     saved = array_payload(load_json_value(path.read_text()))[0]
     assert object_payload(saved)["settings"] == preferences
@@ -202,7 +202,7 @@ def test_connect_and_unchanged_refresh_make_existing_file_private(
     tmp_path: Path, already_connected: bool
 ) -> None:
     path = tmp_path / "models.json"
-    path.write_text("[]")
+    _ = path.write_text("[]")
     if already_connected:
         vscode.configure(path, URL, "secret", (MODEL,))
     path.chmod(0o644)

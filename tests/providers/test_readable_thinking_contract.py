@@ -68,7 +68,7 @@ def unsigned_events(protocol: str) -> list[JsonObject]:
                 object_payload(event.get("response", {})).get("output", [])
             )
             for item in items:
-                item.pop("encrypted_content", None)
+                _ = item.pop("encrypted_content", None)
     return events
 
 

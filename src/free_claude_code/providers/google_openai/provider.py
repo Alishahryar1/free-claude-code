@@ -48,7 +48,7 @@ class GoogleChatBehavior(OpenAIChatBehavior):
             del self._tool_call_extra_content_by_id[
                 next(iter(self._tool_call_extra_content_by_id))
             ]
-        self._tool_call_extra_content_by_id.pop(key, None)
+        _ = self._tool_call_extra_content_by_id.pop(key, None)
         self._tool_call_extra_content_by_id[key] = deepcopy(extra_content)
 
     @override

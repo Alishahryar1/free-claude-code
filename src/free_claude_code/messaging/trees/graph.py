@@ -159,15 +159,15 @@ class MessageTreeGraph:
                         if child_id != node_id
                     ]
             if node.status_message_id is not None:
-                self._status_to_node.pop(node.status_message_id, None)
-            self._nodes.pop(node_id, None)
+                _ = self._status_to_node.pop(node.status_message_id, None)
+            _ = self._nodes.pop(node_id, None)
 
     def clear_status(self, node_id: str) -> None:
         """Remove one status reference while preserving its prompt node."""
         node = self._nodes.get(node_id)
         if node is None or node.status_message_id is None:
             return
-        self._status_to_node.pop(node.status_message_id, None)
+        _ = self._status_to_node.pop(node.status_message_id, None)
         node.clear_status()
 
     def all_reference_ids(self) -> set[str]:

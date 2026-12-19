@@ -207,7 +207,7 @@ class ContinuationStream:
                     message="The provider continuation completed without adding output.",
                     retryable=False,
                 )
-            data.pop("usage", None)
+            _ = data.pop("usage", None)
             return data
         if self.delivered.wire_api == "gemini":
             if (
@@ -232,7 +232,7 @@ class ContinuationStream:
                 if candidate.get("finishReason") and not content.get("parts"):
                     candidate["content"] = {"role": "model", "parts": [{"text": ""}]}
             # Per-attempt usage cannot describe a synthesized multi-attempt answer.
-            data.pop("usageMetadata", None)
+            _ = data.pop("usageMetadata", None)
             return data
         kind = data.get("type")
         response = data.get("response")

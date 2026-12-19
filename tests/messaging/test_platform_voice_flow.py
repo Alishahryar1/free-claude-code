@@ -64,7 +64,7 @@ def _request(
     message_id: str = "voice",
 ) -> VoiceNoteRequest:
     async def default_download_to(path: Path) -> None:
-        path.write_bytes(b"voice")
+        _ = path.write_bytes(b"voice")
 
     return VoiceNoteRequest(
         platform="telegram",
@@ -93,7 +93,7 @@ async def test_voice_flow_success_builds_incoming_message() -> None:
 
     async def download_to(path: Path) -> None:
         downloaded_paths.append(path)
-        path.write_bytes(b"voice")
+        _ = path.write_bytes(b"voice")
 
     handled = await flow.handle(
         _request(download_to=download_to),
@@ -889,7 +889,7 @@ async def test_voice_flow_rejects_oversized_audio_before_transcription(
     queue_delete = AsyncMock()
 
     async def download(path: Path) -> None:
-        path.write_bytes(b"four")
+        _ = path.write_bytes(b"four")
 
     handled = await flow.handle(
         _request(download_to=download, reply_text=reply_text),

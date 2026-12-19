@@ -143,7 +143,7 @@ async def test_legacy_session_json_restores_through_workflow_and_routes_reply(
         }
     )
     store_path = tmp_path / "sessions.json"
-    store_path.write_text(json.dumps(payload), encoding="utf-8")
+    _ = store_path.write_text(json.dumps(payload), encoding="utf-8")
     workflow = MessagingWorkflow(
         mock_platform,
         mock_cli_manager,

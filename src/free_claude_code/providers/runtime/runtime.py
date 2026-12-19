@@ -142,7 +142,7 @@ class ProviderRuntime:
             except Exception as exc:
                 errors.append(exc)
             else:
-                self._providers.pop(provider_id, None)
+                _ = self._providers.pop(provider_id, None)
         if len(errors) == 1:
             raise errors[0]
         if len(errors) > 1:

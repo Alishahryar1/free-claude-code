@@ -39,7 +39,7 @@ def test_isolated_smoke_client_uses_server_token_without_importing_legacy_config
     original_bytes = original.read_bytes()
     server_settings = ManagedConfigStore().read({}).settings
     legacy = tmp_path / "legacy.env"
-    legacy.write_text(
+    _ = legacy.write_text(
         "ANTHROPIC_AUTH_TOKEN=legacy-token\nGROQ_API_KEY=legacy-provider-secret\n"
     )
     legacy_bytes = legacy.read_bytes()

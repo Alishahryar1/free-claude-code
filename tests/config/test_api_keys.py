@@ -131,7 +131,7 @@ def test_schema_one_upgrade_preserves_custom_order_and_unknown_values() -> None:
             "api_key": "custom-secret",
         }
     ]
-    store.path.write_text(
+    _ = store.path.write_text(
         "FCC_CONFIG_SCHEMA=1\nOPENAI_API_KEY=old-secret\nUNKNOWN_PRIVATE=preserve-me\n"
         + "FCC_CUSTOM_PROVIDERS="
         + quote_env_value(json.dumps(custom))
@@ -156,7 +156,7 @@ def _old_store(values: dict[str, str], schema: str | None = "1") -> ManagedConfi
     store.path.parent.mkdir(parents=True, exist_ok=True)
     lines = [f"FCC_CONFIG_SCHEMA={schema}"] if schema not in (None, "") else []
     lines.extend(f"{key}={quote_env_value(value)}" for key, value in values.items())
-    store.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _ = store.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return store
 
 

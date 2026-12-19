@@ -130,9 +130,9 @@ def configure(
         }
     )
     # A provider URL selects VS Code's discovery branch instead of these entries.
-    group.pop("url", None)
+    _ = group.pop("url", None)
     # VS Code treats group apiKey as a secret-store reference, not a raw token.
-    group.pop("apiKey", None)
+    _ = group.pop("apiKey", None)
     if json.dumps(groups, allow_nan=False) == before:
         ensure_private_permissions(path)
         return False

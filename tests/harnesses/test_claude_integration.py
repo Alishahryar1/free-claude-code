@@ -23,7 +23,7 @@ def operate(path: Path, connected: bool | None = None) -> JsonObject:
 def test_vscode_operations_preserve_global_state(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    state_path.write_text('{"theme":"dark","hasCompletedOnboarding":false}')
+    _ = state_path.write_text('{"theme":"dark","hasCompletedOnboarding":false}')
     assert operate(path, True) == {"connected": True}
     saved = state_path.read_bytes()
     modified = state_path.stat().st_mtime_ns
@@ -41,7 +41,7 @@ def test_connection_is_independent_of_onboarding(
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
     operate(path, True)
-    state_path.write_text(json.dumps({"hasCompletedOnboarding": flag}))
+    _ = state_path.write_text(json.dumps({"hasCompletedOnboarding": flag}))
     assert operate(path) == {"connected": True}
     operate(path, True)
     assert json.loads(state_path.read_text())["hasCompletedOnboarding"] == flag
@@ -68,7 +68,7 @@ def test_invalid_global_state_does_not_affect_vscode(
     state_path = tmp_path / ".claude.json"
     operate(path, True)
     settings_before = path.read_bytes()
-    state_path.write_text(source)
+    _ = state_path.write_text(source)
     for action in (None, True):
         assert operate(path, action) == {"connected": True}
         assert path.read_bytes() == settings_before
@@ -81,8 +81,8 @@ def test_invalid_global_state_does_not_affect_vscode(
 def test_invalid_vscode_settings_do_not_update_onboarding(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    path.write_text('{"claudeCode.environmentVariables":{}}')
-    state_path.write_text('{"hasCompletedOnboarding":false}')
+    _ = path.write_text('{"claudeCode.environmentVariables":{}}')
+    _ = state_path.write_text('{"hasCompletedOnboarding":false}')
     with pytest.raises(ValueError):
         operate(path, True)
     assert state_path.read_text() == '{"hasCompletedOnboarding":false}'
@@ -92,7 +92,7 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "settings.json"
-    path.write_text(
+    _ = path.write_text(
         """{
       // User accepts losing this comment.
       "editor.fontSize": 16,
@@ -195,7 +195,7 @@ def test_escaped_unicode_survives_connect_and_disconnect(
     if not connected:
         operate(path, True)
         data.update(decode_object(path.read_text(encoding="utf-8")))
-    path.write_text(json.dumps(data), encoding="utf-8")
+    _ = path.write_text(json.dumps(data), encoding="utf-8")
     assert operate(path, connected) == {"connected": connected}
     assert decode_object(path.read_text(encoding="utf-8"))["keep"] == "\U0001f600"
 
@@ -209,7 +209,7 @@ def test_settings_symlink_is_preserved(
     link = tmp_path / "settings.json"
     if target_exists:
         target.parent.mkdir()
-        target.write_text('{"keep": true}')
+        _ = target.write_text('{"keep": true}')
         if not connected:
             operate(target, True)
     try:
@@ -233,7 +233,7 @@ def test_settings_symlink_is_preserved(
 @pytest.mark.parametrize("url", ["http://localhost:8000/", URL, "http://[::1]:8000"])
 def test_manual_setup_only_requires_connection_fields(tmp_path: Path, url: str) -> None:
     path = tmp_path / "settings.json"
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 LOGIN: True,
@@ -261,7 +261,7 @@ def test_refresh_connected_extends_waiting_without_changing_retries(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "settings.json"
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 LOGIN: True,
@@ -316,7 +316,7 @@ def test_partial_or_different_setup_is_disconnected(
         for entry in object_array(object_payload(data)[ENV])
         if entry["name"] == field
     )["value"] = value
-    path.write_text(json.dumps(data))
+    _ = path.write_text(json.dumps(data))
     assert operate(path) == {"connected": False}
     operate(path, False)
     assert load_json_value(path.read_text()) == {}
@@ -339,7 +339,7 @@ def test_partial_or_different_setup_is_disconnected(
 )
 def test_invalid_settings_are_never_overwritten(tmp_path: Path, source: str) -> None:
     path = tmp_path / "settings.json"
-    path.write_text(source)
+    _ = path.write_text(source)
     for action in (None, True, False):
         with pytest.raises(ValueError):
             operate(path, action)
@@ -352,8 +352,8 @@ def test_failed_replace_preserves_original_and_removes_tempfile(
 ) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    state_path.write_text('{"hasCompletedOnboarding":true}')
-    path.write_text('{"keep": true}')
+    _ = state_path.write_text('{"hasCompletedOnboarding":true}')
+    _ = path.write_text('{"keep": true}')
     if readonly:
         path.chmod(0o444)
 

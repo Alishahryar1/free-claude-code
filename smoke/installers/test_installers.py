@@ -91,7 +91,7 @@ else:
 def test_selected_release_toolchain_is_read_from_metadata(
     release_harness: InstallerHarness, text: str
 ) -> None:
-    (release_harness.fixtures / "pyproject.toml").write_text(text, encoding="utf-8")
+    _ = (release_harness.fixtures / "pyproject.toml").write_text(text, encoding="utf-8")
     windows = isinstance(release_harness, PowerShellHarness)
     body = (
         '$requirements = Get-ReleaseToolchain\nWrite-Output "selected:$($requirements.Python)|$($requirements.Uv)"'
@@ -125,7 +125,7 @@ def test_selected_release_toolchain_is_read_from_metadata(
 def test_invalid_toolchain_stops_before_installer_changes(
     release_harness: InstallerHarness, text: str
 ) -> None:
-    (release_harness.fixtures / "pyproject.toml").write_text(text, encoding="utf-8")
+    _ = (release_harness.fixtures / "pyproject.toml").write_text(text, encoding="utf-8")
     result = release_harness.run()
     assert result.returncode != 0
     assert release_harness.calls() == [f"download:{METADATA_URL}"]
@@ -499,7 +499,7 @@ def _assert_uv_ready_without_fcc_install(calls: list[str]) -> None:
 
 def _write_executable(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    _ = path.write_text(text, encoding="utf-8")
     path.chmod(0o755)
 
 
@@ -783,7 +783,7 @@ printf '%s\n' "$FCC_PS_OUTPUT"
             '    [ "$original_opencode_path" = "$selection_opencode_before" ] || fail "Selection changed original OpenCode"',
         )
         installer = self.root / "interactive-installer.sh"
-        installer.write_text(source, encoding="utf-8")
+        _ = installer.write_text(source, encoding="utf-8")
         env = self.env | {
             "FAIL_STEP": fail_step,
             "FCC_INSTALLER": str(installer),
@@ -814,7 +814,7 @@ printf '%s\n' "$FCC_PS_OUTPUT"
     def function_scenario(self, body: str) -> Path:
         source = (_repo_root() / "scripts/install.sh").read_text(encoding="utf-8")
         scenario = self.root / "function-scenario.sh"
-        scenario.write_text(
+        _ = scenario.write_text(
             source.split('\nparse_args "$@"\n', 1)[0]
             + f"\nPYTHON_VERSION='{PYTHON_VERSION}'\nMIN_UV_VERSION='{UV_MINIMUM}'\n"
             + body
@@ -851,7 +851,7 @@ def posix_harness(tmp_path: Path) -> PosixHarness:
     log = tmp_path / "calls.log"
     for path in (bin_dir, fixtures, tool_bin, home):
         path.mkdir(parents=True)
-    (fixtures / "pyproject.toml").write_text(
+    _ = (fixtures / "pyproject.toml").write_text(
         (_repo_root() / "pyproject.toml").read_text(encoding="utf-8"), encoding="utf-8"
     )
 
@@ -1150,13 +1150,13 @@ printf '%s  %s\n' "$checksum" "$1"
             "FAIL_STEP": "",
         }
     )
-    env.pop("XDG_BIN_HOME", None)
-    env.pop("XDG_DATA_HOME", None)
-    env.pop("UV_INSTALL_DIR", None)
-    env.pop("UV_UNMANAGED_INSTALL", None)
-    env.pop("UV_TOOL_BIN_DIR", None)
-    env.pop("CARGO_HOME", None)
-    env.pop("GROK_BIN_DIR", None)
+    _ = env.pop("XDG_BIN_HOME", None)
+    _ = env.pop("XDG_DATA_HOME", None)
+    _ = env.pop("UV_INSTALL_DIR", None)
+    _ = env.pop("UV_UNMANAGED_INSTALL", None)
+    _ = env.pop("UV_TOOL_BIN_DIR", None)
+    _ = env.pop("CARGO_HOME", None)
+    _ = env.pop("GROK_BIN_DIR", None)
     return PosixHarness(tmp_path, bin_dir, fixtures, tool_bin, log, env)
 
 
@@ -2743,7 +2743,7 @@ exit /b 76
     ) -> subprocess.CompletedProcess[str]:
         """Exercise real installer functions without running the full workflow."""
         scenario = self.root / "scenario.ps1"
-        scenario.write_text(
+        _ = scenario.write_text(
             f'$PythonRequest = "cpython-{PYTHON_VERSION}-windows-x86_64-none"\n'
             f'$MinUvVersion = "{UV_MINIMUM}"\n'
             + body
@@ -2796,39 +2796,49 @@ def powershell_harness(
     log = tmp_path / "calls.log"
     for path in (bin_dir, fixtures, tool_bin, home, local_app_data, app_data):
         path.mkdir(parents=True)
-    (fixtures / "pyproject.toml").write_text(
+    _ = (fixtures / "pyproject.toml").write_text(
         (_repo_root() / "pyproject.toml").read_text(encoding="utf-8"), encoding="utf-8"
     )
 
-    (fixtures / "claude-command.cmd").write_text(
+    _ = (fixtures / "claude-command.cmd").write_text(
         _batch_client("claude"), encoding="utf-8"
     )
-    (fixtures / "codex-command.cmd").write_text(
+    _ = (fixtures / "codex-command.cmd").write_text(
         _batch_client("codex"), encoding="utf-8"
     )
-    (fixtures / "pi-command.cmd").write_text(_batch_client("pi"), encoding="utf-8")
-    (fixtures / "opencode-command.cmd").write_text(
+    _ = (fixtures / "pi-command.cmd").write_text(_batch_client("pi"), encoding="utf-8")
+    _ = (fixtures / "opencode-command.cmd").write_text(
         _batch_client("opencode"), encoding="utf-8"
     )
-    (fixtures / "cline-command.cmd").write_text(
+    _ = (fixtures / "cline-command.cmd").write_text(
         _batch_client("cline"), encoding="utf-8"
     )
-    (fixtures / "hermes-command.cmd").write_text(
+    _ = (fixtures / "hermes-command.cmd").write_text(
         _batch_client("hermes"), encoding="utf-8"
     )
-    (fixtures / "dsh-command.cmd").write_text(_batch_client("dsh"), encoding="utf-8")
-    (fixtures / "grok-command.cmd").write_text(_batch_client("grok"), encoding="utf-8")
-    (fixtures / "muse-command.cmd").write_text(_batch_client("muse"), encoding="utf-8")
-    (fixtures / "aider-command.cmd").write_text(
+    _ = (fixtures / "dsh-command.cmd").write_text(
+        _batch_client("dsh"), encoding="utf-8"
+    )
+    _ = (fixtures / "grok-command.cmd").write_text(
+        _batch_client("grok"), encoding="utf-8"
+    )
+    _ = (fixtures / "muse-command.cmd").write_text(
+        _batch_client("muse"), encoding="utf-8"
+    )
+    _ = (fixtures / "aider-command.cmd").write_text(
         _batch_client("aider"), encoding="utf-8"
     )
-    (fixtures / "agy-command.cmd").write_text(_batch_client("agy"), encoding="utf-8")
-    (fixtures / "rtk-command.cmd").write_text(_batch_rtk(), encoding="utf-8")
-    (fixtures / "uv-command.cmd").write_text(_batch_uv(UV_MINIMUM), encoding="utf-8")
-    (fixtures / "headroom-command.cmd").write_text(
+    _ = (fixtures / "agy-command.cmd").write_text(
+        _batch_client("agy"), encoding="utf-8"
+    )
+    _ = (fixtures / "rtk-command.cmd").write_text(_batch_rtk(), encoding="utf-8")
+    _ = (fixtures / "uv-command.cmd").write_text(
+        _batch_uv(UV_MINIMUM), encoding="utf-8"
+    )
+    _ = (fixtures / "headroom-command.cmd").write_text(
         _batch_client("headroom"), encoding="utf-8"
     )
-    (fixtures / "fcc-command.cmd").write_text(
+    _ = (fixtures / "fcc-command.cmd").write_text(
         """@echo off
 for %%I in ("%~f0") do set "FCC_NAME=%%~nI"
 echo %FCC_NAME%:%*>>"%CALL_LOG%"
@@ -2843,7 +2853,7 @@ exit /b 0
 """,
         encoding="utf-8",
     )
-    (fixtures / "claude-installer.ps1").write_text(
+    _ = (fixtures / "claude-installer.ps1").write_text(
         r"""if ($env:FAIL_STEP -eq "claude-install") { exit 61 }
 $bin = Join-Path $env:USERPROFILE ".local\bin"
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
@@ -2852,7 +2862,7 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "claude-install"
 """,
         encoding="utf-8",
     )
-    (fixtures / "codex-installer.ps1").write_text(
+    _ = (fixtures / "codex-installer.ps1").write_text(
         r"""if ($env:FAIL_STEP -eq "codex-install") { exit 62 }
 $bin = Join-Path $env:LOCALAPPDATA "Programs\OpenAI\Codex\bin"
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
@@ -2861,7 +2871,7 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "codex-install:$env:CODEX_NON_INTE
 """,
         encoding="utf-8",
     )
-    (fixtures / "pi-installer.ps1").write_text(
+    _ = (fixtures / "pi-installer.ps1").write_text(
         r"""if ($env:FAIL_STEP -eq "pi-install") { exit 64 }
 if ($env:FAIL_STEP -eq "pi-skip") {
     Add-Content -LiteralPath $env:CALL_LOG -Value "pi-install"
@@ -2874,7 +2884,7 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "pi-install"
 """,
         encoding="utf-8",
     )
-    (fixtures / "hermes-installer.ps1").write_text(
+    _ = (fixtures / "hermes-installer.ps1").write_text(
         r"""[CmdletBinding(PositionalBinding=$false)]
 param(
     [switch] $NonInteractive
@@ -2896,7 +2906,7 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "hermes-install:${NonInteractive}"
 """,
         encoding="utf-8",
     )
-    (fixtures / "grok-installer.ps1").write_text(
+    _ = (fixtures / "grok-installer.ps1").write_text(
         r"""if ($env:FAIL_STEP -eq "grok-install") { exit 66 }
 $bin = if ($env:GROK_BIN_DIR) { $env:GROK_BIN_DIR } else { Join-Path $env:USERPROFILE ".grok\bin" }
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
@@ -2905,7 +2915,7 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "grok-install"
 """,
         encoding="utf-8",
     )
-    (fixtures / "muse-installer.ps1").write_text(
+    _ = (fixtures / "muse-installer.ps1").write_text(
         r"""if ($env:FAIL_STEP -eq "muse-install") { exit 68 }
 $originalPath = $env:Path
 if ($env:FCC_TEST_USER_PATH) {
@@ -2924,7 +2934,7 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "muse-install"
 """,
         encoding="utf-8",
     )
-    (fixtures / "uv-installer.ps1").write_text(
+    _ = (fixtures / "uv-installer.ps1").write_text(
         r"""if ($env:FAIL_STEP -eq "uv-install") { exit 63 }
 $forceInstallDir = if ($env:UV_INSTALL_DIR) {
     $env:UV_INSTALL_DIR
@@ -2961,7 +2971,7 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "uv-install"
 """,
         encoding="utf-8",
     )
-    (fixtures / "agy-installer.ps1").write_text(
+    _ = (fixtures / "agy-installer.ps1").write_text(
         r"""if ($env:FAIL_STEP -eq "agy-install") { exit 69 }
 $bin = Join-Path $env:LOCALAPPDATA "agy\bin"
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
@@ -2970,7 +2980,7 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "agy-install"
 """,
         encoding="utf-8",
     )
-    (fixtures / "child-irm.ps1").write_text(
+    _ = (fixtures / "child-irm.ps1").write_text(
         r"""function Invoke-FakeVendorDownload {
     [CmdletBinding()]
     param([Parameter(Position = 0)] [string] $Uri)
@@ -3015,14 +3025,16 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "agy-install"
                 Path(sys.executable).with_name("fcc-server.exe"),
                 arcname="opencode.exe",
             )
-    (bin_dir / "opencode.cmd").write_text(_batch_client("opencode"), encoding="utf-8")
-    (bin_dir / "node.cmd").write_text(_batch_client("node"), encoding="utf-8")
+    _ = (bin_dir / "opencode.cmd").write_text(
+        _batch_client("opencode"), encoding="utf-8"
+    )
+    _ = (bin_dir / "node.cmd").write_text(_batch_client("node"), encoding="utf-8")
     npm_prefix = tmp_path / "npm-prefix"
     npm_prefix.mkdir()
-    (bin_dir / "npm.cmd").write_text(_batch_npm(), encoding="utf-8")
+    _ = (bin_dir / "npm.cmd").write_text(_batch_npm(), encoding="utf-8")
 
     wrapper = tmp_path / "run-installer.ps1"
-    wrapper.write_text(
+    _ = wrapper.write_text(
         """Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 function Invoke-RestMethod {
@@ -3214,14 +3226,14 @@ $installer = [scriptblock]::Create($installerSource)
             "FCC_TEST_USER_PATH": "",
         }
     )
-    env.pop("XDG_BIN_HOME", None)
-    env.pop("XDG_DATA_HOME", None)
-    env.pop("UV_INSTALL_DIR", None)
-    env.pop("UV_UNMANAGED_INSTALL", None)
-    env.pop("UV_TOOL_BIN_DIR", None)
-    env.pop("CARGO_HOME", None)
-    env.pop("GROK_BIN_DIR", None)
-    env.pop("HERMES_HOME", None)
+    _ = env.pop("XDG_BIN_HOME", None)
+    _ = env.pop("XDG_DATA_HOME", None)
+    _ = env.pop("UV_INSTALL_DIR", None)
+    _ = env.pop("UV_UNMANAGED_INSTALL", None)
+    _ = env.pop("UV_TOOL_BIN_DIR", None)
+    _ = env.pop("CARGO_HOME", None)
+    _ = env.pop("GROK_BIN_DIR", None)
+    _ = env.pop("HERMES_HOME", None)
     return PowerShellHarness(
         tmp_path, bin_dir, fixtures, tool_bin, log, env, powershell, wrapper
     )
@@ -3235,12 +3247,12 @@ class TestPowerShellModuleIsolation:
         modules = tmp_path / "host-modules"
         module = modules / "FccUnrelated"
         module.mkdir(parents=True)
-        (module / "FccUnrelated.psd1").write_text(
+        _ = (module / "FccUnrelated.psd1").write_text(
             "@{RootModule='FccUnrelated.psm1'; ModuleVersion='1.0.0'; "
             "FunctionsToExport=@('Get-FccUnrelatedProbe')}",
             encoding="utf-8",
         )
-        (module / "FccUnrelated.psm1").write_text(
+        _ = (module / "FccUnrelated.psm1").write_text(
             "Add-Content -LiteralPath $env:CALL_LOG -Value 'unrelated-module-import'\n"
             "function Get-FccUnrelatedProbe { 'unrelated' }\n"
             "Export-ModuleMember -Function Get-FccUnrelatedProbe\n",
@@ -3285,7 +3297,7 @@ def test_install_ps1_vendor_installers_load_windows_powershell_modules_under_pws
     powershell_harness.env["PSMODULEPATH"] = os.pathsep.join(
         [str(Path(pshome) / "Modules"), powershell_harness.env["PSMODULEPATH"]]
     )
-    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+    _ = (powershell_harness.fixtures / "claude-installer.ps1").write_text(
         "$ErrorActionPreference = 'Stop'\n"
         "$null = Get-ExecutionPolicy\n"
         "$null = Get-FileHash -LiteralPath $env:CALL_LOG -Algorithm SHA256\n"
@@ -3616,7 +3628,7 @@ printf 'lookup isolated\\n'
 """
         )
         installer = harness.root / "query.sh"
-        installer.write_text(source, encoding="utf-8")
+        _ = installer.write_text(source, encoding="utf-8")
         result = subprocess.run(
             ["/bin/sh", str(installer)],
             env=harness.env,
@@ -4016,7 +4028,7 @@ def test_install_ps1_checks_existing_aider_in_custom_uv_tool_bin_before_installi
     existing_aider = custom_tool_bin / "aider.cmd"
     custom_tool_bin.mkdir()
     powershell_harness.env["UV_TOOL_BIN_DIR"] = str(custom_tool_bin)
-    existing_aider.write_text(
+    _ = existing_aider.write_text(
         _batch_client("aider", version_output="existing aider 1.0.0"),
         encoding="utf-8",
     )
@@ -4069,7 +4081,7 @@ def test_install_ps1_preserves_supported_dsh(
     version: str,
 ) -> None:
     powershell_harness.add_uv(UV_MINIMUM)
-    (powershell_harness.bin_dir / "dsh.cmd").write_text(
+    _ = (powershell_harness.bin_dir / "dsh.cmd").write_text(
         _batch_client("dsh").replace("0.2.0-rc.2", version), encoding="utf-8"
     )
 
@@ -4088,7 +4100,7 @@ def test_install_ps1_upgrades_older_dsh_to_latest(
     interactive: bool,
 ) -> None:
     powershell_harness.add_uv(UV_MINIMUM)
-    (powershell_harness.bin_dir / "dsh.cmd").write_text(
+    _ = (powershell_harness.bin_dir / "dsh.cmd").write_text(
         _batch_client("dsh").replace("0.2.0-rc.2", "0.1.0-rc.7"),
         encoding="utf-8",
     )
@@ -4111,7 +4123,7 @@ def test_install_ps1_rejects_exact_dsh_on_unsupported_node(
 ) -> None:
     powershell_harness.add_uv(UV_MINIMUM)
     powershell_harness.add_client("dsh")
-    (powershell_harness.bin_dir / "node.cmd").write_text(
+    _ = (powershell_harness.bin_dir / "node.cmd").write_text(
         _batch_client("node").replace("node 22.19.0", "node 23.9.0"),
         encoding="utf-8",
     )
@@ -4133,11 +4145,11 @@ def test_install_ps1_rejects_incompatible_node_for_selected_dsh(
     node_version: str,
 ) -> None:
     powershell_harness.add_uv(UV_MINIMUM)
-    (powershell_harness.bin_dir / "dsh.cmd").write_text(
+    _ = (powershell_harness.bin_dir / "dsh.cmd").write_text(
         _batch_client("dsh").replace("0.2.0-rc.2", "0.1.0-rc.7"),
         encoding="utf-8",
     )
-    (powershell_harness.bin_dir / "node.cmd").write_text(
+    _ = (powershell_harness.bin_dir / "node.cmd").write_text(
         _batch_client("node").replace("node 22.19.0", f"node {node_version}"),
         encoding="utf-8",
     )
@@ -4412,7 +4424,7 @@ def test_install_ps1_preserves_unowned_desktop_shortcut(
         Path(powershell_harness.env["USERPROFILE"]) / "Desktop" / "Free Claude Code.lnk"
     )
     unrelated_target = powershell_harness.root / "unrelated.cmd"
-    unrelated_target.write_text("@echo off\n", encoding="utf-8")
+    _ = unrelated_target.write_text("@echo off\n", encoding="utf-8")
     _create_windows_shortcut(
         powershell_harness.powershell,
         desktop_shortcut,
@@ -4969,7 +4981,7 @@ def test_install_ps1_uses_x64_python_for_windows_arm_compatibility() -> None:
 def test_install_ps1_rejects_invalid_download_before_execution(
     powershell_harness: PowerShellHarness,
 ) -> None:
-    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+    _ = (powershell_harness.fixtures / "claude-installer.ps1").write_text(
         "<style>div#box {", encoding="utf-8"
     )
     result = powershell_harness.run_functions(
@@ -4984,7 +4996,7 @@ def test_install_ps1_runs_vendor_installer_from_memory_without_policy_bypass(
 ) -> None:
     temp = powershell_harness.root / "temp"
     temp.mkdir()
-    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+    _ = (powershell_harness.fixtures / "claude-installer.ps1").write_text(
         "# vendor-script-marker\n"
         "$onDisk = @(Get-ChildItem -LiteralPath $env:TEMP -Recurse -File |\n"
         "    Select-String -SimpleMatch 'vendor-script-marker' -List).Count\n"
@@ -5037,7 +5049,7 @@ def test_install_ps1_stops_when_hermes_install_fails(
 def test_install_ps1_rejects_empty_vendor_download(
     powershell_harness: PowerShellHarness,
 ) -> None:
-    (powershell_harness.fixtures / "claude-installer.ps1").write_text(
+    _ = (powershell_harness.fixtures / "claude-installer.ps1").write_text(
         "", encoding="utf-8"
     )
     result = powershell_harness.run_functions(
@@ -5285,7 +5297,7 @@ def _prepare_opencode_upgrade(
         "opencode.cmd" if windows else "opencode"
     )
     state = harness.root / "opencode-version.txt"
-    state.write_text(version, encoding="utf-8")
+    _ = state.write_text(version, encoding="utf-8")
     harness.env.update(
         FAKE_OPENCODE_STATE=str(state),
         FAKE_OPENCODE_TAGS=json.dumps({"latest-1": "1.1.4", "latest": "1.20.3"}),
@@ -5465,7 +5477,7 @@ def test_opencode_official_upgrade_failure_has_no_fallback(
     contents = (
         Path(__file__).with_name("fixtures").joinpath("rtk-opencode-v1.ts").read_bytes()
     )
-    plugin.write_bytes(contents)
+    _ = plugin.write_bytes(contents)
     result = _run_opencode_scenario(release_harness)
     assert result.returncode != 0, result.stdout
     assert not any("opencode.ai" in call for call in release_harness.calls())
@@ -5692,12 +5704,12 @@ def _assert_opencode_rtk_cleanup(
     )
     if modified:
         contents += b"\n// user customization\n"
-    plugin.write_bytes(contents)
+    _ = plugin.write_bytes(contents)
     previous_backup = config / "rtk-v1-existing.bak"
-    previous_backup.write_bytes(b"prior backup")
+    _ = previous_backup.write_bytes(b"prior backup")
     database = home / ".local" / "share" / "opencode" / "opencode.db"
     database.parent.mkdir(parents=True)
-    database.write_bytes(b"user-owned database sentinel")
+    _ = database.write_bytes(b"user-owned database sentinel")
     result = (
         harness.run_functions(
             '$script:OriginalOpenCode = Get-ApplicationCommand "opencode"\nAdd-KnownBinDirectories\nEnsure-OpenCode'
@@ -5749,7 +5761,7 @@ def _assert_opencode_linked_rtk_parent_is_preserved(
     contents = (
         Path(__file__).with_name("fixtures").joinpath("rtk-opencode-v1.ts").read_bytes()
     )
-    plugin.write_bytes(contents)
+    _ = plugin.write_bytes(contents)
     linked = home / parent
     shared = harness.root / "shared-config"
     linked.rename(shared)
@@ -5823,7 +5835,7 @@ def _assert_opencode_starting_late_blocks_mutation(
     contents = (
         Path(__file__).with_name("fixtures").joinpath("rtk-opencode-v1.ts").read_bytes()
     )
-    plugin.write_bytes(contents)
+    _ = plugin.write_bytes(contents)
     harness.env["FCC_RUNNING_COMMAND"] = command
     harness.env["FCC_RUNNING_PHASE"] = phase
     result = (
@@ -5955,7 +5967,7 @@ def _assert_opencode_validates_current_path(
     contents = (
         Path(__file__).with_name("fixtures").joinpath("rtk-opencode-v1.ts").read_bytes()
     )
-    plugin.write_bytes(contents)
+    _ = plugin.write_bytes(contents)
 
     # The external v2 wins initially; adding the native directory puts it first.
     result = (
@@ -6035,7 +6047,7 @@ def _assert_opencode_dry_run_preserves_migration_files(
     contents = (
         Path(__file__).with_name("fixtures").joinpath("rtk-opencode-v1.ts").read_bytes()
     )
-    plugin.write_bytes(contents)
+    _ = plugin.write_bytes(contents)
     result = harness.run(
         "-DryRun" if isinstance(harness, PowerShellHarness) else "--dry-run"
     )
@@ -6154,7 +6166,7 @@ def test_install_ps1_falls_back_when_pshome_executable_is_unavailable(
     body = _braced_body(text, "function Get-PowerShellExecutable")
     fallback = tmp_path / "fallback" / "powershell.exe"
     script = tmp_path / "test-powershell-resolution.ps1"
-    script.write_text(
+    _ = script.write_text(
         f"""Set-StrictMode -Version Latest
 function Get-ApplicationCommand {{
     param([string] $Name)
@@ -6255,7 +6267,7 @@ def test_install_ps1_explains_child_policy_failure_without_doctor(
     powershell_harness.add_installed_clients()
     powershell_harness.add_uv(UV_MINIMUM)
     fixture = powershell_harness.fixtures / "fcc-command.cmd"
-    fixture.write_text(
+    _ = fixture.write_text(
         "@echo off\n"
         'echo %~n0:%*>>"%CALL_LOG%"\n'
         'if "%~n0"=="fcc-server" (\n'
@@ -6290,7 +6302,7 @@ def test_install_ps1_log_failure_preserves_installation_failure(
     powershell_harness.add_uv(UV_MINIMUM)
     home = Path(powershell_harness.env["USERPROFILE"])
     (home / ".fcc").mkdir()
-    (home / ".fcc" / "logs").write_text("not a directory", encoding="utf-8")
+    _ = (home / ".fcc" / "logs").write_text("not a directory", encoding="utf-8")
 
     result = powershell_harness.run(fail_step="fcc-install")
 
@@ -6344,7 +6356,7 @@ def test_install_sh_log_failure_preserves_installation_failure(
     posix_harness.add_uv(UV_MINIMUM)
     home = Path(posix_harness.env["HOME"])
     (home / ".fcc").mkdir()
-    (home / ".fcc/logs").write_text("not a directory", encoding="utf-8")
+    _ = (home / ".fcc/logs").write_text("not a directory", encoding="utf-8")
     result = posix_harness.run(fail_step="fcc-install")
     assert result.returncode != 0
     assert "33" in result.stdout + result.stderr
@@ -6357,7 +6369,7 @@ def test_install_ps1_retry_command_preserves_literal_options_and_path(
 ) -> None:
     script = powershell_harness.root / "install ' & café.ps1"
     output = powershell_harness.root / "retry-options.json"
-    script.write_text(
+    _ = script.write_text(
         "param([switch] $VoiceLocal, [string] $TorchBackend, [switch] $RtkHeadroom)\n"
         "[IO.File]::WriteAllText($env:TEST_RETRY_OUTPUT, "
         "(ConvertTo-Json @($VoiceLocal.IsPresent, $TorchBackend, $RtkHeadroom.IsPresent)), [Text.Encoding]::UTF8)\n",
@@ -6384,7 +6396,9 @@ def test_install_sh_retry_command_preserves_literal_options_and_path(
 ) -> None:
     script = posix_harness.root / "install ' & café.sh"
     output = posix_harness.root / "retry-options"
-    script.write_text('printf "%s\\n" "$@" >"$TEST_RETRY_OUTPUT"\n', encoding="utf-8")
+    _ = script.write_text(
+        'printf "%s\\n" "$@" >"$TEST_RETRY_OUTPUT"\n', encoding="utf-8"
+    )
     backend = "cu'130 $literal; &(literal)"
     posix_harness.env.update(
         TEST_RETRY_PATH=str(script),
@@ -6441,7 +6455,7 @@ def _assert_pi_supplies_selected_agent_toolchain(
     (harness.bin_dir / f"opencode{suffix}").unlink()
     for command in ("node", "npm"):
         source = harness.bin_dir / f"{command}{suffix}"
-        (harness.fixtures / f"{command}-command{suffix}").write_bytes(
+        _ = (harness.fixtures / f"{command}-command{suffix}").write_bytes(
             source.read_bytes()
         )
         source.unlink()
@@ -6464,7 +6478,7 @@ for command in node npm; do
 done
 """
     )
-    installer.write_text(
+    _ = installer.write_text(
         bootstrap + installer.read_text(encoding="utf-8"), encoding="utf-8"
     )
     answers = [
@@ -6595,7 +6609,7 @@ def test_install_sh_keeps_package_output_attached_to_terminal(
     posix_harness.add_uv(UV_MINIMUM)
     uv = posix_harness.bin_dir / "uv"
     source = uv.read_text(encoding="utf-8")
-    uv.write_text(
+    _ = uv.write_text(
         source.replace(
             "#!/bin/sh\n",
             '#!/bin/sh\nif [ "$1" = tool ] && [ "$2" = install ]; then [ -t 1 ] || exit 99; fi\n',

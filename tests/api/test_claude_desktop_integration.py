@@ -99,7 +99,7 @@ def test_desktop_routes_connect_disconnect_and_hide_credentials(
     config = decode_object(profile.read_text())
     models = [desktop_model_id("nvidia_nim/one")]
     config["inferenceModels"] = models
-    profile.write_text(json.dumps(config))
+    _ = profile.write_text(json.dumps(config))
     before = {path: path.stat().st_mtime_ns for path in root.rglob("*.json")}
     response = client.get(ROOT)
     assert response_object(response)["connected"] is True
@@ -229,7 +229,7 @@ def test_pending_windows_migration_reports_recovery_without_writes(
     assert legacy is not None
     legacy.mkdir()
     history = legacy / "history.json"
-    history.write_text('{"chat":"keep"}')
+    _ = history.write_text('{"chat":"keep"}')
     response = client.post(ROOT + "/connect")
     assert response.status_code == 400
     detail = response_object(response)["detail"]

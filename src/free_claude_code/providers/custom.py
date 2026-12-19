@@ -92,7 +92,7 @@ def _reasoning_encoder(name: str) -> ReasoningEncoder:
 
 
 async def _omit_cookies(request: httpx.Request) -> None:
-    request.headers.pop("cookie", None)
+    _ = request.headers.pop("cookie", None)
 
 
 class CustomProvider(BaseProvider):

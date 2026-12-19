@@ -973,7 +973,7 @@ def _resolve_import_from_base(
         return module
     package_parts = importer.split(".")
     if not importer_is_package:
-        package_parts.pop()
+        _ = package_parts.pop()
     parents_to_remove = level - 1
     if parents_to_remove > len(package_parts):
         return None
@@ -1118,4 +1118,4 @@ def _cyclic_components(graph: dict[str, set[str]]) -> list[tuple[str, ...]]:
 
 def _write_module(path: Path, text: str = "") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    _ = path.write_text(text, encoding="utf-8")

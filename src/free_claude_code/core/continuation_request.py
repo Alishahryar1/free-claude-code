@@ -192,7 +192,7 @@ class ContinuationRequest:
         if seed.wire_api == "responses":
             # A partially published item is local context, not a stored item lookup.
             for item in items:
-                item.pop("status", None)
+                _ = item.pop("status", None)
                 if self.protocol == "chat" and item.get("type") == "message":
                     parts = list(json_objects(item.get("content") or []))
                     text = "".join(

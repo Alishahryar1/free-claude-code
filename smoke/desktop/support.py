@@ -59,7 +59,7 @@ def capture(output: Path) -> None:
         timeout=10,
         check=False,
     )
-    output.with_suffix(".capture.json").write_text(
+    _ = output.with_suffix(".capture.json").write_text(
         json.dumps(
             {
                 "returncode": result.returncode,

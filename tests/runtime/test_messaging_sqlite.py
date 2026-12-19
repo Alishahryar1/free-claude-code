@@ -99,7 +99,7 @@ async def test_import_keeps_valid_data_and_never_replays_after_clear(
 ) -> None:
     source = tmp_path / "sessions.json"
     valid = tree()
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "conversation": {
@@ -121,7 +121,7 @@ async def test_unreadable_json_does_not_block_new_conversations(
     storage: SQLiteMessagingStore, tmp_path: Path
 ) -> None:
     source = tmp_path / "sessions.json"
-    source.write_text('{"conversation":')
+    _ = source.write_text('{"conversation":')
     assert await import_legacy(storage.database, source) not in (None, "")
     assert source.read_text() == '{"conversation":'
     await storage.commit_trees((tree(),))
@@ -135,7 +135,7 @@ async def test_pending_import_keeps_restart_repair_information(
     pending = tree()
     pending.nodes["root"]["state"] = "in_progress"
     source = tmp_path / "sessions.json"
-    source.write_text(json.dumps(pending_to_legacy(pending)))
+    _ = source.write_text(json.dumps(pending_to_legacy(pending)))
     await import_legacy(storage.database, source)
     assert (await storage.load_conversation_snapshot()).trees[pending.identity].nodes[
         "root"
@@ -185,7 +185,7 @@ async def test_historical_formats_and_message_log_preserve_resume_and_order(
         ]
     }
     source = tmp_path / "sessions.json"
-    source.write_text(json.dumps(payload))
+    _ = source.write_text(json.dumps(payload))
     assert await import_legacy(storage.database, source) is None
     assert not source.exists()
     loaded = (await storage.load_conversation_snapshot()).trees[original.identity]
@@ -202,7 +202,7 @@ async def test_cleanup_failure_cannot_resurrect_cleared_history(
 ) -> None:
     source = tmp_path / "sessions.json"
     original = tree()
-    source.write_text(json.dumps(pending_to_legacy(original)))
+    _ = source.write_text(json.dumps(pending_to_legacy(original)))
     with patch.object(type(source), "unlink", side_effect=PermissionError("busy")):
         assert await import_legacy(storage.database, source) not in (None, "")
     assert source.exists()
@@ -218,7 +218,7 @@ async def test_invalid_graph_and_invalid_log_entry_do_not_discard_good_records(
     original, invalid = tree(), tree(root="bad")
     invalid.nodes["bad"]["parent_id"] = "missing"
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "trees": [original.to_json(), invalid.to_json()],
@@ -247,7 +247,7 @@ async def test_failed_import_transaction_keeps_source_and_allows_retry(
     from free_claude_code.runtime.messaging_sqlite import write_tree
 
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps({"trees": [tree().to_json(), tree(root="second").to_json()]})
     )
 
@@ -343,7 +343,7 @@ async def test_import_rejects_storage_invalid_tree_without_reserving_references(
     original = json.dumps(
         {"trees": [before.to_json(), invalid.to_json(), after.to_json()]}
     )
-    source.write_text(original)
+    _ = source.write_text(original)
 
     assert await import_legacy(storage.database, source) not in (None, "")
     assert (await storage.load_conversation_snapshot()).trees == {
@@ -390,7 +390,7 @@ async def test_import_message_storage_validation_and_successful_duplicate_owners
     messages = {key: [bad]}
     messages.setdefault("telegram:chat", []).extend([good, {**good, "ts": "duplicate"}])
     source = tmp_path / "sessions.json"
-    source.write_text(json.dumps({"managed_messages": messages}))
+    _ = source.write_text(json.dumps({"managed_messages": messages}))
 
     rejected = value == "\ud800" or field == "kind"
     assert bool(await import_legacy(storage.database, source)) is rejected
@@ -434,7 +434,7 @@ async def test_import_last_tree_identity_wins_even_when_unrecoverable(
     if damage == "node":
         object_payload(record["nodes"])["root"] = None
     source = tmp_path / "sessions.json"
-    source.write_text(json.dumps({"trees": [first.to_json(), record]}))
+    _ = source.write_text(json.dumps({"trees": [first.to_json(), record]}))
     assert await import_legacy(storage.database, source) not in (None, "")
     assert (await storage.load_conversation_snapshot()).trees == (
         {last.identity: last} if damage is None else {}
@@ -449,7 +449,7 @@ async def test_partial_import_survives_reopen_and_clear_without_replay(
     storage: SQLiteMessagingStore, tmp_path: Path
 ) -> None:
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "trees": [tree().to_json()],
@@ -485,7 +485,7 @@ async def test_import_outer_failure_rolls_back_released_units(
     storage: SQLiteMessagingStore, tmp_path: Path, failure_stage: str
 ) -> None:
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "trees": [tree().to_json()],
@@ -594,7 +594,7 @@ async def test_startup_partial_import_preserves_links_scopes_and_code(
     inactive = tree("discord", root=valid.root_id)
     conflict = tree(root="status-child")
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "trees": [valid.to_json(), conflict.to_json(), inactive.to_json()],

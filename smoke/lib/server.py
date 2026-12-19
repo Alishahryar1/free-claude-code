@@ -48,7 +48,7 @@ def start_server(
 
     env = os.environ.copy()
     for key in env_unset:
-        env.pop(key, None)
+        _ = env.pop(key, None)
     env.update(
         {
             "HOST": "127.0.0.1",

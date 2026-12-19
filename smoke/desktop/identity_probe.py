@@ -20,7 +20,7 @@ from free_claude_code.core.json_types import JsonObject
 
 def write_report(output: Path, report: JsonObject) -> None:
     pending = output.with_suffix(".pending")
-    pending.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    _ = pending.write_text(json.dumps(report, indent=2), encoding="utf-8")
     pending.replace(output)
 
 

@@ -124,7 +124,7 @@ def _merge_tool_groups(groups: list[list[JsonObject]]) -> list[JsonObject]:
                 source = child.get(str(kind))
                 definition = deepcopy(source if isinstance(source, dict) else child)
                 definition["type"] = kind
-                definition.pop("defer_loading", None)
+                _ = definition.pop("defer_loading", None)
                 name = required_str(definition.get("name"), "tool.name")
                 ns = (
                     namespace
@@ -147,7 +147,7 @@ def _merge_tool_groups(groups: list[list[JsonObject]]) -> list[JsonObject]:
             if ns not in namespaces:
                 namespaces[ns] = {"type": "namespace", "name": ns, "tools": []}
                 result.append(namespaces[ns])
-            definition.pop("namespace", None)
+            _ = definition.pop("namespace", None)
             cast(list[JsonValue], namespaces[ns]["tools"]).append(definition)
     return result
 

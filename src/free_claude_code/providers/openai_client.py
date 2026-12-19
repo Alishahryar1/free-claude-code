@@ -56,7 +56,7 @@ class OpenAIRequestClient:
         # Match their spelling so an endpoint replaces, rather than duplicates, them.
         sdk_header_names = {"authorization": "Authorization"}
         for name in client.default_headers:
-            sdk_header_names.setdefault(name.lower(), name)
+            _ = sdk_header_names.setdefault(name.lower(), name)
         headers = {
             sdk_header_names.get(name, name): value for name, value in headers.items()
         }

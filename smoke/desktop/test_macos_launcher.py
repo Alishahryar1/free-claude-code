@@ -41,15 +41,15 @@ def observed_launches(installed_desktop: InstalledDesktop) -> LaunchReports:
     legacy = installed["home"] / "Legacy FCC.app"
     contents = legacy / "Contents"
     (contents / "MacOS").mkdir(parents=True)
-    (contents / "Info.plist").write_bytes(
+    _ = (contents / "Info.plist").write_bytes(
         (installed["app"] / "Contents/Info.plist").read_bytes()
     )
     (contents / "Resources").mkdir()
-    (contents / "Resources/AppIcon.icns").write_bytes(
+    _ = (contents / "Resources/AppIcon.icns").write_bytes(
         (installed["app"] / "Contents/Resources/AppIcon.icns").read_bytes()
     )
     executable = contents / "MacOS/fcc-desktop"
-    executable.write_text(
+    _ = executable.write_text(
         f"#!/bin/sh\nexec {shlex.quote(str(installed['python']))} {shlex.quote(str(probe))}\n"
     )
     executable.chmod(0o755)

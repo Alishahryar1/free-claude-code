@@ -235,8 +235,8 @@ def consolidate_managed_config(
         imported.append(explicit_path.resolve())
 
     for key in _RETIRED_ENV_KEYS:
-        values.pop(key, None)
-    values.pop(FCC_CONFIG_SCHEMA_ENV, None)
+        _ = values.pop(key, None)
+    _ = values.pop(FCC_CONFIG_SCHEMA_ENV, None)
     _materialize_auth_state(values, process, had_legacy_state=base_path is not None)
     for key in tuple(values):
         if key in known and key != FCC_CONFIG_SCHEMA_ENV and values[key].strip() == "":

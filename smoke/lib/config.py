@@ -395,7 +395,7 @@ def nvidia_nim_cli_model_refs(
     normalized: dict[str, str] = {}
     for raw_model, model_source in models:
         full_model = _normalize_provider_model("nvidia_nim", raw_model)
-        normalized.setdefault(full_model, model_source)
+        _ = normalized.setdefault(full_model, model_source)
     return normalized
 
 
@@ -429,7 +429,7 @@ def openrouter_free_cli_model_refs(
     normalized: dict[str, str] = {}
     for raw_model, model_source in models:
         full_model = _normalize_provider_model("open_router", raw_model)
-        normalized.setdefault(full_model, model_source)
+        _ = normalized.setdefault(full_model, model_source)
     return normalized
 
 
@@ -462,7 +462,7 @@ def redacted(value: str, env: Mapping[str, str] | None = None) -> str:
             continue
         if any(part in key.upper() for part in SECRET_KEY_PARTS):
             marker = f"<redacted:{key}>"
-            replacements.setdefault(secret, marker)
+            _ = replacements.setdefault(secret, marker)
             if key in credential_keys:
                 try:
                     entries = api_key_values(normalize_api_keys(secret))
@@ -470,7 +470,7 @@ def redacted(value: str, env: Mapping[str, str] | None = None) -> str:
                     continue  # Error reporting still masks the complete raw value.
                 for entry in entries:
                     if len(entry) >= 4:
-                        replacements.setdefault(entry, marker)
+                        _ = replacements.setdefault(entry, marker)
     result = value
     for secret in sorted(replacements, key=len, reverse=True):
         result = result.replace(secret, replacements[secret])

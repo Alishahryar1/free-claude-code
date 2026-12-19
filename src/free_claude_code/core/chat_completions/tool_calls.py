@@ -448,14 +448,14 @@ class ChatToolCallBuffer:
                             fragment["id"] = call.completed.body["id"]
                         seen.add(key)
                     elif isinstance(function, dict):
-                        function.pop("name", None)
+                        _ = function.pop("name", None)
                     if fragment.get("id") != call.completed.body["id"]:
-                        fragment.pop("id", None)
+                        _ = fragment.pop("id", None)
                     retained.append(fragment)
                 if len(retained) > 0:
                     delta["tool_calls"] = retained
                 else:
-                    delta.pop("tool_calls", None)
+                    _ = delta.pop("tool_calls", None)
         self._buffer.complete("native")
         self._native_group = None
         self._calls.clear()

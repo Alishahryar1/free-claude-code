@@ -103,7 +103,7 @@ def test_cleanup_failure_stops_launch_and_keeps_record(
 ) -> None:
     path, state = antigravity.config_path(), antigravity.state_path()
     write_previous_connection(path, state)
-    path.write_text("{broken")
+    _ = path.write_text("{broken")
     before = path.read_bytes(), state.read_bytes()
     launch("agy", [], exit_code=1)
     assert launch_capture.commands == []

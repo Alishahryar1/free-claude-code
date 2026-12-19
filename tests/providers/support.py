@@ -141,10 +141,10 @@ def sdk_chat_chunk(value: object) -> ChatCompletionChunk:
         **object_payload(plain(value)),
     }
     for choice in object_array(payload.get("choices", [])):
-        choice.setdefault("index", 0)
+        _ = choice.setdefault("index", 0)
     if isinstance(usage := payload.get("usage"), dict):
         usage.update(object_payload(usage.pop("model_extra", {})))
-        usage.setdefault(
+        _ = usage.setdefault(
             "total_tokens",
             int_payload(usage.get("prompt_tokens") or 0)
             + int_payload(usage.get("completion_tokens") or 0),

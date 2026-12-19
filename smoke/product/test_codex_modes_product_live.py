@@ -58,7 +58,7 @@ def _environment(tmp_path: Path, model: str) -> tuple[dict[str, str], set[str]]:
     )
     native_home = tmp_path / "codex-home"
     native_home.mkdir()
-    (native_home / "config.toml").write_text(
+    _ = (native_home / "config.toml").write_text(
         'approval_policy = "on-request"\nsandbox_mode = "read-only"\n'
         "[analytics]\nenabled = false\n",
         encoding="utf-8",
@@ -444,7 +444,7 @@ def test_codex_modes_local_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
             assert "error" not in state, state.get("error")
             assert state["reviews"] >= 1
         finally:
-            (tmp_path / "local-requests.json").write_text(
+            _ = (tmp_path / "local-requests.json").write_text(
                 json.dumps(state, indent=2), encoding="utf-8"
             )
 
@@ -628,7 +628,7 @@ def test_codex_child_review_local_e2e(
             assert state["reviews"] == 1
         finally:
             release.set()
-            (tmp_path / "child-requests.json").write_text(
+            _ = (tmp_path / "child-requests.json").write_text(
                 json.dumps(state, indent=2), encoding="utf-8"
             )
 

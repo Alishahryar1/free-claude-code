@@ -211,7 +211,7 @@ for line in sys.stdin.buffer:
 if mode.startswith("factory-"):
     # The catalog must still be readable when the native process exits.
     catalog = json.loads(Path(sys.argv[2]).read_text()) if sys.argv[2] != "" else None
-    Path(sys.argv[3]).write_text(json.dumps(catalog))
+    _ = Path(sys.argv[3]).write_text(json.dumps(catalog))
 
 if mode == "child-warning-on-close":
     emit(

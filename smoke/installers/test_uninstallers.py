@@ -33,7 +33,7 @@ def _repo_root() -> Path:
 
 def _write_executable(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    _ = path.write_text(text, encoding="utf-8")
     path.chmod(0o755)
 
 
@@ -144,7 +144,7 @@ def posix_uninstall_harness(tmp_path: Path) -> PosixUninstallHarness:
     log = tmp_path / "calls.log"
     for path in (bin_dir, tool_bin, fcc_home):
         path.mkdir(parents=True)
-    (fcc_home / "config.json").write_text("{}", encoding="utf-8")
+    _ = (fcc_home / "config.json").write_text("{}", encoding="utf-8")
     for name in FCC_COMMANDS:
         _write_executable(tool_bin / name, "#!/bin/sh\nexit 0\n")
     _write_executable(
@@ -176,18 +176,18 @@ echo "Disconnected recognized FCC editor/app integrations."
     _write_executable(bin_dir / "aider", "#!/bin/sh\nexit 0\n")
     hermes_state = home / ".hermes" / "sessions" / "state.json"
     hermes_state.parent.mkdir(parents=True)
-    hermes_state.write_text('{"native": true}\n', encoding="utf-8")
+    _ = hermes_state.write_text('{"native": true}\n', encoding="utf-8")
     dsh_state = home / ".dsh" / "sessions" / "state.json"
     dsh_state.parent.mkdir(parents=True)
-    dsh_state.write_text('{"native": true}\n', encoding="utf-8")
+    _ = dsh_state.write_text('{"native": true}\n', encoding="utf-8")
     grok_state = home / ".grok" / "sessions" / "state.json"
     grok_state.parent.mkdir(parents=True)
-    grok_state.write_text('{"native": true}\n', encoding="utf-8")
+    _ = grok_state.write_text('{"native": true}\n', encoding="utf-8")
     muse_state = home / ".local" / "share" / "muse" / "sessions" / "state.json"
     muse_state.parent.mkdir(parents=True)
-    muse_state.write_text('{"native": true}\n', encoding="utf-8")
+    _ = muse_state.write_text('{"native": true}\n', encoding="utf-8")
     aider_state = home / ".aider.conf.yml"
-    aider_state.write_text("model: native\n", encoding="utf-8")
+    _ = aider_state.write_text("model: native\n", encoding="utf-8")
     _write_executable(
         bin_dir / "pgrep",
         """#!/bin/sh
@@ -249,7 +249,7 @@ printf '%s\n' "$FAKE_UNAME"
     app = home / "Applications" / "Free Claude Code.app"
     contents = app / "Contents"
     contents.mkdir(parents=True)
-    (contents / ".free-claude-code-owner").write_text(
+    _ = (contents / ".free-claude-code-owner").write_text(
         "io.github.alishahryar1.free-claude-code\n",
         encoding="utf-8",
     )
@@ -269,7 +269,7 @@ printf '%s\n' "$FAKE_UNAME"
             "FAIL_STEP": "",
         }
     )
-    env.pop("XDG_BIN_HOME", None)
+    _ = env.pop("XDG_BIN_HOME", None)
     return PosixUninstallHarness(home, bin_dir, tool_bin, fcc_home, log, env)
 
 
@@ -427,7 +427,7 @@ def test_uninstall_sh_preserves_unowned_macos_app_bundle(
     owner_file = app / "Contents" / ".free-claude-code-owner"
     owner_file.unlink()
     sentinel = app / "foreign.txt"
-    sentinel.write_text("keep", encoding="utf-8")
+    _ = sentinel.write_text("keep", encoding="utf-8")
     desktop_link = posix_uninstall_harness.home / "Desktop" / "Free Claude Code.app"
 
     result = posix_uninstall_harness.run()
@@ -638,12 +638,12 @@ def powershell_uninstall_harness(
     log = tmp_path / "calls.log"
     for path in (bin_dir, tool_bin, fcc_home, app_data, local_app_data):
         path.mkdir(parents=True)
-    (fcc_home / "config.json").write_text("{}", encoding="utf-8")
+    _ = (fcc_home / "config.json").write_text("{}", encoding="utf-8")
     for name in FCC_COMMANDS:
-        (tool_bin / f"{name}.cmd").write_text(
+        _ = (tool_bin / f"{name}.cmd").write_text(
             "@echo off\nexit /b 0\n", encoding="utf-8"
         )
-    (tool_bin / "fcc-doctor.cmd").write_text(
+    _ = (tool_bin / "fcc-doctor.cmd").write_text(
         r"""@echo off
 echo doctor:%*>>"%CALL_LOG%"
 if not "%*"=="--disconnect-integrations" exit /b 55
@@ -672,24 +672,26 @@ exit /b 0
         "muse",
         "aider",
     ):
-        (bin_dir / f"{name}.cmd").write_text("@echo off\nexit /b 0\n", encoding="utf-8")
+        _ = (bin_dir / f"{name}.cmd").write_text(
+            "@echo off\nexit /b 0\n", encoding="utf-8"
+        )
     hermes_state = local_app_data / "hermes" / "state.json"
     hermes_state.parent.mkdir(parents=True)
-    hermes_state.write_text('{"native": true}\n', encoding="utf-8")
+    _ = hermes_state.write_text('{"native": true}\n', encoding="utf-8")
     dsh_state = home / ".dsh" / "sessions" / "state.json"
     dsh_state.parent.mkdir(parents=True)
-    dsh_state.write_text('{"native": true}\n', encoding="utf-8")
+    _ = dsh_state.write_text('{"native": true}\n', encoding="utf-8")
     grok_state = home / ".grok" / "sessions" / "state.json"
     grok_state.parent.mkdir(parents=True)
-    grok_state.write_text('{"native": true}\n', encoding="utf-8")
+    _ = grok_state.write_text('{"native": true}\n', encoding="utf-8")
     muse_state = local_app_data / "Muse Code" / "sessions" / "state.json"
     muse_state.parent.mkdir(parents=True)
-    muse_state.write_text('{"native": true}\n', encoding="utf-8")
+    _ = muse_state.write_text('{"native": true}\n', encoding="utf-8")
     aider_state = home / ".aider.conf.yml"
-    aider_state.write_text("model: native\n", encoding="utf-8")
+    _ = aider_state.write_text("model: native\n", encoding="utf-8")
 
     uv_commands = " ".join(FCC_COMMANDS)
-    (bin_dir / "uv.cmd").write_text(
+    _ = (bin_dir / "uv.cmd").write_text(
         rf"""@echo off
 echo uv:%*>>"%CALL_LOG%"
 if "%1"=="tool" if "%2"=="dir" if "%3"=="--bin" goto tool_bin
@@ -723,7 +725,7 @@ exit /b 0
     )
 
     wrapper = tmp_path / "run-uninstaller.ps1"
-    wrapper.write_text(
+    _ = wrapper.write_text(
         r"""Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 function Remove-Item {
@@ -872,7 +874,7 @@ def test_uninstall_ps1_preserves_unowned_desktop_shortcut(
         / "Free Claude Code.lnk"
     )
     unrelated_target = powershell_uninstall_harness.home / "unrelated.cmd"
-    unrelated_target.write_text("@echo off\n", encoding="utf-8")
+    _ = unrelated_target.write_text("@echo off\n", encoding="utf-8")
     _create_windows_shortcut(
         powershell_uninstall_harness.powershell,
         desktop_shortcut,

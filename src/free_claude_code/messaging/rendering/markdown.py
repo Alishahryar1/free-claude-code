@@ -165,7 +165,7 @@ class MarkdownDialect:
                 list_stack.append({"type": "bullet", "index": 1})
             elif t == "bullet_list_close":
                 if len(list_stack) > 0:
-                    list_stack.pop()
+                    _ = list_stack.pop()
                 out.append("\n")
             elif t == "ordered_list_open":
                 start = 1
@@ -178,7 +178,7 @@ class MarkdownDialect:
                 list_stack.append({"type": "ordered", "index": start})
             elif t == "ordered_list_close":
                 if len(list_stack) > 0:
-                    list_stack.pop()
+                    _ = list_stack.pop()
                 out.append("\n")
             elif t == "list_item_open":
                 if len(list_stack) > 0:

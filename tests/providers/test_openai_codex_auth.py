@@ -69,11 +69,13 @@ def test_saved_connection_inspection_has_no_client_or_write_side_effects(
     monkeypatch.setattr(openai_auth.httpx, "AsyncClient", forbidden)
     assert openai_auth.saved_connection_state() == "disconnected"
     assert not path.exists()
-    path.write_text(json.dumps(_credential_document(expires_at=1)), encoding="utf-8")
+    _ = path.write_text(
+        json.dumps(_credential_document(expires_at=1)), encoding="utf-8"
+    )
     before = path.read_bytes()
     assert openai_auth.saved_connection_state() == "connected"
     assert path.read_bytes() == before
-    path.write_text('{"private":"not credentials"}', encoding="utf-8")
+    _ = path.write_text('{"private":"not credentials"}', encoding="utf-8")
     assert openai_auth.saved_connection_state() == "unavailable"
 
 
@@ -83,7 +85,7 @@ async def test_auth_manager_refreshes_atomically_without_exposing_tokens(
 ) -> None:
     credential_path = tmp_path / "auth" / "openai.json"
     credential_path.parent.mkdir()
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=1)),
         encoding="utf-8",
     )
@@ -135,7 +137,7 @@ async def test_refresh_is_deduplicated_across_auth_managers(
     tmp_path: Path,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=1)),
         encoding="utf-8",
     )
@@ -174,7 +176,7 @@ async def test_permanent_refresh_failure_requires_reconnect_and_deletes_file(
     tmp_path: Path,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=1)),
         encoding="utf-8",
     )
@@ -209,7 +211,7 @@ async def test_proactive_transient_refresh_failure_preserves_unauthorized_recove
 ) -> None:
     credential_path = tmp_path / "openai.json"
     document = _credential_document(expires_at=1)
-    credential_path.write_text(json.dumps(document), encoding="utf-8")
+    _ = credential_path.write_text(json.dumps(document), encoding="utf-8")
     current_access = _jwt({"exp": 1})
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -237,7 +239,7 @@ async def test_unauthorized_recovery_retries_one_transient_refresh(
     tmp_path: Path,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=4_000_000_000)),
         encoding="utf-8",
     )
@@ -277,7 +279,7 @@ async def test_disconnect_revokes_refresh_token_and_always_deletes_credentials(
     tmp_path: Path,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(
+    _ = credential_path.write_text(
         json.dumps(_credential_document(expires_at=4_000_000_000)),
         encoding="utf-8",
     )
@@ -364,7 +366,7 @@ async def test_auth_manager_rejects_invalid_credential_schema_without_crashing(
     document: object,
 ) -> None:
     credential_path = tmp_path / "openai.json"
-    credential_path.write_text(json.dumps(document), encoding="utf-8")
+    _ = credential_path.write_text(json.dumps(document), encoding="utf-8")
     client = httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda request: pytest.fail(f"unexpected request: {request.url}")

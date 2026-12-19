@@ -48,10 +48,10 @@ def test_artifact_retention(
 
     def save_trace(*, path: Path | None = None) -> None:
         if path is not None:
-            Path(path).write_bytes(b"trace")
+            _ = Path(path).write_bytes(b"trace")
 
     def save_screenshot(*, path: Path, **_kwargs: object) -> None:
-        Path(path).write_bytes(b"screenshot")
+        _ = Path(path).write_bytes(b"screenshot")
 
     stop_trace = Mock(side_effect=save_trace)
     screenshot_page = Mock(side_effect=save_screenshot)

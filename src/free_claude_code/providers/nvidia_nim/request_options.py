@@ -79,11 +79,11 @@ def apply_nim_request_options(
         "thinking",
         "thinking_budget_tokens",
     ):
-        extra_body.pop(key, None)
+        _ = extra_body.pop(key, None)
     request_template_kwargs = extra_body.get("chat_template_kwargs")
     if isinstance(request_template_kwargs, dict):
         for key in ("thinking", "enable_thinking", "reasoning_budget"):
-            request_template_kwargs.pop(key, None)
+            _ = request_template_kwargs.pop(key, None)
         if len(request_template_kwargs) == 0:
             del extra_body["chat_template_kwargs"]
 
@@ -92,7 +92,7 @@ def apply_nim_request_options(
     if len(extra_body) > 0:
         body["extra_body"] = extra_body
     else:
-        body.pop("extra_body", None)
+        _ = body.pop("extra_body", None)
 
 
 def _set_extra(

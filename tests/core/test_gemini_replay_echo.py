@@ -86,7 +86,7 @@ def test_only_exact_single_bundle_echo_is_suppressed(
         ]
     elif echo == "relocated":
         parts[0]["thoughtSignature"] = signature
-        parts.pop()
+        _ = parts.pop()
     elif echo == "duplicate_bundle":
         parts[0]["thoughtSignature"] = signature
     elif echo == "changed":

@@ -133,13 +133,13 @@ class TreeQueueManager:
                 if isinstance(exc, MessagingStorageError) and worker is not None:
                     tree = self._repository.get_tree(worker.identity)
                     if tree is not None and await tree.owns_claim(worker.claim_id):
-                        self._interrupted.setdefault(
+                        _ = self._interrupted.setdefault(
                             tree, await tree.runnable_targets()
                         )
                 raise
             else:
                 for tree in transaction.release_interruptions:
-                    self._interrupted.pop(tree, None)
+                    _ = self._interrupted.pop(tree, None)
 
     async def _prepare_admission(
         self, transaction: TreeTransaction, tree: MessageTree

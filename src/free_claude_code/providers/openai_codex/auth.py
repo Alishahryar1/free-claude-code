@@ -517,7 +517,7 @@ class OpenAIAuthManager:
             os.chmod(path.parent, 0o700)
         temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
         try:
-            temporary.write_text(
+            _ = temporary.write_text(
                 json.dumps(
                     {"version": 1, "credentials": credentials.as_json()},
                     indent=2,

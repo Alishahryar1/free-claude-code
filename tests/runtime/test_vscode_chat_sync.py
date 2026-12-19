@@ -166,7 +166,7 @@ async def test_bad_file_does_not_fail_catalog_and_disconnect_needs_no_catalog(
     await settle(runtime)
     path = vscode.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{broken")
+    _ = path.write_text("{broken")
     await runtime.integrations.refresh_vscode_chat()
     await settle(runtime)
     assert runtime.integrations._vscode_update.state == "failed"

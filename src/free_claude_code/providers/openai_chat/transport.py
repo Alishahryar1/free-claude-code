@@ -345,7 +345,7 @@ class OpenAIChatTransport:
     ) -> AsyncIterator[StreamOutput]:
         reasoning = call.reasoning
         raw = request.body()
-        raw.pop("stream", None)
+        _ = raw.pop("stream", None)
         if not request.stream:
             raw["stream_options"] = {
                 **(request.stream_options or {}),
@@ -440,7 +440,7 @@ class OpenAIChatTransport:
         except GeminiConversionError as error:
             raise InvalidRequestError(str(error)) from error
         body = prepared.body
-        body.pop("stream", None)
+        _ = body.pop("stream", None)
         policy = self._profile.request_policy
         for key in policy.unsupported_body_keys:
             if key in body:

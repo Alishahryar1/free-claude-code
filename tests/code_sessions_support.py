@@ -417,7 +417,7 @@ class FakeConnection:
             self.harness.answered.set()
 
     async def resolve(self, request_id: str | int) -> None:
-        self.requests.pop(request_id, None)
+        _ = self.requests.pop(request_id, None)
         await self.sink(
             HarnessEvent(
                 self.generation, self.thread_id, "resolved", request_id=request_id
@@ -429,10 +429,10 @@ class FakeConnection:
         self.harness.deleting.set()
         await self.harness.delete_gate.wait()
         if self.harness.delete_before_error:
-            self.harness.histories.pop(thread_id, None)
+            _ = self.harness.histories.pop(thread_id, None)
         if self.harness.delete_error is not None:
             raise self.harness.delete_error
-        self.harness.histories.pop(thread_id, None)
+        _ = self.harness.histories.pop(thread_id, None)
 
     async def close(self) -> None:
         if self.closed:

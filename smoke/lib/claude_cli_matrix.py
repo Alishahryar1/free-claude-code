@@ -382,7 +382,7 @@ def write_matrix_report(
         "models": sorted({outcome.full_model for outcome in outcomes}),
         "outcomes": [asdict(outcome) for outcome in outcomes],
     }
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    _ = path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     return path
 
 
@@ -454,7 +454,7 @@ def _tool_use_roundtrip(
     marker = _marker(marker_prefix, "TOOL")
     workspace = model_dir / "tool_use_roundtrip"
     (workspace / "smoke-read.txt").parent.mkdir(parents=True, exist_ok=True)
-    (workspace / "smoke-read.txt").write_text(marker, encoding="utf-8")
+    _ = (workspace / "smoke-read.txt").write_text(marker, encoding="utf-8")
     return _run_probe(
         claude_bin=claude_bin,
         server=server,
@@ -483,7 +483,7 @@ def _interleaved_thinking_tool(
     marker = _marker(marker_prefix, "INTERLEAVED")
     workspace = model_dir / "interleaved_thinking_tool"
     (workspace / "smoke-interleaved.txt").parent.mkdir(parents=True, exist_ok=True)
-    (workspace / "smoke-interleaved.txt").write_text(marker, encoding="utf-8")
+    _ = (workspace / "smoke-interleaved.txt").write_text(marker, encoding="utf-8")
     return _run_probe(
         claude_bin=claude_bin,
         server=server,
@@ -513,7 +513,7 @@ def _subagent_task(
     marker = _marker(marker_prefix, "TASK")
     workspace = model_dir / "subagent_task"
     (workspace / "smoke-subagent.txt").parent.mkdir(parents=True, exist_ok=True)
-    (workspace / "smoke-subagent.txt").write_text(marker, encoding="utf-8")
+    _ = (workspace / "smoke-subagent.txt").write_text(marker, encoding="utf-8")
     agents = json.dumps(
         {
             "smoke_reader": {

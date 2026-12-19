@@ -42,7 +42,7 @@ def _responses_events(
         "summary": [],
         "content": [],
     }
-    reasoning.pop("encrypted_content", None)
+    _ = reasoning.pop("encrypted_content", None)
     part_type = "summary_text" if field == "summary" else "reasoning_text"
     reasoning[field] = [{"type": part_type, "text": text} for text in texts]
     if signature is not None:

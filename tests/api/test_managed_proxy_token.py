@@ -26,7 +26,7 @@ def test_independent_codex_token_authenticates_with_server(
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "server-terminal-token")
     settings = store.read().settings
     child_env = dict(os.environ)
-    child_env.pop("ANTHROPIC_AUTH_TOKEN", None)
+    _ = child_env.pop("ANTHROPIC_AUTH_TOKEN", None)
     if client_token is not None:
         child_env["ANTHROPIC_AUTH_TOKEN"] = client_token
     result = subprocess.run(

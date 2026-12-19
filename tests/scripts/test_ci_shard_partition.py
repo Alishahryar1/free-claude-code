@@ -16,8 +16,8 @@ from tests.wire_payload import array_payload, decode_object, string_payload
 
 @pytest.fixture
 def suite(tmp_path: Path) -> Path:
-    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
-    (tmp_path / "conftest.py").write_text(
+    _ = (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    _ = (tmp_path / "conftest.py").write_text(
         "import json\n"
         "from pathlib import Path\n"
         "def pytest_collection_finish(session):\n"
@@ -31,12 +31,12 @@ def suite(tmp_path: Path) -> Path:
         "def test_same_name(value):\n"
         "    assert value >= 0\n"
     )
-    (tmp_path / "test_a.py").write_text(
+    _ = (tmp_path / "test_a.py").write_text(
         parameterized
         + "@pytest.mark.skip(reason='fixture skip')\ndef test_skipped(): pass\n",
         encoding="utf-8",
     )
-    (tmp_path / "test_b.py").write_text(
+    _ = (tmp_path / "test_b.py").write_text(
         parameterized + "def test_plain(): pass\n", encoding="utf-8"
     )
     return tmp_path
@@ -142,7 +142,7 @@ def test_recorded_timings_partition_once_and_only_store_fresh_measurements(
     measured: dict[str, float] = {}
     for group in range(1, 4):
         path = suite / "durations.json"
-        path.write_text(json.dumps(frozen))
+        _ = path.write_text(json.dumps(frozen))
         args = [*split_args(3, group), "--durations-path", str(path)]
         members = collect(suite, *args)
         assert len(members) > 0

@@ -10,7 +10,7 @@ from e2e.navigation import assert_page_loaded
 def admin_client_files(tmp_path: Path) -> Path:
     source = tmp_path / ".fcc/agent_workspace/sessions.json"
     source.parent.mkdir(parents=True)
-    source.write_text('{"conversation":')
+    _ = source.write_text('{"conversation":')
     return source
 
 

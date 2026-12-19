@@ -63,7 +63,7 @@ def test_ci_python_identity_parses_toml(
 ) -> None:
     setup = read_action(CI_SETUP)
     step = next(step for step in setup["runs"]["steps"] if step.get("id") == "identity")
-    (tmp_path / "pyproject.toml").write_text(
+    _ = (tmp_path / "pyproject.toml").write_text(
         f"[project]\nrequires-python = {requirement}\n"
         f"[tool.uv]\nrequired-version = {uv_requirement}\n",
         encoding="utf-8",

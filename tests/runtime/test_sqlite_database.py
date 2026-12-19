@@ -573,7 +573,7 @@ def test_orphan_journals_are_not_treated_as_a_fresh_database(
 ) -> None:
     orphan = tmp_path / (location + suffix)
     orphan.parent.mkdir(parents=True, exist_ok=True)
-    orphan.write_bytes(b"preserve")
+    _ = orphan.write_bytes(b"preserve")
     with pytest.raises(sqlite3.DatabaseError, match="journal"):
         initialize_database(tmp_path / "fcc.db", tmp_path / "code/code.db")
     assert orphan.read_bytes() == b"preserve"
@@ -918,7 +918,7 @@ async def test_production_startup_keeps_http_available_and_chat_cleanup_independ
     historical_database(old, 3)
     chat = paths.config_dir_path() / "chat/chat.db"
     chat.parent.mkdir()
-    chat.write_bytes(b"retired history")
+    _ = chat.write_bytes(b"retired history")
     chat_lock = InterprocessFileLock(chat.parent / "chat.lock")
     assert chat_lock.acquire()
     entered, release = threading.Event(), threading.Event()

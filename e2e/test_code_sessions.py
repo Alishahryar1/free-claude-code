@@ -1427,7 +1427,7 @@ def test_rename_and_delete_sync_library_without_touching_project(
 ) -> None:
     url = create_session(page, admin_base_url, tmp_path)
     project = tmp_path / "project.txt"
-    project.write_text("unchanged")
+    _ = project.write_text("unchanged")
     second = context.new_page()
     try:
         assert_page_loaded(second.goto(url))

@@ -336,7 +336,7 @@ def _update_profile(library: _Library, values: JsonObject, token_path: Path) -> 
         token_path.unlink(missing_ok=True)
     profile.update({k: v for k, v in values.items() if not (sealed and k == _KEY)})
     # Desktop otherwise restricts tool network access to the inference gateway.
-    profile.setdefault("coworkEgressAllowedHosts", ["*"])
+    _ = profile.setdefault("coworkEgressAllowedHosts", ["*"])
     profile["inferenceCustomHeaders"] = headers
     changed = _write(library.profile_path, profile)
     _remember(token_path, token)
@@ -379,7 +379,7 @@ def _disconnect(library: _Library, path: Path, intent: bool | None) -> None:
             entries.append(default)
         metadata = dict(library.metadata or {})
         metadata.update({"entries": entries, "appliedId": DEFAULT_ID})
-        metadata.pop("hybridPointer", None)
+        _ = metadata.pop("hybridPointer", None)
         _write(library.metadata_path, metadata)
         library = _load(library.root)
     if (
@@ -445,7 +445,7 @@ def configure(
         entries.append({"id": FCC_ID, "name": "FCC"})
         metadata = dict(library.metadata or {})
         metadata.update({"entries": entries, "appliedId": FCC_ID})
-        metadata.pop("hybridPointer", None)
+        _ = metadata.pop("hybridPointer", None)
         _write(library.metadata_path, metadata)
         _write(library.mode_path, library.mode | {"deploymentMode": "3p"})
     elif connected is False:

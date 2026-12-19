@@ -23,7 +23,7 @@ def test_complete_preserves_values_and_is_idempotent(
     tmp_path: Path, flag: bool | int | str | None
 ) -> None:
     path = tmp_path / ".claude.json"
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {"theme": "dark", "keep": "\U0001f600", "hasCompletedOnboarding": flag}
         )
@@ -48,7 +48,7 @@ def test_complete_preserves_values_and_is_idempotent(
 @pytest.mark.parametrize("source", ["{invalid", "[]", '{"a":1,"a":2}', '{"a":NaN}'])
 def test_invalid_state_is_never_overwritten(tmp_path: Path, source: str) -> None:
     path = tmp_path / ".claude.json"
-    path.write_text(source)
+    _ = path.write_text(source)
     for operation in (claude_onboarding.status, claude_onboarding.complete):
         with pytest.raises(ValueError):
             operation(path)
@@ -59,7 +59,7 @@ def test_failed_write_preserves_original_and_removes_temporary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / ".claude.json"
-    path.write_text('{"theme":"dark"}')
+    _ = path.write_text('{"theme":"dark"}')
 
     def fail(self: object, target: object) -> Never:
         raise PermissionError("denied")
@@ -73,7 +73,7 @@ def test_failed_write_preserves_original_and_removes_temporary(
 
 def test_symlink_is_preserved(tmp_path: Path) -> None:
     target, link = tmp_path / "state.json", tmp_path / ".claude.json"
-    target.write_text('{"theme":"dark"}')
+    _ = target.write_text('{"theme":"dark"}')
     try:
         link.symlink_to(target.name)
     except OSError as exc:

@@ -261,7 +261,9 @@ def test_collection_does_not_initialize_or_expose_validation_input(
 ) -> None:
     store = ManagedConfigStore()
     store.path.parent.mkdir(parents=True)
-    store.path.write_text("FCC_CONFIG_SCHEMA=invalid\nOPENAI_API_KEY=secret-value\n")
+    _ = store.path.write_text(
+        "FCC_CONFIG_SCHEMA=invalid\nOPENAI_API_KEY=secret-value\n"
+    )
 
     def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail("doctor must not initialize configuration")
@@ -295,7 +297,7 @@ def test_complete_report_reads_real_files_without_mutation(
     )
     copilot_path = paths.github_copilot_auth_path()
     copilot_path.parent.mkdir(parents=True)
-    copilot_path.write_text(
+    _ = copilot_path.write_text(
         json.dumps(
             {
                 "schema_version": 1,
@@ -378,7 +380,7 @@ def test_one_unreadable_integration_does_not_hide_other_sections(
     store.initialize({})
     codex_path = diagnostics.codex_integration.config_path()
     codex_path.parent.mkdir(parents=True)
-    codex_path.write_text("not valid toml private-content")
+    _ = codex_path.write_text("not valid toml private-content")
 
     def replace_which(binary: object) -> None:
         return None
@@ -404,7 +406,7 @@ def test_native_version_probe_works_with_platform_command_shim(
         else ("doctor-test-harness", "#!/bin/sh\n")
     )
     binary = tmp_path / filename
-    binary.write_text(header + banner + f"echo 1.2.3{redirect}\n")
+    _ = binary.write_text(header + banner + f"echo 1.2.3{redirect}\n")
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     assert diagnostics.probe_harness("doctor-test-harness", ("--version",)) == {

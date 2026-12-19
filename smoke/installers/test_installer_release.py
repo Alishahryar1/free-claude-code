@@ -128,13 +128,13 @@ def installer_entry(
             if body is not None
             else (ROOT / f"scripts/install.{suffix}").read_text(encoding="utf-8")
         )
-        script.write_text(
+        _ = script.write_text(
             source.replace(RAW, url + "/raw").replace(REPOSITORY, url + "/repo"),
             encoding="utf-8",
         )
         if inspect_environment or invocation is not None:
             wrapper = tmp_path / "observe.ps1"
-            wrapper.write_text(
+            _ = wrapper.write_text(
                 "try { & '"
                 + str(script).replace("'", "''")
                 + "' "

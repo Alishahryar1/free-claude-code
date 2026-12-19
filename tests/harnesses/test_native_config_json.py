@@ -51,7 +51,7 @@ def test_standard_json_does_not_use_json5(
     document = {"nested": {"value": 1}, "models": [{"id": str(i)} for i in range(999)]}
     expected = [document] if array else document
     path = tmp_path / "native.json"
-    path.write_text("\ufeff" + json.dumps(expected), encoding="utf-8")
+    _ = path.write_text("\ufeff" + json.dumps(expected), encoding="utf-8")
 
     def slow_decoder(*args: object, **kwargs: object) -> Never:
         raise AssertionError("Standard JSON must not enter the JSON5 parser")
@@ -65,7 +65,7 @@ def test_json5_native_syntax_still_works(
 ) -> None:
     read, array = native_reader
     path = tmp_path / "native.json"
-    path.write_text(source_for("{/* comment */ nested: {'value': 1,},}", array))
+    _ = path.write_text(source_for("{/* comment */ nested: {'value': 1,},}", array))
     expected = {"nested": {"value": 1}}
     assert read(path) == ([expected] if array else expected)
 
@@ -91,6 +91,6 @@ def test_invalid_native_values_remain_errors(
 ) -> None:
     read, array = native_reader
     path = tmp_path / "native.json"
-    path.write_text(source_for(source, array))
+    _ = path.write_text(source_for(source, array))
     with pytest.raises(ValueError):
         read(path)

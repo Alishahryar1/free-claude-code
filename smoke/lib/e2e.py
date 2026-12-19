@@ -471,9 +471,9 @@ class FakePlatform:
         result = self._pending_voice.get((scope, reply_id))
         if result is None:
             return None
-        self._pending_voice.pop((scope, result.voice_message_id), None)
+        _ = self._pending_voice.pop((scope, result.voice_message_id), None)
         if result.status_message_id is not None:
-            self._pending_voice.pop((scope, result.status_message_id), None)
+            _ = self._pending_voice.pop((scope, result.status_message_id), None)
         delete_message_ids = {result.voice_message_id, result.status_message_id}
         if reply_id == result.status_message_id:
             delete_message_ids = {result.status_message_id}
@@ -512,9 +512,9 @@ class FakePlatform:
             }.values()
         )
         for result in results:
-            self._pending_voice.pop((scope, result.voice_message_id), None)
+            _ = self._pending_voice.pop((scope, result.voice_message_id), None)
             if result.status_message_id is not None:
-                self._pending_voice.pop((scope, result.status_message_id), None)
+                _ = self._pending_voice.pop((scope, result.status_message_id), None)
         return results
 
     @property

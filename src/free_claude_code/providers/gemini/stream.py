@@ -219,10 +219,10 @@ class GeminiStream:
                     for part in json_objects(
                         json_object(candidate.get("content", {})).get("parts", [])
                     ):
-                        part.pop("thoughtSignature", None)
+                        _ = part.pop("thoughtSignature", None)
                     content = candidate.get("content")
                     if isinstance(content, dict):
-                        content.setdefault("role", "model")
+                        _ = content.setdefault("role", "model")
                         content["parts"] = [
                             part
                             for part in json_objects(content.get("parts", []))
@@ -247,7 +247,7 @@ class GeminiStream:
                         terminal_candidate = json_object(
                             json_array(self._terminal["candidates"])[0]
                         )
-                        terminal_candidate.pop("content", None)
+                        _ = terminal_candidate.pop("content", None)
                         del candidate["finishReason"]
                 if not any(
                     json_object(candidate.get("content", {})).get("parts")

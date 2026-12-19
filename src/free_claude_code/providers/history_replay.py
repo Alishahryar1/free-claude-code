@@ -297,7 +297,7 @@ def history_retry_body(
                             raise TypeError("Expected text in Chat reasoning history")
                         assistant["content"] = content + "\n\n" + context
                     if not parent and replay is None:
-                        assistant.pop("reasoning_details", None)
+                        _ = assistant.pop("reasoning_details", None)
         if (
             replay is not None
             and holder is not None

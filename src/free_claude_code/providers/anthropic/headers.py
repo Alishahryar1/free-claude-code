@@ -25,8 +25,8 @@ def native_request(
     headers: Mapping[str, str] | None,
 ) -> tuple[JsonObject, dict[str, str]]:
     result = deepcopy(body)
-    result.pop("original_model", None)
-    result.pop("resolved_provider_model", None)
+    _ = result.pop("original_model", None)
+    _ = result.pop("resolved_provider_model", None)
     extra = result.pop("extra_body", None)
     if extra is not None:
         if not isinstance(extra, dict):

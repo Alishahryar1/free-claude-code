@@ -30,7 +30,7 @@ def test_super_migration_persists_once_preserving_other_settings(
     managed.parent.mkdir(parents=True)
     old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
     new = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
-    managed.write_text(
+    _ = managed.write_text(
         schema + f"MODEL={old}\nMODEL_OPUS={old}\nMODEL_SONNET=groq/other\n"
         f"MODEL_FALLBACKS={old},groq/backup\nREASONING_OPUS=off\n"
         "NVIDIA_NIM_API_KEY=keep-secret\nUNKNOWN_PRIVATE=keep-unknown\n",
@@ -62,7 +62,7 @@ def test_super_migration_imports_legacy_selection_without_editing_source(
     managed, legacy = _paths(monkeypatch, tmp_path)
     legacy.parent.mkdir(parents=True)
     original = "MODEL=nvidia_nim/nvidia/nemotron-3-super-120b-a12b\nNVIDIA_NIM_API_KEY=keep-secret\n"
-    legacy.write_text(original, encoding="utf-8")
+    _ = legacy.write_text(original, encoding="utf-8")
     consolidate_managed_config({})
     assert (
         dotenv_values_from_file(managed)["MODEL"]
@@ -79,7 +79,7 @@ def test_super_migration_atomic_write_failure_preserves_managed_file(
     original = (
         b"FCC_CONFIG_SCHEMA=2\nMODEL=nvidia_nim/nvidia/nemotron-3-super-120b-a12b\n"
     )
-    managed.write_bytes(original)
+    _ = managed.write_bytes(original)
 
     def fail_replace(*args: object) -> Never:
         raise OSError("injected replace failure")
@@ -97,7 +97,7 @@ def test_retired_models_repair_managed_config_once_preserving_unknowns(
 ) -> None:
     managed, _ = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    managed.write_text(
+    _ = managed.write_text(
         schema + "MODEL=github_models/old\nMODEL_OPUS=github_models/opus\n"
         "REASONING_OPUS=off\nMODEL_FALLBACKS=groq/a,github_models/old,deepseek/b\n"
         "GITHUB_MODELS_TOKEN=retired-secret\nGITHUB_MODELS_PROXY=http://user:password@proxy.test\n"
@@ -131,7 +131,7 @@ def test_retired_legacy_import_repairs_refs_without_importing_credentials(
     managed, legacy = _paths(monkeypatch, tmp_path)
     legacy.parent.mkdir(parents=True)
     original = "MODEL=github_models/old\nGITHUB_MODELS_TOKEN=old-secret\nGITHUB_MODELS_PROXY=http://secret@proxy.test\n"
-    legacy.write_text(original, encoding="utf-8")
+    _ = legacy.write_text(original, encoding="utf-8")
     consolidate_managed_config({})
     values = dotenv_values_from_file(managed)
     assert {"MODEL", "GITHUB_MODELS_TOKEN", "GITHUB_MODELS_PROXY"}.isdisjoint(values)
@@ -144,7 +144,7 @@ def test_retirement_atomic_write_failure_preserves_managed_file(
     managed, _ = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
     original = b"FCC_CONFIG_SCHEMA=1\nMODEL=github_models/old\n"
-    managed.write_bytes(original)
+    _ = managed.write_bytes(original)
 
     def fail_replace(*args: object) -> Never:
         raise OSError("injected replace failure")
@@ -203,7 +203,7 @@ def test_legacy_file_imports_only_recognized_values_and_is_untouched(
     managed, legacy = _paths(monkeypatch, tmp_path)
     legacy.parent.mkdir(parents=True)
     original = "MODEL=deepseek/legacy\nUNRELATED_SECRET=leave-me\nHF_TOKEN=hf\n"
-    legacy.write_text(original, encoding="utf-8")
+    _ = legacy.write_text(original, encoding="utf-8")
 
     result = consolidate_managed_config({})
     values = dotenv_values_from_file(managed)
@@ -221,9 +221,9 @@ def test_existing_managed_state_does_not_merge_legacy(
 ) -> None:
     managed, legacy = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    managed.write_text("MODEL=groq/managed\n", encoding="utf-8")
+    _ = managed.write_text("MODEL=groq/managed\n", encoding="utf-8")
     legacy.parent.mkdir(parents=True)
-    legacy.write_text("MODEL=deepseek/legacy\nGROQ_API_KEY=legacy-key\n")
+    _ = legacy.write_text("MODEL=deepseek/legacy\nGROQ_API_KEY=legacy-key\n")
 
     consolidate_managed_config({})
     values = dotenv_values_from_file(managed)
@@ -238,7 +238,7 @@ def test_verified_checkout_imports_only_when_managed_and_legacy_are_absent(
     managed, _legacy = _paths(monkeypatch, tmp_path)
     checkout = tmp_path / "checkout.env"
     original = "MODEL=deepseek/checkout\n"
-    checkout.write_text(original, encoding="utf-8")
+    _ = checkout.write_text(original, encoding="utf-8")
     monkeypatch.setattr(env_migrations, "legacy_env_paths", lambda: ())
     monkeypatch.setattr(
         env_migrations,
@@ -258,7 +258,7 @@ def test_canonical_setting_wins_and_retired_key_is_removed(
 ) -> None:
     managed, legacy = _paths(monkeypatch, tmp_path)
     legacy.parent.mkdir(parents=True)
-    legacy.write_text(
+    _ = legacy.write_text(
         "HF_TOKEN=old-token\nHUGGINGFACE_API_KEY=current-token\n",
         encoding="utf-8",
     )
@@ -275,15 +275,15 @@ def test_explicit_file_overlays_once_and_then_becomes_inert(
 ) -> None:
     managed, legacy = _paths(monkeypatch, tmp_path)
     legacy.parent.mkdir(parents=True)
-    legacy.write_text("MODEL=deepseek/base\nGROQ_API_KEY=base-key\n")
+    _ = legacy.write_text("MODEL=deepseek/base\nGROQ_API_KEY=base-key\n")
     explicit = tmp_path / "explicit.env"
     original = "MODEL=open_router/override\nGROQ_API_KEY=\n"
-    explicit.write_text(original, encoding="utf-8")
+    _ = explicit.write_text(original, encoding="utf-8")
 
     consolidate_managed_config({"FCC_ENV_FILE": str(explicit)})
     first = dotenv_values_from_file(managed)
     assert explicit.read_text(encoding="utf-8") == original
-    explicit.write_text("MODEL=groq/later\n", encoding="utf-8")
+    _ = explicit.write_text("MODEL=groq/later\n", encoding="utf-8")
     result = consolidate_managed_config({"FCC_ENV_FILE": str(explicit)})
 
     assert first["MODEL"] == "open_router/override"
@@ -298,7 +298,7 @@ def test_post_schema_invalid_explicit_path_is_never_dereferenced(
 ) -> None:
     managed, _legacy = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    managed.write_text("FCC_CONFIG_SCHEMA=2\n", encoding="utf-8")
+    _ = managed.write_text("FCC_CONFIG_SCHEMA=2\n", encoding="utf-8")
 
     result = consolidate_managed_config({"FCC_ENV_FILE": str(tmp_path / "missing.env")})
 
@@ -322,7 +322,7 @@ def test_pre_schema_malformed_explicit_file_fails_without_writing(
     managed, _legacy = _paths(monkeypatch, tmp_path)
     explicit = tmp_path / "malformed.env"
     original = 'MODEL="unterminated\n'
-    explicit.write_text(original, encoding="utf-8")
+    _ = explicit.write_text(original, encoding="utf-8")
 
     with pytest.raises(ValueError, match=r"malformed\.env.*line 1"):
         consolidate_managed_config({"FCC_ENV_FILE": str(explicit)})
@@ -369,7 +369,7 @@ def test_auth_state_is_materialized_once(
 ) -> None:
     managed, legacy = _paths(monkeypatch, tmp_path)
     legacy.parent.mkdir(parents=True)
-    legacy.write_text(dotenv, encoding="utf-8")
+    _ = legacy.write_text(dotenv, encoding="utf-8")
 
     consolidate_managed_config(process)
     values = dotenv_values_from_file(managed)
@@ -407,7 +407,7 @@ def test_only_managed_schema_marker_is_trusted(
 ) -> None:
     managed, legacy = _paths(monkeypatch, tmp_path)
     legacy.parent.mkdir(parents=True)
-    legacy.write_text("FCC_CONFIG_SCHEMA=99\nMODEL=deepseek/imported\n")
+    _ = legacy.write_text("FCC_CONFIG_SCHEMA=99\nMODEL=deepseek/imported\n")
 
     consolidate_managed_config({"FCC_CONFIG_SCHEMA": "99"})
 
@@ -421,7 +421,7 @@ def test_unknown_managed_assignments_survive_canonicalization(
 ) -> None:
     managed, _legacy = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    managed.write_text("MODEL=deepseek/model\nCUSTOM=\n", encoding="utf-8")
+    _ = managed.write_text("MODEL=deepseek/model\nCUSTOM=\n", encoding="utf-8")
 
     consolidate_managed_config({})
 
@@ -435,7 +435,7 @@ def test_repeated_migration_is_byte_for_byte_idempotent(
 ) -> None:
     managed, legacy = _paths(monkeypatch, tmp_path)
     legacy.parent.mkdir(parents=True)
-    legacy.write_text("MODEL=opencode/model\n", encoding="utf-8")
+    _ = legacy.write_text("MODEL=opencode/model\n", encoding="utf-8")
 
     consolidate_managed_config({})
     first = managed.read_bytes()
@@ -450,7 +450,7 @@ def test_duplicate_recognized_assignments_collapse_to_last_value(
 ) -> None:
     managed, _legacy = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    managed.write_text(
+    _ = managed.write_text(
         "MODEL=deepseek/first\nMODEL=groq/last\n",
         encoding="utf-8",
     )
@@ -466,7 +466,7 @@ def test_concurrent_loaders_produce_one_valid_managed_file(
 ) -> None:
     managed, legacy = _paths(monkeypatch, tmp_path)
     legacy.parent.mkdir(parents=True)
-    legacy.write_text("MODEL=deepseek/concurrent\n", encoding="utf-8")
+    _ = legacy.write_text("MODEL=deepseek/concurrent\n", encoding="utf-8")
 
     def initialize_and_read(_index: int) -> ManagedConfigSnapshot:
         store = ManagedConfigStore()
@@ -500,7 +500,7 @@ def test_atomic_replace_failure_preserves_original(
     managed, _legacy = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
     original = "MODEL=deepseek/original\n"
-    managed.write_text(original, encoding="utf-8")
+    _ = managed.write_text(original, encoding="utf-8")
 
     def fail_replace(_source: Path, _target: Path) -> None:
         raise OSError("replace failed")
@@ -518,7 +518,7 @@ def test_newer_managed_schema_fails_closed(
 ) -> None:
     managed, _legacy = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    managed.write_text("FCC_CONFIG_SCHEMA=3\n", encoding="utf-8")
+    _ = managed.write_text("FCC_CONFIG_SCHEMA=3\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="unsupported schema"):
         consolidate_managed_config({})

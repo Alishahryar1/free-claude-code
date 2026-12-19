@@ -92,7 +92,7 @@ def test_bad_configuration_errors_do_not_leak_credentials(
 ) -> None:
     client, path, _ = integration
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('{"integration-secret":bad}')
+    _ = path.write_text('{"integration-secret":bad}')
     for action in ("", "/connect", "/disconnect"):
         response = client.request("GET" if not action else "POST", ROOT + action)
         assert response.status_code == 400

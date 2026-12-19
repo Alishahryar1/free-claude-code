@@ -229,20 +229,20 @@ class ChatResponseAccumulator:
                 logprobs = json_object(target.setdefault("logprobs", {}))
                 for key, value in json_object(choice["logprobs"]).items():
                     if value is None:
-                        logprobs.setdefault(key, None)
+                        _ = logprobs.setdefault(key, None)
                     elif isinstance(value, list):
                         if logprobs.get(key) is None:
-                            logprobs.pop(key, None)
+                            _ = logprobs.pop(key, None)
                         json_array(logprobs.setdefault(key, [])).extend(deepcopy(value))
                     else:
                         logprobs[key] = deepcopy(value)
             message = json_object(target["message"])
             for key, value in chat_delta(choice).items():
                 if value is None:
-                    message.setdefault(key, None)
+                    _ = message.setdefault(key, None)
                     continue
                 if message.get(key) is None:
-                    message.pop(key, None)
+                    _ = message.pop(key, None)
                 if key == "tool_calls":
                     calls = json_array(message.setdefault("tool_calls", []))
                     for call in json_objects(value):
@@ -311,7 +311,7 @@ class ChatResponseAccumulator:
                     existing = json_object(message.setdefault(key, {}))
                     for name, item in value.items():
                         if item is None:
-                            existing.setdefault(name, None)
+                            _ = existing.setdefault(name, None)
                             continue
                         if isinstance(item, str) and (
                             name in {"data", "transcript"}

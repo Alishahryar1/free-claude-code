@@ -50,7 +50,7 @@ def test_dsh_desktop_native_composition_e2e(
         pytest.skip("missing_env: DSH native app-boot package unavailable")
     profile = tmp_path / "home/profiles/desktop"
     profile.mkdir(parents=True)
-    (profile / "package.json").write_text(
+    _ = (profile / "package.json").write_text(
         json.dumps(
             {
                 "dsh": {
@@ -63,7 +63,7 @@ def test_dsh_desktop_native_composition_e2e(
         encoding="utf-8",
     )
     path = profile / "cordis.patch.yml"
-    path.write_text(
+    _ = path.write_text(
         "- id: llm-pi-ai\n  config:\n    providers:\n      native-user-provider:\n        api: openai-responses\n        baseURL: http://127.0.0.1:9999/v1\n        models: [{id: native-model}]\n",
         encoding="utf-8",
     )
@@ -231,7 +231,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
         str(Path(playwright.__file__).parent / "driver/package"),
         str(config_file),
     ]
-    config_file.write_text(json.dumps(options), encoding="utf-8")
+    _ = config_file.write_text(json.dumps(options), encoding="utf-8")
     process = _start_attached_process(driver, cwd=tmp_path, env=env)
     try:
         stdout, stderr = process.communicate(timeout=90)
@@ -239,7 +239,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
     finally:
         _stop_attached_process(process)
     witness = tmp_path / "witness.txt"
-    witness.write_text("DESKTOP_TOOL_WITNESS", encoding="utf-8")
+    _ = witness.write_text("DESKTOP_TOOL_WITNESS", encoding="utf-8")
     model = "fcc-desktop-native"
     full_model = f"lmstudio/{model}"
     first = DshProvider(model, "FCC_DESKTOP_DONE", read_path=str(witness))
@@ -248,7 +248,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
     def server_env(upstream: str, token: str, name: str) -> dict[str, str]:
         root = tmp_path / name
         (root / ".fcc").mkdir(parents=True)
-        (root / ".fcc/.env").write_text(
+        _ = (root / ".fcc/.env").write_text(
             f"FCC_CONFIG_SCHEMA=1\nANTHROPIC_AUTH_TOKEN={token}\nPROXY_AUTH_ENABLED=true\n",
             encoding="utf-8",
         )
@@ -288,7 +288,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
             )
 
         configure(server.base_url, "desktop-first", "FCC Desktop Fixture")
-        config_file.write_text(
+        _ = config_file.write_text(
             json.dumps(options | {"phase": "exercise"}), encoding="utf-8"
         )
         # The controller exchanges one acknowledgement for each native lifecycle action.
@@ -351,10 +351,10 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
         finally:
             _stop_attached_process(process)
             reader.join(timeout=5)
-            (tmp_path / "desktop-driver.log").write_text(
+            _ = (tmp_path / "desktop-driver.log").write_text(
                 "".join(transcript), encoding="utf-8"
             )
-            (tmp_path / "desktop-requests.json").write_text(
+            _ = (tmp_path / "desktop-requests.json").write_text(
                 json.dumps(
                     {"first": first.requests, "rotated": second.requests}, indent=2
                 ),

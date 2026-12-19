@@ -76,11 +76,11 @@ def test_connect_retry_disconnect_and_modal_dismissal(
 def test_unreadable_config_can_be_retried(page: Page, admin_base_url: str) -> None:
     path = jb.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{")
+    _ = path.write_text("{")
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     opener = page.locator("#openJetBrainsIntegration")
     expect(opener).to_have_text("Retry")
     expect(page.locator("#jetBrainsIntegrationMessage")).to_be_visible()
-    path.write_text("{}")
+    _ = path.write_text("{}")
     opener.click()
     expect(opener).to_have_text("Connect")

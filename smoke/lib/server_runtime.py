@@ -21,8 +21,8 @@ def server_environment(
     env: Mapping[str, str], *, caller_home: bool
 ) -> Generator[dict[str, str]]:
     child_env = dict(env)
-    child_env.pop(_CONFIG_DIR, None)
-    child_env.pop(_SOURCE_DIR, None)
+    _ = child_env.pop(_CONFIG_DIR, None)
+    _ = child_env.pop(_SOURCE_DIR, None)
     if caller_home:
         yield child_env
         return

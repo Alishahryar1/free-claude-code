@@ -213,7 +213,7 @@ async def test_connect_and_onboarding_share_write_ownership(
     complete = claude_onboarding.complete
     calls = 0
     path = claude_onboarding.state_path()
-    path.write_text('{"theme":"dark"}')
+    _ = path.write_text('{"theme":"dark"}')
 
     def held(path: Path) -> JsonObject:
         nonlocal calls

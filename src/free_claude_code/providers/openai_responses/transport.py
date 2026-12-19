@@ -325,7 +325,7 @@ class OpenAIResponsesTransport:
 
     def _prepare_body(self, body: JsonObject) -> JsonObject:
         for field in self._omitted_request_fields:
-            body.pop(field, None)
+            _ = body.pop(field, None)
         return body
 
     async def _run_stream(

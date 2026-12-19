@@ -133,7 +133,7 @@ def normalize_retired_model_settings(
         elif preserve_empty_overrides:
             normalized["MODEL_FALLBACKS"] = ""
         else:
-            normalized.pop("MODEL_FALLBACKS", None)
+            _ = normalized.pop("MODEL_FALLBACKS", None)
     return normalized
 
 

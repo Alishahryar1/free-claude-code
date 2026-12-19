@@ -162,7 +162,7 @@ def read(path: Path) -> JsonObject:
 
 def write(path: Path, value: JsonValue) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value))
+    _ = path.write_text(json.dumps(value))
 
 
 def profile(root: Path) -> Path:
@@ -263,7 +263,7 @@ def test_connection_defaults_missing_egress_and_preserves_explicit_policy(
     record = claude_desktop_disconnect_path()
     desktop.configure(tmp_path, URL, TOKEN, True, disconnect_path=record)
     config = read(profile(tmp_path))
-    config.pop("coworkEgressAllowedHosts", None)
+    _ = config.pop("coworkEgressAllowedHosts", None)
     config.update(egress)
     write(profile(tmp_path), config)
     before = profile(tmp_path).read_bytes()
@@ -843,7 +843,7 @@ def test_sealed_key_without_a_matching_fingerprint_is_replaced(
     if fingerprint is None:
         token_record().unlink()
     elif isinstance(fingerprint, str):
-        token_record().write_text(fingerprint)
+        _ = token_record().write_text(fingerprint)
     else:
         write(token_record(), fingerprint)
 
@@ -953,7 +953,7 @@ def test_unrelated_invalid_profile_is_not_read_on_disconnect(tmp_path: Path) -> 
     desktop.configure(tmp_path, URL, TOKEN, True, disconnect_path=record)
     other = "11111111-1111-4111-8111-111111111111"
     other_path = tmp_path / "configLibrary" / f"{other}.json"
-    other_path.write_text("not json", encoding="utf-8")
+    _ = other_path.write_text("not json", encoding="utf-8")
     metadata = read(meta(tmp_path))
     object_array(metadata["entries"]).insert(0, {"id": other, "name": "Other"})
     write(meta(tmp_path), metadata)

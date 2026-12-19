@@ -196,7 +196,7 @@ class Harness:
     def __init__(self, tmp_path: Path, egress: CopilotEgress) -> None:
         self.runtime = Runtime(egress)
         state = tmp_path / "copilot.json"
-        state.write_text(
+        _ = state.write_text(
             json.dumps(
                 {
                     "schema_version": 1,

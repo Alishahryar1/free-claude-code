@@ -830,7 +830,7 @@ class ProviderRuntimeManager:
                 return False
 
             generation.closed = True
-            self._retired.pop(generation.generation_id, None)
+            _ = self._retired.pop(generation.generation_id, None)
             self._prune_admission()
             trace_event(
                 stage="runtime",

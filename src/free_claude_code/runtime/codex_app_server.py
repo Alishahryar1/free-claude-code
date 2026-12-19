@@ -217,7 +217,7 @@ class CodexAppServer:
             if not self._alive or request_id not in self._requests:
                 raise CodeConflictError("This native prompt is no longer active.")
             self._write_frame({"id": request_id, "result": response})
-            self._requests.pop(request_id, None)
+            _ = self._requests.pop(request_id, None)
             assert self.process.stdin is not None
             await self.process.stdin.drain()
 
@@ -411,7 +411,7 @@ class CodexAppServer:
         event = self._protocol.notification(method, params)
         if event is not None:
             if event.kind == "resolved" and event.request_id is not None:
-                self._requests.pop(event.request_id, None)
+                _ = self._requests.pop(event.request_id, None)
                 if event.thread_id in self._owned_threads:
                     event = replace(event, thread_id=self.thread_id)
             if event.kind == "turn_completed":
@@ -420,7 +420,7 @@ class CodexAppServer:
                         prompt.params.get("turnId") == event.turn_id
                         and prompt.params.get("threadId") == event.thread_id
                     ):
-                        self._requests.pop(key, None)
+                        _ = self._requests.pop(key, None)
                         if (
                             event.thread_id != self.thread_id
                             and event.thread_id in self._owned_threads

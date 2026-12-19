@@ -78,7 +78,7 @@ class SubagentState:
         while len(self._stack) > idx:
             popped = self._stack.pop()
             if len(self._segments) > 0:
-                self._segments.pop()
+                _ = self._segments.pop()
             if self._debug:
                 logger.debug(
                     "SUBAGENT_STACK: pop id=%r depth=%d (%s=%r)",

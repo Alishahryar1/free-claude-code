@@ -43,7 +43,7 @@ class _ChatDetails:
         run = (kind, optional_string(detail.get("id")))
         if run == self._readable:
             # The SDK concatenates string fields, including a repeated ID.
-            detail.pop("id", None)
+            _ = detail.pop("id", None)
         else:
             self._next += 1
             self._readable = None if kind == "reasoning.encrypted" else run

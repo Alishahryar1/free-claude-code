@@ -50,7 +50,7 @@ from .models import AnthropicModelRecord, model_record
 
 
 async def _omit_cookies(request: httpx.Request) -> None:
-    request.headers.pop("cookie", None)
+    _ = request.headers.pop("cookie", None)
 
 
 def _apply_native_reasoning(
@@ -84,20 +84,20 @@ def _apply_native_reasoning(
     body["max_tokens"] = options.max_tokens
     thinking = dict(raw_thinking or {})
     for key in ("type", "enabled", "budget_tokens", "display"):
-        thinking.pop(key, None)
+        _ = thinking.pop(key, None)
     thinking.update(options.thinking or {})
     if len(thinking) > 0:
         body["thinking"] = thinking
     else:
-        body.pop("thinking", None)
+        _ = body.pop("thinking", None)
     output = dict(raw_output or {})
-    output.pop("effort", None)
+    _ = output.pop("effort", None)
     if options.output_effort is not None:
         output["effort"] = options.output_effort
     if len(output) > 0:
         body["output_config"] = output
     else:
-        body.pop("output_config", None)
+        _ = body.pop("output_config", None)
 
 
 class AnthropicProvider(BaseProvider):

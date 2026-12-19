@@ -110,7 +110,7 @@ def _disconnect(
     path: Path, document: JsonObject, entries: list[JsonObject], values: dict[str, str]
 ) -> None:
     before = json.dumps(document, allow_nan=False)
-    document.pop(_LOGIN, None)
+    _ = document.pop(_LOGIN, None)
     retained = [
         entry
         for entry in entries
@@ -120,7 +120,7 @@ def _disconnect(
         if len(retained) > 0:
             document[_ENV] = retained
         else:
-            document.pop(_ENV, None)
+            _ = document.pop(_ENV, None)
     if json.dumps(document, allow_nan=False) != before:
         atomic_write_text(path, json.dumps(document, indent=2, allow_nan=False) + "\n")
 

@@ -206,7 +206,7 @@ def _message_start_usage(
     if provider_usage is None:
         return {"input_tokens": input_tokens, "output_tokens": 1}
     usage = _integer_usage(provider_usage)
-    usage.setdefault("input_tokens", input_tokens)
+    _ = usage.setdefault("input_tokens", input_tokens)
     usage["output_tokens"] = 1
     return usage
 
@@ -226,8 +226,8 @@ def _completion_usage(
         }
     else:
         usage = _integer_usage(provider_usage)
-        usage.setdefault("input_tokens", input_tokens)
-        usage.setdefault("output_tokens", max(1, len(summary) // 4))
+        _ = usage.setdefault("input_tokens", input_tokens)
+        _ = usage.setdefault("output_tokens", max(1, len(summary) // 4))
     usage["server_tool_use"] = {usage_key: request_count}
     return usage
 

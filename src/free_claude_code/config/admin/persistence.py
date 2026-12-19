@@ -114,7 +114,7 @@ def target_values_with_updates(
             continue
         value = normalize_for_env(submitted, key=key)
         if value is None or (field.nullable and value == ""):
-            values.pop(key, None)
+            _ = values.pop(key, None)
         else:
             values[key] = value
 

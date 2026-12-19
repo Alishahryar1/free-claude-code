@@ -285,10 +285,10 @@ async def test_native_complete_calls_require_execution_identity(
     else:
         for event in events:
             if "item" in event:
-                object_payload(event["item"]).pop(field, None)
+                _ = object_payload(event["item"]).pop(field, None)
             if "response" in event:
                 for item in object_array(object_payload(event["response"])["output"]):
-                    item.pop(field, None)
+                    _ = item.pop(field, None)
         async with history_harness(
             "responses", lambda _: (200, events), max_attempts=1
         ) as (

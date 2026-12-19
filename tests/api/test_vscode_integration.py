@@ -59,10 +59,10 @@ def test_routes_read_actual_file_connect_and_disconnect(
     assert response_object(client.get(ROOT))["connected"] is True
     state_path = path.parent / ".claude.json"
     assert decode_object(state_path.read_text())["hasCompletedOnboarding"] is True
-    state_path.write_text('{"hasCompletedOnboarding":false}')
+    _ = state_path.write_text('{"hasCompletedOnboarding":false}')
     assert response_object(client.get(ROOT))["connected"] is True
     assert response_payload(client.post(f"{ROOT}/connect")) == {"connected": True}
-    path.write_text("{}")
+    _ = path.write_text("{}")
     assert response_object(client.get(ROOT))["connected"] is False
     assert response_payload(client.post(f"{ROOT}/disconnect")) == {"connected": False}
     assert decode_object(state_path.read_text())["hasCompletedOnboarding"] is True
@@ -80,7 +80,7 @@ def test_connection_status_ignores_global_onboarding(
     if source is None:
         state_path.unlink()
     else:
-        state_path.write_text(source)
+        _ = state_path.write_text(source)
     response = client.get(ROOT)
     assert response.status_code == 200
     assert response.json()["connected"] is True
@@ -106,7 +106,7 @@ def test_status_reports_resolved_file_paths_without_creating_files(
     assert not state_path.exists()
     link = path if field == "vscode_settings" else state_path
     target = path.parent / "actual-settings.json"
-    target.write_text("{}")
+    _ = target.write_text("{}")
     try:
         link.symlink_to(target.name)
     except OSError as exc:
@@ -126,7 +126,7 @@ def test_invalid_file_returns_safe_uncached_error(
     source = '{"integration-secret": malformed}'
     if target == "state":
         path = path.parent / ".claude.json"
-    path.write_text(source)
+    _ = path.write_text(source)
     response = client.request("GET" if action == "" else "POST", ROOT + action)
     expected_error = target == "settings" or action == "/connect"
     assert response.status_code == (400 if expected_error else 200)
@@ -188,7 +188,7 @@ def test_connect_partial_write_is_retryable(
 ) -> None:
     client, path, _ = integration
     state = claude_onboarding.state_path()
-    path.write_text('{"keep":true}')
+    _ = path.write_text('{"keep":true}')
     original_replace = Path.replace
 
     def fail(self: Path, target: Path) -> Path:
@@ -212,9 +212,9 @@ def test_invalid_vscode_preflight_does_not_complete_onboarding(
     integration: tuple[TestClient, Path, ApplicationRuntime],
 ) -> None:
     client, path, _ = integration
-    path.write_text('{"claudeCode.environmentVariables":{}}')
+    _ = path.write_text('{"claudeCode.environmentVariables":{}}')
     state = claude_onboarding.state_path()
-    state.write_text('{"hasCompletedOnboarding":false}')
+    _ = state.write_text('{"hasCompletedOnboarding":false}')
     assert client.post(f"{ROOT}/connect").status_code == 400
     assert state.read_text() == '{"hasCompletedOnboarding":false}'
 

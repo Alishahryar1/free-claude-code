@@ -23,7 +23,7 @@ def native_files(tmp_path: Path) -> tuple[Path, Path]:
         tmp_path / "fcc/antigravity-integration.json",
     )
     path.parent.mkdir()
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 "modelProvider": "",
@@ -75,7 +75,7 @@ def test_session_catalog_preserves_native_model_contract() -> None:
 
 def test_unrecorded_settings_are_not_even_read(native_files: tuple[Path, Path]) -> None:
     path, state = native_files
-    path.write_text("not JSON; native owns this")
+    _ = path.write_text("not JSON; native owns this")
     assert not antigravity.cleanup_previous_connection(path, state)
     assert path.read_text() == "not JSON; native owns this"
     assert not state.parent.exists()
@@ -91,10 +91,10 @@ def test_cleanup_restores_only_previous_connection_and_preserves_history(
     document = decode_object(path.read_text())
     del document["modelProvider"]
     document.update(previous)
-    path.write_text(json.dumps(document))
+    _ = path.write_text(json.dumps(document))
     original = write_previous_connection(path, state)
     history = path.with_name("history.db")
-    history.write_bytes(b"existing native history")
+    _ = history.write_bytes(b"existing native history")
     assert antigravity.cleanup_previous_connection(path, state)
     assert load_json_value(path.read_text()) == original
     assert history.read_bytes() == b"existing native history"
@@ -117,7 +117,7 @@ def test_cleanup_preserves_external_provider_and_modified_model(
             "provider/model"
         ]
     )[field] = value
-    path.write_text(json.dumps(changed))
+    _ = path.write_text(json.dumps(changed))
     antigravity.cleanup_previous_connection(path, state)
     assert load_json_value(path.read_text()) == changed
     assert not state.exists()
@@ -129,7 +129,7 @@ def test_invalid_record_is_preserved_without_native_mutation(
 ) -> None:
     path, state = native_files
     write_previous_connection(path, state)
-    state.write_text(bad_state)
+    _ = state.write_text(bad_state)
     before = path.read_bytes(), state.read_bytes()
     with pytest.raises(ValueError):
         antigravity.cleanup_previous_connection(path, state)
@@ -141,7 +141,7 @@ def test_record_for_another_path_is_not_used(native_files: tuple[Path, Path]) ->
     write_previous_connection(path, state)
     record = decode_object(state.read_text())
     record["settings_path"] = str(path.with_name("other.json"))
-    state.write_text(json.dumps(record))
+    _ = state.write_text(json.dumps(record))
     before = path.read_bytes(), state.read_bytes()
     with pytest.raises(ValueError, match="connection record"):
         antigravity.cleanup_previous_connection(path, state)
@@ -165,7 +165,7 @@ def test_invalid_native_settings_are_not_replaced(
 ) -> None:
     path, state = native_files
     write_previous_connection(path, state)
-    path.write_text(source)
+    _ = path.write_text(source)
     before = path.read_bytes(), state.read_bytes()
     with pytest.raises(ValueError):
         antigravity.cleanup_previous_connection(path, state)

@@ -28,8 +28,8 @@ def write_previous_connection(
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     state.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(document), encoding="utf-8")
-    state.write_text(
+    _ = path.write_text(json.dumps(document), encoding="utf-8")
+    _ = state.write_text(
         json.dumps(
             {
                 "settings_path": str(path.resolve()),

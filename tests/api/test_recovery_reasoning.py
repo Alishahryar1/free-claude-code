@@ -43,7 +43,7 @@ def reasoning_events(
             )
         )
         for item in items:
-            item.pop("encrypted_content", None)
+            _ = item.pop("encrypted_content", None)
             item["content"] = None
             item.update(summary=[])
             text = (

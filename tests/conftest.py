@@ -54,8 +54,8 @@ if TYPE_CHECKING:
     from free_claude_code.providers.openai_chat import OpenAIChatProvider
 
 # Set deterministic process overrides before any test resolves Settings.
-os.environ.setdefault("NVIDIA_NIM_API_KEY", "test_key")
-os.environ.setdefault("MODEL", "nvidia_nim/test-model")
+_ = os.environ.setdefault("NVIDIA_NIM_API_KEY", "test_key")
+_ = os.environ.setdefault("MODEL", "nvidia_nim/test-model")
 os.environ["PTB_TIMEDELTA"] = "1"
 # Tests keep proxy authentication disabled unless a case enables it explicitly.
 os.environ["ANTHROPIC_AUTH_TOKEN"] = ""

@@ -180,14 +180,14 @@ class CodexProtocol:
         if method in {"item/started", "item/completed"}:
             item.raw = {**item.raw, **raw}
         elif method == "item/agentMessage/delta":
-            item.raw.setdefault("type", "agentMessage")
+            _ = item.raw.setdefault("type", "agentMessage")
             item.text += delta
         elif method in {
             "item/reasoning/summaryTextDelta",
             "item/reasoning/textDelta",
             "item/reasoning/summaryPartAdded",
         }:
-            item.raw.setdefault("type", "reasoning")
+            _ = item.raw.setdefault("type", "reasoning")
             summary = method != "item/reasoning/textDelta"
             index = params.get("summaryIndex" if summary else "contentIndex", 0)
             if not isinstance(index, int) or isinstance(index, bool) or index < 0:
@@ -198,7 +198,7 @@ class CodexProtocol:
             "item/commandExecution/outputDelta",
             "item/fileChange/outputDelta",
         }:
-            item.raw.setdefault(
+            _ = item.raw.setdefault(
                 "type", "fileChange" if "fileChange" in method else "commandExecution"
             )
             item.output += delta

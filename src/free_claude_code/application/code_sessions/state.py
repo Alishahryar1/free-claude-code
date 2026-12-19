@@ -150,9 +150,9 @@ class SessionState:
     ) -> None:
         """Load durable identities needed by one serialized operation."""
         for item in items:
-            self._items.setdefault(item.id, item)
+            _ = self._items.setdefault(item.id, item)
         for run in runs:
-            self._runs.setdefault(run.id, run)
+            _ = self._runs.setdefault(run.id, run)
 
     def prune(self) -> None:
         """Release acknowledged history after its events have been published."""
@@ -518,7 +518,7 @@ class SessionState:
         item, changed = self.stage_item(update, target)
         previous = self._review_generations.get(item.id)
         if item.complete:
-            self._review_generations.pop(item.id, None)
+            _ = self._review_generations.pop(item.id, None)
         else:
             self._review_generations[item.id] = generation
         if previous != self._review_generations.get(item.id):

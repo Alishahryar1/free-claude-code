@@ -19,7 +19,7 @@ def test_connect_and_disconnect_native_chat(page: Page, admin_base_url: str) -> 
     path = vscode.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     other: JsonObject = {"vendor": "customendpoint", "name": "Other", "models": []}
-    path.write_text(json.dumps([other]))
+    _ = path.write_text(json.dumps([other]))
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openVSCodeChatIntegration")
     dialog = page.locator("#vscodeChatIntegrationDialog")

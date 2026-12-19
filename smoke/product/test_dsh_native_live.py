@@ -106,10 +106,10 @@ def test_dsh_native_operations_e2e(
                 text=True,
                 timeout=90,
             )
-    (tmp_path / "native-requests.json").write_text(
+    _ = (tmp_path / "native-requests.json").write_text(
         json.dumps(scenario.requests, indent=2), encoding="utf-8"
     )
-    (tmp_path / "native-output.log").write_text(
+    _ = (tmp_path / "native-output.log").write_text(
         result.stdout + result.stderr, encoding="utf-8"
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -168,7 +168,9 @@ def test_dsh_native_settings_migration_and_dump_e2e(
         )
         home = Path(env["DSH_HOME"])
         legacy = home / "settings.yaml"
-        legacy.write_text("agent-loop:\n  maxParallelToolCalls: 3\n", encoding="utf-8")
+        _ = legacy.write_text(
+            "agent-loop:\n  maxParallelToolCalls: 3\n", encoding="utf-8"
+        )
         result = subprocess.run(
             [*native, "headless", "Reply FCC_MIGRATED"],
             cwd=tmp_path,
@@ -189,7 +191,7 @@ def test_dsh_native_settings_migration_and_dump_e2e(
         )
         assert smoke_config.settings.proxy_auth_token not in persisted
         user_patch = tmp_path / "caller.patch.yml"
-        user_patch.write_text(
+        _ = user_patch.write_text(
             "- id: agent-default-model\n  config:\n    provider: free-claude-code\n    model: caller-precedence\n",
             encoding="utf-8",
         )

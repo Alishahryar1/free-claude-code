@@ -279,13 +279,13 @@ class NativeMessagesRelay:
         self._state.accept(event_type, payload)
         body = self._indexes.project(event_type, payload)
         # Translated requests never ask this provider to review tool calls.
-        body.pop("safeguard_results", None)
+        _ = body.pop("safeguard_results", None)
         if event_type in {"message_start", "message_delta"}:
             key = "message" if event_type == "message_start" else "delta"
             value = body[key]
             assert isinstance(value, Mapping)
             fields = dict(value)
-            fields.pop("safeguard_results", None)
+            _ = fields.pop("safeguard_results", None)
             if event_type == "message_start":
                 fields["model"] = self._public_model
             body[key] = fields

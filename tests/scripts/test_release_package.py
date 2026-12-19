@@ -67,7 +67,7 @@ def validate(
     repo, wheel, sdist = release
     dist = tmp_path / "built"
     dist.mkdir()
-    (dist / ".gitignore").write_text("*")
+    _ = (dist / ".gitignore").write_text("*")
     with zipfile.ZipFile(
         dist / "free_claude_code-1.2.3-py3-none-any.whl", "w"
     ) as archive:

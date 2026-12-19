@@ -18,7 +18,7 @@ from tests.wire_payload import array_payload, decode_object, object_payload
 
 def write(path: Path, value: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value), encoding="utf-8")
+    _ = path.write_text(json.dumps(value), encoding="utf-8")
 
 
 def install(
@@ -59,7 +59,7 @@ def install(
     )
     script = package / "dist/index.js"
     script.parent.mkdir()
-    script.write_text("adapter", encoding="utf-8")
+    _ = script.write_text("adapter", encoding="utf-8")
     (root / "claude-acp" / version / ".installed").touch()
     node = (
         root
@@ -220,7 +220,7 @@ def test_invalid_or_unowned_configuration_is_never_overwritten(
     files: tuple[Path, Path, Path], source: str
 ) -> None:
     config, _, _ = files
-    config.write_text(source)
+    _ = config.write_text(source)
     for action in [None, True, False]:
         with pytest.raises(ValueError):
             jb.configure(config, "http://localhost:8082", "token", action)

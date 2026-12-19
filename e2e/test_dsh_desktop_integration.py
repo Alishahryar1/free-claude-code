@@ -20,7 +20,7 @@ def install(tmp_path: Path) -> Path:
     home = tmp_path / ".dsh"
     profile = home / "profiles/desktop"
     profile.mkdir(parents=True, exist_ok=True)
-    (profile / "package.json").write_text(
+    _ = (profile / "package.json").write_text(
         json.dumps(
             {
                 "dsh": {
@@ -39,7 +39,7 @@ def test_connect_disconnect_preserves_native_settings(
 ) -> None:
     home = install(tmp_path)
     patch = home / "profiles/desktop/cordis.patch.yml"
-    patch.write_text("- id: unrelated\n  config: {keep: unchanged}\n")
+    _ = patch.write_text("- id: unrelated\n  config: {keep: unchanged}\n")
     assert_page_loaded(page.goto(admin_base_url + "/admin/integrations"))
     opener = page.locator("#openDshDesktopIntegration")
     expect(opener).to_have_text("Connect")
@@ -152,7 +152,7 @@ def test_changed_fcc_setting_shows_connect_and_is_replaced(
     page.locator("#confirmDshDesktopIntegration").click()
     expect(opener).to_have_text("Disconnect")
     credentials = home / ".credentials.yaml"
-    credentials.write_text("version: 1\nrefs: {FCC_DSH_DESKTOP_API_KEY: edited}\n")
+    _ = credentials.write_text("version: 1\nrefs: {FCC_DSH_DESKTOP_API_KEY: edited}\n")
     assert_page_loaded(page.reload())
     expect(opener).to_have_text("Connect")
     opener.click()

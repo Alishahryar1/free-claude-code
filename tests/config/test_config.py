@@ -458,7 +458,7 @@ def test_get_settings_is_cached_and_creates_managed_schema() -> None:
 def _write_managed_config(text: str) -> Path:
     path = managed_env_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    _ = path.write_text(text, encoding="utf-8")
     return path
 
 

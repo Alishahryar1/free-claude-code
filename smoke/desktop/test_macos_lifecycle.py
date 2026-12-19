@@ -43,7 +43,7 @@ def wait_status(port: int, *, previous: str | None = None) -> JsonObject:
 
 def command(output: Path, action: str) -> None:
     pending = output.with_suffix(".next-command")
-    pending.write_text(action)
+    _ = pending.write_text(action)
     pending.replace(output.with_suffix(".command"))
 
 
@@ -77,7 +77,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> 
                 .split('\nparse_args "$@"\n', 1)[0]
             )
             scenario = installed["root"] / f"guard-{script}"
-            scenario.write_text(source + "\n" + body + "\n")
+            _ = scenario.write_text(source + "\n" + body + "\n")
             guard = subprocess.run(
                 ["/bin/sh", str(scenario)],
                 env=installed["env"],

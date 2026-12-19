@@ -355,7 +355,7 @@ async def test_catalog_publication_exposes_configured_models_before_discovery(
 ) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
     path = tmp_path / "catalog.json"
-    path.write_text("prior complete catalog", encoding="utf-8")
+    _ = path.write_text("prior complete catalog", encoding="utf-8")
 
     async def models() -> frozenset[ProviderModelInfo]:
         entered.set()

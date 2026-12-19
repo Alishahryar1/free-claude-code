@@ -39,7 +39,7 @@ def build_aider_config(
 
     by_name = {model.wire_slug: model for model in models}
     for model in models:
-        by_name.setdefault(f"anthropic/{model.wire_slug}", model)
+        _ = by_name.setdefault(f"anthropic/{model.wire_slug}", model)
     settings: list[JsonObject] = []
     metadata: JsonObject = {}
     for name, model in sorted(

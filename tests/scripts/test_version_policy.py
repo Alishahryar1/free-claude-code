@@ -32,7 +32,7 @@ def git(repo: Path, *args: str) -> str:
 def write(repo: Path, path: str, content: str) -> None:
     target = repo / path
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    _ = target.write_text(content, encoding="utf-8")
 
 
 def commit(repo: Path, title: str = "test change") -> str:
@@ -210,7 +210,7 @@ def test_pr_snapshot_uses_latest_title_and_rejects_stale_head(
     write(repo, "src/file.py", "change")
     head = commit(repo)
     payload = tmp_path / "current-pr.json"
-    payload.write_text(
+    _ = payload.write_text(
         json.dumps(
             {"head": {"sha": head}, "base": {"sha": base}, "title": "patch: New title"}
         )
@@ -222,7 +222,7 @@ def test_pr_snapshot_uses_latest_title_and_rejects_stale_head(
         text=True,
     )
     assert result.returncode == 0, result.stdout
-    payload.write_text(
+    _ = payload.write_text(
         json.dumps(
             {"head": {"sha": base}, "base": {"sha": base}, "title": "patch: New title"}
         )

@@ -53,7 +53,7 @@ async def test_nvidia_nim_transcriber_calls_riva_with_owned_configuration(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio bytes")
+    _ = wav.write_bytes(b"audio bytes")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key=" test-nim-key ",
@@ -92,7 +92,7 @@ async def test_nvidia_nim_transcriber_closes_channel_when_recognition_fails(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio bytes")
+    _ = wav.write_bytes(b"audio bytes")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key="test-nim-key",
@@ -117,7 +117,7 @@ async def test_nvidia_nim_transcriber_validates_key_and_model_before_import(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio")
+    _ = wav.write_bytes(b"audio")
 
     with pytest.raises(ValueError, match="non-empty"):
         await NvidiaNimTranscriber(
@@ -135,7 +135,7 @@ async def test_nvidia_nim_transcriber_validates_key_and_model_before_import(
 @pytest.mark.asyncio
 async def test_nvidia_nim_transcriber_close_is_terminal(tmp_path: Path) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio")
+    _ = wav.write_bytes(b"audio")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key="key",
@@ -153,7 +153,7 @@ async def test_nvidia_nim_transcriber_close_waits_for_active_work(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio")
+    _ = wav.write_bytes(b"audio")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key="secret-key",
@@ -197,7 +197,7 @@ async def test_cancelled_nim_transcription_keeps_key_until_thread_exits(
     tmp_path: Path,
 ) -> None:
     wav = tmp_path / "stub.wav"
-    wav.write_bytes(b"audio")
+    _ = wav.write_bytes(b"audio")
     transcriber = NvidiaNimTranscriber(
         model="openai/whisper-large-v3",
         api_key="secret-key",

@@ -85,7 +85,7 @@ def test_ci_rejects_pyrefly_suppressions(
         if directive == "ignore-errors"
         else f"{assignment}  {comment}\n"
     )
-    (tmp_path / f"sample{suffix}").write_text(source, encoding="utf-8")
+    _ = (tmp_path / f"sample{suffix}").write_text(source, encoding="utf-8")
     script = str(_repo_root() / "scripts" / script_name)
     if script_name == "ci.sh":
         command = [_shell_interpreter(), script, "--only", "suppressions"]
@@ -126,7 +126,7 @@ def test_pyrefly_check_enforces_project_diagnostics(
     tmp_path: Path, suffix: str, source: str, diagnostic: str
 ) -> None:
     sample = tmp_path / f"sample{suffix}"
-    sample.write_text(source, encoding="utf-8")
+    _ = sample.write_text(source, encoding="utf-8")
     result = subprocess.run(
         [
             sys.executable,

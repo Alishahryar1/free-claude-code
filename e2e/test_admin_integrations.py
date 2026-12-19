@@ -128,7 +128,7 @@ def test_codex_connect_disconnect_and_modal_paths(
     expect(dialog).not_to_be_visible()
     assert not path.exists()
     path.parent.mkdir()
-    path.write_text('model = "my-choice" # Keep this\n')
+    _ = path.write_text('model = "my-choice" # Keep this\n')
     opener.click()
     page.locator("#confirmCodexIntegration").click()
     expect(dialog).not_to_be_visible()
@@ -260,7 +260,7 @@ def test_manual_setup_and_revisit_read_the_file(
     page.locator("#confirmClaudeOnboarding").click()
     expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
     page.get_by_role("button", name="Providers", exact=True).click()
-    path.write_text("{}")
+    _ = path.write_text("{}")
     page.get_by_role("button", name="Integrations", exact=True).click()
     expect(page.locator("#openClaudeIntegration")).to_have_text("Connect")
 
@@ -270,7 +270,7 @@ def test_invalid_settings_error_can_be_retried_and_does_not_break_admin(
 ) -> None:
     path = tmp_path / "vscode" / "settings.json"
     path.parent.mkdir()
-    path.write_text("{invalid}")
+    _ = path.write_text("{invalid}")
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     expect(page.locator("#claudeIntegrationMessage")).to_contain_text("Check the JSON")
     expect(page.locator("#openClaudeIntegration")).to_have_text("Retry")
@@ -281,7 +281,7 @@ def test_invalid_settings_error_can_be_retried_and_does_not_break_admin(
     page.get_by_role("button", name="Providers", exact=True).click()
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
     page.get_by_role("button", name="Integrations", exact=True).click()
-    path.write_text("{}")
+    _ = path.write_text("{}")
     page.locator("#openClaudeIntegration").click()
     expect(page.locator("#openClaudeIntegration")).to_have_text("Connect")
 
@@ -325,11 +325,11 @@ def test_codex_existing_setup_revisit_and_invalid_config_retry(
     opener = page.locator("#openCodexIntegration")
     expect(opener).to_have_text("Disconnect")
     page.get_by_role("button", name="Providers", exact=True).click()
-    path.write_text("[invalid")
+    _ = path.write_text("[invalid")
     page.get_by_role("button", name="Integrations", exact=True).click()
     expect(page.locator("#codexIntegrationMessage")).to_contain_text("Check the TOML")
     expect(opener).to_have_text("Retry")
-    path.write_text("")
+    _ = path.write_text("")
     opener.click()
     expect(opener).to_have_text("Connect")
 
@@ -433,7 +433,7 @@ def admin_client_files(request: pytest.FixtureRequest, tmp_path: Path) -> Path |
         return None
     path = tmp_path / "vscode/settings.json"
     path.parent.mkdir()
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 "editor.fontSize": 15,
@@ -512,7 +512,7 @@ def test_independent_onboarding_modal_and_completion(
     expect(page.locator("#openClaudeIntegration")).to_have_text("Connect")
     assert json.loads(state.read_text())["hasCompletedOnboarding"] is True
     assert not settings.exists()
-    state.write_text('{"hasCompletedOnboarding":false}')
+    _ = state.write_text('{"hasCompletedOnboarding":false}')
     page.get_by_role("button", name="Providers", exact=True).click()
     page.get_by_role("button", name="Integrations", exact=True).click()
     expect(button).to_have_text("Complete onboarding")
@@ -565,14 +565,14 @@ def test_onboarding_errors_retry_independently(
         f"{admin_base_url}/admin/api/integrations/claude-vscode/connect"
     ).ok
     state = tmp_path / ".claude.json"
-    state.write_text('{"secret-state":invalid}')
+    _ = state.write_text('{"secret-state":invalid}')
     assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openClaudeOnboarding")
     expect(button).to_have_text("Retry")
     expect(page.locator("#claudeOnboardingMessage")).to_contain_text(".claude.json")
     expect(page.locator("#claudeOnboardingMessage")).not_to_contain_text("secret-state")
     expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
-    state.write_text('{"hasCompletedOnboarding":false}')
+    _ = state.write_text('{"hasCompletedOnboarding":false}')
     button.click()
     expect(button).to_have_text("Complete onboarding")
     assert state.read_text() == '{"hasCompletedOnboarding":false}'

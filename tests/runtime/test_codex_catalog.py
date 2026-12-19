@@ -139,7 +139,7 @@ def test_publisher_projects_the_application_catalog_without_compatibility_ids(
 
 def test_empty_projection_preserves_existing_catalog(tmp_path: Path) -> None:
     catalog_path = tmp_path / "codex-model-catalog.json"
-    catalog_path.write_text("last known good\n", encoding="utf-8")
+    _ = catalog_path.write_text("last known good\n", encoding="utf-8")
     publisher = CodexModelCatalogPublisher(catalog_path)
 
     with (
@@ -222,7 +222,7 @@ def test_catalog_writer_cleans_temporary_file_after_replace_failure(
     tmp_path: Path,
 ) -> None:
     catalog_path = tmp_path / "codex-model-catalog.json"
-    catalog_path.write_text("previous\n", encoding="utf-8")
+    _ = catalog_path.write_text("previous\n", encoding="utf-8")
 
     def fail_replace(_source: Path, _destination: Path) -> Path:
         raise PermissionError("destination is locked")

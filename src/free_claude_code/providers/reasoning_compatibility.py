@@ -126,7 +126,7 @@ class ReasoningCorrection:
             limit_body = json_object(limit_body.setdefault(key, {}))
         limit_field = limit_path[-1]
         if self.normal_max_tokens is None:
-            limit_body.pop(limit_field, None)
+            _ = limit_body.pop(limit_field, None)
         else:
             existing = limit_body.get(limit_field)
             limit = max(

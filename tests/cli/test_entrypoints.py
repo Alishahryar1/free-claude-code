@@ -158,7 +158,7 @@ def test_server_startup_repairs_invalid_managed_provider_proxy(
     invalid_proxy = "invalid://user:leaked-secret@proxy.example:8080"
     managed = managed_env_path()
     managed.parent.mkdir(parents=True)
-    managed.write_text(
+    _ = managed.write_text(
         "\n".join(
             (
                 "FCC_CONFIG_SCHEMA=2",
@@ -271,7 +271,7 @@ def test_load_server_settings_leaves_process_owned_invalid_proxy_explicit(
     monkeypatch.setenv("OPENAI_PROXY", process_proxy)
     managed = managed_env_path()
     managed.parent.mkdir(parents=True)
-    managed.write_text(
+    _ = managed.write_text(
         "FCC_CONFIG_SCHEMA=2\nOPENAI_PROXY=invalid://managed-proxy\n",
         encoding="utf-8",
     )

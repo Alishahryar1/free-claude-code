@@ -94,8 +94,8 @@ def old_connections() -> tuple[Path, Path]:
     claude, codex = claude_integration.settings_path(), codex_integration.config_path()
     claude.parent.mkdir(parents=True)
     codex.parent.mkdir(parents=True)
-    claude.write_text(json.dumps(OLD_CLAUDE))
-    codex.write_text(OLD_CODEX)
+    _ = claude.write_text(json.dumps(OLD_CLAUDE))
+    _ = codex.write_text(OLD_CODEX)
     return claude, codex
 
 
@@ -210,7 +210,7 @@ async def test_startup_preserves_global_onboarding(
 ) -> None:
     old_connections()
     state = claude_onboarding.state_path()
-    state.write_text(source)
+    _ = state.write_text(source)
     try:
         await runtime.start()
         await finish(runtime)
@@ -306,7 +306,7 @@ async def test_update_failure_is_isolated_and_retry_finishes(
     runtime: ApplicationRuntime,
 ) -> None:
     claude, _ = old_connections()
-    claude.write_text("{secret-invalid-json")
+    _ = claude.write_text("{secret-invalid-json")
     try:
         await runtime.start()
         await finish(runtime)
@@ -318,7 +318,7 @@ async def test_update_failure_is_isolated_and_retry_finishes(
         assert (await runtime.integrations.codex_integration_status())[
             "connected"
         ] is True
-        claude.write_text(json.dumps(OLD_CLAUDE))
+        _ = claude.write_text(json.dumps(OLD_CLAUDE))
         assert (
             object_payload(
                 (await runtime.integrations.claude_vscode_status())["update"]
@@ -470,7 +470,7 @@ async def test_desktop_startup_rotates_selected_profile_and_disconnect_stays_off
         {"name": desktop_model_id("nvidia_nim/two"), "maxEffort": "high"},
     ]
     config["inferenceModels"] = models
-    profile.write_text(json.dumps(config))
+    _ = profile.write_text(json.dumps(config))
     try:
         await runtime.start()
         await require_present(runtime.integrations._desktop_update.task)

@@ -45,7 +45,7 @@ def apply_mistral_reasoning_request_shape(
     elif reasoning.requests_reasoning:
         body["reasoning_effort"] = MISTRAL_REASONING_EFFORT
     else:
-        body.pop("reasoning_effort", None)
+        _ = body.pop("reasoning_effort", None)
 
 
 def apply_mistral_history_shape(body: JsonObject) -> None:

@@ -18,7 +18,7 @@ ROOT = "/admin/api/integrations/dsh-desktop"
 def client() -> Iterator[TestClient]:
     profile = desktop.config_home() / "profiles/desktop"
     profile.mkdir(parents=True)
-    (profile / "package.json").write_text(
+    _ = (profile / "package.json").write_text(
         json.dumps(
             {
                 "dsh": {
@@ -69,7 +69,7 @@ def test_routes_reject_foreign_origins(client: TestClient, action: str) -> None:
 
 def test_invalid_yaml_does_not_leak_its_secret_line(client: TestClient) -> None:
     path = desktop.config_home() / ".credentials.yaml"
-    path.write_text("refs: {KEY: secret-one, KEY: secret-two}")
+    _ = path.write_text("refs: {KEY: secret-one, KEY: secret-two}")
     response = client.post(ROOT + "/connect")
     assert response.status_code == 400
     assert "secret-one" not in response.text

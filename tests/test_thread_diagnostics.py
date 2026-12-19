@@ -17,11 +17,11 @@ def test_diagnostic_reaches_stderr_with_pytest_capture(
     tmp_path: Path, workers: str
 ) -> None:
     plugin = Path(__file__).resolve().parents[1] / "e2e/thread_diagnostics.py"
-    (tmp_path / "thread_diagnostics.py").write_text(
+    _ = (tmp_path / "thread_diagnostics.py").write_text(
         plugin.read_text(encoding="utf-8"), encoding="utf-8"
     )
-    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
-    (tmp_path / "test_slow.py").write_text(
+    _ = (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    _ = (tmp_path / "test_slow.py").write_text(
         "import time\ndef test_slow():\n    time.sleep(0.2)\n", encoding="utf-8"
     )
     result = subprocess.run(

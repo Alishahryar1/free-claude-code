@@ -180,7 +180,7 @@ def _message_payload(*, stream: bool) -> JsonObject:
 def _write_initial_managed_config(home: Path, upstream: FakeOpenAIUpstream) -> None:
     config_path = home / ".fcc" / ".env"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(
+    _ = config_path.write_text(
         "\n".join(
             [
                 "MODEL=lmstudio/model-a",

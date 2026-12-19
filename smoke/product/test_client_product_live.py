@@ -231,8 +231,8 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
                 **isolated_env,
             }
         )
-        env.pop("OPENCODE_CONFIG", None)
-        env.pop("OPENCODE_CONFIG_CONTENT", None)
+        _ = env.pop("OPENCODE_CONFIG", None)
+        _ = env.pop("OPENCODE_CONFIG_CONTENT", None)
         command = cmd_python_c(
             "from free_claude_code.cli.launchers.opencode import launch; launch()"
         )
@@ -250,7 +250,7 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
                 _stop_attached_process(process)
 
         marker = f"FCC_SMOKE_OPENCODE_{uuid.uuid4().hex}"
-        (tmp_path / "fcc-smoke-marker.txt").write_text(marker, encoding="utf-8")
+        _ = (tmp_path / "fcc-smoke-marker.txt").write_text(marker, encoding="utf-8")
         output = run(
             "run",
             "--format",
@@ -326,7 +326,7 @@ def test_aider_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
                 "PYTHONUTF8": "1",
             }
         )
-        env.pop("AIDER_CONFIG_FILE", None)
+        _ = env.pop("AIDER_CONFIG_FILE", None)
         result = subprocess.run(
             [
                 uv_bin,
@@ -393,8 +393,8 @@ def test_cline_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
                 "USERPROFILE": str(isolated_home),
             }
         )
-        env.pop("CLINE_PROVIDER_SETTINGS_PATH", None)
-        env.pop("CLINE_SESSION_BACKEND_MODE", None)
+        _ = env.pop("CLINE_PROVIDER_SETTINGS_PATH", None)
+        _ = env.pop("CLINE_SESSION_BACKEND_MODE", None)
         result = subprocess.run(
             [
                 uv_bin,
@@ -440,7 +440,7 @@ def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
     hermes_home.mkdir()
     native_config = hermes_home / "config.yaml"
     native_env = hermes_home / ".env"
-    native_config.write_text(
+    _ = native_config.write_text(
         json.dumps(
             {
                 "model": {
@@ -453,7 +453,7 @@ def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
         + "\n",
         encoding="utf-8",
     )
-    native_env.write_text("OPENAI_API_KEY=native-sentinel\n", encoding="utf-8")
+    _ = native_env.write_text("OPENAI_API_KEY=native-sentinel\n", encoding="utf-8")
     config_before = native_config.read_bytes()
     env_before = native_env.read_bytes()
     credential_env_keys = {
@@ -484,7 +484,7 @@ def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
     ):
         env = os.environ.copy()
         for key in credential_env_keys:
-            env.pop(key, None)
+            _ = env.pop(key, None)
         for key in tuple(env):
             if key.startswith("FCC_HERMES_"):
                 del env[key]
@@ -499,7 +499,7 @@ def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
                 "HERMES_HOME": str(hermes_home),
             }
         )
-        env.pop("HERMES_MANAGED_DIR", None)
+        _ = env.pop("HERMES_MANAGED_DIR", None)
         result = subprocess.run(
             [
                 uv_bin,
@@ -588,7 +588,7 @@ def test_dsh_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
         )
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
 
-    (tmp_path / "dsh-provider-requests.json").write_text(
+    _ = (tmp_path / "dsh-provider-requests.json").write_text(
         json.dumps(scenario.requests, indent=2), encoding="utf-8"
     )
     combined = f"{result.stdout}\n{result.stderr}"
@@ -677,7 +677,7 @@ def test_dsh_cli_tools_and_resume_e2e(
     if shutil.which("dsh") is None or (uv_bin := shutil.which("uv")) is None:
         pytest.skip("missing_env: DeepSeek Harness and uv are required")
     witness = tmp_path / "witness.txt"
-    witness.write_text("FCC_NATIVE_TOOL_WITNESS", encoding="utf-8")
+    _ = witness.write_text("FCC_NATIVE_TOOL_WITNESS", encoding="utf-8")
     model_id = "fcc-smoke-dsh-tools"
     full_model = f"lmstudio/{model_id}"
     scenario = DshProvider(
@@ -703,7 +703,7 @@ def test_dsh_cli_tools_and_resume_e2e(
             credential_env_keys=credentials,
         )
         patch = tmp_path / "reasoning.patch.yml"
-        patch.write_text(
+        _ = patch.write_text(
             json.dumps(
                 [
                     {
@@ -740,7 +740,7 @@ def test_dsh_cli_tools_and_resume_e2e(
         )
         assert first.returncode == 0, first.stdout + first.stderr
         events = _json_object_lines(first.stdout)
-        (tmp_path / "dsh-tool-events.json").write_text(
+        _ = (tmp_path / "dsh-tool-events.json").write_text(
             json.dumps(events, indent=2), encoding="utf-8"
         )
         assert any(
@@ -777,7 +777,7 @@ def test_dsh_cli_tools_and_resume_e2e(
             event.get("type") == "final" and event.get("text") == "FCC_TOOL_DONE"
             for event in resumed_events
         )
-    (tmp_path / "dsh-tool-requests.json").write_text(
+    _ = (tmp_path / "dsh-tool-requests.json").write_text(
         json.dumps(scenario.requests, indent=2), encoding="utf-8"
     )
     main = [request for request in scenario.requests if request["purpose"] == "main"]
@@ -836,7 +836,7 @@ def test_dsh_cli_web_startup_e2e(
         patches: list[str] = []
         if workflow == "compact":
             patch = tmp_path / "compact.patch.yml"
-            patch.write_text(
+            _ = patch.write_text(
                 json.dumps(
                     [
                         {
@@ -951,7 +951,7 @@ def test_dsh_cli_web_startup_e2e(
             if scenario.hold_release is not None:
                 scenario.hold_release.set()
             page.screenshot(path=str(tmp_path / "dsh-web.png"))
-            (tmp_path / "dsh-web-body.txt").write_text(
+            _ = (tmp_path / "dsh-web-body.txt").write_text(
                 page.locator("body").inner_text(), encoding="utf-8"
             )
             _stop_attached_process(process)
@@ -967,7 +967,7 @@ def test_dsh_cli_web_startup_e2e(
     assert process.poll() is not None
     assert auth_token not in f"{stdout}\n{stderr}"
     assert "GET /v1/models" in server_log
-    (tmp_path / "dsh-web-requests.json").write_text(
+    _ = (tmp_path / "dsh-web-requests.json").write_text(
         json.dumps(scenario.requests, indent=2), encoding="utf-8"
     )
     main = [
@@ -1012,11 +1012,11 @@ def test_grok_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
         _seed_client_auth(isolated_home, auth_token)
         env = os.environ.copy()
         for key in credential_env_keys:
-            env.pop(key, None)
+            _ = env.pop(key, None)
         for key in tuple(env):
             if key.startswith("FCC_GROK_") or key.startswith("GROK_"):
                 del env[key]
-        env.pop("XAI_API_KEY", None)
+        _ = env.pop("XAI_API_KEY", None)
         env.update(
             {
                 "HOST": "127.0.0.1",
@@ -1096,7 +1096,7 @@ def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
         _seed_client_auth(isolated_home, auth_token)
         env = os.environ.copy()
         for key in credential_env_keys:
-            env.pop(key, None)
+            _ = env.pop(key, None)
         for key in tuple(env):
             if key.startswith("FCC_MUSE_"):
                 del env[key]
@@ -1106,7 +1106,7 @@ def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
             "MUSE_CUSTOM_HEADERS",
             "MUSE_WWW_ROUTING",
         ):
-            env.pop(key, None)
+            _ = env.pop(key, None)
         env.update(
             {
                 "HOST": "127.0.0.1",
@@ -1329,7 +1329,7 @@ def test_claude_auto_mode_openai_connected_e2e(
 
     marker = f"FCC_SMOKE_AUTO_MODE_{uuid.uuid4().hex}"
     marker_path = tmp_path / "auto-mode-marker.txt"
-    marker_path.write_text(marker, encoding="utf-8")
+    _ = marker_path.write_text(marker, encoding="utf-8")
     workspace = tmp_path / "workspace"
     routed_model = provider_model.full_model
 
@@ -1490,7 +1490,7 @@ def _isolated_dsh_env(
     storage = dsh_home / "storages"
     storage.mkdir(exist_ok=True)
     workspace_id = str(uuid.uuid4())
-    (storage / "workspace.json").write_text(
+    _ = (storage / "workspace.json").write_text(
         json.dumps(
             {
                 "unit": {"name": "workspace", "version": 2},
@@ -1519,7 +1519,7 @@ def _isolated_dsh_env(
 
     env = os.environ.copy()
     for key in credential_env_keys:
-        env.pop(key, None)
+        _ = env.pop(key, None)
     for key in tuple(env):
         if key.startswith("FCC_DSH_"):
             del env[key]

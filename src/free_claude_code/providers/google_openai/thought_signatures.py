@@ -77,7 +77,7 @@ def apply_native_message_signatures(messages: Sequence[JsonValue]) -> None:
         if len(retained) > 0:
             message["reasoning_details"] = retained
         else:
-            message.pop("reasoning_details", None)
+            _ = message.pop("reasoning_details", None)
 
 
 def _message_has_standard_user_content(message: JsonObject) -> bool:

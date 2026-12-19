@@ -249,7 +249,7 @@ class ResponsesToolAdapter:
             }
             if self._policy.flatten_namespaces:
                 tool = {**tool, "name": wire_name}
-                tool.pop("namespace", None)
+                _ = tool.pop("namespace", None)
             if kind == "custom":
                 tool = {
                     **{key: child for key, child in tool.items() if key != "custom"},
@@ -259,11 +259,11 @@ class ResponsesToolAdapter:
                     "parameters": custom_tool_input_schema(),
                     "strict": False,
                 }
-                tool.pop("format", None)
+                _ = tool.pop("format", None)
                 if (description := custom_tool_description(source)) not in (None, ""):
                     tool["description"] = description
         if self._policy.flatten_namespaces:
-            tool.pop("namespace", None)
+            _ = tool.pop("namespace", None)
         if self._policy.explicit_search_parameters:
             tool = normalize_tool_search(tool)
         if self._policy.text_only_web_search and kind in {
@@ -337,7 +337,7 @@ class ResponsesToolAdapter:
                     ),
                 }
                 if self._policy.flatten_namespaces:
-                    call.pop("namespace", None)
+                    _ = call.pop("namespace", None)
                 return call
             if self._policy.flatten_namespaces:
                 return {
@@ -382,7 +382,7 @@ class ResponsesToolAdapter:
                 "name": self._wire_name(identity),
             }
             if self._policy.flatten_namespaces:
-                result.pop("namespace", None)
+                _ = result.pop("namespace", None)
             return result
         children = choice.get("tools")
         if isinstance(children, list):
@@ -558,7 +558,7 @@ class ResponsesToolAdapter:
                                 if key in edit.original:
                                     tool[key] = deepcopy(edit.original[key])
                                 else:
-                                    tool.pop(key, None)
+                                    _ = tool.pop(key, None)
                     elif identity is not None:
                         tool = {**tool, "name": identity.name}
                     if (

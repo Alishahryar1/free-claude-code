@@ -59,7 +59,7 @@ class TranscriptBuffer:
             self._append_thinking(_event_index(event), str(event.get("text", "")))
             return
         if event_type == "thinking_stop":
-            self._open_thinking_by_index.pop(_event_index(event), None)
+            _ = self._open_thinking_by_index.pop(_event_index(event), None)
             return
 
         if event_type == "text_start":
@@ -69,7 +69,7 @@ class TranscriptBuffer:
             self._append_text(_event_index(event), str(event.get("text", "")))
             return
         if event_type == "text_stop":
-            self._open_text_by_index.pop(_event_index(event), None)
+            _ = self._open_text_by_index.pop(_event_index(event), None)
             return
 
         if event_type == "tool_use_start":
@@ -208,10 +208,10 @@ class TranscriptBuffer:
                 segment.closed = True
             return
         if index in self._open_thinking_by_index:
-            self._open_thinking_by_index.pop(index, None)
+            _ = self._open_thinking_by_index.pop(index, None)
             return
         if index in self._open_text_by_index:
-            self._open_text_by_index.pop(index, None)
+            _ = self._open_text_by_index.pop(index, None)
 
 
 def _event_index(event: Mapping[str, object]) -> int:

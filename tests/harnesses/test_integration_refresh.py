@@ -36,9 +36,9 @@ base_url = "https://example.com/v1"
 )
 def test_refresh_ignores_global_onboarding(tmp_path: Path, source: str | None) -> None:
     settings, state = tmp_path / "settings.json", tmp_path / ".claude.json"
-    settings.write_text(json.dumps(OLD_CLAUDE))
+    _ = settings.write_text(json.dumps(OLD_CLAUDE))
     if source is not None:
-        state.write_text(source)
+        _ = state.write_text(source)
     assert claude_integration.refresh_connected(settings, URL, TOKEN) is True
     if source is None:
         assert not state.exists()
@@ -50,8 +50,8 @@ def test_refresh_upgrades_original_claude_directly_and_only_once(
     tmp_path: Path,
 ) -> None:
     settings, state = tmp_path / "settings.json", tmp_path / ".claude.json"
-    settings.write_text(json.dumps(OLD_CLAUDE))
-    state.write_text('{"theme":"dark"}')
+    _ = settings.write_text(json.dumps(OLD_CLAUDE))
+    _ = state.write_text('{"theme":"dark"}')
     assert claude_integration.configure(settings, URL, TOKEN)["connected"] is True
     assert claude_integration.refresh_connected(settings, URL, TOKEN) is True
     saved = decode_object(settings.read_text())
@@ -85,10 +85,10 @@ def test_refresh_does_not_claim_unrecognized_claude(
             ]
         )["value"] = "other"
     if change != "missing":
-        settings.write_text(json.dumps(document))
+        _ = settings.write_text(json.dumps(document))
     before = settings.read_bytes() if settings.exists() else None
     # Unrelated Claude state is not even parsed when the integration is not ours.
-    state.write_text("{invalid")
+    _ = state.write_text("{invalid")
     assert claude_integration.refresh_connected(settings, URL, TOKEN) is False
     assert (settings.read_bytes() if settings.exists() else None) == before
     assert state.read_text() == "{invalid"
@@ -98,7 +98,7 @@ def test_refresh_claude_retry_finishes_partial_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings, state = tmp_path / "settings.json", tmp_path / ".claude.json"
-    settings.write_text(json.dumps(OLD_CLAUDE))
+    _ = settings.write_text(json.dumps(OLD_CLAUDE))
     before = settings.read_bytes()
     write = claude_integration.atomic_write_text
 
@@ -121,7 +121,7 @@ def test_refresh_codex_merges_latest_settings_without_changing_model(
     tmp_path: Path,
 ) -> None:
     path, catalog = tmp_path / "config.toml", tmp_path / "catalog.json"
-    path.write_text(OLD_CODEX)
+    _ = path.write_text(OLD_CODEX)
     assert codex_integration.recognizes_connection(path, URL) is True
     assert codex_integration.refresh_connected(path, catalog, URL) is True
     saved = tomllib.loads(path.read_text())
@@ -153,7 +153,7 @@ def test_refresh_codex_leaves_unrecognized_settings_alone(
 ) -> None:
     path = tmp_path / "config.toml"
     if source is not None:
-        path.write_text(source)
+        _ = path.write_text(source)
     before = path.read_bytes() if path.exists() else None
     assert codex_integration.recognizes_connection(path, URL) is False
     assert (
@@ -168,7 +168,7 @@ def test_refresh_rejects_malformed_input_without_writing(
     tmp_path: Path, integration: str
 ) -> None:
     path = tmp_path / "settings"
-    path.write_text("{invalid")
+    _ = path.write_text("{invalid")
     with pytest.raises(ValueError):
         if integration == "claude":
             claude_integration.refresh_connected(path, URL, TOKEN)

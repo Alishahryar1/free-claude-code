@@ -64,7 +64,7 @@ def sanitize_nim_tool_schemas(body: JsonObject) -> None:
     if len(tool_argument_aliases) > 0:
         body[NIM_TOOL_ARGUMENT_ALIASES_KEY] = tool_argument_aliases
     else:
-        body.pop(NIM_TOOL_ARGUMENT_ALIASES_KEY, None)
+        _ = body.pop(NIM_TOOL_ARGUMENT_ALIASES_KEY, None)
 
 
 def nim_tool_argument_aliases_from_body(
@@ -94,7 +94,7 @@ def body_without_nim_tool_argument_aliases(body: JsonObject) -> JsonObject:
     if NIM_TOOL_ARGUMENT_ALIASES_KEY not in body:
         return body
     upstream_body = dict(body)
-    upstream_body.pop(NIM_TOOL_ARGUMENT_ALIASES_KEY, None)
+    _ = upstream_body.pop(NIM_TOOL_ARGUMENT_ALIASES_KEY, None)
     return upstream_body
 
 

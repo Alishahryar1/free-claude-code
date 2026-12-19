@@ -69,7 +69,7 @@ async def test_transcription_service_transcribes_and_reuses_its_pipeline(
     tmp_path: Path,
 ) -> None:
     audio_path = tmp_path / "voice.ogg"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     pipeline = MagicMock(return_value={"text": " Hello world "})
     torch, transformers, load_model, load_processor = _fake_optional_modules(pipeline)
     fake_audio = {"array": [0.0], "sampling_rate": 16000}
@@ -110,7 +110,7 @@ async def test_separate_services_do_not_share_pipeline_instances(
     tmp_path: Path,
 ) -> None:
     audio_path = tmp_path / "voice.wav"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     pipeline = MagicMock(return_value={"text": "ok"})
     torch, transformers, _model_loader, _processor_loader = _fake_optional_modules(
         pipeline
@@ -140,7 +140,7 @@ async def test_transcription_service_serializes_concurrent_inference(
 ) -> None:
     service = _service()
     audio_path = tmp_path / "voice.wav"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     state_lock = threading.Lock()
     active = 0
     max_active = 0
@@ -172,7 +172,7 @@ async def test_transcription_service_close_releases_pipeline_and_is_terminal(
 ) -> None:
     service = _service()
     audio_path = tmp_path / "voice.wav"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     pipeline = MagicMock(return_value={"text": "ok"})
 
     with (
@@ -199,7 +199,7 @@ async def test_cancelled_transcription_keeps_ownership_until_thread_exits(
 ) -> None:
     service = _service(api_key="hf-secret")
     audio_path = tmp_path / "voice.wav"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     started = threading.Event()
     release = threading.Event()
     pipeline = MagicMock()
@@ -245,7 +245,7 @@ async def test_transcription_service_returns_no_speech_placeholder(
 ) -> None:
     service = _service()
     audio_path = tmp_path / "voice.ogg"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     pipeline = MagicMock(return_value={"text": []})
 
     with (
@@ -271,7 +271,7 @@ async def test_transcription_service_reports_missing_local_extra(
 ) -> None:
     service = _service()
     audio_path = tmp_path / "voice.ogg"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
 
     with (
         patch.dict("sys.modules", {"torch": None}),

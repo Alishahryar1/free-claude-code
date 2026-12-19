@@ -49,19 +49,19 @@ def build_native_responses_request(
     body["model"] = model
     body["stream"] = True
     body["store"] = False
-    body.pop("previous_response_id", None)
+    _ = body.pop("previous_response_id", None)
     if reasoning != responses_reasoning_policy(request.reasoning):
         raw_reasoning = body.get("reasoning")
         reasoning_config = (
             dict(raw_reasoning) if isinstance(raw_reasoning, dict) else {}
         )
-        reasoning_config.pop("effort", None)
+        _ = reasoning_config.pop("effort", None)
         for key, value in responses_reasoning_config(reasoning).items():
-            reasoning_config.setdefault(key, value)
+            _ = reasoning_config.setdefault(key, value)
         if len(reasoning_config) > 0:
             body["reasoning"] = reasoning_config
         else:
-            body.pop("reasoning", None)
+            _ = body.pop("reasoning", None)
     return body
 
 

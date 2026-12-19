@@ -242,7 +242,7 @@ async def test_model_refresh_retries_failed_file_with_unchanged_metadata(
     await finish_discovery(manager)
     await finish_publication(manager)
     directory = tmp_path / "catalog"
-    directory.write_text("block directory creation", encoding="utf-8")
+    _ = directory.write_text("block directory creation", encoding="utf-8")
     path = directory / "models.json"
     publisher = CodexModelCatalogPublisher(path)
     manager._model_catalog_publisher = publisher

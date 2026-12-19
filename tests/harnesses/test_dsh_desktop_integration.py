@@ -57,8 +57,8 @@ def home(tmp_path: Path) -> Path:
     root = tmp_path / "dsh"
     profile = root / "profiles/desktop"
     profile.mkdir(parents=True)
-    (profile / "package.json").write_text('{"dsh":{"profile":{"bundles":[]}}}')
-    (profile / "cordis.patch.yml").write_text("# native settings\n[]\n")
+    _ = (profile / "package.json").write_text('{"dsh":{"profile":{"bundles":[]}}}')
+    _ = (profile / "cordis.patch.yml").write_text("# native settings\n[]\n")
     return root
 
 
@@ -158,7 +158,7 @@ def test_other_settings_accounts_comments_tags_and_peer_files_are_preserved(
     home: Path,
 ) -> None:
     patch = home / "profiles/desktop/cordis.patch.yml"
-    patch.write_text("""# keep native settings
+    _ = patch.write_text("""# keep native settings
 - id: unrelated
   config:
     computed: !!js "ctx.get('something')"
@@ -171,12 +171,12 @@ def test_other_settings_accounts_comments_tags_and_peer_files_are_preserved(
         models: [unchanged]
 """)
     credentials = home / ".credentials.yaml"
-    credentials.write_text(
+    _ = credentials.write_text(
         'version: 1\nrefs:\n  OTHER_KEY: "keep-secret" # keep key\nrecords: {native: unchanged}\n'
     )
     peer = home / "profiles/web/cordis.patch.yml"
     peer.parent.mkdir()
-    peer.write_text("unreadable unrelated profile, even if it names " + REF)
+    _ = peer.write_text("unreadable unrelated profile, even if it names " + REF)
     before = object_array(read(patch))
     connect(home)
     connect(home, token="rotated", model="fixture/new")
@@ -268,7 +268,7 @@ def test_absent_home_status_disconnect_and_refresh_create_nothing(
 
 def test_invalid_yaml_does_not_modify_files_or_expose_secrets(home: Path) -> None:
     patch = home / "profiles/desktop/cordis.patch.yml"
-    patch.write_text("secret: [private-token")
+    _ = patch.write_text("secret: [private-token")
     before = patch.read_bytes()
     with pytest.raises(desktop.DshConfigError, match="Invalid YAML") as error:
         connect(home)
@@ -281,7 +281,7 @@ def test_connect_honors_native_profile_lock(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lock = home / "profiles/desktop/package.json.lock"
-    lock.write_text("native writer")
+    _ = lock.write_text("native writer")
     original = dsh_files.file_lock
 
     def replace_file_lock(path: Path, **kwargs: object) -> AbstractContextManager[None]:

@@ -134,7 +134,7 @@ class GeminiChatStreamOutput(ChatStreamOutput):
                 0, reported["completion_tokens"] - reported["reasoning_tokens"]
             )
         elif self.accumulated_reasoning != "" or len(self._gemini.records) > 0:
-            metadata.pop("candidatesTokenCount", None)
+            _ = metadata.pop("candidatesTokenCount", None)
         reason = (
             "MAX_TOKENS"
             if usage.finish_reason == "length"

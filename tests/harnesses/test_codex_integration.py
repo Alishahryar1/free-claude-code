@@ -23,7 +23,7 @@ def test_connect_disconnect_preserve_model_comments_and_other_providers(
 ) -> None:
     path = tmp_path / "config.toml"
     original = '# My preferences\nmodel = "my-choice" # Keep this\n\n[model_providers.other]\nname = "Other"\n'
-    path.write_text(original)
+    _ = path.write_text(original)
     assert operate(path, True)["connected"] is True
     saved = path.read_text()
     assert '# My preferences\nmodel = "my-choice" # Keep this' in saved
@@ -67,7 +67,7 @@ def test_missing_file_noops_and_unset_model(tmp_path: Path) -> None:
 
 def test_inline_tables_merge_without_losing_extra_values(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
-    path.write_text(
+    _ = path.write_text(
         'model_providers = {fcc = {name = "Old", extra = 7, auth = {command = "old", keep = true}}, other = {name = "Other"}} # Keep comment\n'
     )
     operate(path, True)
@@ -92,7 +92,7 @@ def test_refresh_extends_fcc_waiting_and_preserves_retry_and_other_provider_sett
         if previous_timeout is not None
         else ""
     )
-    path.write_text(
+    _ = path.write_text(
         'model = "my-choice"\nmodel_provider = "fcc"\n'
         f'[model_providers.fcc]\nbase_url = "{URL}/v1"\n'
         f"{timeout}request_max_retries = 3\nstream_max_retries = 2\n"
@@ -117,7 +117,7 @@ def test_refresh_extends_fcc_waiting_and_preserves_retry_and_other_provider_sett
 
 def test_manual_connection_ignores_model_and_display_name(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
-    path.write_text(
+    _ = path.write_text(
         'model = "another-model"\nmodel_provider = "fcc"\n'
         f'model_catalog_json = "{(tmp_path / "catalog.json").as_posix()}"\n'
         '[model_providers.fcc]\nname = "My FCC"\nbase_url = "http://localhost:8082/v1/"\nwire_api = "responses"\n'
@@ -138,7 +138,7 @@ def test_manual_connection_ignores_model_and_display_name(tmp_path: Path) -> Non
 )
 def test_valid_table_layouts_can_be_updated(tmp_path: Path, content: str) -> None:
     path = tmp_path / "config.toml"
-    path.write_text(content)
+    _ = path.write_text(content)
     original = tomllib.loads(content)
     assert operate(path, True)["connected"] is True
     assert tomllib.loads(path.read_text())["model_providers"]["fcc"]["auth"][
@@ -174,7 +174,7 @@ def test_changed_connection_fields_are_detected(
     operate(path, True)
     content = path.read_text()
     assert old in content
-    path.write_text(content.replace(old, new))
+    _ = path.write_text(content.replace(old, new))
     assert operate(path)["connected"] is False
 
 
@@ -183,7 +183,7 @@ def test_disconnect_keeps_global_selections_for_another_provider(
 ) -> None:
     path = tmp_path / "config.toml"
     operate(path, True)
-    path.write_text(
+    _ = path.write_text(
         path.read_text()
         .replace('model_provider = "fcc"', 'model_provider = "other"')
         .replace("catalog.json", "other.json")
@@ -208,7 +208,7 @@ def test_disconnect_keeps_global_selections_for_another_provider(
 )
 def test_invalid_documents_are_not_rewritten(tmp_path: Path, content: str) -> None:
     path = tmp_path / "config.toml"
-    path.write_text(content)
+    _ = path.write_text(content)
     for action in (None, True, False):
         with pytest.raises(ValueError):
             operate(path, action)
@@ -219,7 +219,7 @@ def test_atomic_failure_preserves_file_and_cleans_temp(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "config.toml"
-    path.write_text('model = "keep"')
+    _ = path.write_text('model = "keep"')
 
     def fail(self: object, target: object) -> Never:
         raise PermissionError("failure")
@@ -233,7 +233,7 @@ def test_atomic_failure_preserves_file_and_cleans_temp(
 
 def test_symlink_unicode_and_path_display(tmp_path: Path) -> None:
     target = tmp_path / "actual.toml"
-    target.write_text('model = "模型" # Keep 😀\n', encoding="utf-8")
+    _ = target.write_text('model = "模型" # Keep 😀\n', encoding="utf-8")
     path = tmp_path / "config.toml"
     try:
         path.symlink_to(target.name)

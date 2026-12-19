@@ -28,7 +28,7 @@ from tests.wire_payload import object_array, object_payload
 def install() -> None:
     profile = desktop.config_home() / "profiles/desktop"
     profile.mkdir(parents=True)
-    (profile / "package.json").write_text(
+    _ = (profile / "package.json").write_text(
         json.dumps(
             {
                 "dsh": {

@@ -31,7 +31,7 @@ def test_launcher_config_composes_with_persistent_codex_config(
     )
     codex_home = tmp_path / "codex-home"
     codex_home.mkdir()
-    (codex_home / "config.toml").write_text(
+    _ = (codex_home / "config.toml").write_text(
         "\n".join(
             (
                 'model_provider = "fcc"',
@@ -58,7 +58,7 @@ def test_launcher_config_composes_with_persistent_codex_config(
         "CODEX_SHELL",
         "CODEX_PERMISSION_PROFILE",
     ):
-        codex_env.pop(key, None)
+        _ = codex_env.pop(key, None)
     codex_env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(

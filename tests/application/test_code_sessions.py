@@ -1565,7 +1565,7 @@ async def test_deletion_fences_commands_and_repeated_delete_has_one_native_call(
     service, harness, folder = code
     session = await idle_native(code)
     project = folder / "project.txt"
-    project.write_text("keep")
+    _ = project.write_text("keep")
     harness.delete_gate.clear()
     await service.delete_session(session.id, session.revision)
     await harness.deleting.wait()

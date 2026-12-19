@@ -30,7 +30,7 @@ else:
 
 def _installed(harness: InstallerHarness, version: str) -> Path:
     version_file = harness.root / "agy-version.txt"
-    version_file.write_text(version)
+    _ = version_file.write_text(version)
     harness.env["FAKE_AGY_VERSION_FILE"] = str(version_file)
     if os.name == "nt":
         command = harness.bin_dir / "agy.cmd"
@@ -170,7 +170,7 @@ def test_agy_selection_preserves_native_settings_and_verifies_fcc(
     settings = home / ".gemini/antigravity-cli/settings.json"
     settings.parent.mkdir(parents=True)
     original = '{"modelProvider":"","model":"personal"}\n'
-    settings.write_text(original)
+    _ = settings.write_text(original)
     answers = [
         "y" if selected and command == "agy" else "n"
         for command in CODING_AGENTS

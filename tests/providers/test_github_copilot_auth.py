@@ -69,7 +69,7 @@ async def test_reconnect_survives_stale_broker_construction(
     tmp_path: Path, login_finishes_first: bool
 ) -> None:
     path = tmp_path / "state.json"
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 "schema_version": 1,

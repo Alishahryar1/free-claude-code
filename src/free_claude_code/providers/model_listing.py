@@ -199,7 +199,7 @@ def extract_openai_model_infos(
             context_window_tokens=context_window_tokens,
             max_output_tokens=max_output_tokens,
         )
-        model_infos.setdefault(model_id, model_info)
+        _ = model_infos.setdefault(model_id, model_info)
         if aliases_field is not None:
             aliases = wire_field(item, aliases_field)
             if not is_wire_sequence(aliases):
@@ -214,7 +214,7 @@ def extract_openai_model_infos(
                         provider_name,
                         f"expected every {aliases_field} item to be a model id",
                     )
-                model_infos.setdefault(
+                _ = model_infos.setdefault(
                     alias,
                     replace(model_info, model_id=alias),
                 )

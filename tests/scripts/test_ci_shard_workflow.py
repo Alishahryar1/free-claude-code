@@ -78,13 +78,13 @@ def test_external_timing_path_preserves_config_and_collection_scope(
 ) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-    (checkout / "pyproject.toml").write_text(
+    _ = (checkout / "pyproject.toml").write_text(
         '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', encoding="utf-8"
     )
     for directory in ("tests", "e2e", "smoke"):
         path = checkout / directory
         path.mkdir()
-        (path / f"test_{directory}.py").write_text(
+        _ = (path / f"test_{directory}.py").write_text(
             'raise RuntimeError("Live smoke must not be collected")\n'
             if directory == "smoke"
             else f"def test_{directory}(): pass\n",
@@ -93,7 +93,7 @@ def test_external_timing_path_preserves_config_and_collection_scope(
     runner_temp = tmp_path / "runner temp"
     timing_path = runner_temp / "fcc-ci-timings/working/durations.json"
     timing_path.parent.mkdir(parents=True)
-    timing_path.write_text("{}", encoding="utf-8")
+    _ = timing_path.write_text("{}", encoding="utf-8")
     job = workflow()["jobs"][f"{suite}-shards"]
     run_step = next(
         step

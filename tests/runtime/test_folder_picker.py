@@ -49,7 +49,7 @@ async def _retained_handle_probe(directory: str, cancel: bool) -> None:
             start_new_session=sys.platform != "win32",
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         )
-        (root / "helper.pid").write_text(str(process.pid))
+        _ = (root / "helper.pid").write_text(str(process.pid))
         return process
 
     patcher = pytest.MonkeyPatch()
@@ -140,7 +140,7 @@ async def _exec_identity_probe(directory: str, after_exec: bool) -> None:
         root / name for name in ("helper.pid", "exec.pid", "proceed")
     )
     command = root / "native-picker"
-    command.write_text(
+    _ = command.write_text(
         f"#!{sys.executable}\nimport os, pathlib, threading\n"
         f"pathlib.Path({str(exec_ready)!r}).write_text(str(os.getpid()))\n"
         "threading.Event().wait()\n",

@@ -138,12 +138,12 @@ class FakeRemote:
             self.releases[tag]["assets"] = [
                 a for a in self.releases[tag]["assets"] if a["name"] != name
             ]
-            self.files.pop((tag, name), None)
+            _ = self.files.pop((tag, name), None)
         elif args[:3] == ["gh", "release", "download"]:
             tag = args[3]
             dest = Path(args[args.index("--dir") + 1])
             for asset in self.releases[tag]["assets"]:
-                (dest / asset["name"]).write_bytes(self.files[tag, asset["name"]])
+                _ = (dest / asset["name"]).write_bytes(self.files[tag, asset["name"]])
         elif args[:3] == ["gh", "release", "edit"]:
             if self.fail == "finalize":
                 self.fail: str | None = None
@@ -157,7 +157,7 @@ class FakeRemote:
             version = git(Path(cwd), "describe", "--tags", "--exact-match")[1:]
             out = Path(args[args.index("--out-dir") + 1])
             for name in publishing.distribution_names(version):
-                (out / name).write_bytes(f"build {self.builds}: {name}".encode())
+                _ = (out / name).write_bytes(f"build {self.builds}: {name}".encode())
         elif args[:2] == ["uv", "publish"]:
             for file in map(Path, args[4:]):
                 data = file.read_bytes()

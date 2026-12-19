@@ -714,8 +714,8 @@ def prepare_history(
             )
         ):
             if not include:
-                message.pop("reasoning_content", None)
-                message.pop("reasoning", None)
+                _ = message.pop("reasoning_content", None)
+                _ = message.pop("reasoning", None)
                 if isinstance(details := message.get("reasoning_details"), list):
                     retained = [
                         detail
@@ -725,7 +725,7 @@ def prepare_history(
                     if len(retained) > 0:
                         message["reasoning_details"] = retained
                     else:
-                        message.pop("reasoning_details", None)
+                        _ = message.pop("reasoning_details", None)
         else:
             _prepare_chat_content(
                 message,
@@ -1238,12 +1238,12 @@ def _restore_gemini_parts(
                     and echo_args[key] == value
                 ):
                     del echo_args[key]
-                    expected_args.pop(key, None)
+                    _ = expected_args.pop(key, None)
 
         # Other harnesses require an ID. Google's signed Part may omit it.
         if not call.get("id") and isinstance(alias := echo_call.pop("id", None), str):
             call_aliases.add(alias)
-            expected_call.pop("id", None)
+            _ = expected_call.pop("id", None)
     if visible_echo != visible_native:
         raise HistoryReplayError("Signed Gemini content was edited after generation")
     return (

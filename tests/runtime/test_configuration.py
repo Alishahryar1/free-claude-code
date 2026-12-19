@@ -25,7 +25,7 @@ def test_reads_are_fresh_read_only_snapshots() -> None:
     store = ManagedConfigStore()
     store.initialize()
     for port in (8123, 8124):
-        store.path.write_text(
+        _ = store.path.write_text(
             f"{FCC_CONFIG_SCHEMA_ENV}={CONFIG_SCHEMA_VERSION}\nPORT={port}\n"
         )
         with patch(
@@ -81,7 +81,7 @@ def test_reads_and_commits_fail_closed_on_uninitialized_or_newer_schema(
     store = ManagedConfigStore()
     store.initialize()
     text = f"FCC_CONFIG_SCHEMA={schema}\nANTHROPIC_AUTH_TOKEN=preserve\n"
-    store.path.write_text(text)
+    _ = store.path.write_text(text)
     with pytest.raises(ValueError, match="schema"):
         store.read()
     with pytest.raises(ValueError, match="schema"):

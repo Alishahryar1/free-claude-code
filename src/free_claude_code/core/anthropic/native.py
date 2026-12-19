@@ -87,7 +87,7 @@ def apply_messages_options(body: JsonObject, options: NativeMessagesOptions) -> 
     body["model"] = options.model
     body["max_tokens"] = options.max_tokens
     body["stream"] = True
-    body.pop("thinking", None)
+    _ = body.pop("thinking", None)
     if options.thinking is not None:
         body["thinking"] = deepcopy(options.thinking)
     raw_output = body.pop("output_config", None)
@@ -96,7 +96,7 @@ def apply_messages_options(body: JsonObject, options: NativeMessagesOptions) -> 
         if not isinstance(raw_output, Mapping):
             raise NativeMessagesError("Messages output_config must be an object.")
         output = dict(raw_output)
-        output.pop("effort", None)
+        _ = output.pop("effort", None)
     if options.output_effort is not None:
         output["effort"] = options.output_effort
     if len(output) > 0:

@@ -109,7 +109,7 @@ def apply_openai_chat_body_policy(
         _strip_message_names(body.get("messages"))
 
     for key in policy.unsupported_body_keys:
-        body.pop(key, None)
+        _ = body.pop(key, None)
 
     # unsupported_body_keys must also be stripped from a caller-supplied
     # extra_body: it becomes the SDK's own extra_body= kwarg and gets merged
@@ -118,7 +118,7 @@ def apply_openai_chat_body_policy(
     extra_body = body.get("extra_body")
     if isinstance(extra_body, dict):
         for key in policy.unsupported_body_keys:
-            extra_body.pop(key, None)
+            _ = extra_body.pop(key, None)
 
     if policy.max_tokens_field == "max_completion_tokens":
         _normalize_max_completion_tokens(body)
@@ -132,12 +132,12 @@ def _strip_message_names(messages: JsonValue) -> None:
         return
     for message in messages:
         if isinstance(message, dict):
-            message.pop("name", None)
+            _ = message.pop("name", None)
 
 
 def _normalize_max_completion_tokens(body: JsonObject) -> None:
     if "max_completion_tokens" in body:
-        body.pop("max_tokens", None)
+        _ = body.pop("max_tokens", None)
         return
     if "max_tokens" in body and body["max_tokens"] is not None:
         body["max_completion_tokens"] = body.pop("max_tokens")

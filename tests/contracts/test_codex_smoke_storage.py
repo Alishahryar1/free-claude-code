@@ -35,7 +35,7 @@ def test_child_review_smoke_reads_canonical_database_without_creating_files(
                 ('{"threadId":"child"}',),
             ).close()
     (tmp_path / "codex-home").mkdir()
-    (tmp_path / "child-marker.txt").write_text("smoke")
+    _ = (tmp_path / "child-marker.txt").write_text("smoke")
 
     def replace_environment(*_: object) -> tuple[dict[str, str], set[str]]:
         return ({}, set())

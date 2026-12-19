@@ -19,10 +19,10 @@ def runtime(
     base = tmp_path / "managed python"
     library = base / "lib/libpython3.14.dylib"
     library.parent.mkdir(parents=True)
-    library.write_bytes(b"library")
+    _ = library.write_bytes(b"library")
     executable = tmp_path / "venv's 日本語/bin/python"
     executable.parent.mkdir(parents=True)
-    executable.write_bytes(b"python")
+    _ = executable.write_bytes(b"python")
     executable.chmod(0o755)
     monkeypatch.setattr(macos_app.sys, "executable", str(executable))
     monkeypatch.setattr(macos_app.sys, "base_prefix", str(base))
@@ -110,8 +110,8 @@ def installer(
     resources = tmp_path / "package"
     templates = resources / "assets/macos"
     templates.mkdir(parents=True)
-    (templates / "fcc-desktop-x86_64").write_bytes(b"intel template")
-    (templates / "fcc-desktop-arm64").write_bytes(b"arm template")
+    _ = (templates / "fcc-desktop-x86_64").write_bytes(b"intel template")
+    _ = (templates / "fcc-desktop-arm64").write_bytes(b"arm template")
 
     def replace_files(package: object) -> Path:
         return resources
@@ -160,8 +160,8 @@ def test_complete_bundle_is_signed_before_publication(
 def owned_app(home: Path) -> Path:
     app = home / "Applications/Free Claude Code.app"
     (app / "Contents").mkdir(parents=True)
-    (app / "Contents/.free-claude-code-owner").write_text(macos_app.BUNDLE_ID)
-    (app / "old").write_text("preserve on failure")
+    _ = (app / "Contents/.free-claude-code-owner").write_text(macos_app.BUNDLE_ID)
+    _ = (app / "old").write_text("preserve on failure")
     return app
 
 
@@ -175,7 +175,7 @@ def test_upgrade_replaces_legacy_owned_bundle_and_updates_runtime(
     macos_app.install()
     assert not (app / "old").exists()
     new_python = runtime[0].with_name("python-new")
-    new_python.write_bytes(b"python")
+    _ = new_python.write_bytes(b"python")
     new_python.chmod(0o755)
     monkeypatch.setattr(macos_app.sys, "executable", str(new_python))
     macos_app.install()
@@ -266,6 +266,6 @@ def test_unrelated_desktop_item_is_preserved(
     desktop = home / "Desktop"
     desktop.mkdir()
     item = desktop / "Free Claude Code.app"
-    item.write_text("unrelated")
+    _ = item.write_text("unrelated")
     macos_app.install()
     assert item.read_text() == "unrelated"

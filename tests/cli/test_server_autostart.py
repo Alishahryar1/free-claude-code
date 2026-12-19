@@ -545,7 +545,7 @@ def test_startup_log_failure_does_not_block_or_reuse_stale_output(
 ) -> None:
     log_path = common.paths.server_startup_log_path()
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.write_text("Previous attempt: stale startup error", encoding="utf-8")
+    _ = log_path.write_text("Previous attempt: stale startup error", encoding="utf-8")
 
     class StartupLogPath(Path):
         """Limit the simulated permission error to the log and its parent."""
@@ -757,7 +757,7 @@ def test_server_command_selects_platform_owner(
         common, "sys", SimpleNamespace(executable=str(executable), platform=platform)
     )
     sibling = executable.parent / command_name
-    sibling.write_text("")
+    _ = sibling.write_text("")
     if sys.platform != "win32":
         sibling.chmod(0o755)
     assert common.server_command() == [str(sibling), "--auto-started"]

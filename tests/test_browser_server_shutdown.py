@@ -80,8 +80,8 @@ def test_slow_server_finishes_after_diagnostic_threshold(
 def test_shutdown_timeout_stops_later_tests(
     tmp_path: Path, workers: str, extra_failure: bool
 ) -> None:
-    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
-    (tmp_path / "test_shutdown.py").write_text(
+    _ = (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    _ = (tmp_path / "test_shutdown.py").write_text(
         dedent(f"""
         import asyncio
         import threading

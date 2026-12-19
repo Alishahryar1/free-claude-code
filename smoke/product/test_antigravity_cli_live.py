@@ -203,13 +203,13 @@ def test_native_launcher_session_tools_and_resume(
         workspace / "second.txt",
         workspace / "fixture.png",
     )
-    first.write_text("FCC_FIRST_CONTENT")
-    second.write_text("FCC_SECOND_CONTENT")
+    _ = first.write_text("FCC_FIRST_CONTENT")
+    _ = second.write_text("FCC_SECOND_CONTENT")
     Image.new("RGB", (1, 1), "red").save(picture)
     native_settings = home / ".gemini/antigravity-cli/settings.json"
     native_settings.parent.mkdir(parents=True)
     original = {"fccSmokeUnrelated": {"keep": True}}
-    native_settings.write_text(json.dumps(original))
+    _ = native_settings.write_text(json.dumps(original))
     connection = home / ".fcc/antigravity-integration.json"
     if previous_connection:
         write_previous_connection(native_settings, connection)
@@ -328,8 +328,8 @@ def test_native_launcher_session_tools_and_resume(
             pytest.fail(
                 f"Antigravity {phase} timed out: {err.decode(errors='replace')}"
             )
-        (tmp_path / f"{phase}.stdout.txt").write_bytes(out)
-        (tmp_path / f"{phase}.stderr.txt").write_bytes(err)
+        _ = (tmp_path / f"{phase}.stdout.txt").write_bytes(out)
+        _ = (tmp_path / f"{phase}.stderr.txt").write_bytes(err)
         assert process.returncode == 0, err.decode(errors="replace") or out.decode(
             errors="replace"
         )

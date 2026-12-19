@@ -131,10 +131,10 @@ def apply_reasoning(
     if not native:
         thinking["includeThoughts"] = policy.output_enabled
     if policy.control is ReasoningControl.OFF:
-        thinking.pop("thinkingLevel", None)
+        _ = thinking.pop("thinkingLevel", None)
         thinking.update(thinkingBudget=0, includeThoughts=False)
     elif (budget := policy.numeric_budget_tokens) is not None:
-        thinking.pop("thinkingLevel", None)
+        _ = thinking.pop("thinkingLevel", None)
         thinking["thinkingBudget"] = budget
 
 
