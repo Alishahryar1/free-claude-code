@@ -23,6 +23,7 @@ from free_claude_code.providers.openai_codex.auth import (
     OpenAIReconnectRequired,
 )
 from free_claude_code.providers.openai_codex.login import BrowserAuthorization
+from tests.providers.support import wait_for_login
 from tests.wire_payload import decode_object, object_payload
 
 
@@ -458,9 +459,7 @@ async def test_device_login_persists_account_and_reports_only_safe_state(
         pending = await manager.start_login(ConnectedAccountLoginMode.DEVICE)
         assert pending.state == "connecting"
         assert pending.user_code == "ABCD-EFGH"
-        login = manager._login_task
-        assert login is not None
-        await asyncio.wait_for(login, timeout=5)
+        await wait_for_login(manager)
         status = manager.status()
 
         assert status.state == "connected"
@@ -490,9 +489,15 @@ async def test_close_waits_for_pending_login_resource_cleanup(
 
         def __init__(self) -> None:
             self.closed = False
+            self.waiting = asyncio.Event()
+            self.finished = asyncio.Event()
 
         async def wait(self) -> None:
-            await asyncio.Event().wait()
+            self.waiting.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.finished.set()
 
         async def close(self) -> None:
             self.closed = True
@@ -515,12 +520,10 @@ async def test_close_waits_for_pending_login_resource_cleanup(
     )
 
     await manager.start_login(ConnectedAccountLoginMode.BROWSER)
-    task = manager._login_task
-    assert task is not None
-
+    await asyncio.wait_for(browser.waiting.wait(), 2)
     await manager.close()
 
-    assert task.done()
+    assert browser.finished.is_set()
     assert browser.closed is True
     with pytest.raises(OpenAIReconnectRequired, match="shutting down"):
         await manager.access()

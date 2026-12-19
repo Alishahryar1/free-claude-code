@@ -2,7 +2,7 @@
 
 import asyncio
 from typing import override
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -31,6 +31,7 @@ from free_claude_code.providers.vertex.models import extract_vertex_model_page
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     immediate_admission,
+    list_http_models,
     make_provider_config,
     messages_chat_body,
 )
@@ -432,13 +433,7 @@ async def test_vertex_model_discovery_follows_native_pagination() -> None:
             request=httpx.Request("GET", _GLOBAL_MODELS_URL),
         ),
     ]
-    with patch.object(
-        provider._model_list_client,
-        "get",
-        new_callable=AsyncMock,
-        side_effect=responses,
-    ) as get:
-        model_infos = await provider.list_model_infos()
+    model_infos, requests = await list_http_models(provider, *responses)
 
     assert model_infos == frozenset(
         {
@@ -446,20 +441,13 @@ async def test_vertex_model_discovery_follows_native_pagination() -> None:
             ProviderModelInfo("google/gemini-3.1-pro"),
         }
     )
-    assert get.await_args_list[0].kwargs == {
-        "params": None,
-        "headers": {
-            "Authorization": "Bearer access-token",
-            "x-goog-user-project": _PROJECT_ID,
-        },
-    }
-    assert get.await_args_list[1].kwargs == {
-        "params": {"pageToken": "page-2"},
-        "headers": {
-            "Authorization": "Bearer access-token",
-            "x-goog-user-project": _PROJECT_ID,
-        },
-    }
+    assert [str(request.url) for request in requests] == [
+        _GLOBAL_MODELS_URL,
+        f"{_GLOBAL_MODELS_URL}?pageToken=page-2",
+    ]
+    for request in requests:
+        assert request.headers.get_list("Authorization") == ["Bearer access-token"]
+        assert request.headers["x-goog-user-project"] == _PROJECT_ID
     assert all(response.is_closed for response in responses)
 
 
@@ -483,16 +471,8 @@ async def test_vertex_model_discovery_rejects_unusable_success_response(
     response: httpx.Response,
 ) -> None:
     provider = _provider()
-    with (
-        patch.object(
-            provider._model_list_client,
-            "get",
-            new_callable=AsyncMock,
-            return_value=response,
-        ),
-        pytest.raises(ModelListResponseError, match="VERTEX model-list response"),
-    ):
-        await provider.list_model_infos()
+    with pytest.raises(ModelListResponseError, match="VERTEX model-list response"):
+        _ = await list_http_models(provider, response)
 
     assert response.is_closed
 
@@ -512,13 +492,5 @@ async def test_vertex_model_discovery_rejects_repeated_page_token() -> None:
             request=httpx.Request("GET", _GLOBAL_MODELS_URL),
         ),
     ]
-    with (
-        patch.object(
-            provider._model_list_client,
-            "get",
-            new_callable=AsyncMock,
-            side_effect=responses,
-        ),
-        pytest.raises(ModelListResponseError, match="repeated nextPageToken"),
-    ):
-        await provider.list_model_infos()
+    with pytest.raises(ModelListResponseError, match="repeated nextPageToken"):
+        _ = await list_http_models(provider, *responses)

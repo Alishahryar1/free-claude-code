@@ -1,5 +1,6 @@
 """Provider test helpers with explicit admission ownership."""
 
+import asyncio
 from collections.abc import (
     AsyncGenerator,
     AsyncIterable,
@@ -21,6 +22,10 @@ from openai.types.chat import ChatCompletionChunk
 from openai.types.chat.completion_create_params import CompletionCreateParamsStreaming
 from pydantic import BaseModel
 
+from free_claude_code.application.connected_accounts import (
+    ConnectedAccountPort,
+    ConnectedAccountState,
+)
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.reasoning import client_reasoning_policy
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
@@ -362,6 +367,37 @@ async def list_standard_models(
     assert response.request.url.path.endswith("/models")
     assert response.request.url.query == b""
     return infos
+
+
+async def wait_for_login(manager: ConnectedAccountPort) -> None:
+    async with asyncio.timeout(5):
+        while manager.status().state is ConnectedAccountState.CONNECTING:
+            await asyncio.sleep(0)
+
+
+async def list_http_models(
+    provider: BaseProvider, *responses: httpx.Response
+) -> tuple[frozenset[ProviderModelInfo], list[httpx.Request]]:
+    """Observe the native discovery requests made outside the OpenAI SDK."""
+    pending = iter(responses)
+    requests: list[httpx.Request] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return next(pending)
+
+    transport = httpx.MockTransport(reply)
+    try:
+        with patch.object(
+            httpx.AsyncHTTPTransport,
+            "handle_async_request",
+            transport.handle_async_request,
+        ):
+            models = await provider.list_model_infos()
+    finally:
+        await provider.cleanup()
+    assert all(request.method == "GET" for request in requests)
+    return models, requests
 
 
 async def list_models_with_responses(

@@ -30,6 +30,7 @@ from tests.providers.support import (
     SDKStreamDouble,
     assert_chat_client_created,
     immediate_admission,
+    list_http_models,
     make_provider_config,
     messages_chat_body,
     scripted_chat,
@@ -126,17 +127,8 @@ def test_init_composes_account_scoped_openai_chat_base_url(
     assert_chat_client_created(
         provider, mock_openai, api_key="test-cloudflare-token", base_url=_BASE_URL
     )
-    assert provider._model_search_url == _MODEL_SEARCH_URL
     assert provider.profile.provider_name == "CLOUDFLARE"
     assert mock_httpx_client.called
-
-
-def test_model_list_headers_use_bearer_auth(
-    cloudflare_provider: CloudflareProvider,
-) -> None:
-    assert cloudflare_provider._model_list_headers() == {
-        "Authorization": "Bearer test-cloudflare-token"
-    }
 
 
 def test_build_request_body_preserves_literal_cf_model_id_and_controls_thinking(
@@ -221,24 +213,16 @@ async def test_lists_models_from_cloudflare_model_search_endpoint(
         },
         request=httpx.Request("GET", _MODEL_SEARCH_URL),
     )
-    with patch.object(
-        cloudflare_provider._model_list_client,
-        "get",
-        new_callable=AsyncMock,
-        return_value=response,
-    ) as mock_get:
-        assert await cloudflare_provider.list_model_infos() == frozenset(
-            {
-                ProviderModelInfo("@cf/moonshotai/kimi-k2.6"),
-                ProviderModelInfo("@cf/meta/llama-4-scout-17b-16e-instruct"),
-            }
-        )
-
-    mock_get.assert_awaited_once_with(
-        _MODEL_SEARCH_URL,
-        params={"format": "openrouter"},
-        headers={"Authorization": "Bearer test-cloudflare-token"},
+    models, requests = await list_http_models(cloudflare_provider, response)
+    assert models == frozenset(
+        {
+            ProviderModelInfo("@cf/moonshotai/kimi-k2.6"),
+            ProviderModelInfo("@cf/meta/llama-4-scout-17b-16e-instruct"),
+        }
     )
+    [request] = requests
+    assert str(request.url) == f"{_MODEL_SEARCH_URL}?format=openrouter"
+    assert request.headers.get_list("Authorization") == ["Bearer test-cloudflare-token"]
 
 
 @pytest.mark.asyncio

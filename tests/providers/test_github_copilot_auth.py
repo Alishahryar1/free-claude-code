@@ -23,15 +23,10 @@ from free_claude_code.providers.github_copilot.types import (
     CopilotUnavailable,
 )
 from tests.providers.copilot_support import FakeRuntime
+from tests.providers.support import wait_for_login
 from tests.wire_payload import decode_object
 
 DEVICE = ConnectedAccountLoginMode.DEVICE
-
-
-async def settled(manager: CopilotAuthManager) -> None:
-    async with asyncio.timeout(2):
-        while manager.status().state is ConnectedAccountState.CONNECTING:
-            await asyncio.sleep(0)
 
 
 @pytest.mark.asyncio
@@ -45,7 +40,7 @@ async def test_existing_native_profile_connects_persists_only_safe_state_and_res
     )
     assert not manager.is_connected() and runtime.start_calls == 0
     await manager.start_login(DEVICE)
-    await settled(manager)
+    await wait_for_login(manager)
     assert manager.is_connected() and manager.status().display_identity == "@octocat"
     state = decode_object(path.read_text())
     assert set(state) == {"schema_version", "enabled", "identity", "revision"}
@@ -101,12 +96,12 @@ async def test_reconnect_survives_stale_broker_construction(
         await login_runtime.model_entered.wait()
         if login_finishes_first:
             login_runtime.model_gate.set()
-            await settled(manager)
+            await wait_for_login(manager)
         release.set()
         # A stale connection must retire independently of unfinished login discovery.
         await asyncio.wait({old_fetch}, timeout=0.1)
         login_runtime.model_gate.set()
-        await settled(manager)
+        await wait_for_login(manager)
         assert manager.is_connected(), manager.status().message
         with pytest.raises(ExecutionFailure) as error:
             await old_fetch
@@ -152,7 +147,7 @@ async def test_device_login_challenge_and_fresh_validation_after_cli_finishes(
     )
     assert signed_out.close_calls == 1
     release.set()
-    await settled(manager)
+    await wait_for_login(manager)
     assert manager.is_connected() and signed_in.model_calls == 1
     await manager.close()
 
@@ -210,7 +205,7 @@ async def test_login_timeout_cleans_up_and_reports_local_deadline(
         login_timeout_s=0.02,
     )
     await manager.start_login(DEVICE)
-    await settled(manager)
+    await wait_for_login(manager)
     assert exited.is_set() and not manager.is_connected()
     message = manager.status().message
     assert message is not None and "FCC's time limit" in message
@@ -227,7 +222,7 @@ async def test_profile_change_invalidates_revision_before_credentials_leave_leas
         runtime_factory=AsyncMock(side_effect=lambda: runtime),
     )
     await manager.start_login(DEVICE)
-    await settled(manager)
+    await wait_for_login(manager)
     revision = manager.status().revision
     async with manager.lease("model") as lease:
         runtime.current_identity = CopilotIdentity("github.com", "other")
@@ -250,7 +245,7 @@ async def test_disconnect_invalidates_new_admission_and_waits_for_response_lease
         runtime_factory=AsyncMock(side_effect=lambda: runtime),
     )
     await manager.start_login(DEVICE)
-    await settled(manager)
+    await wait_for_login(manager)
     async with manager.lease("model"):
         task = asyncio.create_task(manager.disconnect())
         await asyncio.sleep(0)
@@ -276,7 +271,7 @@ async def test_failed_persistence_never_reports_connected(tmp_path: Path) -> Non
     path.unlink()
     path.mkdir()
     runtime.model_gate.set()
-    await settled(manager)
+    await wait_for_login(manager)
     assert (
         not manager.is_connected()
         and manager.status().state is ConnectedAccountState.ERROR
