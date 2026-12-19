@@ -30,8 +30,6 @@ def summarize_reports(results_dir: Path) -> SmokeSummary:
         reports += 1
         payload = decode_object(path.read_text(encoding="utf-8"))
         for outcome in object_array(payload.get("outcomes", [])):
-            if not isinstance(outcome, dict):
-                continue
             outcomes += 1
             counts[str(outcome.get("classification") or "unknown")] += 1
     return SmokeSummary(

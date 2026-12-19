@@ -40,7 +40,7 @@ def _first_openai_compatible_model_id(
     response = _get_local_provider_response(provider, models_url, timeout_s=timeout_s)
     assert response.status_code == 200, response.text
     payload = response_object(response)
-    data = payload.get("data") if isinstance(payload, dict) else None
+    data = payload.get("data")
     if isinstance(data, list):
         for item in data:
             if isinstance(item, dict) and isinstance(item.get("id"), str):

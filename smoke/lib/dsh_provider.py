@@ -191,14 +191,15 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                 self.close_connection = True
 
         def responses_stream(self, text: str) -> None:
-            message = {
+            part: JsonObject = {"type": "output_text", "text": text, "annotations": []}
+            message: JsonObject = {
                 "id": "msg_fixture",
                 "type": "message",
                 "role": "assistant",
                 "status": "completed",
-                "content": [{"type": "output_text", "text": text, "annotations": []}],
+                "content": [part],
             }
-            response = {
+            response: JsonObject = {
                 "id": "resp_fixture",
                 "object": "response",
                 "created_at": 0,
@@ -207,7 +208,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                 "output": [message],
                 "usage": {"input_tokens": 10, "output_tokens": 3, "total_tokens": 13},
             }
-            events = [
+            events: list[JsonObject] = [
                 {
                     "type": "response.created",
                     "response": {
@@ -255,7 +256,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                     "item_id": "msg_fixture",
                     "output_index": 0,
                     "content_index": 0,
-                    "part": message["content"][0],
+                    "part": part,
                 },
                 {
                     "type": "response.output_item.done",

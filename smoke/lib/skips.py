@@ -38,15 +38,13 @@ def skip_if_upstream_unavailable_events(events: list[SSEEvent]) -> None:
         skip_upstream_unavailable(text[:500])
 
     for event in events:
-        if getattr(event, "event", None) != "error":
+        if event.event != "error":
             continue
-        data = getattr(event, "data", {})
-        message = ""
-        if isinstance(data, dict):
-            error = data.get("error")
-            if isinstance(error, dict):
-                message = str(error.get("message", ""))
-            else:
-                message = str(data)
+        error = event.data.get("error")
+        message = (
+            str(error.get("message", ""))
+            if isinstance(error, dict)
+            else str(event.data)
+        )
         if is_upstream_unavailable_text(message):
             skip_upstream_unavailable(message[:500])

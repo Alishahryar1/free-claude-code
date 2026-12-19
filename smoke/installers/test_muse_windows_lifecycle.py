@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from tests.wire_payload import decode_object, object_payload, string_payload
 
 pytestmark = pytest.mark.skipif(
@@ -99,7 +99,7 @@ def test_muse_installer_rejects_unsupported_architecture(
     assert "supported Windows release" in result.stderr
 
 
-def _channel() -> dict[str, object]:
+def _channel() -> JsonObject:
     return {
         "channel": "muse-stable",
         "state": "public",
@@ -108,7 +108,7 @@ def _channel() -> dict[str, object]:
     }
 
 
-def _manifest() -> dict[str, object]:
+def _manifest() -> JsonObject:
     return {
         "version": "0.2.1-R1215.1",
         "checksum_algorithm": "sha256",
@@ -130,8 +130,8 @@ def _manifest() -> dict[str, object]:
 def _resolve_artifact(
     powershell: str,
     *,
-    channel: dict[str, object] | None = None,
-    manifest: dict[str, object] | None = None,
+    channel: JsonObject | None = None,
+    manifest: JsonObject | None = None,
     architecture: str = "X64",
 ) -> subprocess.CompletedProcess[str]:
     channel_json = json.dumps(channel or _channel(), separators=(",", ":"))
@@ -185,7 +185,7 @@ def test_muse_installer_resolves_version_bound_verified_artifact(
     ],
 )
 def test_muse_installer_rejects_untrusted_release_metadata(
-    powershell: str, mutation: tuple[str, str, object], message: str
+    powershell: str, mutation: tuple[str, str, JsonValue], message: str
 ) -> None:
     channel = _channel()
     manifest = _manifest()
@@ -195,10 +195,8 @@ def test_muse_installer_rejects_untrusted_release_metadata(
     elif target == "manifest":
         manifest[field] = value
     else:
-        artifacts = manifest["artifacts"]
-        assert isinstance(artifacts, dict)
-        artifact = artifacts["x86_windows"]
-        assert isinstance(artifact, dict)
+        artifacts = object_payload(manifest["artifacts"])
+        artifact = object_payload(artifacts["x86_windows"])
         artifact[field] = value
 
     result = _resolve_artifact(
@@ -214,8 +212,7 @@ def test_muse_installer_rejects_untrusted_release_metadata(
 @pytest.mark.parametrize("powershell", POWERSHELLS)
 def test_muse_installer_rejects_missing_architecture_artifact(powershell: str) -> None:
     manifest = _manifest()
-    artifacts = manifest["artifacts"]
-    assert isinstance(artifacts, dict)
+    artifacts = object_payload(manifest["artifacts"])
     del artifacts["x86_windows"]
 
     result = _resolve_artifact(powershell, manifest=manifest)
