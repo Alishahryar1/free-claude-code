@@ -1,4 +1,5 @@
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
@@ -31,15 +32,10 @@ from tests.wire_payload import (
 )
 
 
+@dataclass(kw_only=True)
 class FakeRequestRuntime(RequestRuntimePort):
-    def __init__(
-        self,
-        *,
-        settings: Settings,
-        cached_infos: tuple[ProviderModelInfo, ...] = (),
-    ) -> None:
-        self._settings = settings
-        self._cached_infos = cached_infos
+    settings: Settings
+    cached_infos: tuple[ProviderModelInfo, ...] = ()
 
     async def acquire(
         self, *, include_model_infos: bool = False
@@ -48,7 +44,7 @@ class FakeRequestRuntime(RequestRuntimePort):
         raise AssertionError("Catalog publication must not acquire a provider lease.")
 
     def catalog_snapshot(self) -> ModelCatalogSnapshot:
-        return ModelCatalogSnapshot(self._settings, self._cached_infos)
+        return ModelCatalogSnapshot(self.settings, self.cached_infos)
 
     async def wait_for_model_catalog(self, model: str) -> ModelCatalogSnapshot:
         return self.catalog_snapshot()
@@ -57,7 +53,7 @@ class FakeRequestRuntime(RequestRuntimePort):
         raise AssertionError("Catalog publication must not query startup status.")
 
     def current_settings(self) -> Settings:
-        return self._settings
+        return self.settings
 
     def cached_model_info(
         self, provider_id: str, model_id: str
@@ -66,7 +62,7 @@ class FakeRequestRuntime(RequestRuntimePort):
         return None
 
     def cached_prefixed_model_infos(self) -> tuple[ProviderModelInfo, ...]:
-        return self._cached_infos
+        return self.cached_infos
 
 
 def _runtime() -> FakeRequestRuntime:
@@ -251,9 +247,9 @@ async def test_catalog_refresh_preserves_selection_and_behavior_fingerprint() ->
     )
     factory = CodexHarnessFactory(runtime, binary="codex")
     before = await factory.prepare("open_router/Zulu", "high", "config")
-    runtime._cached_infos = (
+    runtime.cached_infos = (
         ProviderModelInfo("deepseek/alpha"),
-        *runtime._cached_infos,
+        *runtime.cached_infos,
     )
     after = await factory.prepare("open_router/Zulu", "high", "config")
     assert after.model == before.model
@@ -261,7 +257,7 @@ async def test_catalog_refresh_preserves_selection_and_behavior_fingerprint() ->
     assert after.configuration_key == before.configuration_key
     assert factory.catalog().default_model == "open_router/Zulu"
     assert factory.catalog().models[0].id == "deepseek/alpha"
-    runtime._cached_infos = (
+    runtime.cached_infos = (
         ProviderModelInfo("open_router/Zulu", context_window_tokens=64000),
     )
     changed = await factory.prepare("open_router/Zulu", "high", "config")
