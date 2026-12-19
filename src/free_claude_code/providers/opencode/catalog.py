@@ -196,14 +196,18 @@ class OpenCodeCatalog:
         self._provider_key = provider_key
         self._provider_name = provider_name
         self._admission = admission
-        self._client = client or httpx.AsyncClient(
-            proxy=config.proxy,
-            timeout=httpx.Timeout(
-                config.http_read_timeout,
-                connect=config.http_connect_timeout,
-                read=config.http_read_timeout,
-                write=config.http_write_timeout,
-            ),
+        self._client = (
+            client
+            if client is not None
+            else httpx.AsyncClient(
+                proxy=config.proxy,
+                timeout=httpx.Timeout(
+                    config.http_read_timeout,
+                    connect=config.http_connect_timeout,
+                    read=config.http_read_timeout,
+                    write=config.http_write_timeout,
+                ),
+            )
         )
         self._snapshot: OpenCodeCatalogSnapshot | None = None
         self._lock = asyncio.Lock()

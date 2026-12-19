@@ -35,7 +35,9 @@ class TokenCountHandler:
         token_counter: TokenCounter = get_token_count,
     ) -> None:
         self._settings = settings
-        self._model_router = model_router or ModelRouter(settings)
+        self._model_router = (
+            model_router if model_router is not None else ModelRouter(settings)
+        )
         self._token_counter = token_counter
 
     def count(

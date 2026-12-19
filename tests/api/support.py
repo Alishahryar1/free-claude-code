@@ -91,7 +91,8 @@ def create_test_app(
     """Build an API app with explicit in-memory runtime services."""
     store = ManagedConfigStore()
     store.initialize()  # API-only tests do not run the production ASGI lifespan.
-    settings = settings or store.read().settings
+    if settings is None:
+        settings = store.read().settings
     connected_accounts = dict(connected_accounts or {})
 
     def connected_provider_ids() -> tuple[str, ...]:

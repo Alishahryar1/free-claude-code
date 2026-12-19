@@ -551,7 +551,9 @@ class ProviderAdmissionController:
 
         self._provider_name = provider_name
         self._max_attempts = max_attempts
-        self._capacity = capacity or ProviderCapacityLimiter(limits)
+        self._capacity = (
+            capacity if capacity is not None else ProviderCapacityLimiter(limits)
+        )
         self._changed = asyncio.Event()
         self._expiry_timer: asyncio.TimerHandle | None = None
         self._expiry_deadline: float | None = None

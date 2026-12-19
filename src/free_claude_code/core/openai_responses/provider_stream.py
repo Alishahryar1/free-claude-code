@@ -74,7 +74,9 @@ class ResponsesProviderStream:
         self._origin = origin
         self._pad_empty = pad_empty
         self.generated_output = False
-        self._tool_names = tool_names or OpenAIToolNameCodec.from_names(())
+        self._tool_names = (
+            tool_names if tool_names is not None else OpenAIToolNameCodec.from_names(())
+        )
         self._tools: dict[str, _ToolState] = {}
         self._reasoning: dict[str, _ReasoningState] = {}
         self._refusals: dict[tuple[str, int], str] = {}

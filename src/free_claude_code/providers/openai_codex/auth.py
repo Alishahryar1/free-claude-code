@@ -170,12 +170,20 @@ class OpenAIAuthManager:
         lock_path: Path | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        self._credential_path = credential_path or openai_auth_path()
-        self._lock_path = lock_path or openai_auth_lock_path()
-        self._client = client or httpx.AsyncClient(
-            proxy=proxy,
-            timeout=httpx.Timeout(30.0),
-            headers={"originator": OPENAI_CODEX_ORIGINATOR},
+        self._credential_path = (
+            credential_path if credential_path is not None else openai_auth_path()
+        )
+        self._lock_path = (
+            lock_path if lock_path is not None else openai_auth_lock_path()
+        )
+        self._client = (
+            client
+            if client is not None
+            else httpx.AsyncClient(
+                proxy=proxy,
+                timeout=httpx.Timeout(30.0),
+                headers={"originator": OPENAI_CODEX_ORIGINATOR},
+            )
         )
         self._owns_client = client is None
         self._credentials: _Credentials | None = None

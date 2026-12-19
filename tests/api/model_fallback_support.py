@@ -265,7 +265,8 @@ def fallback_client(
 ) -> Generator[TestClient]:
     app = create_test_app(
         settings
-        or Settings(
+        if settings is not None
+        else Settings(
             model="nvidia_nim/primary-model",
             model_fallbacks=(ModelFallback(model="groq/fallback-model"),),
         )

@@ -310,7 +310,9 @@ def profiled_provider(
     return create_openai_chat_provider(
         provider_id,
         config,
-        admission or immediate_admission(provider_name=provider_id),
+        admission
+        if admission is not None
+        else immediate_admission(provider_name=provider_id),
     )
 
 

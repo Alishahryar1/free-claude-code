@@ -35,7 +35,7 @@ def _noop_outbox(
         return None
 
     return PlatformOutbox(
-        limiter=limiter or MagicMock(),
+        limiter=limiter if limiter is not None else MagicMock(),
         send=send,
         edit=edit,
         delete_many=delete_many or default_delete_many,

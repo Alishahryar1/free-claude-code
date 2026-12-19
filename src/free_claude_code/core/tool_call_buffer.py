@@ -27,7 +27,8 @@ class ToolBufferLimitError(ExecutionFailure):
             message,
             retryable,
             stream_context
-            or StreamFailureContext(
+            if stream_context is not None
+            else StreamFailureContext(
                 SourceRecoverySnapshot(unsafe_reason="pending_output_limit")
             ),
         )

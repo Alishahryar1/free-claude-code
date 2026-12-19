@@ -72,14 +72,14 @@ def _macos(initial: str | None) -> None:
 
 def _linux(initial: str | None) -> None:
     env = os.environ.copy()
-    if executable := shutil.which("zenity"):
+    if (executable := shutil.which("zenity")) is not None:
         command = [executable, "--file-selection", "--directory", f"--title={_TITLE}"]
         if initial:
             command.append(f"--filename={initial.rstrip('/')}/")
         env = {
             key: value for key, value in env.items() if not key.startswith("ZENITY_")
         }
-    elif executable := shutil.which("kdialog"):
+    elif (executable := shutil.which("kdialog")) is not None:
         command = [executable, "--title", _TITLE, "--getexistingdirectory"]
         if initial:
             command.append(initial)

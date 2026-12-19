@@ -100,7 +100,7 @@ class TreeQueueManager:
         _restored_stale_targets: tuple[NodeUiTarget, ...] = (),
     ) -> None:
         self._store = store
-        self._repository = _repository or TreeRepository()
+        self._repository = _repository if _repository is not None else TreeRepository()
         self._lock = asyncio.Lock()
         self._interrupted: dict[MessageTree, tuple[NodeUiTarget, ...]] = {}
         self._closing = False

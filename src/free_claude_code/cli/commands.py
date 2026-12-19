@@ -441,7 +441,7 @@ def open_admin_when_ready(
     settings: Settings, *, stop_event: threading.Event | None = None
 ) -> bool:
     """Recognize an external FCC instance and attempt to open its local Admin page."""
-    stop = stop_event or threading.Event()
+    stop = stop_event if stop_event is not None else threading.Event()
     deadline = time.monotonic() + 30.0
     while not stop.is_set() and time.monotonic() < deadline:
         try:

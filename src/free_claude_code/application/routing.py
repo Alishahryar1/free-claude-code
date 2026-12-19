@@ -345,7 +345,8 @@ class ModelRouter:
         resolved: ResolvedModelRoute | None = None,
     ) -> RoutedTokenCountRequest:
         """Return an internal token-count request context."""
-        resolved = resolved or self.resolve(request.model)
+        if resolved is None:
+            resolved = self.resolve(request.model)
         routed = request.model_copy(
             update={"model": resolved.primary.provider_model}, deep=True
         )

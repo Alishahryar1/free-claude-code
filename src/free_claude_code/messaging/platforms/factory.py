@@ -31,7 +31,7 @@ def create_messaging_components(
     options: MessagingPlatformOptions | None = None,
 ) -> MessagingPlatformComponents | None:
     """Create runtime/outbound components for the configured messaging platform."""
-    opts = options or MessagingPlatformOptions()
+    opts = options if options is not None else MessagingPlatformOptions()
     if platform_type == "none":
         logger.info("Messaging platform disabled by configuration")
         return None

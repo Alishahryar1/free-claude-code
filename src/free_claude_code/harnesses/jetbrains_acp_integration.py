@@ -108,7 +108,7 @@ def _node(
         reverse=True,
     )
     candidates = [(directory / executable).resolve() for _, directory in versions]
-    if system_node := shutil.which("node"):
+    if (system_node := shutil.which("node")) is not None:
         candidates.append(Path(system_node).resolve())
     candidates = list(dict.fromkeys(candidates))
     candidates.sort(key=lambda path: str(path) != previous.get("command"))

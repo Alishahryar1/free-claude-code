@@ -34,9 +34,17 @@ from smoke.lib.e2e import (
     assert_product_stream,
 )
 from smoke.lib.server import find_free_port
+from smoke.lib.skips import require_claude_cli
 from tests.wire_payload import array_payload, decode_object, object_payload
 
 pytestmark = [pytest.mark.live]
+
+
+def _require_uv() -> str:
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("missing_env: uv not found")
+    return uv
 
 
 def _json_object_lines(text: str) -> list[JsonObject]:
@@ -128,11 +136,9 @@ def test_jetbrains_protocol_e2e(smoke_config: SmokeConfig) -> None:
 
 @pytest.mark.smoke_target("clients")
 def test_pi_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
-    if not shutil.which("pi"):
+    if shutil.which("pi") is None:
         pytest.skip("missing_env: Pi CLI not found")
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
-        pytest.skip("missing_env: uv not found")
+    uv_bin = _require_uv()
     provider_model = ProviderMatrixDriver(smoke_config).first_model()
     auth_token = smoke_config.settings.proxy_auth_token
 
@@ -184,7 +190,7 @@ def test_pi_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
 
 @pytest.mark.smoke_target("clients")
 def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
-    if not shutil.which("opencode"):
+    if shutil.which("opencode") is None:
         pytest.skip("missing_env: OpenCode CLI not found")
     provider_model = ProviderMatrixDriver(smoke_config).first_model()
     auth_token = smoke_config.settings.proxy_auth_token
@@ -290,11 +296,9 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
 
 @pytest.mark.smoke_target("clients")
 def test_aider_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
-    if not shutil.which("aider"):
+    if shutil.which("aider") is None:
         pytest.skip("missing_env: Aider CLI not found")
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
-        pytest.skip("missing_env: uv not found")
+    uv_bin = _require_uv()
     provider_model = ProviderMatrixDriver(smoke_config).first_model()
     auth_token = smoke_config.settings.proxy_auth_token
     isolated_home = tmp_path / "aider-home"
@@ -360,11 +364,9 @@ def test_aider_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
 
 @pytest.mark.smoke_target("clients")
 def test_cline_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
-    if not shutil.which("cline"):
+    if shutil.which("cline") is None:
         pytest.skip("missing_env: Cline CLI not found")
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
-        pytest.skip("missing_env: uv not found")
+    uv_bin = _require_uv()
     provider_model = ProviderMatrixDriver(smoke_config).first_model()
     auth_token = smoke_config.settings.proxy_auth_token
     isolated_home = tmp_path / "cline-home"
@@ -423,11 +425,9 @@ def test_cline_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
 
 @pytest.mark.smoke_target("clients")
 def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
-    if not shutil.which("hermes"):
+    if shutil.which("hermes") is None:
         pytest.skip("missing_env: Hermes Agent not found")
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
-        pytest.skip("missing_env: uv not found")
+    uv_bin = _require_uv()
 
     model_id = "fcc-smoke-hermes"
     full_model = f"lmstudio/{model_id}"
@@ -541,11 +541,9 @@ def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
 @pytest.mark.smoke_target("clients")
 def test_dsh_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
     dsh_bin = shutil.which("dsh")
-    if not dsh_bin:
+    if dsh_bin is None:
         pytest.skip("missing_env: DeepSeek Harness not found")
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
-        pytest.skip("missing_env: uv not found")
+    uv_bin = _require_uv()
 
     model_id = "fcc-smoke-dsh"
     full_model = f"lmstudio/{model_id}"
@@ -616,11 +614,9 @@ def test_dsh_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
 def test_dsh_cli_terminal_failure_e2e(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
-    if not shutil.which("dsh"):
+    if shutil.which("dsh") is None:
         pytest.skip("missing_env: DeepSeek Harness not found")
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
-        pytest.skip("missing_env: uv not found")
+    uv_bin = _require_uv()
 
     full_model = "lmstudio/fcc-smoke-failing-model"
     auth_token = smoke_config.settings.proxy_auth_token
@@ -678,7 +674,7 @@ def test_dsh_cli_tools_and_resume_e2e(
     tmp_path: Path,
     title_failure: bool,
 ) -> None:
-    if not shutil.which("dsh") or not (uv_bin := shutil.which("uv")):
+    if shutil.which("dsh") is None or (uv_bin := shutil.which("uv")) is None:
         pytest.skip("missing_env: DeepSeek Harness and uv are required")
     witness = tmp_path / "witness.txt"
     witness.write_text("FCC_NATIVE_TOOL_WITNESS", encoding="utf-8")
@@ -798,11 +794,9 @@ def test_dsh_cli_tools_and_resume_e2e(
 def test_dsh_cli_web_startup_e2e(
     smoke_config: SmokeConfig, tmp_path: Path, page: Page, workflow: str
 ) -> None:
-    if not shutil.which("dsh"):
+    if shutil.which("dsh") is None:
         pytest.skip("missing_env: DeepSeek Harness not found")
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
-        pytest.skip("missing_env: uv not found")
+    uv_bin = _require_uv()
 
     model_id = "fcc-smoke-dsh-web"
     full_model = f"lmstudio/{model_id}"
@@ -991,11 +985,9 @@ def test_dsh_cli_web_startup_e2e(
 
 @pytest.mark.smoke_target("clients")
 def test_grok_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
-    if not shutil.which("grok"):
+    if shutil.which("grok") is None:
         pytest.skip("missing_env: Grok Build not found")
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
-        pytest.skip("missing_env: uv not found")
+    uv_bin = _require_uv()
 
     model_id = "fcc-smoke-grok"
     full_model = f"lmstudio/{model_id}"
@@ -1077,11 +1069,9 @@ def test_grok_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
 
 @pytest.mark.smoke_target("clients")
 def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
-    if not shutil.which("muse"):
+    if shutil.which("muse") is None:
         pytest.skip("missing_env: Muse Code not found")
-    uv_bin = shutil.which("uv")
-    if not uv_bin:
-        pytest.skip("missing_env: uv not found")
+    uv_bin = _require_uv()
 
     model_id = "fcc-smoke-muse"
     full_model = f"lmstudio/{model_id}"
@@ -1201,9 +1191,7 @@ def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
 def test_claude_cli_adaptive_thinking_e2e(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
-    claude_bin = shutil.which(smoke_config.claude_bin)
-    if not claude_bin:
-        pytest.skip(f"missing_env: Claude CLI not found: {smoke_config.claude_bin}")
+    claude_bin = require_claude_cli(smoke_config.claude_bin)
     provider_model = ProviderMatrixDriver(smoke_config).first_model()
 
     with SmokeServerDriver(
@@ -1235,9 +1223,7 @@ def test_claude_cli_adaptive_thinking_e2e(
 def test_claude_cli_web_search_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
     if os.environ.get("FCC_SMOKE_RUN_WEB_TOOLS") != "1":
         pytest.skip("missing_env: set FCC_SMOKE_RUN_WEB_TOOLS=1")
-    claude_bin = shutil.which(smoke_config.claude_bin)
-    if not claude_bin:
-        pytest.skip(f"missing_env: Claude CLI not found: {smoke_config.claude_bin}")
+    claude_bin = require_claude_cli(smoke_config.claude_bin)
     provider_model = ProviderMatrixDriver(smoke_config).first_model()
 
     with SmokeServerDriver(
@@ -1328,9 +1314,7 @@ def test_claude_cli_web_search_e2e(smoke_config: SmokeConfig, tmp_path: Path) ->
 def test_claude_auto_mode_openai_connected_e2e(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
-    claude_bin = shutil.which(smoke_config.claude_bin)
-    if not claude_bin:
-        pytest.skip(f"missing_env: Claude CLI not found: {smoke_config.claude_bin}")
+    claude_bin = require_claude_cli(smoke_config.claude_bin)
 
     provider_models = ProviderMatrixDriver(smoke_config).provider_smoke_models()
     provider_model = next(
@@ -1420,9 +1404,7 @@ def test_claude_auto_mode_openai_connected_e2e(
 def test_claude_cli_provider_error_e2e(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
-    claude_bin = shutil.which(smoke_config.claude_bin)
-    if not claude_bin:
-        pytest.skip(f"missing_env: Claude CLI not found: {smoke_config.claude_bin}")
+    claude_bin = require_claude_cli(smoke_config.claude_bin)
     broken_model = "lmstudio/fcc-smoke-failing-model"
 
     with (

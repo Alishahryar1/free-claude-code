@@ -126,7 +126,9 @@ async def provider_with_http(
         "free_claude_code.providers.openai_chat.provider.create_chat_client",
         return_value=client,
     ):
-        provider = LMStudioProvider(config, admission=admission or http_admission())
+        provider = LMStudioProvider(
+            config, admission=admission if admission is not None else http_admission()
+        )
     try:
         yield provider
     finally:

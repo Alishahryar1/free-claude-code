@@ -57,7 +57,8 @@ def _runtime() -> ApplicationRuntime:
 
 
 async def _start_and_close(runtime: ApplicationRuntime | None = None) -> None:
-    runtime = runtime or _runtime()
+    if runtime is None:
+        runtime = _runtime()
     try:
         await runtime.start()
         await asyncio.gather(*runtime._startup_tasks)

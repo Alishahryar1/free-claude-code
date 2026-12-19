@@ -120,7 +120,9 @@ def messages_transport(
 ) -> AnthropicMessagesTransport:
     return AnthropicMessagesTransport(
         client=client,
-        admission=admission or immediate_admission(max_attempts=2),
+        admission=admission
+        if admission is not None
+        else immediate_admission(max_attempts=2),
         provider_name="TEST",
         replay_scope="test/messages",
         read_timeout_s=3,

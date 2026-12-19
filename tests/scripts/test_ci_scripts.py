@@ -52,7 +52,9 @@ def _shell_interpreter() -> str:
 
 
 def _powershell_interpreter() -> str:
-    pwsh = shutil.which("pwsh") or shutil.which("powershell")
+    pwsh = shutil.which("pwsh")
+    if pwsh is None:
+        pwsh = shutil.which("powershell")
     if pwsh is None:
         pytest.skip("PowerShell is not available on this platform")
     return pwsh

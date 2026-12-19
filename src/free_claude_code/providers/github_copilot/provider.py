@@ -88,11 +88,15 @@ class GitHubCopilotProvider(BaseProvider):
         super().__init__(config, history_cache=history_cache)
         self._auth = auth
         self._admission = admission
-        self._messages_pool = messages_transport or httpx.AsyncHTTPTransport(
-            proxy=config.proxy
+        self._messages_pool = (
+            messages_transport
+            if messages_transport is not None
+            else httpx.AsyncHTTPTransport(proxy=config.proxy)
         )
-        self._openai_pool = openai_transport or httpx2.AsyncHTTPTransport(
-            proxy=config.proxy
+        self._openai_pool = (
+            openai_transport
+            if openai_transport is not None
+            else httpx2.AsyncHTTPTransport(proxy=config.proxy)
         )
         self._client = AsyncOpenAI(
             api_key=_endpoint_required,

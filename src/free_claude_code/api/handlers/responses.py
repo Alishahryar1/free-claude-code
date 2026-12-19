@@ -48,13 +48,19 @@ class ResponsesHandler:
         model_info_lookup: ModelInfoLookup | None = None,
     ) -> None:
         self._settings = settings
-        self._model_router = model_router or ModelRouter(settings)
-        self._provider_executor = provider_executor or ProviderExecutor(
-            provider_resolver,
-            generation_id=generation_id,
-            log_raw_payloads=settings.log_raw_api_payloads,
-            request_headers=request_headers,
-            model_info_lookup=model_info_lookup,
+        self._model_router = (
+            model_router if model_router is not None else ModelRouter(settings)
+        )
+        self._provider_executor = (
+            provider_executor
+            if provider_executor is not None
+            else ProviderExecutor(
+                provider_resolver,
+                generation_id=generation_id,
+                log_raw_payloads=settings.log_raw_api_payloads,
+                request_headers=request_headers,
+                model_info_lookup=model_info_lookup,
+            )
         )
 
     async def create(

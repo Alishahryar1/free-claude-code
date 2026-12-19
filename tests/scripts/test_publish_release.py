@@ -87,7 +87,7 @@ class FakeRemote:
         if args[0] == "git":
             if args[1] in {"fetch", "push"}:
                 return ""
-            return git(Path(cwd or self.repo), *args[1:])
+            return git(Path(cwd if cwd is not None else self.repo), *args[1:])
         if args[:2] == ["gh", "api"]:
             endpoint = next(arg for arg in args if arg.startswith("repos/"))
             fields = dict(

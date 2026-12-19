@@ -135,8 +135,12 @@ def _events_from_text_chunks(
     *,
     enable_thinking: bool = True,
 ) -> list[str]:
-    sse = builder or ScriptedLedger("msg_contract", "contract-model")
-    out: list[str] = [] if builder else [sse.message_start()]
+    sse = (
+        builder
+        if builder is not None
+        else ScriptedLedger("msg_contract", "contract-model")
+    )
+    out: list[str] = [] if builder is not None else [sse.message_start()]
     parser = ThinkTagParser()
 
     for chunk in chunks:

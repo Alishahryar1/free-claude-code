@@ -143,7 +143,7 @@ async def _collect(
     public: bool = False,
 ) -> list[str]:
     stream = transport.stream_messages(
-        request or _request(),
+        request if request is not None else _request(),
         provider_call(
             "public-model",
             request_id="req_responses",

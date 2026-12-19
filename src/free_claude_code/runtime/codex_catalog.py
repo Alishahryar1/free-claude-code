@@ -37,7 +37,11 @@ class CodexModelCatalogPublisher:
         write_codex_model_catalog(catalog_path, catalog)
 
     def _resolved_catalog_path(self) -> Path:
-        return self._catalog_path or codex_model_catalog_path()
+        return (
+            self._catalog_path
+            if self._catalog_path is not None
+            else codex_model_catalog_path()
+        )
 
 
 def write_codex_model_catalog(

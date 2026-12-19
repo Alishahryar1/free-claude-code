@@ -40,7 +40,8 @@ class AmbiguousToolCallIdentityError(ExecutionFailure):
             message,
             retryable,
             stream_context
-            or StreamFailureContext(
+            if stream_context is not None
+            else StreamFailureContext(
                 SourceRecoverySnapshot(unsafe_reason="ambiguous_tool_identity")
             ),
         )

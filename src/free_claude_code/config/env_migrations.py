@@ -311,7 +311,7 @@ def atomic_write_managed_config(
 ) -> str:
     """Atomically write canonical managed config and return the rendered text."""
 
-    target = path or managed_env_path()
+    target = path if path is not None else managed_env_path()
     rendered = render_managed_config(values, mask_secrets=mask_secrets)
     if mask_secrets:
         return rendered

@@ -115,7 +115,8 @@ def responses_transport(
     return OpenAIResponsesTransport(
         client=client,
         admission=admission
-        or immediate_admission(
+        if admission is not None
+        else immediate_admission(
             provider_name="TEST_RESPONSES",
             max_attempts=max_attempts,
         ),

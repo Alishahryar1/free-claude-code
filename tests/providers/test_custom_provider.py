@@ -350,9 +350,11 @@ def provider(
             rate_window=1,
             max_concurrency=2,
         ),
-        openai_transport=httpx2.MockTransport(openai_reply) if openai_handler else None,
+        openai_transport=httpx2.MockTransport(openai_reply)
+        if openai_handler is not None
+        else None,
         messages_transport=httpx.MockTransport(messages_reply)
-        if messages_handler
+        if messages_handler is not None
         else None,
     )
 

@@ -36,7 +36,7 @@ def test_dsh_desktop_native_composition_e2e(
     tmp_path: Path, copied_config: bool
 ) -> None:
     node, npm = shutil.which("node"), shutil.which("npm")
-    if not node or not npm or not shutil.which("dsh"):
+    if node is None or npm is None or shutil.which("dsh") is None:
         pytest.skip(
             "missing_env: installed DSH CLI, Node, and npm required for native composition"
         )
@@ -204,7 +204,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
     if (
         not executable
         or not Path(executable).is_file()
-        or not (node := shutil.which("node"))
+        or (node := shutil.which("node")) is None
     ):
         pytest.skip(
             "missing_env: installed DSH Desktop and Node required; set FCC_SMOKE_DSH_DESKTOP_BIN for a custom installation"

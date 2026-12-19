@@ -52,7 +52,7 @@ class MessageTree:
         *,
         graph: MessageTreeGraph | None = None,
     ) -> None:
-        self._graph = graph or MessageTreeGraph(root_node)
+        self._graph = graph if graph is not None else MessageTreeGraph(root_node)
         self._queue = MessageNodeQueue()
         self._lock = asyncio.Lock()
         self._active: _ActiveClaim | None = None

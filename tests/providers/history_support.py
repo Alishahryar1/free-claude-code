@@ -309,7 +309,10 @@ async def history_harness(
     if protocol == "messages":
         client = httpx.AsyncClient(transport=httpx.MockTransport(reply_messages))
         provider = messages_transport(
-            client, admission or immediate_admission(max_attempts=max_attempts)
+            client,
+            admission
+            if admission is not None
+            else immediate_admission(max_attempts=max_attempts),
         )
         messages_endpoint = Endpoint()
         messages_endpoint.token = key
@@ -332,7 +335,8 @@ async def history_harness(
                             api_key=key, base_url="https://provider.invalid/v1"
                         ),
                         admission=admission
-                        or immediate_admission(max_attempts=max_attempts),
+                        if admission is not None
+                        else immediate_admission(max_attempts=max_attempts),
                     )
                 )
 

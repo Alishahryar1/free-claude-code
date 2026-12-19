@@ -89,7 +89,8 @@ def disconnect_integrations(paths: IntegrationPaths | None = None) -> None:
     A failed operation leaves the installed tool and its recovery data available.
     Earlier operations are idempotent, so uninstall can safely retry.
     """
-    paths = paths or IntegrationPaths.current()
+    if paths is None:
+        paths = IntegrationPaths.current()
     try:
         settings = _connection_settings(paths.env)
     except OSError, ValueError:

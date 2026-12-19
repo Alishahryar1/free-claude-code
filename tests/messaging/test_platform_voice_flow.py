@@ -77,8 +77,8 @@ def _request(
         status_parse_mode="MarkdownV2",
         message_thread_id="thread",
         reply_to_message_id="reply",
-        download_to=download_to or default_download_to,
-        reply_text=reply_text or AsyncMock(),
+        download_to=download_to if download_to is not None else default_download_to,
+        reply_text=reply_text if reply_text is not None else AsyncMock(),
     )
 
 

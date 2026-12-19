@@ -388,7 +388,11 @@ def _automatic_search_request(
         messages=[
             Message(role="user", content="Prompt text must not become the query")
         ],
-        tools=[tool or Tool(name="web_search", type="web_search_20250305")],
+        tools=[
+            tool
+            if tool is not None
+            else Tool(name="web_search", type="web_search_20250305")
+        ],
         tool_choice={"type": "auto"} if tool_choice is None else tool_choice,
     )
 
@@ -398,7 +402,7 @@ def _automatic_search_service(
     *,
     settings: Settings | None = None,
 ) -> MessagesHandler:
-    effective_settings = settings or Settings()
+    effective_settings = settings if settings is not None else Settings()
 
     def resolve_provider(_: str, _api_key_number: int) -> ScriptedSelectionProvider:
         return provider

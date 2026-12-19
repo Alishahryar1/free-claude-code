@@ -246,7 +246,7 @@ def _associated(
 ) -> str:
     return encode_replay(
         AssociatedReplayRecord(
-            origin or _origin(protocol="chat"),
+            origin if origin is not None else _origin(protocol="chat"),
             {"reasoning_details": [{"type": "reasoning.encrypted", "data": data}]},
             group_id,
             part,

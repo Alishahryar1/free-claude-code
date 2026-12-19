@@ -30,7 +30,7 @@ def test_claude_cli_prompt_when_available(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
     claude_bin = shutil.which(smoke_config.claude_bin)
-    if not claude_bin:
+    if claude_bin is None:
         pytest.skip(f"Claude CLI not found: {smoke_config.claude_bin}")
     models = smoke_config.provider_models()
     if not models:

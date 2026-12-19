@@ -391,7 +391,9 @@ async def test_cancelled_code_write_delivers_outcome_before_database_close(
     finally:
         release.set()
         await asyncio.gather(
-            writing, *([closing_task] if closing_task else []), return_exceptions=True
+            writing,
+            *([closing_task] if closing_task is not None else []),
+            return_exceptions=True,
         )
 
 

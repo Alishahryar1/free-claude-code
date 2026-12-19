@@ -80,7 +80,11 @@ class FakeCredentials(Credentials):
 def _token_provider(
     credentials: FakeCredentials | None = None,
 ) -> GoogleAccessTokenProvider:
-    value = credentials or FakeCredentials(token="access-token", expired=False)
+    value = (
+        credentials
+        if credentials is not None
+        else FakeCredentials(token="access-token", expired=False)
+    )
 
     def loader() -> Credentials:
         return value
@@ -98,7 +102,9 @@ def _provider(
         project_id=_PROJECT_ID,
         location=location,
         admission=immediate_admission(),
-        access_token_provider=token_provider or _token_provider(),
+        access_token_provider=token_provider
+        if token_provider is not None
+        else _token_provider(),
     )
 
 

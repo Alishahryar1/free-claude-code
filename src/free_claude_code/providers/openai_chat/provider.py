@@ -66,12 +66,16 @@ class OpenAIChatProvider(BaseProvider):
         self._base_url = config.base_url.rstrip("/")
         self._admission = admission
         self._owns_client = client is None
-        self._client = client or create_chat_client(
-            config,
-            base_url=self._base_url,
-            provider_name=self._provider_name,
-            default_headers=default_headers,
-            api_key_provider=api_key_provider,
+        self._client = (
+            client
+            if client is not None
+            else create_chat_client(
+                config,
+                base_url=self._base_url,
+                provider_name=self._provider_name,
+                default_headers=default_headers,
+                api_key_provider=api_key_provider,
+            )
         )
         self._chat = OpenAIChatTransport(
             client=self._client,

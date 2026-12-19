@@ -58,7 +58,7 @@ class DesktopController:
     ) -> None:
         self._supervisor = supervisor
         self._open_admin = open_admin
-        self._server_run = run_server or supervisor.run
+        self._server_run = run_server if run_server is not None else supervisor.run
         self._thread_lock = threading.Lock()
         self._server_thread: threading.Thread | None = None
         self._tray = tray_factory(self)

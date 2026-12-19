@@ -121,7 +121,8 @@ async def _drain(
     reasoning: ReasoningPolicy,
     request: MessagesRequest | None = None,
 ) -> None:
-    request = request or _request()
+    if request is None:
+        request = _request()
     _ = [
         frame
         async for event in provider.stream_messages(

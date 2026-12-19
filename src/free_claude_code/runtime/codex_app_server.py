@@ -67,7 +67,7 @@ class CodexAppServer:
         self._model_slugs = dict(model_slugs or {})
         self._fingerprints = dict(fingerprints or {})
         self._reasoning = dict(reasoning or {})
-        self._resources = resources or ExitStack()
+        self._resources = resources if resources is not None else ExitStack()
         self._protocol = CodexProtocol(self.generation)
         self._pending: dict[str, tuple[str, asyncio.Future[JsonObject]]] = {}
         self._requests: dict[str | int, NativePrompt] = {}
@@ -637,8 +637,13 @@ class CodexHarnessFactory:
     ) -> None:
         self._runtime, self._binary, self._env = runtime, binary, env
 
+    def _resolve_binary(self) -> str | None:
+        if self._binary is None or self._binary == "":
+            return shutil.which("codex")
+        return self._binary
+
     def availability(self) -> tuple[bool, str | None]:
-        if self._binary or shutil.which("codex"):
+        if self._resolve_binary() is not None:
             return True, None
         return False, "Codex is not installed. " + CODEX_INSTALL_HINT
 
@@ -655,7 +660,7 @@ class CodexHarnessFactory:
     async def prepare(
         self, model: str, reasoning_effort: str | None, mode: CodeMode
     ) -> _CodexSelection:
-        binary = self._binary or shutil.which("codex")
+        binary = self._resolve_binary()
         if binary is None:
             raise CodeUnavailableError("Codex is not installed. " + CODEX_INSTALL_HINT)
         snapshot = await self._runtime.wait_for_model_catalog(model)
@@ -700,7 +705,7 @@ class CodexHarnessFactory:
         )
 
     async def open_history(self, cwd: str, sink: EventSink) -> CodexAppServer:
-        binary = self._binary or shutil.which("codex")
+        binary = self._resolve_binary()
         if binary is None:
             raise CodeUnavailableError(
                 "Codex is needed to remove its native conversation. "

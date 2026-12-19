@@ -1,4 +1,3 @@
-import shutil
 from pathlib import Path
 
 import pytest
@@ -11,6 +10,7 @@ from smoke.lib.claude_cli_matrix import (
 )
 from smoke.lib.config import SmokeConfig
 from smoke.lib.e2e import SmokeServerDriver
+from smoke.lib.skips import require_claude_cli
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("openrouter_free_cli")]
 
@@ -21,9 +21,7 @@ def test_openrouter_free_cli_matrix_e2e(
     if not smoke_config.has_provider_configuration("open_router"):
         pytest.skip("missing_env: OPENROUTER_API_KEY is not configured")
 
-    claude_bin = shutil.which(smoke_config.claude_bin)
-    if not claude_bin:
-        pytest.skip(f"missing_env: Claude CLI not found: {smoke_config.claude_bin}")
+    claude_bin = require_claude_cli(smoke_config.claude_bin)
 
     provider_models = smoke_config.openrouter_free_cli_models()
     if not provider_models:

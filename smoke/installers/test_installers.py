@@ -5281,7 +5281,7 @@ def _prepare_opencode_upgrade(
     directory: Path | None = None,
 ) -> Path:
     windows = isinstance(harness, PowerShellHarness)
-    binary = (directory or harness.bin_dir) / (
+    binary = (directory if directory is not None else harness.bin_dir) / (
         "opencode.cmd" if windows else "opencode"
     )
     state = harness.root / "opencode-version.txt"

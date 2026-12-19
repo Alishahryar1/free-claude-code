@@ -44,7 +44,8 @@ def manager_for(
     settings: Settings | None = None,
     model_catalog_publisher: ModelCatalogPublisher | None = None,
 ) -> ProviderRuntimeManager:
-    settings = settings or Settings()
+    if settings is None:
+        settings = Settings()
     all_providers = {
         "nvidia_nim": CatalogProvider(frozenset({ProviderModelInfo("cloud-model")})),
         **{name: CatalogProvider(ConnectionError()) for name in LOCAL_IDS},

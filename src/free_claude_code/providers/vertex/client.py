@@ -60,7 +60,9 @@ class VertexProvider(GoogleOpenAIProvider):
         base_url = vertex_openai_base_url(self._project_id, self._location)
         self._models_url = vertex_publisher_models_url(self._location)
         self._access_token_provider = (
-            access_token_provider or GoogleAccessTokenProvider(proxy=config.proxy)
+            access_token_provider
+            if access_token_provider is not None
+            else GoogleAccessTokenProvider(proxy=config.proxy)
         )
         self._model_list_client = httpx.AsyncClient(
             proxy=config.proxy,

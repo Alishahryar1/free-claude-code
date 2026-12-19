@@ -95,7 +95,9 @@ class CopilotAuthManager:
         login_flow: LoginFlow = device_login,
         login_timeout_s: float = LOGIN_TIMEOUT_SECONDS,
     ) -> None:
-        self._state_path = state_path or github_copilot_auth_path()
+        self._state_path = (
+            state_path if state_path is not None else github_copilot_auth_path()
+        )
         self._runtime_factory = runtime_factory
         self._login_flow = login_flow
         self._login_timeout_s = login_timeout_s

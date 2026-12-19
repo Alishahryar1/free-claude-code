@@ -40,7 +40,10 @@ def build_cline_config(
         raise ValueError("Cline requires at least one routable FCC model")
 
     timestamp = (
-        (now or datetime.now(UTC)).astimezone(UTC).isoformat().replace("+00:00", "Z")
+        (now if now is not None else datetime.now(UTC))
+        .astimezone(UTC)
+        .isoformat()
+        .replace("+00:00", "Z")
     )
     provider_settings: JsonObject = {
         "provider": CLINE_PROVIDER_ID,
