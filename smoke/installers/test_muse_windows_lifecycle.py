@@ -3,13 +3,13 @@
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
+from smoke.installers.support import POWERSHELLS
 from tests.wire_payload import decode_object, object_payload, string_payload
 
 pytestmark = pytest.mark.skipif(
@@ -20,17 +20,6 @@ pytestmark = pytest.mark.skipif(
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
-
-
-def _powershells() -> tuple[str, ...]:
-    return tuple(
-        executable
-        for name in ("powershell", "pwsh")
-        if (executable := shutil.which(name)) is not None
-    )
-
-
-POWERSHELLS = _powershells()
 
 
 @pytest.fixture(autouse=True)
@@ -134,8 +123,14 @@ def _resolve_artifact(
     manifest: JsonObject | None = None,
     architecture: str = "X64",
 ) -> subprocess.CompletedProcess[str]:
-    channel_json = json.dumps(channel or _channel(), separators=(",", ":"))
-    manifest_json = json.dumps(manifest or _manifest(), separators=(",", ":"))
+    channel_json = json.dumps(
+        _channel() if channel is None or len(channel) == 0 else channel,
+        separators=(",", ":"),
+    )
+    manifest_json = json.dumps(
+        _manifest() if manifest is None or len(manifest) == 0 else manifest,
+        separators=(",", ":"),
+    )
     return _run_installer_functions(
         powershell,
         f"""$channel = ConvertFrom-Json {_ps_literal(channel_json)}
@@ -810,7 +805,9 @@ def _create_managed_install(
     executable.parent.mkdir(parents=True)
     _ = executable.write_bytes(payload)
     _ = record_path.write_text(
-        json.dumps(record or _owner_record(payload)),
+        json.dumps(
+            _owner_record(payload) if record is None or len(record) == 0 else record
+        ),
         encoding="utf-8",
     )
     residue_id = "0123456789abcdef0123456789abcdef"

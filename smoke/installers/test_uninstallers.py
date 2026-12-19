@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from smoke.installers.support import POWERSHELL_PARAMS, powershell_id, write_executable
+
 FCC_COMMANDS = (
     "fcc-desktop",
     "fcc-server",
@@ -29,17 +31,6 @@ FCC_COMMANDS = (
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
-
-
-def _write_executable(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _ = path.write_text(text, encoding="utf-8")
-    path.chmod(0o755)
-
-
-def _powershells() -> tuple[str, ...]:
-    candidates = (shutil.which("pwsh"), shutil.which("powershell"))
-    return tuple(dict.fromkeys(path for path in candidates if path is not None))
 
 
 def _create_windows_shortcut(
@@ -114,7 +105,7 @@ class PosixUninstallHarness:
     def use_process_list_fallback(self, process_line: str) -> None:
         fallback_bin = self.home.parent / "fallback-bin"
         fallback_bin.mkdir()
-        _write_executable(
+        write_executable(
             fallback_bin / "ps",
             """#!/bin/sh
 printf '%s\n' "$FCC_PS_OUTPUT"
@@ -123,7 +114,7 @@ printf '%s\n' "$FCC_PS_OUTPUT"
         awk = shutil.which("awk", path=self.env["PATH"])
         if awk is None:
             pytest.skip("awk is required for the POSIX process fallback scenario")
-        _write_executable(
+        write_executable(
             fallback_bin / "awk",
             '#!/bin/sh\nexec "$FCC_TEST_AWK" "$@"\n',
         )
@@ -146,8 +137,8 @@ def posix_uninstall_harness(tmp_path: Path) -> PosixUninstallHarness:
         path.mkdir(parents=True)
     _ = (fcc_home / "config.json").write_text("{}", encoding="utf-8")
     for name in FCC_COMMANDS:
-        _write_executable(tool_bin / name, "#!/bin/sh\nexit 0\n")
-    _write_executable(
+        write_executable(tool_bin / name, "#!/bin/sh\nexit 0\n")
+    write_executable(
         tool_bin / "fcc-doctor",
         """#!/bin/sh
 echo "doctor:$*" >> "$CALL_LOG"
@@ -164,16 +155,16 @@ echo "Disconnected recognized FCC editor/app integrations."
 """,
     )
 
-    _write_executable(bin_dir / "claude", "#!/bin/sh\nexit 0\n")
-    _write_executable(bin_dir / "codex", "#!/bin/sh\nexit 0\n")
-    _write_executable(bin_dir / "pi", "#!/bin/sh\nexit 0\n")
-    _write_executable(bin_dir / "opencode", "#!/bin/sh\nexit 0\n")
-    _write_executable(bin_dir / "cline", "#!/bin/sh\nexit 0\n")
-    _write_executable(bin_dir / "hermes", "#!/bin/sh\nexit 0\n")
-    _write_executable(bin_dir / "dsh", "#!/bin/sh\nexit 0\n")
-    _write_executable(bin_dir / "grok", "#!/bin/sh\nexit 0\n")
-    _write_executable(bin_dir / "muse", "#!/bin/sh\nexit 0\n")
-    _write_executable(bin_dir / "aider", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "claude", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "codex", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "pi", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "opencode", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "cline", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "hermes", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "dsh", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "grok", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "muse", "#!/bin/sh\nexit 0\n")
+    write_executable(bin_dir / "aider", "#!/bin/sh\nexit 0\n")
     hermes_state = home / ".hermes" / "sessions" / "state.json"
     hermes_state.parent.mkdir(parents=True)
     _ = hermes_state.write_text('{"native": true}\n', encoding="utf-8")
@@ -188,7 +179,7 @@ echo "Disconnected recognized FCC editor/app integrations."
     _ = muse_state.write_text('{"native": true}\n', encoding="utf-8")
     aider_state = home / ".aider.conf.yml"
     _ = aider_state.write_text("model: native\n", encoding="utf-8")
-    _write_executable(
+    write_executable(
         bin_dir / "pgrep",
         """#!/bin/sh
 [ -n "${FCC_RUNNING_COMMAND:-}" ] || exit 1
@@ -198,7 +189,7 @@ case "$*" in
 esac
 """,
     )
-    _write_executable(
+    write_executable(
         bin_dir / "uv",
         """#!/bin/sh
 echo "uv:$*" >> "$CALL_LOG"
@@ -228,7 +219,7 @@ fi
 exit 43
 """,
     )
-    _write_executable(
+    write_executable(
         bin_dir / "rm",
         """#!/bin/sh
 echo "rm:$*" >> "$CALL_LOG"
@@ -239,7 +230,7 @@ fi
 exec /bin/rm "$@"
 """,
     )
-    _write_executable(
+    write_executable(
         bin_dir / "uname",
         """#!/bin/sh
 printf '%s\n' "$FAKE_UNAME"
@@ -613,11 +604,7 @@ class PowerShellUninstallHarness:
             (self.tool_bin / f"{name}.cmd").unlink(missing_ok=True)
 
 
-def _powershell_id(path: str | None) -> str:
-    return Path(path).name if path is not None else "unavailable"
-
-
-@pytest.fixture(params=_powershells() or (None,), ids=_powershell_id)
+@pytest.fixture(params=POWERSHELL_PARAMS, ids=powershell_id)
 def powershell_uninstall_harness(
     tmp_path: Path,
     request: pytest.FixtureRequest,
