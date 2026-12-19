@@ -39,7 +39,7 @@ from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
-from free_claude_code.providers.endpoint_types import EndpointContext, HttpEndpoint
+from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.open_router import OpenRouterProvider
 from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
@@ -188,7 +188,6 @@ class HistorySend(Protocol):
         model: str = "requested",
         continuation: ContinuationSeed | None = None,
         reasoning: ReasoningPolicy | None = None,
-        endpoint_context: EndpointContext | None = None,
     ) -> AsyncIterator[StreamOutput]: ...
 
 
@@ -376,7 +375,6 @@ async def history_harness(
         model: str = "requested",
         continuation: ContinuationSeed | None = None,
         reasoning: ReasoningPolicy | None = None,
-        endpoint_context: EndpointContext | None = None,
     ) -> AsyncIterator[StreamOutput]:
         if reasoning is None:
             reasoning = (
@@ -390,46 +388,26 @@ async def history_harness(
             reasoning=reasoning,
             continuation=continuation,
         )
-        endpoint = (
-            endpoint_context if endpoint_context is not None else messages_endpoint
-        )
         if wire == "responses":
             responses_request = OpenAIResponsesRequest.model_validate(
                 {"model": model, "input": history, "tools": tools}
             )
             if isinstance(provider, AnthropicMessagesTransport):
-                assert endpoint is not None
+                assert messages_endpoint is not None
                 return provider.stream_responses(
-                    responses_request, call, endpoint_context=endpoint
+                    responses_request, call, endpoint_context=messages_endpoint
                 )
-            if isinstance(provider, OpenAIResponsesTransport):
-                return provider.stream_responses(
-                    responses_request, call, endpoint_context=endpoint
-                )
-            if endpoint is None:
-                return provider.stream_responses(responses_request, call)
-            # Chat providers own their endpoint; a test context goes to the transport.
-            return provider._chat.stream_responses(
-                responses_request, call, endpoint_context=endpoint
-            )
+            return provider.stream_responses(responses_request, call)
 
         messages_request = MessagesRequest.model_validate(
             {"model": model, "messages": history, "tools": tools}
         )
         if isinstance(provider, AnthropicMessagesTransport):
-            assert endpoint is not None
+            assert messages_endpoint is not None
             return provider.stream_messages(
-                messages_request, call, endpoint_context=endpoint
+                messages_request, call, endpoint_context=messages_endpoint
             )
-        if isinstance(provider, OpenAIResponsesTransport):
-            return provider.stream_messages(
-                messages_request, call, endpoint_context=endpoint
-            )
-        if endpoint is None:
-            return provider.stream_messages(messages_request, call)
-        return provider._chat.stream_messages(
-            messages_request, call, endpoint_context=endpoint
-        )
+        return provider.stream_messages(messages_request, call)
 
     try:
         yield stream, bodies, provider

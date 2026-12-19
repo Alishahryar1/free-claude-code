@@ -20,7 +20,6 @@ from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.endpoint_types import EndpointContext
-from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from tests.api.test_delivered_stream_recovery import (
     after_text,
     public_text,
@@ -154,13 +153,9 @@ async def test_zero_call_final_candidate_keeps_published_response_identity(
         history_harness(
             protocol,
             lambda _: (503, {"type": "server_error", "message": "Unavailable"}),
-            max_attempts=1,
-        ) as (last, last_bodies, provider),
+            admission=admission,
+        ) as (last, last_bodies, _),
     ):
-        transport = (
-            provider._chat if isinstance(provider, OpenAIChatProvider) else provider
-        )
-        transport._admission = admission
         warmup = last(
             "responses",
             [{"role": "user", "content": "earlier request"}],

@@ -18,7 +18,10 @@ from free_claude_code.core.openai_responses.native import build_native_responses
 from free_claude_code.core.openai_responses.provider_input import (
     build_responses_provider_request,
 )
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import (
+    ProviderAdmission,
+    ProviderAdmissionController,
+)
 from free_claude_code.providers.openai_chat import (
     NO_REASONING,
     OpenAIChatBehavior,
@@ -36,24 +39,32 @@ from tests.providers.responses_support import responses_sse
 
 
 def make_chat_transport(
-    client: AsyncOpenAI, *, validate: PreparedBodyValidator | None = None
+    client: AsyncOpenAI,
+    *,
+    validate: PreparedBodyValidator | None = None,
+    admission: ProviderAdmission | None = None,
+    endpoint_transport: httpx2.AsyncBaseTransport | None = None,
+    profile: OpenAIChatProfile | None = None,
 ) -> OpenAIChatTransport:
-    return OpenAIChatTransport(
-        client=client,
-        validate_prepared_body=validate,
-        admission=ProviderAdmissionController(
+    if admission is None:
+        admission = ProviderAdmissionController(
             provider_name="TEST",
             rate_limit=100,
             rate_window=1,
             max_concurrency=1,
             max_attempts=1,
-        ),
-        behavior=OpenAIChatBehavior(
-            OpenAIChatProfile(
-                OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.REASONING_CONTENT),
-                NO_REASONING,
-            )
-        ),
+        )
+    if profile is None:
+        profile = OpenAIChatProfile(
+            OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.REASONING_CONTENT),
+            NO_REASONING,
+        )
+    return OpenAIChatTransport(
+        client=client,
+        validate_prepared_body=validate,
+        admission=admission,
+        endpoint_transport=endpoint_transport,
+        behavior=OpenAIChatBehavior(profile),
         read_timeout_s=2,
         log_raw_sse_events=False,
         log_api_error_tracebacks=False,

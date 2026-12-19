@@ -42,7 +42,6 @@ from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.openai_chat import (
     NamedEffortReasoning,
     OpenAIChatProfile,
-    OpenAIChatProvider,
     OpenAIChatRequestPolicy,
     OpenAIChatTransport,
 )
@@ -52,9 +51,9 @@ from tests.api.test_hidden_stream_retries import delivered
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.admission_support import trace_events
+from tests.providers.chat_support import make_chat_transport
 from tests.providers.history_support import events_for
 from tests.providers.messages_support import messages_events, messages_transport
-from tests.providers.support import make_provider_config
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -148,7 +147,6 @@ async def _transport(
         status, headers, wire = scripted_reply(request.content)
         return httpx2.Response(status, headers=headers, stream=wire)
 
-    chat_provider: OpenAIChatProvider | None = None
     if protocol == "messages":
         client = httpx.AsyncClient(transport=httpx.MockTransport(messages_reply))
         provider = messages_transport(client, admission)
@@ -169,8 +167,7 @@ async def _transport(
                 endpoint_transport=pool,
             )
         else:
-            chat_provider = OpenAIChatProvider(
-                make_provider_config(None, "https://provider.invalid/v1/"),
+            provider = make_chat_transport(
                 profile=OpenAIChatProfile(
                     OpenAIChatRequestPolicy(
                         "TEST", ReasoningReplayMode.REASONING_CONTENT
@@ -182,12 +179,9 @@ async def _transport(
                 client=client,
                 endpoint_transport=pool,
             )
-            provider = chat_provider._chat
     try:
         yield provider, endpoint, bodies, wires, admission
     finally:
-        if chat_provider is not None:
-            await chat_provider.cleanup()
         if isinstance(client, httpx.AsyncClient):
             await client.aclose()
         else:

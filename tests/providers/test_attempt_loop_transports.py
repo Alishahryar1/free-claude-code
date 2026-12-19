@@ -6,12 +6,14 @@ see: upstream requests, admission outcomes, raised failures and traces.
 
 import json
 from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
 from typing import Never
 
 import httpx
 import pytest
 
 from free_claude_code.config.provider_catalog import GEMINI_DEFAULT_BASE
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
@@ -28,6 +30,7 @@ from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
 from tests.providers.admission_support import attempt_outcomes, trace_events
+from tests.providers.chat_support import make_chat_transport
 from tests.providers.gemini_support import (
     drain_gemini,
     gemini_provider,
@@ -35,6 +38,8 @@ from tests.providers.gemini_support import (
     messages_ingress,
 )
 from tests.providers.history_support import history_harness
+from tests.providers.messages_support import messages_transport
+from tests.providers.responses_support import responses_client, responses_transport
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.wire_payload import decode_object, object_payload
 
@@ -133,15 +138,34 @@ async def test_endpoint_failure_opens_no_attempt(
     protocol: str, traces: list[TraceFields]
 ) -> None:
     context = _UnreachableEndpoint()
-    async with history_harness(
-        protocol,
-        lambda _bodies: (200, text_events(protocol, "hi")),
-        max_attempts=2,
-    ) as (send, bodies, _):
-        status = await _drain(send("messages", HISTORY, endpoint_context=context))
+
+    def unexpected_request(_request: object) -> Never:
+        pytest.fail("An unavailable endpoint must fail before sending a request")
+
+    admission = immediate_admission(max_attempts=2)
+    async with AsyncExitStack() as stack:
+        if protocol == "messages":
+            client = await stack.enter_async_context(
+                httpx.AsyncClient(transport=httpx.MockTransport(unexpected_request))
+            )
+            transport = messages_transport(client, admission)
+        else:
+            sdk = await stack.enter_async_context(responses_client(unexpected_request))
+            transport = (
+                make_chat_transport(sdk, admission=admission)
+                if protocol == "chat"
+                else responses_transport(sdk, admission=admission)
+            )
+        request = MessagesRequest.model_validate(
+            {"model": "requested", "messages": HISTORY}
+        )
+        status = await _drain(
+            transport.stream_messages(
+                request, provider_call("public-alias"), endpoint_context=context
+            )
+        )
 
     assert status == 503
-    assert bodies == []
     assert (context.calls, attempt_outcomes(traces)) == ENDPOINT_FAILURE
 
 
