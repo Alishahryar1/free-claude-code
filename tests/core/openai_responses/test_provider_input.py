@@ -241,7 +241,7 @@ def test_responses_provider_request_preserves_rich_tool_output_order() -> None:
                 },
                 {
                     "type": "input_text",
-                    "text": '{"type": "document", "title": "reference"}',
+                    "text": "[document omitted]",
                 },
                 {"type": "input_text", "text": "after"},
             ],

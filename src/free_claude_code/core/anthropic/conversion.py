@@ -34,6 +34,7 @@ from .tool_results import (
     ToolResultImage,
     ToolResultText,
     decompose_tool_result_content,
+    document_text,
 )
 from .utils import set_if_not_none
 
@@ -804,6 +805,9 @@ class AnthropicToOpenAIConverter:
             elif block_type == "image":
                 flush_tool_results()
                 content_parts.append(_openai_user_image_part(block))
+            elif block_type == "document":
+                flush_tool_results()
+                content_parts.append({"type": "text", "text": document_text(block)})
             elif block_type == "tool_result":
                 flush_content()
                 tool_results.append(_openai_chat_tool_result(block))

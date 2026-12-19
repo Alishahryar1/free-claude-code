@@ -39,15 +39,38 @@ def test_decompose_tool_result_preserves_unknown_siblings_as_text() -> None:
                     "url": "https://images.example.test/result.png",
                 },
             },
-            {"type": "document", "title": "café"},
+            {"type": "search_result", "title": "café"},
             7,
         ]
     )
 
     assert result.parts == (
         ToolResultImage("https://images.example.test/result.png"),
-        ToolResultText('{"type": "document", "title": "café"}'),
+        ToolResultText('{"type": "search_result", "title": "café"}'),
         ToolResultText("7"),
+    )
+
+
+def test_decompose_document_beside_image_is_text_without_raw_bytes() -> None:
+    result = decompose_tool_result_content(
+        [
+            {"type": "image", "source": {"type": "url", "url": "https://x.test/a.png"}},
+            {
+                "type": "document",
+                "source": {
+                    "type": "base64",
+                    "media_type": "application/pdf",
+                    "data": "JVBERi0x",
+                },
+            },
+            {"type": "document", "source": {"type": "text", "data": "notes"}},
+        ]
+    )
+
+    assert result.parts == (
+        ToolResultImage("https://x.test/a.png"),
+        ToolResultText("[document omitted: application/pdf]"),
+        ToolResultText("notes"),
     )
 
 
