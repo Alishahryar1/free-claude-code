@@ -15,7 +15,7 @@ from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
 from tests.api.support import create_test_app, runtime_for_app
-from tests.code_sessions_support import CodexPackets, FakeHarness, close_code_database
+from tests.code_sessions_support import CodexPackets, FakeHarness
 from tests.fixture_types import DatabaseFactory
 from tests.wire_payload import (
     array_payload,
@@ -33,10 +33,10 @@ async def code_api(
     database_factory: DatabaseFactory, tmp_path: Path
 ) -> AsyncIterator[tuple[httpx.AsyncClient, CodeService, FakeHarness, Path, FastAPI]]:
     harness = FakeHarness()
-    code = CodeService(
-        SQLiteCodeStore(database_factory(tmp_path / "code.db", tmp_path / "code.lock")),
-        harness,
+    store = SQLiteCodeStore(
+        database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
+    code = CodeService(store, harness)
     await code.start()
     app = create_test_app(code=code)
     try:
@@ -46,7 +46,7 @@ async def code_api(
             yield client, code, harness, tmp_path, app
     finally:
         await code.close()
-        await close_code_database(code)
+        await store.database.close()
         await runtime_for_app(app).close()
 
 

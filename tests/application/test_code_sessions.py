@@ -34,7 +34,6 @@ from tests.code_sessions_support import (
     FakeConnection,
     FakeHarness,
     FakeSelection,
-    close_code_database,
 )
 from tests.fixture_types import DatabaseFactory, ProgressChanges
 from tests.wire_payload import array_payload, object_payload
@@ -44,21 +43,25 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
-@pytest_asyncio.fixture
-async def code(
-    database_factory: DatabaseFactory, tmp_path: Path
-) -> AsyncIterator[tuple[CodeService, FakeHarness, Path]]:
-    harness = FakeHarness()
-    store = SQLiteCodeStore(
+@pytest.fixture
+def code_store(database_factory: DatabaseFactory, tmp_path: Path) -> SQLiteCodeStore:
+    return SQLiteCodeStore(
         database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
-    service = CodeService(store, harness)
+
+
+@pytest_asyncio.fixture
+async def code(
+    code_store: SQLiteCodeStore, tmp_path: Path
+) -> AsyncIterator[tuple[CodeService, FakeHarness, Path]]:
+    harness = FakeHarness()
+    service = CodeService(code_store, harness)
     await service.start()
     try:
         yield service, harness, tmp_path
     finally:
         await service.close()
-        await close_code_database(service)
+        await code_store.database.close()
 
 
 async def session_for(code: tuple[CodeService, FakeHarness, Path]) -> CodeSession:
@@ -68,18 +71,20 @@ async def session_for(code: tuple[CodeService, FakeHarness, Path]) -> CodeSessio
 
 @pytest.mark.asyncio
 async def test_history_pages_do_not_create_execution_owners(
-    code: tuple[CodeService, FakeHarness, Path], monkeypatch: pytest.MonkeyPatch
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service, harness, directory = code
-    session = await service._store.create(
+    session = await code_store.create(
         CodeSession(id=new_id(), cwd=str(directory), model=harness.model)
     )
     run = CodeRun(id=new_id(), session_id=session.id, text="old", model=harness.model)
     user = CodeItem(
         id=run.id, run_id=run.id, session_id=session.id, sequence=1, kind="user"
     )
-    session, run = await service._store.admit_run(session, run, user, session.revision)
-    await service._store.save_progress(
+    session, run = await code_store.admit_run(session, run, user, session.revision)
+    await code_store.save_progress(
         session,
         session.revision,
         run=run.model_copy(update={"status": "completed"}),
@@ -97,10 +102,10 @@ async def test_history_pages_do_not_create_execution_owners(
         ),
     )
     monkeypatch.setattr(
-        service._store, "items", AsyncMock(side_effect=AssertionError("full history"))
+        code_store, "items", AsyncMock(side_effect=AssertionError("full history"))
     )
     monkeypatch.setattr(
-        service._store, "runs", AsyncMock(side_effect=AssertionError("all runs"))
+        code_store, "runs", AsyncMock(side_effect=AssertionError("all runs"))
     )
     page = await service.get_detail(session.id)
     assert len(page.items) == 50
@@ -142,6 +147,7 @@ async def test_completed_turn_releases_bodies_but_keeps_connection(
 @pytest.mark.asyncio
 async def test_many_turns_release_history_and_preserve_prompt_receipts(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
 ) -> None:
     service, harness, _ = code
     session = await session_for(code)
@@ -188,23 +194,25 @@ async def test_many_turns_release_history_and_preserve_prompt_receipts(
         )
         assert receipt.response_id == response_id
     assert not service._owners[session.id].state.prompts
-    all_items = await service._store.items(session.id, None, None)
+    all_items = await code_store.items(session.id, None, None)
     assert [item.sequence for item in all_items] == list(range(1, 61))
 
 
 @pytest.mark.asyncio
 async def test_cold_history_gate_serializes_owner_creation_without_blocking_other_sessions(
-    code: tuple[CodeService, FakeHarness, Path], monkeypatch: pytest.MonkeyPatch
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service, harness, directory = code
     sessions = [
-        await service._store.create(
+        await code_store.create(
             CodeSession(id=new_id(), cwd=str(directory), model=harness.model)
         )
         for _ in range(2)
     ]
     entered, release = asyncio.Event(), asyncio.Event()
-    read = service._store.read_history
+    read = code_store.read_history
 
     async def gated_read(
         session_id: str, before: tuple[int, int] | None, include_item_ids: Sequence[str]
@@ -214,7 +222,7 @@ async def test_cold_history_gate_serializes_owner_creation_without_blocking_othe
             await release.wait()
         return await read(session_id, before, include_item_ids)
 
-    monkeypatch.setattr(service._store, "read_history", gated_read)
+    monkeypatch.setattr(code_store, "read_history", gated_read)
     reading = asyncio.create_task(service.get_detail(sessions[0].id))
     await entered.wait()
     changing = asyncio.create_task(
@@ -245,25 +253,27 @@ async def test_cold_history_gate_serializes_owner_creation_without_blocking_othe
 
 @pytest.mark.asyncio
 async def test_execution_seed_resumes_sequence_without_hydrating_old_transcript(
-    code: tuple[CodeService, FakeHarness, Path], monkeypatch: pytest.MonkeyPatch
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service, harness, directory = code
-    session = await service._store.create(
+    session = await code_store.create(
         CodeSession(id=new_id(), cwd=str(directory), model=harness.model)
     )
     run = CodeRun(id=new_id(), session_id=session.id, text="old", model=harness.model)
     item = CodeItem(
         id=run.id, run_id=run.id, session_id=session.id, sequence=900, kind="user"
     )
-    session, run = await service._store.admit_run(session, run, item, session.revision)
-    await service._store.save_progress(
+    session, run = await code_store.admit_run(session, run, item, session.revision)
+    await code_store.save_progress(
         session, session.revision, run=run.model_copy(update={"status": "completed"})
     )
     monkeypatch.setattr(
-        service._store, "items", AsyncMock(side_effect=AssertionError("full history"))
+        code_store, "items", AsyncMock(side_effect=AssertionError("full history"))
     )
     monkeypatch.setattr(
-        service._store, "prompts", AsyncMock(side_effect=AssertionError("all prompts"))
+        code_store, "prompts", AsyncMock(side_effect=AssertionError("all prompts"))
     )
     await service.send(
         session.id, new_id(), session.revision, "Next", expected_epoch=service.epoch
@@ -446,7 +456,9 @@ async def test_pending_child_review_outside_page_keeps_its_run_and_history_curso
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ownership", ["notification", "metadata"])
 async def test_owned_child_reviews_and_warnings_reach_saved_parent_transcript(
-    code: tuple[CodeService, FakeHarness, Path], ownership: str
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
+    ownership: str,
 ) -> None:
     service, harness, _ = code
     session = await session_for(code)
@@ -490,7 +502,7 @@ async def test_owned_child_reviews_and_warnings_reach_saved_parent_transcript(
         "threadId": "grandchild",
         "message": "Native warning",
     }
-    assert await service._store.items(session.id, None, None) == detail.items
+    assert await code_store.items(session.id, None, None) == detail.items
     assert require_present(detail.run).status == "running"
 
 
@@ -589,6 +601,7 @@ async def test_child_review_stays_with_first_entry_after_next_turn_begins(
 async def test_pending_child_review_becomes_unavailable_when_idle_connection_ends(
     database_factory: DatabaseFactory,
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
     closure: str,
 ) -> None:
     service, harness, directory = code
@@ -621,7 +634,7 @@ async def test_pending_child_review_becomes_unavailable_when_idle_connection_end
         assert detail.active_review_ids == ()
         assert require_present(detail.run).status == "completed"
         await service.close()
-        await close_code_database(service)
+        await code_store.database.close()
         restarted = CodeService(
             SQLiteCodeStore(
                 database_factory(directory / "code.db", directory / "code.lock")
@@ -794,6 +807,7 @@ async def test_invalid_mode_is_rejected_without_changing_session(
 @pytest.mark.asyncio
 async def test_native_defaults_are_saved_before_input_and_preserved_on_resume(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
 ) -> None:
     service, harness, _ = code
     session = await session_for(code)
@@ -806,7 +820,7 @@ async def test_native_defaults_are_saved_before_input_and_preserved_on_resume(
         session.id, new_id(), session.revision, "first", expected_epoch=service.epoch
     )
     await asyncio.wait_for(harness.started.wait(), 3)
-    saved = await service._store.get_session(session.id)
+    saved = await code_store.get_session(session.id)
     assert saved.native_permission_defaults == original
     assert harness.connections[0].defaults == [original]
     await harness.connections[0].finish("turn-1")
@@ -828,11 +842,13 @@ async def test_native_defaults_are_saved_before_input_and_preserved_on_resume(
 
 @pytest.mark.asyncio
 async def test_failure_saving_native_defaults_never_submits_input(
-    code: tuple[CodeService, FakeHarness, Path], monkeypatch: pytest.MonkeyPatch
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service, harness, _ = code
     session = await session_for(code)
-    save = service._store.save_progress
+    save = code_store.save_progress
 
     async def reject_defaults(
         session: CodeSession, revision: int, **kwargs: Unpack[ProgressChanges]
@@ -841,20 +857,22 @@ async def test_failure_saving_native_defaults_never_submits_input(
             raise CodeUnavailableError("Unable to save permission defaults")
         await save(session, revision, **kwargs)
 
-    monkeypatch.setattr(service._store, "save_progress", reject_defaults)
+    monkeypatch.setattr(code_store, "save_progress", reject_defaults)
     await service.send(
         session.id, new_id(), session.revision, "first", expected_epoch=service.epoch
     )
     await asyncio.wait_for(service.wait_idle(session.id), 3)
     assert not any(connection.inputs for connection in harness.connections)
     assert not (
-        require_present(await service._store.latest_run(session.id))
+        require_present(await code_store.latest_run(session.id))
     ).submission_started
 
 
 @pytest.mark.asyncio
 async def test_native_reviews_and_notices_keep_identity_order_and_survive_restart(
-    database_factory: DatabaseFactory, code: tuple[CodeService, FakeHarness, Path]
+    database_factory: DatabaseFactory,
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
 ) -> None:
     service, harness, directory = code
     session = await session_for(code)
@@ -921,7 +939,7 @@ async def test_native_reviews_and_notices_keep_identity_order_and_survive_restar
     assert require_present(detail.run).status == "completed"
     assert detail.items[-1].text == "Native warning"
     await service.close()
-    await close_code_database(service)
+    await code_store.database.close()
     restarted = CodeService(
         SQLiteCodeStore(
             database_factory(directory / "code.db", directory / "code.lock")
@@ -1054,7 +1072,9 @@ async def test_failed_outcome_is_durable_once_after_partial_output_and_older_pag
 
 @pytest.mark.asyncio
 async def test_retry_notice_does_not_finish_run_and_stale_error_is_ignored(
-    database_factory: DatabaseFactory, code: tuple[CodeService, FakeHarness, Path]
+    database_factory: DatabaseFactory,
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
 ) -> None:
     service, harness, directory = code
     session = await session_for(code)
@@ -1105,7 +1125,7 @@ async def test_retry_notice_does_not_finish_run_and_stale_error_is_ignored(
     assert require_present((await service.get_detail(session.id)).run).error is None
     detail = await service.get_detail(session.id)
     await service.close()
-    await close_code_database(service)
+    await code_store.database.close()
     restarted = CodeService(
         SQLiteCodeStore(
             database_factory(directory / "code.db", directory / "code.lock")
@@ -1348,16 +1368,14 @@ async def test_storage_start_failure_is_isolated_to_code(
         async def start(self) -> Never:
             raise CodeUnavailableError("Code disk unavailable")
 
-    service = CodeService(
-        BrokenStore(database_factory(tmp_path / "code.db", tmp_path / "code.lock")),
-        FakeHarness(),
-    )
+    store = BrokenStore(database_factory(tmp_path / "code.db", tmp_path / "code.lock"))
+    service = CodeService(store, FakeHarness())
     try:
         await service.start()
         assert service.availability() == (False, "Code disk unavailable")
     finally:
         await service.close()
-        await close_code_database(service)
+        await store.database.close()
 
 
 @pytest.mark.asyncio
@@ -1382,6 +1400,7 @@ async def test_shutdown_settles_run_when_native_interrupt_never_acknowledges(
 @pytest.mark.asyncio
 async def test_storage_failure_retires_native_work_even_with_pending_prompt(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1399,7 +1418,7 @@ async def test_storage_failure_retires_native_work_even_with_pending_prompt(
     async def fail_save(*args: object, **kwargs: object) -> Never:
         raise error
 
-    monkeypatch.setattr(service._store, "save_progress", fail_save)
+    monkeypatch.setattr(code_store, "save_progress", fail_save)
     await connection.text("turn-1", "text", "unsaved", complete=True)
     await asyncio.wait_for(service.wait_idle(session.id), 3)
     assert connection.closed
@@ -1421,6 +1440,7 @@ async def test_storage_failure_retires_native_work_even_with_pending_prompt(
 @pytest.mark.asyncio
 async def test_shutdown_storage_read_failure_logs_original_cause(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1431,7 +1451,7 @@ async def test_shutdown_storage_read_failure_logs_original_cause(
     )
     await harness.started.wait()
     error = CodeUnavailableError("Cannot read run during shutdown")
-    monkeypatch.setattr(service._store, "get_run", AsyncMock(side_effect=error))
+    monkeypatch.setattr(code_store, "get_run", AsyncMock(side_effect=error))
 
     await service.close()
 
@@ -1448,6 +1468,7 @@ async def test_shutdown_storage_read_failure_logs_original_cause(
 @pytest.mark.parametrize("conflict", [False, True])
 async def test_delete_before_first_run_logs_only_terminal_storage_failure(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     conflict: bool,
@@ -1459,13 +1480,13 @@ async def test_delete_before_first_run_logs_only_terminal_storage_failure(
         if conflict
         else CodeUnavailableError("Cannot save deletion")
     )
-    save = service._store.save_progress
-    monkeypatch.setattr(service._store, "save_progress", AsyncMock(side_effect=error))
+    save = code_store.save_progress
+    monkeypatch.setattr(code_store, "save_progress", AsyncMock(side_effect=error))
 
     with pytest.raises(type(error)):
         await service.delete_session(session.id, session.revision)
     if conflict:
-        monkeypatch.setattr(service._store, "save_progress", save)
+        monkeypatch.setattr(code_store, "save_progress", save)
         assert (await service.get_detail(session.id)).session == session
     else:
         await asyncio.wait_for(service.wait_idle(session.id), 3)
@@ -1482,11 +1503,13 @@ async def test_delete_before_first_run_logs_only_terminal_storage_failure(
 
 @pytest.mark.asyncio
 async def test_same_send_id_in_two_sessions_has_independent_receipts(
-    code: tuple[CodeService, FakeHarness, Path], monkeypatch: pytest.MonkeyPatch
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service, harness, _ = code
     first, second = await session_for(code), await session_for(code)
-    original = service._store.get_run
+    original = code_store.get_run
     looked_up = 0
     barrier = asyncio.Event()
 
@@ -1499,7 +1522,7 @@ async def test_same_send_id_in_two_sessions_has_independent_receipts(
         await barrier.wait()
         return result
 
-    monkeypatch.setattr(service._store, "get_run", simultaneous_lookup)
+    monkeypatch.setattr(code_store, "get_run", simultaneous_lookup)
     operation = new_id()
     outcomes = await asyncio.gather(
         *(
@@ -1573,16 +1596,18 @@ async def test_lost_native_delete_ack_reconciles_without_repeating_delete(
 
 @pytest.mark.asyncio
 async def test_local_delete_commit_failure_keeps_fence_and_can_reconcile(
-    code: tuple[CodeService, FakeHarness, Path], monkeypatch: pytest.MonkeyPatch
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service, harness, _ = code
     session = await idle_native(code)
-    original = service._store.delete
+    original = code_store.delete
 
     async def failing_delete(session_id: object) -> Never:
         raise CodeUnavailableError("Delete commit failed")
 
-    monkeypatch.setattr(service._store, "delete", failing_delete)
+    monkeypatch.setattr(code_store, "delete", failing_delete)
     await service.delete_session(session.id, session.revision)
     await asyncio.wait_for(service.wait_idle(session.id), 3)
     detail = await service.get_detail(session.id)
@@ -1596,7 +1621,7 @@ async def test_local_delete_commit_failure_keeps_fence_and_can_reconcile(
             "late",
             expected_epoch=service.epoch,
         )
-    monkeypatch.setattr(service._store, "delete", original)
+    monkeypatch.setattr(code_store, "delete", original)
     await service.delete_session(session.id, detail.session.revision)
     await service.wait_idle(session.id)
     assert (await service.list_sessions()).sessions == ()
@@ -1669,7 +1694,9 @@ async def test_creation_identity_received_during_cleanup_is_saved(
 
 @pytest.mark.asyncio
 async def test_failed_stop_persistence_closes_work_without_waiting_for_more_output(
-    code: tuple[CodeService, FakeHarness, Path], monkeypatch: pytest.MonkeyPatch
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service, harness, _ = code
     session = await session_for(code)
@@ -1685,7 +1712,7 @@ async def test_failed_stop_persistence_closes_work_without_waiting_for_more_outp
     async def failed_save(*args: object, **kwargs: object) -> Never:
         raise CodeUnavailableError("Disk failed")
 
-    monkeypatch.setattr(service._store, "save_progress", failed_save)
+    monkeypatch.setattr(code_store, "save_progress", failed_save)
     with pytest.raises(CodeUnavailableError):
         await service.stop(session.id, run.id)
     await asyncio.wait_for(service.wait_idle(session.id), 3)
@@ -1877,7 +1904,8 @@ async def test_restart_preserves_receipt_and_does_not_replay_input(
 ) -> None:
     harness = FakeHarness()
     database, lock = tmp_path / "code.db", tmp_path / "code.lock"
-    first = CodeService(SQLiteCodeStore(database_factory(database, lock)), harness)
+    first_store = SQLiteCodeStore(database_factory(database, lock))
+    first = CodeService(first_store, harness)
     await first.start()
     session = await first.create_session(new_id(), str(tmp_path))
     run = await first.send(
@@ -1885,8 +1913,9 @@ async def test_restart_preserves_receipt_and_does_not_replay_input(
     )
     await harness.started.wait()
     await first.close()
-    await close_code_database(first)
-    second = CodeService(SQLiteCodeStore(database_factory(database, lock)), harness)
+    await first_store.database.close()
+    second_store = SQLiteCodeStore(database_factory(database, lock))
+    second = CodeService(second_store, harness)
     await second.start()
     try:
         repeat = await second.send(
@@ -1898,7 +1927,7 @@ async def test_restart_preserves_receipt_and_does_not_replay_input(
         assert harness.connections[0].inputs == [(run.id, "once", "provider/model")]
     finally:
         await second.close()
-        await close_code_database(second)
+        await second_store.database.close()
 
 
 @pytest.mark.asyncio
@@ -1932,6 +1961,7 @@ async def test_two_answers_claim_one_native_prompt(
 async def test_prompt_arrival_has_one_durable_position_despite_repeated_native_item(
     database_factory: DatabaseFactory,
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
 ) -> None:
     service, harness, directory = code
     session = await session_for(code)
@@ -1984,7 +2014,7 @@ async def test_prompt_arrival_has_one_durable_position_despite_repeated_native_i
         await connection.text("turn-1", "after", "After approvals", complete=True)
         await connection.finish("turn-1")
         await service.close()
-        await close_code_database(service)
+        await code_store.database.close()
         restored = CodeService(
             SQLiteCodeStore(
                 database_factory(directory / "code.db", directory / "code.lock")
@@ -2130,6 +2160,7 @@ async def test_streaming_does_not_invalidate_rename_revision(
 @pytest.mark.asyncio
 async def test_context_usage_is_an_absolute_deduplicated_session_snapshot(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
 ) -> None:
     service, harness, _ = code
     session = await session_for(code)
@@ -2151,9 +2182,7 @@ async def test_context_usage_is_an_absolute_deduplicated_session_snapshot(
         assert after.session.context_used_tokens == 90_000
         assert after.session.revision == before.session.revision
         assert after.session.updated_at == before.session.updated_at
-        assert (
-            await service._store.get_session(session.id)
-        ).context_used_tokens == 90_000
+        assert (await code_store.get_session(session.id)).context_used_tokens == 90_000
 
         await connection.context_usage("turn-1", 90_000)
         duplicate = await service.get_detail(session.id)
@@ -2172,6 +2201,7 @@ async def test_context_usage_is_an_absolute_deduplicated_session_snapshot(
 @pytest.mark.asyncio
 async def test_context_usage_is_retained_across_model_changes(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
 ) -> None:
     service, harness, _ = code
     harness.configurations["provider/other"] = "other"
@@ -2193,7 +2223,7 @@ async def test_context_usage_is_retained_across_model_changes(
         session.id, changed.revision, {"model": "provider/model"}
     )
     assert restored.context_used_tokens == 40_000
-    assert (await service._store.get_session(session.id)).context_used_tokens == 40_000
+    assert (await code_store.get_session(session.id)).context_used_tokens == 40_000
 
     await service.send(
         session.id,
@@ -2212,6 +2242,7 @@ async def test_context_usage_is_retained_across_model_changes(
 @pytest.mark.asyncio
 async def test_resumed_context_usage_is_accepted_after_the_next_run_is_admitted(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
 ) -> None:
     service, harness, _ = code
     session = await session_for(code)
@@ -2241,7 +2272,7 @@ async def test_resumed_context_usage_is_accepted_after_the_next_run_is_admitted(
     await resumed.context_usage("turn-1", 13_000, thread_id="another-thread")
     replayed = await service.get_detail(session.id)
     assert replayed.session.context_used_tokens == 11_000
-    assert (await service._store.get_session(session.id)).context_used_tokens == 11_000
+    assert (await code_store.get_session(session.id)).context_used_tokens == 11_000
 
     harness.start_gate.set()
     await harness.started.wait()
@@ -2317,10 +2348,8 @@ async def test_cancelled_http_admission_still_commits_and_executes_once(
             return result
 
     harness = FakeHarness()
-    service = CodeService(
-        GatedStore(database_factory(tmp_path / "code.db", tmp_path / "code.lock")),
-        harness,
-    )
+    store = GatedStore(database_factory(tmp_path / "code.db", tmp_path / "code.lock"))
+    service = CodeService(store, harness)
     await service.start()
     try:
         session = await service.create_session(new_id(), str(tmp_path))
@@ -2352,13 +2381,14 @@ async def test_cancelled_http_admission_still_commits_and_executes_once(
     finally:
         release.set()
         await service.close()
-        await close_code_database(service)
+        await store.database.close()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("trigger", ["timer", "size", "complete", "detail"])
 async def test_buffer_staging_and_each_flush_preserve_commit_and_observer_order(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
     monkeypatch: pytest.MonkeyPatch,
     flush_timer: tuple[asyncio.Event, asyncio.Event],
     trigger: str,
@@ -2372,7 +2402,7 @@ async def test_buffer_staging_and_each_flush_preserve_commit_and_observer_order(
     before = await service.get_detail(session.id)
     connection = harness.connections[0]
     subscription, _ = await service.subscribe()
-    save = service._store.save_progress
+    save = code_store.save_progress
     writes = []
 
     async def observe_save(
@@ -2385,7 +2415,7 @@ async def test_buffer_staging_and_each_flush_preserve_commit_and_observer_order(
             assert service.cursor == before.cursor
             writes.append(tuple(values["items"]))
 
-    monkeypatch.setattr(service._store, "save_progress", observe_save)
+    monkeypatch.setattr(code_store, "save_progress", observe_save)
     try:
         text = "x" * 4095
         await connection.text("turn-1", "answer", text)
@@ -2398,7 +2428,7 @@ async def test_buffer_staging_and_each_flush_preserve_commit_and_observer_order(
             == before.version + 1
         )
         assert snapshot["cursor"] == before.cursor
-        assert await service._store.items(session.id, None, None) == before.items
+        assert await code_store.items(session.id, None, None) == before.items
         assert writes == []
 
         if trigger == "timer":
@@ -2417,7 +2447,7 @@ async def test_buffer_staging_and_each_flush_preserve_commit_and_observer_order(
             3 if trigger in {"size", "complete"} else 2
         )
         assert len(writes) == 1 and len(writes[0]) == 1
-        saved = (await service._store.items(session.id, None, None))[-1]
+        saved = (await code_store.items(session.id, None, None))[-1]
         assert saved == writes[0][0]
         assert event.data["item"] == saved.model_dump(mode="json")
         assert saved.text == text + ("x" if trigger == "size" else "")
@@ -2430,6 +2460,7 @@ async def test_buffer_staging_and_each_flush_preserve_commit_and_observer_order(
 @pytest.mark.asyncio
 async def test_failed_terminal_bundle_retains_committed_records_and_staged_output(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
     monkeypatch: pytest.MonkeyPatch,
     flush_timer: tuple[asyncio.Event, asyncio.Event],
 ) -> None:
@@ -2444,7 +2475,7 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
     before = await service.get_detail(session.id)
     await connection.text("turn-1", "answer", "unsaved")
     await asyncio.wait_for(flush_timer[0].wait(), 3)
-    save, publish = service._store.save_progress, service._events.publish
+    save, publish = code_store.save_progress, service._events.publish
     attempted: list[tuple[CodeSession, ProgressChanges]] = []
     published: list[tuple[str, JsonObject]] = []
 
@@ -2461,7 +2492,7 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
         published.append((event, data))
         return publish(event, data)
 
-    monkeypatch.setattr(service._store, "save_progress", reject_terminal)
+    monkeypatch.setattr(code_store, "save_progress", reject_terminal)
     monkeypatch.setattr(service._events, "publish", observe)
     await connection.finish("turn-1")
     await asyncio.wait_for(service.wait_idle(session.id), 3)
@@ -2471,10 +2502,10 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
     assert "items" in values and "prompts" in values
     assert [item.text for item in values["items"]] == ["unsaved"]
     assert [prompt.status for prompt in values["prompts"]] == ["expired"]
-    assert await service._store.get_session(session.id) == before.session
-    assert await service._store.latest_run(session.id) == before.run
-    assert await service._store.items(session.id, None, None) == before.items
-    assert await service._store.prompts(session.id) == before.prompts
+    assert await code_store.get_session(session.id) == before.session
+    assert await code_store.latest_run(session.id) == before.run
+    assert await code_store.items(session.id, None, None) == before.items
+    assert await code_store.prompts(session.id) == before.prompts
     owner = service._owners[session.id]
     assert owner.state.session == before.session and owner.state.run == before.run
     assert owner.state.runs[require_present(before.run).id] == before.run
@@ -2494,6 +2525,7 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
 @pytest.mark.parametrize("fail", [False, True])
 async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_version(
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
     monkeypatch: pytest.MonkeyPatch,
     flush_timer: tuple[asyncio.Event, asyncio.Event],
     fail: bool,
@@ -2523,7 +2555,7 @@ async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_v
     await packets.spawn()
     await second.text("turn-2", "reply", "pending")
     await asyncio.wait_for(flush_timer[0].wait(), 3)
-    save, publish = service._store.save_progress, service._events.publish
+    save, publish = code_store.save_progress, service._events.publish
     writes: list[tuple[CodeItem, ...]] = []
     published: list[tuple[str, JsonObject]] = []
 
@@ -2542,7 +2574,7 @@ async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_v
         published.append((event, data))
         return publish(event, data)
 
-    monkeypatch.setattr(service._store, "save_progress", observe_save)
+    monkeypatch.setattr(code_store, "save_progress", observe_save)
     monkeypatch.setattr(service._events, "publish", observe)
     await packets.review()
     assert len(writes) == 1
@@ -2566,7 +2598,7 @@ async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_v
         ]
         assert all(data["active_review_ids"] == [review.id] for _, data in published)
         assert next(item for item in writes[0] if item.id == review.id) == review
-    monkeypatch.setattr(service._store, "save_progress", save)
+    monkeypatch.setattr(code_store, "save_progress", save)
 
 
 @pytest.mark.asyncio
@@ -2574,26 +2606,25 @@ async def test_review_liveness_flush_includes_pending_output_and_keeps_staging_v
 async def test_startup_reconciles_persisted_deletion_without_another_native_delete(
     database_factory: DatabaseFactory,
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
     native_exists: bool,
 ) -> None:
     service, harness, directory = code
     session = await idle_native(code)
-    await service._store.save_progress(
+    await code_store.save_progress(
         session.model_copy(
             update={"status": "deleting", "revision": session.revision + 1}
         ),
         session.revision,
     )
     await service.close()
-    await close_code_database(service)
+    await code_store.database.close()
     if not native_exists:
         harness.histories.pop(require_present(session.native_thread_id))
-    restarted = CodeService(
-        SQLiteCodeStore(
-            database_factory(directory / "code.db", directory / "code.lock")
-        ),
-        harness,
+    restarted_store = SQLiteCodeStore(
+        database_factory(directory / "code.db", directory / "code.lock")
     )
+    restarted = CodeService(restarted_store, harness)
     try:
         await restarted.start()
         await asyncio.wait_for(restarted.wait_idle(session.id), 3)
@@ -2602,7 +2633,7 @@ async def test_startup_reconciles_persisted_deletion_without_another_native_dele
             assert detail.session.status == "ready" and detail.items
         else:
             assert (await restarted.list_sessions()).sessions == ()
-            assert await restarted._store.is_deleted(session.id)
+            assert await restarted_store.is_deleted(session.id)
         assert all(connection.deleted == [] for connection in harness.connections)
     finally:
         await restarted.close()
@@ -2613,11 +2644,12 @@ async def test_startup_reconciles_persisted_deletion_without_another_native_dele
 async def test_missing_native_history_is_recreated_only_before_possible_input(
     database_factory: DatabaseFactory,
     code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
     may_have_input: bool,
 ) -> None:
     service, harness, directory = code
     session = await session_for(code)
-    await service._store.save_progress(
+    await code_store.save_progress(
         session.model_copy(
             update={
                 "native_thread_id": "missing",
@@ -2627,7 +2659,7 @@ async def test_missing_native_history_is_recreated_only_before_possible_input(
         session.revision,
     )
     await service.close()
-    await close_code_database(service)
+    await code_store.database.close()
     restarted = CodeService(
         SQLiteCodeStore(
             database_factory(directory / "code.db", directory / "code.lock")
@@ -2657,7 +2689,9 @@ async def test_missing_native_history_is_recreated_only_before_possible_input(
 
 @pytest.mark.asyncio
 async def test_cancelled_close_waiter_does_not_cancel_owned_shutdown(
-    code: tuple[CodeService, FakeHarness, Path], monkeypatch: pytest.MonkeyPatch
+    code: tuple[CodeService, FakeHarness, Path],
+    code_store: SQLiteCodeStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service, harness, _ = code
     session = await idle_native(code)
@@ -2691,4 +2725,4 @@ async def test_cancelled_close_waiter_does_not_cancel_owned_shutdown(
     finally:
         release.set()
         await service.close()
-        await close_code_database(service)
+        await code_store.database.close()

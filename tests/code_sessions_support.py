@@ -21,7 +21,6 @@ from free_claude_code.application.code_sessions.models import (
     RunStatus,
 )
 from free_claude_code.application.code_sessions.ports import EventSink, HarnessSelection
-from free_claude_code.application.code_sessions.service import CodeService
 from free_claude_code.config.model_refs import split_provider_model_ref
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.runtime.codex_app_server import CodexAppServer
@@ -445,11 +444,3 @@ class FakeConnection:
         self.harness.interrupt_gate.set()
         self.harness.delete_gate.set()
         await self.sink(HarnessEvent(self.generation, self.thread_id, "closed"))
-
-
-async def close_code_database(service: CodeService) -> None:
-    """Tests composing a service directly also own its injected database."""
-    from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
-
-    assert isinstance(service._store, SQLiteCodeStore)
-    await service._store.database.close()

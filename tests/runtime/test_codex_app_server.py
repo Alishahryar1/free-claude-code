@@ -33,7 +33,7 @@ from free_claude_code.runtime.codex_app_server import (
     CodexHarnessFactory,
 )
 from tests.assertions import require_present
-from tests.code_sessions_support import FakeHarness, FakeSelection, close_code_database
+from tests.code_sessions_support import FakeHarness, FakeSelection
 from tests.fixture_types import DatabaseFactory, ProgressChanges
 from tests.wire_payload import array_payload, decode_object, object_payload
 
@@ -282,10 +282,10 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
         return selection
 
     monkeypatch.setattr(harness, "prepare", selection_for)
-    service = CodeService(
-        SQLiteCodeStore(database_factory(tmp_path / "code.db", tmp_path / "code.lock")),
-        harness,
+    store = SQLiteCodeStore(
+        database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
+    service = CodeService(store, harness)
     await service.start()
     observing = asyncio.create_task(warning.wait())
     try:
@@ -328,7 +328,7 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
         observing.cancel()
         await asyncio.gather(observing, return_exceptions=True)
         await service.close()
-        await close_code_database(service)
+        await store.database.close()
 
 
 @pytest.mark.asyncio
@@ -586,7 +586,7 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
             await service.get_detail(session.id)
     finally:
         await asyncio.wait_for(service.close(), 5)
-        await close_code_database(service)
+        await store.database.close()
 
 
 @pytest.mark.asyncio
