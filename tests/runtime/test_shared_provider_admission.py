@@ -314,9 +314,9 @@ async def test_history_cache_survives_settings_and_key_replacement_but_clears_on
         ],
     }
     state = HistoryNegotiation(cache, origin)
-    state.prepare(body, origin)
-    state.rejected()
-    state.prepare(body, origin)
+    _ = state.prepare(body, origin)
+    assert state.rejected() is not None
+    _ = state.prepare(body, origin)
     state.accepted()
     try:
         old = cast(
@@ -371,7 +371,7 @@ async def test_exceptional_factories_retain_history_cache_across_replacement(
     lease = await manager.acquire()
     cache = manager._history_cache
     key = (provider_id, "https://provider.test", "messages", "model")
-    cache.update(key, 0, HistoryMode.NONE)
+    assert cache.update(key, 0, HistoryMode.NONE) is not None
     try:
         old = await manager._current.runtime.resolve_provider(provider_id)
         assert old._history_cache is cache

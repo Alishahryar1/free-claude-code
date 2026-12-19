@@ -188,7 +188,7 @@ async def test_native_responses_number_every_emitted_event_in_output_order(
     )
     for value in output:
         if value["type"] == "response.output_item.added":
-            ResponseOutputItemAddedEvent.model_validate(value)
+            _ = ResponseOutputItemAddedEvent.model_validate(value)
     assert len(bodies) == 1
 
 

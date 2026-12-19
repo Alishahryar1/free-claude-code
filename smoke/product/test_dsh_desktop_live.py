@@ -69,7 +69,7 @@ def test_dsh_desktop_native_composition_e2e(
     )
     rows = dsh_files.read_yaml(path, sequence=True)
     rows.append(copy.deepcopy(rows[0]) if copied_config else {"id": "llm-pi-ai"})
-    dsh_files.write_yaml(path, rows)
+    assert dsh_files.write_yaml(path, rows) is True
     script = (
         "import { loadProfileDirectory, composeEntries } from "
         + json.dumps(app_boot.as_uri())
@@ -103,11 +103,14 @@ def test_dsh_desktop_native_composition_e2e(
     assert composed()["providers"] == ["native-user-provider"]
     native_default = composed()["default"]
     model = CatalogModel("fixture/model", "fixture/model", "Fixture", True)
-    desktop.configure(
-        tmp_path / "home",
-        "http://127.0.0.1:8182",
-        "fixture-only",
-        ModelCatalog((model,), model.wire_slug),
+    assert (
+        desktop.configure(
+            tmp_path / "home",
+            "http://127.0.0.1:8182",
+            "fixture-only",
+            ModelCatalog((model,), model.wire_slug),
+        )["connected"]
+        is True
     )
     assert composed()["providers"] == ["free-claude-code", "native-user-provider"]
     assert composed()["default"] == {
@@ -116,8 +119,8 @@ def test_dsh_desktop_native_composition_e2e(
     }
     rows = dsh_files.read_yaml(path, sequence=True)
     rows.append(copy.deepcopy(rows[-1]))
-    dsh_files.write_yaml(path, rows)
-    desktop.disconnect(tmp_path / "home")
+    assert dsh_files.write_yaml(path, rows) is True
+    assert desktop.disconnect(tmp_path / "home")["connected"] is False
     assert composed()["providers"] == ["native-user-provider"]
     assert composed()["default"] == native_default
 
@@ -237,7 +240,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
         stdout, stderr = process.communicate(timeout=90)
         assert process.returncode == 0, stdout + stderr
     finally:
-        _stop_attached_process(process)
+        _ = _stop_attached_process(process)
     witness = tmp_path / "witness.txt"
     _ = witness.write_text("DESKTOP_TOOL_WITNESS", encoding="utf-8")
     model = "fcc-desktop-native"
@@ -280,11 +283,14 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
             catalog = ModelCatalog(
                 (CatalogModel(full_model, full_model, label, True),), full_model
             )
-            desktop.configure(
-                home,
-                url,
-                token,
-                catalog,
+            assert (
+                desktop.configure(
+                    home,
+                    url,
+                    token,
+                    catalog,
+                )["connected"]
+                is True
             )
 
         configure(server.base_url, "desktop-first", "FCC Desktop Fixture")
@@ -349,7 +355,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
             _ = process.wait(timeout=15)
             assert process.returncode == 0 and completed, "".join(transcript)
         finally:
-            _stop_attached_process(process)
+            _ = _stop_attached_process(process)
             reader.join(timeout=5)
             _ = (tmp_path / "desktop-driver.log").write_text(
                 "".join(transcript), encoding="utf-8"

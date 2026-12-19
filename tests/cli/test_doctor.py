@@ -196,7 +196,7 @@ def test_malformed_host_still_produces_a_doctor_report(
 
     # Exercise real URL validation without connecting to a user-owned server.
     def validate_url(url: str, **kwargs: object) -> Never:
-        httpx.Request("GET", url)
+        _ = httpx.Request("GET", url)
         raise httpx.ConnectError("unavailable")
 
     monkeypatch.setattr(httpx, "get", validate_url)

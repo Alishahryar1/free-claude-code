@@ -154,7 +154,7 @@ class Run:
             or re.fullmatch(r"[0-9a-f]{40}", self.sha) is None
         ):
             raise ValueError("Invalid CI run identity")
-        expected_shards(self.matrices)
+        _ = expected_shards(self.matrices)
 
     def manifest(self, kind: str) -> dict[str, object]:
         return {
@@ -215,7 +215,7 @@ def read_archive(raw: bytes) -> tuple[dict[str, object], dict[str, dict[str, flo
             }
     except (zipfile.BadZipFile, UnicodeError, RuntimeError) as error:
         raise ValueError("Invalid timing archive") from error
-    manifest_run(manifest)
+    _ = manifest_run(manifest)
     assert isinstance(manifest, dict)
     return manifest, maps
 
@@ -224,7 +224,7 @@ def read_bundle(
     directory: Path,
 ) -> tuple[dict[str, object], dict[str, dict[str, float]]]:
     manifest = load_json((directory / "manifest.json").read_bytes())
-    manifest_run(manifest)
+    _ = manifest_run(manifest)
     assert isinstance(manifest, dict)
     return manifest, {
         name: durations(load_json((directory / name).read_bytes()))

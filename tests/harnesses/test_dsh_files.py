@@ -45,8 +45,9 @@ other: &keep
   expr: !!js "ctx.get('native')"
 copy: *keep
 """)
-    doc = dsh_files.read_yaml(path)
-    dsh_files.write_yaml(path, doc)
+    doc = dsh_files.mapping(dsh_files.read_yaml(path))
+    doc["added"] = "updated"
+    assert dsh_files.write_yaml(path, doc) is True
     result = path.read_text()
     assert "# native comment" in result
     assert "&keep" in result and "*keep" in result

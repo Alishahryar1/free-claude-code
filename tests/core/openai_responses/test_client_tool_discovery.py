@@ -394,7 +394,7 @@ def test_interrupted_discovery_preserves_terminal_failure(
     assert response == original
     parser: TypeAdapter[ResponseStreamEvent] = TypeAdapter(ResponseStreamEvent)
     for event in events:
-        parser.validate_python(event.data)
+        _ = parser.validate_python(event.data)
 
 
 @pytest.mark.parametrize("native", [False, True])

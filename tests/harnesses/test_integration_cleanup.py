@@ -61,7 +61,7 @@ def test_cleanup_disconnects_native_connections_and_preserves_unrelated_settings
 ) -> None:
     paths.antigravity.parent.mkdir()
     _ = paths.antigravity.write_text('{"modelProvider":"", "keep": true}')
-    write_previous_connection(paths.antigravity, paths.antigravity_state)
+    _ = write_previous_connection(paths.antigravity, paths.antigravity_state)
     paths.claude_vscode.parent.mkdir()
     _ = paths.claude_vscode.write_text('{"editor.fontSize": 17}')
     assert (

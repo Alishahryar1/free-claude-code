@@ -1448,7 +1448,7 @@ async def test_abandoned_creation_failure_has_no_unretrieved_exception() -> None
         await failed.wait()
         await asyncio.sleep(0)
         del runtime
-        gc.collect()
+        _ = gc.collect()
         # Python 3.14's shield explicitly logs abandoned failures even if observed.
         # It must not also report a task exception that FCC failed to retrieve.
         assert all(

@@ -442,7 +442,7 @@ async def test_early_close_finishes_transport_cleanup_before_releasing_admission
         async def stream(
             self, scope: ProviderAttemptScope
         ) -> AsyncIterator[StreamOutput]:
-            scope.retain(Resource())
+            _ = scope.retain(Resource())
             await scope.attempt.accept()
             try:
                 yield StreamOutput(("a",))

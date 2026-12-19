@@ -109,7 +109,7 @@ def test_cleanup_preserves_external_provider_and_modified_model(
     native_files: tuple[Path, Path], field: str, value: str
 ) -> None:
     path, state = native_files
-    write_previous_connection(path, state)
+    _ = write_previous_connection(path, state)
     changed = decode_object(path.read_text())
     changed["modelProvider"] = "personal"
     object_payload(
@@ -118,7 +118,7 @@ def test_cleanup_preserves_external_provider_and_modified_model(
         ]
     )[field] = value
     _ = path.write_text(json.dumps(changed))
-    antigravity.cleanup_previous_connection(path, state)
+    _ = antigravity.cleanup_previous_connection(path, state)
     assert load_json_value(path.read_text()) == changed
     assert not state.exists()
 
@@ -128,7 +128,7 @@ def test_invalid_record_is_preserved_without_native_mutation(
     native_files: tuple[Path, Path], bad_state: str
 ) -> None:
     path, state = native_files
-    write_previous_connection(path, state)
+    _ = write_previous_connection(path, state)
     _ = state.write_text(bad_state)
     before = path.read_bytes(), state.read_bytes()
     with pytest.raises(ValueError):
@@ -138,7 +138,7 @@ def test_invalid_record_is_preserved_without_native_mutation(
 
 def test_record_for_another_path_is_not_used(native_files: tuple[Path, Path]) -> None:
     path, state = native_files
-    write_previous_connection(path, state)
+    _ = write_previous_connection(path, state)
     record = decode_object(state.read_text())
     record["settings_path"] = str(path.with_name("other.json"))
     _ = state.write_text(json.dumps(record))
@@ -164,7 +164,7 @@ def test_invalid_native_settings_are_not_replaced(
     native_files: tuple[Path, Path], source: str
 ) -> None:
     path, state = native_files
-    write_previous_connection(path, state)
+    _ = write_previous_connection(path, state)
     _ = path.write_text(source)
     before = path.read_bytes(), state.read_bytes()
     with pytest.raises(ValueError):
@@ -187,7 +187,7 @@ def test_failed_native_write_keeps_record_for_retry(
         with pytest.raises(PermissionError):
             _ = antigravity.cleanup_previous_connection(path, state)
     assert (path.read_bytes(), state.read_bytes()) == before
-    antigravity.cleanup_previous_connection(path, state)
+    _ = antigravity.cleanup_previous_connection(path, state)
     assert json.loads(path.read_text()) == original and not state.exists()
 
 
@@ -208,7 +208,7 @@ def test_interrupted_record_removal_is_safe_to_retry(
         with pytest.raises(PermissionError):
             _ = antigravity.cleanup_previous_connection(path, state)
     assert json.loads(path.read_text()) == original and state.exists()
-    antigravity.cleanup_previous_connection(path, state)
+    _ = antigravity.cleanup_previous_connection(path, state)
     assert json.loads(path.read_text()) == original and not state.exists()
 
 

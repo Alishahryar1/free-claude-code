@@ -201,7 +201,7 @@ def test_required_call_metadata_is_bounded_before_finish(
 
 def test_signature_only_record_does_not_claim_independent_readable_text() -> None:
     output = GeminiOutput("response", "model", include_thoughts=True)
-    output.part({"thought": True, "text": "Ordinary"}, source=0)
+    _ = output.part({"thought": True, "text": "Ordinary"}, source=0)
     output.capture(
         ReplayRecord(
             ORIGIN,

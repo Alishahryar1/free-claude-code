@@ -1821,7 +1821,7 @@ def test_warns_when_stripping_document_blocks(
     )
 
     with caplog.at_level(logging.WARNING):
-        messages_chat_body(deepseek_provider, request)
+        _ = messages_chat_body(deepseek_provider, request)
 
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert any("stripped unsupported document blocks" in r.message for r in warnings)
@@ -1856,7 +1856,7 @@ def test_no_warning_when_no_documents(
     )
 
     with caplog.at_level(logging.WARNING):
-        messages_chat_body(deepseek_provider, request)
+        _ = messages_chat_body(deepseek_provider, request)
 
     assert not any(r.levelno == logging.WARNING for r in caplog.records)
 

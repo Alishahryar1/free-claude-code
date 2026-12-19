@@ -44,7 +44,7 @@ def test_api_connect_failure_retry_disconnect_and_safe_status(
     assert response_object(status)["connected"] is False
     assert status.headers["cache-control"] == "no-store"
     assert client.post(ROOT + "/connect").status_code == 400
-    install(jb.registry_path(), jb.system_root())
+    _ = install(jb.registry_path(), jb.system_root())
     response = client.post(ROOT + "/connect")
     assert response.status_code == 200
     assert response_object(response)["connected"] is True

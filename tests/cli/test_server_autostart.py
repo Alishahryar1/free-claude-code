@@ -448,7 +448,7 @@ def test_expired_probe_does_not_start_any_connection(
     tcp = MagicMock()
     monkeypatch.setattr(common, "open_local_request", http)
     monkeypatch.setattr(common.socket, "create_connection", tcp)
-    common._probe_proxy(URL, deadline=0.0)
+    assert common._probe_proxy(URL, deadline=0.0).state is common.ProxyState.STARTING
     http.assert_not_called()
     tcp.assert_not_called()
 
@@ -502,7 +502,9 @@ def test_detached_streams_and_browser_preference_are_independent(
         return FakeServer()
 
     monkeypatch.setattr(common.subprocess, "Popen", popen)
-    common._spawn_server({"FCC_OPEN_BROWSER": "0"})
+    server, output = common._spawn_server({"FCC_OPEN_BROWSER": "0"})
+    assert isinstance(server, FakeServer)
+    assert output is not None
 
     assert observed["stdin"] is subprocess.DEVNULL
     assert observed["stdout"] not in (None, subprocess.DEVNULL)

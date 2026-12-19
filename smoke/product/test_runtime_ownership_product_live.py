@@ -268,7 +268,7 @@ def test_provider_hot_swap_preserves_inflight_stream_e2e(
                     json=_message_payload(stream=True),
                     timeout=30,
                 ) as response:
-                    response.raise_for_status()
+                    _ = response.raise_for_status()
                     downstream_started.set()
                     old_body.append("".join(response.iter_text()))
             except BaseException as exc:

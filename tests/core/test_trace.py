@@ -49,7 +49,7 @@ class _CloseTrackingIterator:
 
 
 def _json_log_rows(log_file: str) -> list[JsonObject]:
-    logger.complete()
+    _ = logger.complete()
     text = Path(log_file).read_text(encoding="utf-8").strip()
     if text == "":
         return []

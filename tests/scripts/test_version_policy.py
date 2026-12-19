@@ -114,7 +114,7 @@ def test_release_inputs_require_prefix(
     repo, base = history
     target = repo / path
     write(repo, path, (target.read_text() if target.exists() else "") + "\n# change\n")
-    commit(repo)
+    _ = commit(repo)
     result = check(repo, base, title)
     assert (result.returncode == 0) is allowed, result.stdout + result.stderr
 
@@ -128,7 +128,7 @@ def test_nonrelease_changes_forbid_prefix(
 ) -> None:
     repo, base = history
     write(repo, "README.md", "docs")
-    commit(repo)
+    _ = commit(repo)
     assert check(repo, base, title).returncode != 0
 
 
@@ -150,7 +150,7 @@ def test_malformed_release_title_rejected(
 ) -> None:
     repo, base = history
     write(repo, "src/file.py", "change")
-    commit(repo)
+    _ = commit(repo)
     assert check(repo, base, title).returncode != 0
 
 
@@ -163,7 +163,7 @@ def test_delete_or_move_out_counts_as_release(
         _ = (repo / "src/file.py").rename(repo / "outside.py")
     else:
         (repo / "src/file.py").unlink()
-    commit(repo)
+    _ = commit(repo)
     assert check(repo, base, "Docs").returncode != 0
     assert check(repo, base, "patch: Remove file").returncode == 0
 
@@ -176,7 +176,7 @@ def test_unrelated_main_and_dirty_files_do_not_change_pr_classification(
     base = commit(repo)
     _ = git(repo, "checkout", "-b", "docs", original)
     write(repo, "README.md", "docs")
-    commit(repo)
+    _ = commit(repo)
     write(repo, "src/file.py", "uncommitted")
     assert check(repo, base, "Explain setup").returncode == 0
 
@@ -186,9 +186,9 @@ def test_title_is_data_and_multiple_commits_have_one_intent(
 ) -> None:
     repo, base = history
     write(repo, "src/file.py", "one")
-    commit(repo)
+    _ = commit(repo)
     write(repo, "src/file.py", "two")
-    commit(repo)
+    _ = commit(repo)
     assert check(repo, base, 'patch: $(echo unsafe) `literal` "quoted"').returncode == 0
 
 
@@ -197,7 +197,7 @@ def test_manual_version_is_rejected(history: tuple[Path, str]) -> None:
     write(
         repo, "pyproject.toml", '[project]\nname="free-claude-code"\nversion="1.2.3"\n'
     )
-    commit(repo)
+    _ = commit(repo)
     assert check(repo, base, "patch: Manual version").returncode != 0
 
 

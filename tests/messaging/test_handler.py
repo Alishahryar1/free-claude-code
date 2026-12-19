@@ -1757,7 +1757,7 @@ async def test_global_stop_does_not_wait_for_or_invalidate_startup_delivery(
     try:
         done, _pending = await asyncio.wait({stop_task}, timeout=1)
         assert stop_task in done
-        stop_task.result()
+        _ = stop_task.result()
     finally:
         release_send.set()
         await asyncio.gather(publish_task, stop_task, return_exceptions=True)

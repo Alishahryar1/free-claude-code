@@ -498,7 +498,7 @@ def test_model_mapping(client: TestClient) -> None:
         "max_tokens": 100,
         "stream": True,
     }
-    client.post("/v1/messages", json=payload_haiku)
+    assert client.post("/v1/messages", json=payload_haiku).status_code == 200
     assert len(_stream_messages_calls) == 1
     request, call = _stream_messages_calls[0]
     assert request.model != "claude-3-haiku-20240307"

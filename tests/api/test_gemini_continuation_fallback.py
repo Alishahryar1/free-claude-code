@@ -86,6 +86,6 @@ def test_fallback_into_gemini_and_followup(
         assert [k for k, b in calls] == ["chat", "gemini"]
         _, request = followup_body(wire, first, value)
         response = client.post(path, json=request)
-        response_value(response, wire, True)
+        _ = response_value(response, wire, True)
         assert "FOLLOWUP_OK" in response.text
         assert [k for k, b in calls] == ["chat", "gemini", "gemini"]

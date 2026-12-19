@@ -231,7 +231,7 @@ def test_status_and_disconnect_do_not_discover_or_run_programs(
     files: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config, registry, systems = files
-    install(registry, systems)
+    _ = install(registry, systems)
     assert (
         jb.configure(config, "http://localhost:8082", "token", True)["connected"]
         is True
@@ -330,7 +330,7 @@ def test_previous_ide_is_preferred_and_system_node_is_fallback(
         jb.configure(config, "http://localhost:8082", "token", True)["connected"]
         is True
     )
-    install(registry, systems, ide="A IDE")
+    _ = install(registry, systems, ide="A IDE")
     assert not jb.refresh_connected(config, "http://localhost:8082", "token")
     system = config.parent / "system node.exe"
     system.touch()
@@ -340,7 +340,7 @@ def test_previous_ide_is_preferred_and_system_node_is_fallback(
         return str(system)
 
     monkeypatch.setattr(jb.shutil, "which", replace_which)
-    jb.refresh_connected(config, "http://localhost:8082", "token")
+    assert jb.refresh_connected(config, "http://localhost:8082", "token") is True
     entry = object_payload(decode_object(config.read_text())["agent_servers"])[
         "Claude Code (FCC)"
     ]
@@ -352,7 +352,7 @@ def test_timed_out_node_leaves_config_unchanged(
     files: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config, registry, systems = files
-    install(registry, systems)
+    _ = install(registry, systems)
     write(config, {"agent_servers": {"Other": {"command": "other"}}})
     before = config.read_bytes()
 
@@ -372,7 +372,7 @@ def test_failed_atomic_replace_preserves_existing_config(
     from free_claude_code.harnesses import config_file
 
     config, registry, systems = files
-    install(registry, systems)
+    _ = install(registry, systems)
     write(config, {"agent_servers": {"Other": {"command": "other"}}})
     before = config.read_bytes()
 

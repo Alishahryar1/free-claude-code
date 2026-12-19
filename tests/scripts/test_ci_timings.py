@@ -122,7 +122,7 @@ def test_bad_expired_and_missing_history_fall_back_to_older_source(
         },
         blobs={22: b"invalid zip", 11: archive(source.manifest("complete"))},
     )
-    timing.prepare(run, tmp_path, github)
+    _ = timing.prepare(run, tmp_path, github)
     assert github.downloaded == [22, 11]
     assert timing.read_bundle(tmp_path)[0]["source_artifact_id"] == 11
 
@@ -138,7 +138,7 @@ def test_cold_start_is_a_valid_frozen_empty_bundle(
             raise OSError("offline")
 
         monkeypatch.setattr(github, "successful_runs", failure)
-    timing.prepare(run, tmp_path, github)
+    _ = timing.prepare(run, tmp_path, github)
     manifest, restored = timing.read_bundle(tmp_path)
     assert manifest["source_artifact_id"] is None
     assert all(len(values) == 0 for values in restored.values())
@@ -314,7 +314,7 @@ def test_newest_run_wins_over_rerun_of_an_older_run_and_prior_counts_may_differ(
         },
         blobs={22: archive(new.manifest("complete"))},
     )
-    timing.prepare(run, tmp_path, github)
+    _ = timing.prepare(run, tmp_path, github)
     manifest, _ = timing.read_bundle(tmp_path)
     assert github.downloaded == [22]
     assert manifest["matrices"] == run.matrices
@@ -332,7 +332,7 @@ def test_failed_or_running_sources_are_not_reused(
     previous["status"] = status
     previous["conclusion"] = conclusion
     github = FakeGitHub(runs=[previous])
-    timing.prepare(run, tmp_path, github)
+    _ = timing.prepare(run, tmp_path, github)
     assert github.downloaded == []
     assert timing.read_bundle(tmp_path)[0]["source_artifact_id"] is None
 

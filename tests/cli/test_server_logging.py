@@ -76,11 +76,11 @@ def _exercise_server_logging(
     ):
         supervisor = ServerSupervisor(console_logging=console)
         for _ in range(2):
-            supervisor._run_bound(
+            _ = supervisor._run_bound(
                 settings, [], open_admin_browser=False, restart_generation=0
             )
     logger.warning("outside server run")
-    logger.complete()
+    _ = logger.complete()
     assert baseline == uvicorn.config.LOGGING_CONFIG
 
 

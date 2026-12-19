@@ -988,7 +988,7 @@ async def test_automatic_web_search_keeps_nonexecution_terminal_with_tool_candid
         }
     )
     terminal = "SAFETY" if stop_reason == "refusal" else "MAX_TOKENS"
-    presenter.feed({"candidates": [{"finishReason": terminal}]})
+    _ = presenter.feed({"candidates": [{"finishReason": terminal}]})
     provider = ScriptedSelectionProvider(before_stop + presenter.finish())
     search = AsyncMock()
     monkeypatch.setattr("tests.web_tools_support.StubWebToolsClient.search", search)
@@ -1762,16 +1762,26 @@ def test_web_fetch_egress_blocks_internal_or_disallowed(url: str) -> None:
 
 
 def test_web_fetch_egress_allows_global_literal_ip() -> None:
-    get_validated_stream_addrinfos_for_egress("http://8.8.8.8/", _STRICT_EGRESS)
+    assert (
+        len(
+            get_validated_stream_addrinfos_for_egress("http://8.8.8.8/", _STRICT_EGRESS)
+        )
+        > 0
+    )
 
 
 def test_web_fetch_egress_skips_private_checks_when_opted_in() -> None:
-    get_validated_stream_addrinfos_for_egress(
-        "http://127.0.0.1/",
-        WebFetchEgressPolicy(
-            allow_private_network_targets=True,
-            allowed_schemes=frozenset({"http", "https"}),
-        ),
+    assert (
+        len(
+            get_validated_stream_addrinfos_for_egress(
+                "http://127.0.0.1/",
+                WebFetchEgressPolicy(
+                    allow_private_network_targets=True,
+                    allowed_schemes=frozenset({"http", "https"}),
+                ),
+            )
+        )
+        > 0
     )
 
 

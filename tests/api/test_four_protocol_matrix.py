@@ -738,7 +738,7 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
             assert "safeguards" not in bodies[0]
         assert "Find 17." in json.dumps(first)
         path, body = ingress_request(wire, streaming, reply_history(first, wire))
-        response_value(client.post(path, json=body), wire, streaming)
+        _ = response_value(client.post(path, json=body), wire, streaming)
         assert provider_manager_for_app(app)._current.active_leases == 0
     assert len(bodies) == 2
     assert "tool-value" in json.dumps(bodies[1])

@@ -90,7 +90,7 @@ def test_catalog_failure_does_not_retire_connection(
     launch_capture: LaunchCapture,
 ) -> None:
     path, state = antigravity.config_path(), antigravity.state_path()
-    write_previous_connection(path, state)
+    _ = write_previous_connection(path, state)
     before = path.read_bytes(), state.read_bytes()
     launch_capture.catalog_error = ValueError("catalog unavailable")
     launch("agy", [], exit_code=1)
@@ -102,7 +102,7 @@ def test_cleanup_failure_stops_launch_and_keeps_record(
     launch_capture: LaunchCapture, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path, state = antigravity.config_path(), antigravity.state_path()
-    write_previous_connection(path, state)
+    _ = write_previous_connection(path, state)
     _ = path.write_text("{broken")
     before = path.read_bytes(), state.read_bytes()
     launch("agy", [], exit_code=1)

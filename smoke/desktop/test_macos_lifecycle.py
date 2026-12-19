@@ -31,7 +31,7 @@ def wait_status(port: int, *, previous: str | None = None) -> JsonObject:
         while time.monotonic() < deadline:
             try:
                 response = client.get(f"http://127.0.0.1:{port}/admin/api/status")
-                response.raise_for_status()
+                _ = response.raise_for_status()
                 status = response_object(response)
                 if status["status"] == "running" and status["instance_id"] != previous:
                     return status
@@ -44,7 +44,7 @@ def wait_status(port: int, *, previous: str | None = None) -> JsonObject:
 def command(output: Path, action: str) -> None:
     pending = output.with_suffix(".next-command")
     _ = pending.write_text(action)
-    pending.replace(output.with_suffix(".command"))
+    _ = pending.replace(output.with_suffix(".command"))
 
 
 def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> None:
@@ -181,6 +181,6 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> 
             process,
         )
         assert report["executable"] == str(updated / "bin/python")
-        wait_status(port)
+        _ = wait_status(port)
         command(output, "Quit")
         assert process.wait(timeout=30) == 0

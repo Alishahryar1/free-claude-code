@@ -31,7 +31,7 @@ def server_environment(
     directory = TemporaryDirectory(prefix="fcc-smoke-")
     try:
         private = Path(directory.name)
-        atomic_write_managed_config(snapshot.managed, path=private / ".env")
+        _ = atomic_write_managed_config(snapshot.managed, path=private / ".env")
         child_env[_CONFIG_DIR] = str(private)
         child_env[_SOURCE_DIR] = str(snapshot.path.parent)
         yield child_env

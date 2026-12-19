@@ -489,9 +489,10 @@ def test_other_profiles_and_unknown_settings_are_preserved(tmp_path: Path) -> No
     object_payload(config["inferenceCustomHeaders"])["X-Other"] = "value"
     config["inferenceModels"] = ["old-model"]
     write(profile(tmp_path), config)
-    desktop.refresh_connected(
-        tmp_path, URL, TOKEN, disconnect_path=claude_desktop_disconnect_path()
-    )
+    record = claude_desktop_disconnect_path()
+    assert not desktop.refresh_connected(tmp_path, URL, TOKEN, disconnect_path=record)
+    assert desktop.refresh_connected(tmp_path, URL, "rotated", disconnect_path=record)
+    assert read(profile(tmp_path))["inferenceGatewayApiKey"] == "rotated"
     assert read(profile(tmp_path))["keep"] is True
     headers = object_payload(read(profile(tmp_path))["inferenceCustomHeaders"])
     assert headers["X-Other"] == "value"

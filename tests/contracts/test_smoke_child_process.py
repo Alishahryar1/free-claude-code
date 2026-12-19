@@ -35,7 +35,9 @@ def test_isolated_smoke_client_uses_server_token_without_importing_legacy_config
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     original = paths.managed_env_path()
-    atomic_write_managed_config({"ANTHROPIC_AUTH_TOKEN": "server-token"}, path=original)
+    _ = atomic_write_managed_config(
+        {"ANTHROPIC_AUTH_TOKEN": "server-token"}, path=original
+    )
     original_bytes = original.read_bytes()
     server_settings = ManagedConfigStore().read({}).settings
     legacy = tmp_path / "legacy.env"
@@ -219,9 +221,9 @@ def test_smoke_conversation_identity_survives_turns_and_tool_results(
     monkeypatch.setattr(smoke_e2e.httpx, "stream", fake_stream)
     server, config = _running_server(tmp_path), _smoke_config(tmp_path)
     conversation = ConversationDriver(server, config)
-    conversation.ask("First turn")
-    conversation.ask("Second turn")
-    conversation.stream(
+    _ = conversation.ask("First turn")
+    _ = conversation.ask("Second turn")
+    _ = conversation.stream(
         {
             "messages": [
                 {
@@ -237,7 +239,7 @@ def test_smoke_conversation_identity_survives_turns_and_tool_results(
             ]
         }
     )
-    ConversationDriver(server, config).ask("Different conversation")
+    _ = ConversationDriver(server, config).ask("Different conversation")
 
     assert captured[0]["x-opencode-session"] != ""
     assert len({h["x-opencode-session"] for h in captured[:3]}) == 1
@@ -270,10 +272,10 @@ def test_standalone_smoke_requests_identify_themselves_without_changing_auth(
         "X-OpenCode-Session": "caller",
         "User-Agent": "caller/1.0",
     }
-    helper(*args)
-    helper(*args)
-    helper(*args, headers=explicit)
-    helper(*args, headers={})
+    _ = helper(*args)
+    _ = helper(*args)
+    _ = helper(*args, headers=explicit)
+    _ = helper(*args, headers={})
 
     assert captured[0]["x-opencode-session"] != captured[1]["x-opencode-session"]
     assert captured[0]["user-agent"].startswith("fcc-smoke/")

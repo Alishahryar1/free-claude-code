@@ -51,10 +51,10 @@ async def exhaust(
 async def test_expired_requests_are_collected_without_more_traffic() -> None:
     controller = admission_controller(max_attempts=1, base_delay=0.03, max_delay=0.03)
     refs = [await exhaust(controller, str(i)) for i in range(8)]
-    gc.collect()
+    _ = gc.collect()
     assert any(ref() is not None for ref in refs)
     await asyncio.sleep(0.06)
-    gc.collect()
+    _ = gc.collect()
     assert controller._episodes == {}
     assert all(ref() is None for ref in refs)
 
@@ -89,7 +89,7 @@ async def test_cancel_between_resolved_attempts_releases_leader() -> None:
             provider_name="TEST",
             request_id=None,
         )
-        scope.retain(ClosingResource())
+        _ = scope.retain(ClosingResource())
         try:
             await scope.attempt.fail(http_status_error(503))
         finally:
@@ -139,7 +139,7 @@ async def test_timer_does_not_capture_request_context() -> None:
     # Retain a cancelled handle: asyncio may leave it in its timer heap.
     handle = controller._expiry_timer
     controller.close()
-    gc.collect()
+    _ = gc.collect()
     assert handle is not None and handle.cancelled()
     assert ref() is None
 
@@ -161,7 +161,7 @@ async def test_registry_retirement_releases_scheduled_controller(custom: bool) -
     else:
         registry.close()
     del controller
-    gc.collect()
+    _ = gc.collect()
     assert handle is not None and handle.cancelled()
     assert ref() is None
 

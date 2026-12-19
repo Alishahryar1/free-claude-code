@@ -35,7 +35,7 @@ async def _probe(level: str, raw: bool) -> None:
     logger.remove()
     rows = []
     if level != "NONE":
-        logger.add(
+        _ = logger.add(
             lambda message: rows.append(load_json_value(message)),
             level=level,
             serialize=True,
@@ -195,7 +195,7 @@ async def _probe(level: str, raw: bool) -> None:
 
     # Adding/removing DEBUG sinks must take effect immediately, with one build per event.
     logger.remove()
-    logger.add(lambda message: None, level="INFO")
+    _ = logger.add(lambda message: None, level="INFO")
     fields.reset_mock()
     trace.trace_event(fields, stage="unit", event="levels", source="test")
     assert fields.call_count == 0

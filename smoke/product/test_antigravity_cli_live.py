@@ -212,7 +212,7 @@ def test_native_launcher_session_tools_and_resume(
     _ = native_settings.write_text(json.dumps(original))
     connection = home / ".fcc/antigravity-integration.json"
     if previous_connection:
-        write_previous_connection(native_settings, connection)
+        _ = write_previous_connection(native_settings, connection)
     monkeypatch.setattr(paths, "config_dir_path", lambda: home / ".fcc")
     monkeypatch.setattr(env_migrations, "legacy_env_paths", lambda: ())
     monkeypatch.setattr(env_migrations, "verified_checkout_env_path", lambda: None)
@@ -246,7 +246,7 @@ def test_native_launcher_session_tools_and_resume(
     instance = provider(config, openai_handler=upstream, messages_handler=upstream)
     selected = f"{config.provider_id}/agy-backend:variant"
     token = "synthetic-agy-proxy"
-    env_migrations.atomic_write_managed_config(
+    _ = env_migrations.atomic_write_managed_config(
         {"ANTHROPIC_AUTH_TOKEN": token}, path=home / ".fcc/.env"
     )
     app = create_test_app(

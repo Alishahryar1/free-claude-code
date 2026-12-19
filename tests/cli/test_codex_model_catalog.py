@@ -23,7 +23,7 @@ def test_launcher_config_composes_with_persistent_codex_config(
         pytest.skip("Codex CLI is not installed")
 
     catalog_path = tmp_path / "codex-model-catalog.json"
-    write_codex_model_catalog(
+    _ = write_codex_model_catalog(
         catalog_path,
         build_codex_model_catalog(
             catalog_models_from_response(models_payload("nvidia_nim/test-model"))

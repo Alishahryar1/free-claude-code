@@ -32,7 +32,7 @@ def test_history_projection_does_not_retain_transcript_buffers() -> None:
 def test_terminal_turn_releases_only_its_thread_buffers() -> None:
     protocol = CodexProtocol("generation")
     for thread in ("parent", "child"):
-        protocol.notification(
+        _ = protocol.notification(
             "item/agentMessage/delta",
             {
                 "threadId": thread,
@@ -49,7 +49,7 @@ def test_terminal_turn_releases_only_its_thread_buffers() -> None:
             "item": {"id": "answer", "type": "agentMessage"},
         },
     )
-    protocol.notification(
+    _ = protocol.notification(
         "turn/completed", {"threadId": "parent", "turn": {"id": "turn"}}
     )
     assert event is not None and event.item is not None
@@ -65,7 +65,7 @@ def test_terminal_turn_releases_only_its_thread_buffers() -> None:
     )
     assert child is not None and child.item is not None
     assert child.item.text == "child"
-    protocol.notification(
+    _ = protocol.notification(
         "turn/completed", {"threadId": "child", "turn": {"id": "turn"}}
     )
     assert protocol._items == {}
@@ -75,10 +75,10 @@ def test_terminal_turn_releases_only_its_thread_buffers() -> None:
 def test_errors_keep_partial_output_until_terminal_event(status: str) -> None:
     protocol = CodexProtocol("g")
     identity = {"threadId": "thread", "turnId": "turn", "itemId": "command"}
-    protocol.notification(
+    _ = protocol.notification(
         "item/commandExecution/outputDelta", {**identity, "delta": "captured"}
     )
-    protocol.notification(
+    _ = protocol.notification(
         "error", {**identity, "willRetry": False, "error": {"message": "failed"}}
     )
     projected = protocol.notification(
@@ -90,7 +90,7 @@ def test_errors_keep_partial_output_until_terminal_event(status: str) -> None:
     )
     assert projected is not None and projected.item is not None
     assert "captured" in projected.item.detail
-    protocol.notification(
+    _ = protocol.notification(
         "turn/completed",
         {"threadId": "thread", "turn": {"id": "turn", "status": status}},
     )
@@ -101,7 +101,7 @@ def test_errors_keep_partial_output_until_terminal_event(status: str) -> None:
 def test_history_uses_live_fallback_without_modifying_accumulation() -> None:
     protocol = CodexProtocol("g")
     identity = {"threadId": "thread", "turnId": "turn", "itemId": "answer"}
-    protocol.notification("item/agentMessage/delta", {**identity, "delta": "live"})
+    _ = protocol.notification("item/agentMessage/delta", {**identity, "delta": "live"})
     history = protocol.history(
         {
             "thread": {
@@ -268,13 +268,13 @@ def test_context_usage_accepts_an_empty_active_context() -> None:
 
 def test_reasoning_keeps_summary_and_content_indices_and_original_completion() -> None:
     protocol = CodexProtocol("generation")
-    notification(
+    _ = notification(
         protocol, "item/reasoning/summaryTextDelta", summaryIndex=1, delta="Second"
     )
-    notification(
+    _ = notification(
         protocol, "item/reasoning/summaryTextDelta", summaryIndex=0, delta="First"
     )
-    notification(
+    _ = notification(
         protocol,
         "item/reasoning/textDelta",
         contentIndex=0,
@@ -311,7 +311,7 @@ def test_reasoning_keeps_summary_and_content_indices_and_original_completion() -
 
 def test_text_final_replaces_partial_without_losing_source_metadata() -> None:
     protocol = CodexProtocol("generation")
-    notification(protocol, "item/agentMessage/delta", delta="Hel")
+    _ = notification(protocol, "item/agentMessage/delta", delta="Hel")
     event = notification(
         protocol,
         "item/completed",
@@ -342,7 +342,7 @@ def test_retryable_error_does_not_turn_into_completion() -> None:
 
 def test_command_completion_keeps_output_and_exit_code() -> None:
     protocol = CodexProtocol("generation")
-    notification(protocol, "item/commandExecution/outputDelta", delta="output\n")
+    _ = notification(protocol, "item/commandExecution/outputDelta", delta="output\n")
     event = notification(
         protocol,
         "item/completed",

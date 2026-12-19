@@ -76,7 +76,7 @@ def _access_request_count(text: str, method: str, path: str) -> int:
 
 
 def _seed_client_auth(home: Path, auth_token: str) -> None:
-    atomic_write_managed_config(
+    _ = atomic_write_managed_config(
         {"ANTHROPIC_AUTH_TOKEN": auth_token}, path=home / ".fcc" / ".env"
     )
 
@@ -250,7 +250,7 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
                 )
                 return stdout
             finally:
-                _stop_attached_process(process)
+                _ = _stop_attached_process(process)
 
         marker = f"FCC_SMOKE_OPENCODE_{uuid.uuid4().hex}"
         _ = (tmp_path / "fcc-smoke-marker.txt").write_text(marker, encoding="utf-8")
@@ -953,11 +953,11 @@ def test_dsh_cli_web_startup_e2e(
         finally:
             if scenario.hold_release is not None:
                 scenario.hold_release.set()
-            page.screenshot(path=str(tmp_path / "dsh-web.png"))
+            _ = page.screenshot(path=str(tmp_path / "dsh-web.png"))
             _ = (tmp_path / "dsh-web-body.txt").write_text(
                 page.locator("body").inner_text(), encoding="utf-8"
             )
-            _stop_attached_process(process)
+            _ = _stop_attached_process(process)
             output.close()
             stdout = log_path.read_text(encoding="utf-8")
             stderr = ""
@@ -1637,7 +1637,7 @@ def _deliberately_failing_openai_provider() -> Generator[tuple[str, list[str]]]:
 
         def do_POST(self) -> None:
             length = int(self.headers.get("content-length", "0"))
-            self.rfile.read(length)
+            _ = self.rfile.read(length)
             provider_requests.append(self.path)
             self._write_json(
                 HTTPStatus.BAD_REQUEST,

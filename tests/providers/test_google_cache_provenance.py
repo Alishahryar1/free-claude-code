@@ -327,7 +327,7 @@ def test_global_cache_bound_and_native_metadata_precedence() -> None:
         "extra_content": {"google": {"thought_signature": "explicit"}},
     }
     body: JsonObject = {"messages": [{"role": "assistant", "tool_calls": [explicit]}]}
-    behavior.prepare_history_body(body, origin)
+    _ = behavior.prepare_history_body(body, origin)
     assert explicit["extra_content"]["google"]["thought_signature"] == "explicit"
 
 

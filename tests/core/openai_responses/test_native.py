@@ -350,7 +350,7 @@ def test_native_relay_serializes_whole_second_timestamps_as_integers(
 
 def test_native_relay_rejects_events_after_one_terminal() -> None:
     relay = NativeResponsesRelay(public_model="gateway-model")
-    relay.feed(
+    _ = relay.feed(
         "response.incomplete",
         {
             "type": "response.incomplete",
@@ -370,7 +370,7 @@ def test_native_relay_rejects_events_after_one_terminal() -> None:
 
 def test_native_relay_synthesizes_one_failed_terminal_with_public_identity() -> None:
     relay = NativeResponsesRelay(public_model="gateway-model")
-    relay.feed(
+    _ = relay.feed(
         "response.created",
         {
             "type": "response.created",

@@ -63,7 +63,7 @@ def test_super_migration_imports_legacy_selection_without_editing_source(
     legacy.parent.mkdir(parents=True)
     original = "MODEL=nvidia_nim/nvidia/nemotron-3-super-120b-a12b\nNVIDIA_NIM_API_KEY=keep-secret\n"
     _ = legacy.write_text(original, encoding="utf-8")
-    consolidate_managed_config({})
+    _ = consolidate_managed_config({})
     assert (
         dotenv_values_from_file(managed)["MODEL"]
         == "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
@@ -132,7 +132,7 @@ def test_retired_legacy_import_repairs_refs_without_importing_credentials(
     legacy.parent.mkdir(parents=True)
     original = "MODEL=github_models/old\nGITHUB_MODELS_TOKEN=old-secret\nGITHUB_MODELS_PROXY=http://secret@proxy.test\n"
     _ = legacy.write_text(original, encoding="utf-8")
-    consolidate_managed_config({})
+    _ = consolidate_managed_config({})
     values = dotenv_values_from_file(managed)
     assert {"MODEL", "GITHUB_MODELS_TOKEN", "GITHUB_MODELS_PROXY"}.isdisjoint(values)
     assert legacy.read_text(encoding="utf-8") == original
@@ -225,7 +225,7 @@ def test_existing_managed_state_does_not_merge_legacy(
     legacy.parent.mkdir(parents=True)
     _ = legacy.write_text("MODEL=deepseek/legacy\nGROQ_API_KEY=legacy-key\n")
 
-    consolidate_managed_config({})
+    _ = consolidate_managed_config({})
     values = dotenv_values_from_file(managed)
 
     assert values["MODEL"] == "groq/managed"
@@ -263,7 +263,7 @@ def test_canonical_setting_wins_and_retired_key_is_removed(
         encoding="utf-8",
     )
 
-    consolidate_managed_config({})
+    _ = consolidate_managed_config({})
     values = dotenv_values_from_file(managed)
 
     assert values["HUGGINGFACE_API_KEY"] == '["current-token"]'
@@ -280,7 +280,7 @@ def test_explicit_file_overlays_once_and_then_becomes_inert(
     original = "MODEL=open_router/override\nGROQ_API_KEY=\n"
     _ = explicit.write_text(original, encoding="utf-8")
 
-    consolidate_managed_config({"FCC_ENV_FILE": str(explicit)})
+    _ = consolidate_managed_config({"FCC_ENV_FILE": str(explicit)})
     first = dotenv_values_from_file(managed)
     assert explicit.read_text(encoding="utf-8") == original
     _ = explicit.write_text("MODEL=groq/later\n", encoding="utf-8")
@@ -371,7 +371,7 @@ def test_auth_state_is_materialized_once(
     legacy.parent.mkdir(parents=True)
     _ = legacy.write_text(dotenv, encoding="utf-8")
 
-    consolidate_managed_config(process)
+    _ = consolidate_managed_config(process)
     values = dotenv_values_from_file(managed)
 
     assert values["PROXY_AUTH_ENABLED"] == enabled
@@ -383,7 +383,7 @@ def test_process_auth_flag_is_not_persisted(
 ) -> None:
     managed, _legacy = _paths(monkeypatch, tmp_path)
 
-    consolidate_managed_config({"PROXY_AUTH_ENABLED": "true"})
+    _ = consolidate_managed_config({"PROXY_AUTH_ENABLED": "true"})
 
     assert "PROXY_AUTH_ENABLED" not in dotenv_values_from_file(managed)
 
@@ -393,7 +393,7 @@ def test_fresh_install_ignores_process_token(
 ) -> None:
     managed, _ = _paths(monkeypatch, tmp_path)
     process = {"ANTHROPIC_AUTH_TOKEN": "process-secret"}
-    consolidate_managed_config(process)
+    _ = consolidate_managed_config(process)
     values = dotenv_values_from_file(managed)
     assert "ANTHROPIC_AUTH_TOKEN" not in values
     assert "PROXY_AUTH_ENABLED" not in values
@@ -409,7 +409,7 @@ def test_only_managed_schema_marker_is_trusted(
     legacy.parent.mkdir(parents=True)
     _ = legacy.write_text("FCC_CONFIG_SCHEMA=99\nMODEL=deepseek/imported\n")
 
-    consolidate_managed_config({"FCC_CONFIG_SCHEMA": "99"})
+    _ = consolidate_managed_config({"FCC_CONFIG_SCHEMA": "99"})
 
     values = dotenv_values_from_file(managed)
     assert values["FCC_CONFIG_SCHEMA"] == "2"
@@ -423,7 +423,7 @@ def test_unknown_managed_assignments_survive_canonicalization(
     managed.parent.mkdir(parents=True)
     _ = managed.write_text("MODEL=deepseek/model\nCUSTOM=\n", encoding="utf-8")
 
-    consolidate_managed_config({})
+    _ = consolidate_managed_config({})
 
     values = dotenv_values_from_file(managed)
     assert values["CUSTOM"] == ""
@@ -437,7 +437,7 @@ def test_repeated_migration_is_byte_for_byte_idempotent(
     legacy.parent.mkdir(parents=True)
     _ = legacy.write_text("MODEL=opencode/model\n", encoding="utf-8")
 
-    consolidate_managed_config({})
+    _ = consolidate_managed_config({})
     first = managed.read_bytes()
     result = consolidate_managed_config({})
 
@@ -455,7 +455,7 @@ def test_duplicate_recognized_assignments_collapse_to_last_value(
         encoding="utf-8",
     )
 
-    consolidate_managed_config({})
+    _ = consolidate_managed_config({})
 
     assert dotenv_values_from_file(managed)["MODEL"] == "groq/last"
     assert managed.read_text(encoding="utf-8").count("MODEL=") == 1
@@ -489,7 +489,7 @@ def test_managed_config_is_owner_only_on_posix(
 ) -> None:
     managed, _legacy = _paths(monkeypatch, tmp_path)
 
-    consolidate_managed_config({})
+    _ = consolidate_managed_config({})
 
     assert managed.stat().st_mode & 0o777 == 0o600
 

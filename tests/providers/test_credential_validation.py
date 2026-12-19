@@ -245,7 +245,7 @@ async def test_rejection_requires_provider_evidence(
     body: JsonValue,
     expected: validation.CredentialStatus,
 ) -> None:
-    _mock_http(monkeypatch, lambda _: httpx.Response(status, json=body))
+    _ = _mock_http(monkeypatch, lambda _: httpx.Response(status, json=body))
     key = PROVIDER_CATALOG[provider_id].credential_env
     assert key is not None
     result = await _check_credentials(_settings(provider_id), (key,))
@@ -267,7 +267,7 @@ async def test_ambiguous_errors_warn_without_retry(
         requests.append(request)
         return httpx.Response(status, json={"error": "secret-not-a-known-format"})
 
-    _mock_http(monkeypatch, respond)
+    _ = _mock_http(monkeypatch, respond)
     key = PROVIDER_CATALOG[provider_id].credential_env
     assert key is not None
     result = await _check_credentials(_settings(provider_id), (key,))
@@ -291,7 +291,7 @@ async def test_non_api_responses_do_not_verify_or_reject(
             headers={"Location": "https://other.invalid/"},
         )
 
-    _mock_http(
+    _ = _mock_http(
         monkeypatch,
         callback,
     )
@@ -309,7 +309,7 @@ async def test_unsupported_shared_credentials_never_send_http(
     def unexpected(request: object) -> Never:
         pytest.fail("Public catalogs must not be used to verify a credential")
 
-    _mock_http(monkeypatch, unexpected)
+    _ = _mock_http(monkeypatch, unexpected)
     supported = {PROVIDER_CATALOG[row[0]].credential_env for row in CASES}
     all_keys = {
         d.credential_env
@@ -411,7 +411,7 @@ async def test_recognized_restricted_key_warns_instead_of_rejecting(
     def callback(request: object) -> httpx.Response:
         return httpx.Response(200, json=payload)
 
-    _mock_http(monkeypatch, callback)
+    _ = _mock_http(monkeypatch, callback)
     key = PROVIDER_CATALOG[provider_id].credential_env
     assert key is not None
     result = await _check_credentials(_settings(provider_id), (key,))
@@ -495,7 +495,7 @@ async def test_xkiro_unexpected_usage_remains_unverified(
     def callback(request: object) -> httpx.Response:
         return httpx.Response(200, json=payload)
 
-    _mock_http(monkeypatch, callback)
+    _ = _mock_http(monkeypatch, callback)
     result = await _check_credentials(_settings("xkiro"), ("XKIRO_API_KEY",))
     assert result[0].status == validation.CredentialStatus.UNVERIFIED
 
@@ -510,7 +510,7 @@ async def test_anthropic_probe_uses_workspace_and_version_without_inference(
         requests.append(request)
         return httpx.Response(200, json={"data": []})
 
-    _mock_http(monkeypatch, respond)
+    _ = _mock_http(monkeypatch, respond)
     settings = settings_from_env(
         {
             "ANTHROPIC_API_KEY": "api-key",

@@ -84,7 +84,7 @@ def test_corrected_continuation_and_followup_preserve_actual_context(
         assert "done." in json.dumps(value)
         _, request = followup_body(wire, initial, value)
         followup = client.post(path, json=request)
-        response_value(followup, wire, True)
+        _ = response_value(followup, wire, True)
         assert "FOLLOWUP_OK" in followup.text
         assert provider_manager_for_app(app)._current.active_leases == 0
     assert len(corrected) == 1 + interrupt_again

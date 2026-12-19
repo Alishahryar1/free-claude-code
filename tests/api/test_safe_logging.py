@@ -102,7 +102,7 @@ def test_stream_ledger_default_debug_has_no_serialized_json_content() -> None:
         "free_claude_code.core.anthropic.streaming.emitter.logger.debug"
     ) as mock_debug:
         ledger = AnthropicStreamLedger("msg_x", "m", 1, log_raw_events=False)
-        ledger.message_start()
+        _ = ledger.message_start()
 
     assert mock_debug.call_count == 0
 
@@ -112,7 +112,7 @@ def test_stream_ledger_raw_logging_includes_event_body_when_enabled() -> None:
         "free_claude_code.core.anthropic.streaming.emitter.logger.debug"
     ) as mock_debug:
         ledger = AnthropicStreamLedger("msg_x", "m", 1, log_raw_events=True)
-        ledger.message_start()
+        _ = ledger.message_start()
 
     assert mock_debug.call_count == 1
     message = str(mock_debug.call_args)
@@ -216,7 +216,7 @@ def test_parse_cli_event_error_logs_metadata_by_default() -> None:
 
     secret = "user-secret-parser-leak-xyz"
     with patch("free_claude_code.messaging.event_parser.logger.info") as log_info:
-        parse_cli_event(
+        _ = parse_cli_event(
             {"type": "error", "error": {"message": secret}}, log_raw_cli=False
         )
     flat = " ".join(str(c) for c in log_info.call_args_list)
@@ -229,7 +229,7 @@ def test_parse_cli_event_error_logs_text_when_log_raw_cli_enabled() -> None:
 
     secret = "visible-cli-parser-msg"
     with patch("free_claude_code.messaging.event_parser.logger.info") as log_info:
-        parse_cli_event(
+        _ = parse_cli_event(
             {"type": "error", "error": {"message": secret}}, log_raw_cli=True
         )
     flat = " ".join(str(c) for c in log_info.call_args_list)

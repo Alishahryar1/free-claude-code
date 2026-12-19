@@ -204,8 +204,8 @@ def test_replayed_thinking_accepts_later_parts_in_either_array(
     if summary_first:
         prefix.reverse()
     for field, text in prefix:
-        overlap.feed(reasoning_part(field, 0, text))
-        overlap.feed(reasoning_part(field, 0, text, done=True))
+        _ = overlap.feed(reasoning_part(field, 0, text))
+        _ = overlap.feed(reasoning_part(field, 0, text, done=True))
     suffix = [("content", "Details"), ("summary", "Notes")]
     if new_summary_first:
         suffix.reverse()
@@ -247,8 +247,8 @@ def test_interleaved_thinking_still_rejects_rewritten_prefix(
 ) -> None:
     overlap = ContinuationOverlap("PlanAct", channel="thinking")
     for source, text in [("content", "Plan"), ("summary", "Act")]:
-        overlap.feed(reasoning_part(source, 0, text))
-        overlap.feed(reasoning_part(source, 0, text, done=True))
+        _ = overlap.feed(reasoning_part(source, 0, text))
+        _ = overlap.feed(reasoning_part(source, 0, text, done=True))
     item: JsonObject = {
         "type": "reasoning",
         "id": "rs",
@@ -277,8 +277,8 @@ def test_new_thinking_part_cannot_precede_a_later_matched_item(
     overlap = ContinuationOverlap("PlanAct", channel="thinking")
     for index, text in enumerate(("Plan", "Act")):
         identity = {"item_id": f"rs_{index}", "output_index": index}
-        overlap.feed({**reasoning_part("content", 0, text), **identity})
-        overlap.feed({**reasoning_part("content", 0, text, done=True), **identity})
+        _ = overlap.feed({**reasoning_part("content", 0, text), **identity})
+        _ = overlap.feed({**reasoning_part("content", 0, text, done=True), **identity})
     extra = {
         "type": "summary_text" if field == "summary" else "reasoning_text",
         "text": "Earlier",

@@ -764,7 +764,7 @@ async def test_cancelled_probe_close_releases_slot_and_transfers_leadership() ->
 
     probe = await open_generation_attempt(leader_execution)
     scope = ProviderAttemptScope(probe, provider_name="TEST", request_id=None)
-    scope.retain(Resource())
+    _ = scope.retain(Resource())
     follower = asyncio.create_task(
         open_generation_attempt(controller.start_execution())
     )
@@ -1235,7 +1235,7 @@ async def test_failed_scope_rechecks_retry_after_cleanup_and_releases_capacity_o
         for _ in range(3)
     ]
     scope = ProviderAttemptScope(follower, provider_name="TEST", request_id=None)
-    scope.retain(Resource())
+    _ = scope.retain(Resource())
     assert (await leader.fail(http_status_error(503))).retry_allowed
     await leader.aclose()
 

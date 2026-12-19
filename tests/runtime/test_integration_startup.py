@@ -103,7 +103,7 @@ def old_connections() -> tuple[Path, Path]:
 async def test_jetbrains_startup_refresh_and_failed_discovery_allow_disconnect(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    install(jb.registry_path(), jb.system_root())
+    _ = install(jb.registry_path(), jb.system_root())
 
     def run_probe(
         args: Sequence[str], **options: object
@@ -208,7 +208,7 @@ async def test_startup_refreshes_old_connections_and_status_is_read_only(
 async def test_startup_preserves_global_onboarding(
     runtime: ApplicationRuntime, source: str
 ) -> None:
-    old_connections()
+    _ = old_connections()
     state = claude_onboarding.state_path()
     _ = state.write_text(source)
     try:
@@ -224,7 +224,7 @@ async def test_startup_preserves_global_onboarding(
 async def test_codex_wait_does_not_delay_http_or_claude(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    old_connections()
+    _ = old_connections()
     entered, release = asyncio.Event(), asyncio.Event()
     wait_for_catalog = runtime.provider_manager.wait_for_catalog_file
 
@@ -388,7 +388,7 @@ async def test_unbounded_initialization_wait_remains_owned_on_cancel() -> None:
 async def test_codex_refresh_rechecks_catalog_generation_before_writing(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    old_connections()
+    _ = old_connections()
     original = runtime.provider_manager.wait_for_catalog_file
     calls = 0
 

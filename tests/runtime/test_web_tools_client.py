@@ -86,7 +86,7 @@ async def test_search_decodes_result_urls_and_titles_once(
         )
         return httpx.Response(200, text="".join(links))
 
-    _httpx_clients(monkeypatch, handle)
+    _ = _httpx_clients(monkeypatch, handle)
     result = await web_client.HTTPWebToolsClient().search("query")
     assert result == [
         *(

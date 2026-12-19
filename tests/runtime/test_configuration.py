@@ -123,7 +123,7 @@ def test_cooperative_commits_are_serialized_and_leave_complete_files() -> None:
         ),
         ThreadPoolExecutor(max_workers=8) as executor,
     ):
-        list(executor.map(write, range(8120, 8128)))
+        _ = list(executor.map(write, range(8120, 8128)))
     assert len(seen) == 8
     assert store.read().managed["PORT"] == seen[-1]
     assert list(store.path.parent.glob("*.tmp")) == []

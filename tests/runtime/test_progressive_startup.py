@@ -284,7 +284,7 @@ async def test_cancellation_drains_the_actual_worker() -> None:
 
     def worker() -> None:
         entered.set()
-        release.wait()
+        assert release.wait()
 
     task = asyncio.create_task(run_sync_owned(worker))
     try:

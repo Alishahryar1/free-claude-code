@@ -149,7 +149,7 @@ def test_explicit_smoke_home_remains_authoritative(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
     home = tmp_path / "caller-home"
-    atomic_write_managed_config(
+    _ = atomic_write_managed_config(
         {"FCC_CONFIG_SCHEMA": CONFIG_SCHEMA_VERSION, "ANTHROPIC_AUTH_TOKEN": "caller"},
         path=home / ".fcc" / ".env",
     )

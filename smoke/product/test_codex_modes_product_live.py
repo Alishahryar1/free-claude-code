@@ -52,7 +52,7 @@ def _environment(tmp_path: Path, model: str) -> tuple[dict[str, str], set[str]]:
         pytest.skip("missing_env: Codex is not installed")
     version = run_captured_text([binary, "--version"], timeout=10, check=True)
     print(version.stdout.strip())
-    atomic_write_managed_config(
+    _ = atomic_write_managed_config(
         {"ANTHROPIC_AUTH_TOKEN": "codex-mode-smoke", "PROXY_AUTH_ENABLED": "true"},
         path=tmp_path / "home" / ".fcc" / ".env",
     )
@@ -301,7 +301,7 @@ async def _exercise(
                 json={"session_id": path.rsplit("/", 1)[1], "cwd": str(workspace)},
             )
         )
-        prepared.raise_for_status()
+        _ = prepared.raise_for_status()
         session = (
             response_object(prepared)["session"]
             if session_id not in (None, "")
@@ -311,7 +311,7 @@ async def _exercise(
         async with client.stream(
             "GET", "/admin/api/code/events", timeout=None
         ) as response:
-            response.raise_for_status()
+            _ = response.raise_for_status()
             reading = asyncio.create_task(_events(response, queue))
             try:
                 await asyncio.wait_for(queue.get(), timeout_s)
@@ -323,7 +323,7 @@ async def _exercise(
                             "mode": mode,
                         },
                     )
-                    changed.raise_for_status()
+                    _ = changed.raise_for_status()
                     session = response_object(changed)
                     marker = workspace.parent / f"marker-{uuid.uuid4().hex}.txt"
                     command = _marker_command(marker)
@@ -344,7 +344,7 @@ async def _exercise(
                             "text": prompt,
                         },
                     )
-                    posted.raise_for_status()
+                    _ = posted.raise_for_status()
                     run_id = response_object(posted)["id"]
                     approvals = 0
                     async with asyncio.timeout(timeout_s):
@@ -373,7 +373,7 @@ async def _exercise(
                                         "answer": {"choice": choice},
                                     },
                                 )
-                                answer.raise_for_status()
+                                _ = answer.raise_for_status()
                             run = event.get("run")
                             if (
                                 isinstance(run, dict)
@@ -431,7 +431,7 @@ def test_codex_modes_local_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
             # A new FCC process must restore the original native settings when
             # resuming the conversation that last ran with Full access.
             with driver.run() as server:
-                asyncio.run(
+                _ = asyncio.run(
                     _exercise(
                         server.base_url,
                         tmp_path / "workspace",
@@ -466,7 +466,7 @@ async def _exercise_child_review(
             "/admin/api/code/sessions",
             json={"session_id": session_id, "cwd": str(workspace)},
         )
-        created.raise_for_status()
+        _ = created.raise_for_status()
         changed = await client.patch(
             path,
             json={
@@ -474,7 +474,7 @@ async def _exercise_child_review(
                 "mode": "auto_review",
             },
         )
-        changed.raise_for_status()
+        _ = changed.raise_for_status()
         session = response_object(changed)
         queue: asyncio.Queue[JsonObject] = asyncio.Queue()
 
@@ -488,7 +488,7 @@ async def _exercise_child_review(
                     "text": text,
                 },
             )
-            response.raise_for_status()
+            _ = response.raise_for_status()
             turn_id: str = response.json()["id"]
             return turn_id
 
@@ -505,7 +505,7 @@ async def _exercise_child_review(
         async with client.stream(
             "GET", "/admin/api/code/events", timeout=None
         ) as response:
-            response.raise_for_status()
+            _ = response.raise_for_status()
             reading = asyncio.create_task(_events(response, queue))
             try:
                 async with asyncio.timeout(timeout_s):
@@ -646,7 +646,7 @@ def test_codex_modes_free_provider_e2e(
         "This live scenario verifies OpenRouter's published zero pricing."
     )
     catalog = httpx.get("https://openrouter.ai/api/v1/models", timeout=20)
-    catalog.raise_for_status()
+    _ = catalog.raise_for_status()
     entry = next(
         entry
         for entry in array_payload(response_object(catalog)["data"])
@@ -667,7 +667,7 @@ def test_codex_modes_free_provider_e2e(
     with SmokeServerDriver(
         smoke_config, name="codex-modes-free", env_overrides=env, env_unset=unset
     ).run() as server:
-        asyncio.run(
+        _ = asyncio.run(
             _exercise(
                 server.base_url,
                 tmp_path / "workspace",

@@ -112,7 +112,7 @@ async def test_custom_keys_get_individual_unverified_rows_without_public_probe(
     def unexpected(request: object) -> Never:
         pytest.fail("A custom public model list cannot verify a key")
 
-    mock_http(monkeypatch, unexpected)
+    _ = mock_http(monkeypatch, unexpected)
     provider_id = "custom_" + "1" * 32
     submission = CredentialSubmission(
         "api_keys", (SecretStr("one"), SecretStr("two")), provider_id

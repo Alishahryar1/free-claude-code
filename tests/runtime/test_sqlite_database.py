@@ -441,7 +441,7 @@ def historical_database(path: Path, version: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     schema = (Path(__file__).parent / "fixtures/code_schema_v0.sql").read_text()
     with closing(sqlite3.connect(path)) as connection, connection:
-        connection.executescript(schema)
+        connection.executescript(schema).close()
         if version >= 1:
             connection.execute("DROP TABLE code_prompts").close()
             connection.execute(
@@ -802,7 +802,7 @@ def test_busy_wal_is_not_renamed_and_retries_after_reader_closes(
     ):
         writer.execute("PRAGMA journal_mode=WAL").close()
         reader.execute("BEGIN").close()
-        reader.execute("SELECT * FROM code_items").fetchall()
+        assert reader.execute("SELECT * FROM code_items").fetchall() != []
         writer.execute(
             "UPDATE code_items SET text='newest committed' WHERE id='i'"
         ).close()

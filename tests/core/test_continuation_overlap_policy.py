@@ -217,7 +217,7 @@ def test_late_snapshot_cannot_rewrite_a_decided_prefix(change: str) -> None:
     )
     overlap = ContinuationOverlap("Hello ")
     for event in source[:-1]:
-        overlap.feed(event)
+        _ = overlap.feed(event)
     terminal = source[-1]
     items = array_payload(object_payload(terminal["response"])["output"])
     if change == "prefix":
@@ -236,7 +236,7 @@ def test_terminal_cannot_omit_pending_source_text() -> None:
     source = responses_parts(["He"], representation="text_done")
     overlap = ContinuationOverlap("Hello ")
     for event in source[:-1]:
-        overlap.feed(event)
+        _ = overlap.feed(event)
     object_payload(source[-1]["response"])["output"] = []
     with pytest.raises(ExecutionFailure, match=r"observed .* prefix"):
         _ = overlap.feed(source[-1])
@@ -251,7 +251,7 @@ def test_unresolved_frames_are_bounded_and_discarded_on_failure(
     overlap = ContinuationOverlap("Hello ")
     source = responses_parts(["He"], representation="text_done")
     for event in source[:4]:
-        overlap.feed(event)
+        _ = overlap.feed(event)
     with pytest.raises(ExecutionFailure, match="retained-data limit"):
         for _ in range(30):
             _ = overlap.feed({"type": "ping", "padding": "x" * 60})
@@ -289,7 +289,7 @@ def test_resolved_overlap_does_not_retain_unaffected_later_items(
     overlap = ContinuationOverlap("Hello ")
     source = responses_parts(["Hello world."], representation="text_done")
     for event in source[:-1]:
-        overlap.feed(event)
+        _ = overlap.feed(event)
     for index in range(1, 1000):
         event = {
             "type": "response.output_item.done",

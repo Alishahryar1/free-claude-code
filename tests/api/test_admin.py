@@ -1425,7 +1425,7 @@ def test_admin_apply_rejects_invalid_provider_proxy_without_side_effects(
         callbacks.append("restart")
 
     app = create_test_app(restart_callback=restart_callback)
-    _local_client(app).get("/admin/api/config")
+    assert _local_client(app).get("/admin/api/config").status_code == 200
     baseline = env_file.read_bytes()
     invalid_proxy = "invalid://user:leaked-secret@proxy.example:8080"
 
@@ -1458,7 +1458,7 @@ def test_admin_apply_validates_retained_proxy_and_allows_removal(
     original = f"GROQ_PROXY={invalid_proxy}\n"
     _ = env_file.write_text(original, encoding="utf-8")
     app = create_test_app()
-    _local_client(app).get("/admin/api/config")
+    assert _local_client(app).get("/admin/api/config").status_code == 200
     baseline = env_file.read_bytes()
 
     rejected = post_config(
@@ -2280,7 +2280,12 @@ def test_reverting_pending_restart_restores_hot_apply(
     callback = MagicMock(side_effect=RuntimeError("restart failed"))
     app = create_test_app(settings, restart_callback=callback)
     client = _local_client(app)
-    post_config(client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}})
+    assert (
+        post_config(
+            client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
+        ).status_code
+        == 200
+    )
     with patch.object(provider_manager_for_app(app), "_start_pass", MagicMock()):
         result = response_object(
             post_config(
@@ -2469,7 +2474,7 @@ def test_admin_apply_rejects_missing_required_value_without_writing(
     original = "ANTHROPIC_AUTH_TOKEN=\nMESSAGING_PLATFORM=none\n"
     _ = env_file.write_text(original, encoding="utf-8")
     app = create_test_app()
-    _local_client(app).get("/admin/api/config")
+    assert _local_client(app).get("/admin/api/config").status_code == 200
     baseline = env_file.read_bytes()
 
     response = post_config(

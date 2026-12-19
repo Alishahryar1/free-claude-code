@@ -315,9 +315,9 @@ def test_destination_change_restarts_mode_order_and_seen_shapes(dimension: str) 
     origin = cache_origin()
     state = HistoryNegotiation(cache, origin)
     source = cache_source()
-    state.prepare(source, origin)
+    _ = state.prepare(source, origin)
     assert state.rejected() is not None
-    state.prepare(source, origin)
+    _ = state.prepare(source, origin)
     original_mode = state.mode
     assert original_mode is HistoryMode.CURRENT
 
@@ -327,7 +327,7 @@ def test_destination_change_restarts_mode_order_and_seen_shapes(dimension: str) 
         else replace(origin, model="new")
     )
     target_key = (target.provider, target.endpoint, target.protocol, target.model)
-    cache.update(target_key, 0, HistoryMode.NONE)
+    assert cache.update(target_key, 0, HistoryMode.NONE) is not None
     source = {**source, "model": target.model}
     wire = state.prepare(source, target)
     assert "Old" not in json.dumps(wire) and "New" not in json.dumps(wire)
@@ -343,7 +343,7 @@ def test_destination_change_restarts_mode_order_and_seen_shapes(dimension: str) 
 
 def test_credential_refresh_at_same_destination_keeps_negotiation_progress() -> None:
     state = HistoryNegotiation(HistoryModeCache(), cache_origin())
-    state.prepare(cache_source(), cache_origin())
+    _ = state.prepare(cache_source(), cache_origin())
     assert state.rejected() is not None
     refreshed = replace(cache_origin(), connection="refreshed")
     wire = state.prepare(cache_source(), refreshed)
@@ -391,10 +391,18 @@ async def test_auth_refresh_uses_new_endpoint_mode_with_same_attempt_budget(
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
         adapter = messages_transport(client)
         for endpoint, mode in [("old", HistoryMode.NONE), ("new", HistoryMode.ALL)]:
-            adapter._history_cache.update(
-                ("test/messages", f"https://{endpoint}.test/v1", "messages", "route"),
-                0,
-                mode,
+            assert (
+                adapter._history_cache.update(
+                    (
+                        "test/messages",
+                        f"https://{endpoint}.test/v1",
+                        "messages",
+                        "route",
+                    ),
+                    0,
+                    mode,
+                )
+                is not None
             )
         stream = adapter.stream_messages(
             MessagesRequest.model_validate(
@@ -427,9 +435,9 @@ def test_late_cold_completion_cannot_replace_newer_suggestion() -> None:
     early = HistoryNegotiation(cache, origin)
     late = HistoryNegotiation(cache, origin)
     for state in (early, late):
-        state.prepare(cache_source(), origin)
+        _ = state.prepare(cache_source(), origin)
     assert early.rejected() is not None
-    early.prepare(cache_source(), origin)
+    _ = early.prepare(cache_source(), origin)
     early.accepted()
     late.accepted()
     assert HistoryNegotiation(cache, origin).mode is HistoryMode.CURRENT
@@ -441,15 +449,15 @@ def test_cached_invalidation_keeps_update_token_but_cannot_replace_newer_accepta
     cache = HistoryModeCache()
     origin = cache_origin()
     seed = HistoryNegotiation(cache, origin)
-    seed.prepare(cache_source(), origin)
+    _ = seed.prepare(cache_source(), origin)
     seed.accepted()
     stale = HistoryNegotiation(cache, origin)
-    stale.prepare(cache_source(), origin)
+    _ = stale.prepare(cache_source(), origin)
     assert stale.rejected() is not None
     fresh = HistoryNegotiation(cache, origin)
-    fresh.prepare(cache_source(), origin)
+    _ = fresh.prepare(cache_source(), origin)
     fresh.accepted()
-    stale.prepare(cache_source(), origin)
+    _ = stale.prepare(cache_source(), origin)
     stale.accepted()
     assert HistoryNegotiation(cache, origin).mode is HistoryMode.ALL
     assert "private-credential" not in repr(cache._entries)
@@ -469,9 +477,9 @@ def test_cache_dimensions(field: str, value: str) -> None:
     cache = HistoryModeCache()
     origin = cache_origin()
     state = HistoryNegotiation(cache, origin)
-    state.prepare(cache_source(), origin)
-    state.rejected()
-    state.prepare(cache_source(), origin)
+    _ = state.prepare(cache_source(), origin)
+    assert state.rejected() is not None
+    _ = state.prepare(cache_source(), origin)
     state.accepted()
     if field == "protocol":
         assert value == "responses"
@@ -503,9 +511,9 @@ def test_sdk_history_and_model_override_project_without_conflicting_overlay() ->
     state = HistoryNegotiation(HistoryModeCache(), cache_origin())
     all_body = state.prepare(resolved, cache_origin())
     assert "Old" in json.dumps(all_body)
-    state.rejected()
-    state.prepare(resolved, cache_origin())
-    state.rejected()
+    assert state.rejected() is not None
+    _ = state.prepare(resolved, cache_origin())
+    assert state.rejected() is not None
     none_body = state.prepare(resolved, cache_origin())
     assert "Old" not in json.dumps(none_body)
     assert "New" not in json.dumps(none_body)

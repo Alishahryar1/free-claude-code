@@ -272,7 +272,7 @@ def test_concurrent_cleanups_leave_no_history() -> None:
         remove_retired_chat_history()
 
     with ThreadPoolExecutor(max_workers=4) as workers:
-        list(workers.map(cleanup, range(4)))
+        _ = list(workers.map(cleanup, range(4)))
     assert [path for path in owned if path.exists()] == []
     assert list(directory.iterdir()) == [directory / "chat.lock"]
 

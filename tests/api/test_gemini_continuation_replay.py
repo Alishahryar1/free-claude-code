@@ -175,7 +175,7 @@ def test_recovered_signed_answer_replays_exact_history(
             assert ("Reasoning step" in json.dumps(value)) == (thinking == "visible")
         _, request = followup_body(wire, initial, value)
         second = client.post(path, json=request)
-        response_value(second, wire, True)
+        _ = response_value(second, wire, True)
         assert "FOLLOWUP_OK" in second.text
         assert provider_manager_for_app(app)._current.active_leases == 0
     assert len(requests) == interruptions + 2
@@ -234,7 +234,7 @@ def test_recovered_signed_tool_call_accepts_its_result(
             call["id"] = "client-generated"
         path, request = ingress_request(wire, True, reply_history(value, wire))
         response = client.post(path, json=request)
-        response_value(response, wire, True)
+        _ = response_value(response, wire, True)
         assert "TOOL_RESULT_OK" in response.text
         assert provider_manager_for_app(app)._current.active_leases == 0
     assert len(bodies) == 3

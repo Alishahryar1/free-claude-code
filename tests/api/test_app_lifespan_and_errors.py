@@ -459,7 +459,7 @@ def test_bootstrap_honors_process_log_file_override(
     monkeypatch.setenv("LOG_FILE", str(log_path))
 
     with patch("free_claude_code.runtime.bootstrap.configure_logging") as configure:
-        build_asgi_app(_settings())
+        _ = build_asgi_app(_settings())
 
     assert configure.call_args.args[0] == log_path
 

@@ -64,8 +64,11 @@ def test_partial_thinking_is_governed_by_history_mode(
     source: JsonObject = ContinuationRequest(protocol).build(body, seed)
     origin = ReplayOrigin("provider", protocol, "https://test.invalid", "key", "model")
     cache = HistoryModeCache()
-    cache.update(
-        (origin.provider, origin.endpoint, origin.protocol, origin.model), 0, mode
+    assert (
+        cache.update(
+            (origin.provider, origin.endpoint, origin.protocol, origin.model), 0, mode
+        )
+        is not None
     )
     wire_body = HistoryNegotiation(cache, origin).prepare(
         source, origin, continuation=True
@@ -91,10 +94,13 @@ def test_current_keeps_current_history_and_prefix_but_not_old_thinking(
     source = ContinuationRequest(protocol).build(first, native_seed("messages"))
     origin = ReplayOrigin("provider", protocol, "https://test.invalid", "key", "model")
     cache = HistoryModeCache()
-    cache.update(
-        (origin.provider, origin.endpoint, origin.protocol, origin.model),
-        0,
-        HistoryMode.CURRENT,
+    assert (
+        cache.update(
+            (origin.provider, origin.endpoint, origin.protocol, origin.model),
+            0,
+            HistoryMode.CURRENT,
+        )
+        is not None
     )
     projected = HistoryNegotiation(cache, origin).prepare(
         source, origin, continuation=True

@@ -235,7 +235,7 @@ def test_browser_warning_retains_owning_instance_after_server_exit(
     try:
         for _ in range(2):
             entered.clear()
-            supervisor._run_bound(
+            _ = supervisor._run_bound(
                 settings, [], open_admin_browser=automatic, restart_generation=0
             )
     finally:
@@ -321,7 +321,7 @@ def test_queued_browser_rechecks_owner_before_handoff(
 ) -> None:
     supervisor = commands.ServerSupervisor()
     settings = Settings()
-    supervisor.schedule_run()
+    assert supervisor.schedule_run()
     supervisor._ready_settings = settings
     supervisor._ready_instance_id = "queued-instance"
     queued = []
@@ -393,7 +393,9 @@ def _run_browser_shutdown_probe(
         print("probe: browser entered", flush=True)
         entered.set()
         if outcome in {"automatic", "tray", "quit", "timeout"}:
-            threading.Event().wait()  # Intentionally never released in this process.
+            _ = (
+                threading.Event().wait()
+            )  # Intentionally never released in this process.
         if outcome == "error":
             raise RuntimeError("opener failed")
         return outcome != "false"
@@ -434,10 +436,12 @@ def _run_browser_shutdown_probe(
                 if mode == "server":
                     if outcome == "tray":
                         supervisor.request_open_admin()
-                    entered.wait()  # The parent process owns the finite lifecycle deadline.
+                    assert (
+                        entered.wait()
+                    )  # The parent process owns the finite lifecycle deadline.
                     supervisor.request_stop()
                 else:
-                    supervisor.stop_event.wait()
+                    assert supervisor.stop_event.wait()
 
         patcher.setattr(uvicorn_server, "RuntimeServer", Server)
 
@@ -449,7 +453,9 @@ def _run_browser_shutdown_probe(
                 setup()
                 if outcome == "tray":
                     self.controller.open_admin()
-                entered.wait()  # The parent process owns the finite lifecycle deadline.
+                assert (
+                    entered.wait()
+                )  # The parent process owns the finite lifecycle deadline.
                 self.controller.quit()
 
             def stop(self) -> None:
@@ -490,10 +496,12 @@ def _run_browser_shutdown_probe(
 
                 def run(self, setup: Callable[[], None]) -> None:
                     setup()
-                    entered.wait()  # The parent process owns the finite lifecycle deadline.
+                    assert (
+                        entered.wait()
+                    )  # The parent process owns the finite lifecycle deadline.
                     if outcome == "quit":
                         self.controller.quit()
-                    self.stopped.wait()
+                    assert self.stopped.wait()
 
                 def stop(self) -> None:
                     self.stopped.set()

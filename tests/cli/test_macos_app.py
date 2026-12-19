@@ -172,13 +172,13 @@ def test_upgrade_replaces_legacy_owned_bundle_and_updates_runtime(
 ) -> None:
     home, _resources, _calls = installer
     app = owned_app(home)
-    macos_app.install()
+    _ = macos_app.install()
     assert not (app / "old").exists()
     new_python = runtime[0].with_name("python-new")
     _ = new_python.write_bytes(b"python")
     new_python.chmod(0o755)
     monkeypatch.setattr(macos_app.sys, "executable", str(new_python))
-    macos_app.install()
+    _ = macos_app.install()
     with (app / "Contents/Resources/runtime.plist").open("rb") as stream:
         assert plistlib.load(stream)["PythonExecutable"] == str(new_python)
     assert list(app.parent.iterdir()) == [app]
@@ -267,5 +267,5 @@ def test_unrelated_desktop_item_is_preserved(
     desktop.mkdir()
     item = desktop / "Free Claude Code.app"
     _ = item.write_text("unrelated")
-    macos_app.install()
+    _ = macos_app.install()
     assert item.read_text() == "unrelated"

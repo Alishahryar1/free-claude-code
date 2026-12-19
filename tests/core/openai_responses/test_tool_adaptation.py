@@ -617,7 +617,7 @@ def test_separate_attempts_do_not_share_custom_item_ids_or_sequences() -> None:
     )
     first, second = adapter.event_adapter(), adapter.event_adapter()
     assert first is not None and second is not None
-    list(
+    _ = list(
         first.feed(
             "response.output_item.added",
             {
@@ -718,13 +718,13 @@ def test_adapted_presenter_preserves_terminal_failure_and_original_tool_metadata
         "tools": adapter.request.model_dump()["tools"],
         "output": [],
     }
-    list(
+    _ = list(
         presenter.feed(
             "response.created",
             {"type": "response.created", "sequence_number": 0, "response": response},
         )
     )
-    list(
+    _ = list(
         presenter.feed(
             "response.output_text.delta", {"sequence_number": 1, "delta": "partial"}
         )

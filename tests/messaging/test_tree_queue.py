@@ -66,7 +66,7 @@ def test_node_snapshot_round_trip_preserves_execution_state_only() -> None:
 def test_graph_snapshot_round_trip_preserves_links_and_status_lookup() -> None:
     graph = MessageTreeGraph(_root())
     child = _add(graph, "child", "status-child", "root")
-    _add(graph, "grandchild", "status-grandchild", "child")
+    _ = _add(graph, "grandchild", "status-grandchild", "child")
     child.update_state(MessageState.COMPLETED, session_id="session-child")
 
     restored = MessageTreeGraph.from_snapshot(graph.snapshot())
@@ -84,7 +84,7 @@ def test_graph_snapshot_round_trip_preserves_links_and_status_lookup() -> None:
 
 def test_graph_restore_normalizes_numeric_ids_to_string_references() -> None:
     graph = MessageTreeGraph(_root())
-    _add(graph, "child", "status-child", "root")
+    _ = _add(graph, "child", "status-child", "root")
     snapshot = graph.snapshot()
     snapshot.nodes["child"]["node_id"] = 2
     snapshot.nodes["child"]["status_message_id"] = 123
@@ -99,7 +99,7 @@ def test_graph_restore_normalizes_numeric_ids_to_string_references() -> None:
 
 def test_graph_restore_normalizes_legacy_parent_to_prompt_reference() -> None:
     graph = MessageTreeGraph(_root())
-    _add(graph, "child", "status-child", "root")
+    _ = _add(graph, "child", "status-child", "root")
     snapshot = graph.snapshot()
     del snapshot.nodes["child"]["parent_reference_id"]
 
@@ -134,7 +134,7 @@ def test_snapshot_rejects_runnable_node_without_status() -> None:
 
 def test_graph_rejects_duplicate_node_and_status_identity() -> None:
     graph = MessageTreeGraph(_root())
-    _add(graph, "child", "status-child", "root")
+    _ = _add(graph, "child", "status-child", "root")
 
     with pytest.raises(ValueError, match="already exists"):
         _ = _add(graph, "child", "status-other", "root")
@@ -146,9 +146,9 @@ def test_graph_rejects_duplicate_node_and_status_identity() -> None:
 
 def test_graph_reference_subtree_can_remove_exact_nodes_and_status_lookups() -> None:
     graph = MessageTreeGraph(_root())
-    _add(graph, "branch", "status-branch", "root")
-    _add(graph, "leaf", "status-leaf", "branch")
-    _add(graph, "sibling", "status-sibling", "root")
+    _ = _add(graph, "branch", "status-branch", "root")
+    _ = _add(graph, "leaf", "status-leaf", "branch")
+    _ = _add(graph, "sibling", "status-sibling", "root")
 
     references = graph.get_reference_descendants("branch")
     graph.remove_nodes(
