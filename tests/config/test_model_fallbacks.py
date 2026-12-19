@@ -23,7 +23,10 @@ from tests.assertions import assert_frozen_field
 def _snapshot(
     managed: dict[str, str] | None = None, process: dict[str, str] | None = None
 ) -> ManagedConfigSnapshot:
-    managed, process = managed or {}, process or {}
+    managed, process = (
+        managed if managed is not None else {},
+        process if process is not None else {},
+    )
     result = compose_settings_snapshot(managed, process)
     return ManagedConfigSnapshot(
         result.settings, result.sources, managed, process, Path("unused.env")

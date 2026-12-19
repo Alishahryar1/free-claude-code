@@ -65,9 +65,9 @@ class CodexAppServer:
         self.thread_id: str | None = None
         self._owned_threads: set[str] = set()
         self._command, self._env, self._cwd, self._sink = command, dict(env), cwd, sink
-        self._model_slugs = dict(model_slugs or {})
-        self._fingerprints = dict(fingerprints or {})
-        self._reasoning = dict(reasoning or {})
+        self._model_slugs = dict(model_slugs) if model_slugs is not None else {}
+        self._fingerprints = dict(fingerprints) if fingerprints is not None else {}
+        self._reasoning = dict(reasoning) if reasoning is not None else {}
         self._resources = resources if resources is not None else ExitStack()
         self._protocol = CodexProtocol(self.generation)
         self._pending: dict[str, tuple[str, asyncio.Future[JsonObject]]] = {}

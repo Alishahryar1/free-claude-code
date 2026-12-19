@@ -411,7 +411,7 @@ def _rejected_record(
             re.I,
         )
         for value in match.groups()
-        if value
+        if value is not None
     }
     identified = [
         entry

@@ -37,7 +37,10 @@ def native_request(
                     f"Messages extra_body cannot override {key!r}."
                 )
             result[key] = value
-    incoming = {key.lower(): value for key, value in (headers or {}).items()}
+    incoming = {
+        key.lower(): value
+        for key, value in (headers if headers is not None else {}).items()
+    }
     protocol: dict[str, str] = {}
     version = incoming.get("anthropic-version")
     if version is not None:

@@ -229,7 +229,9 @@ class CustomProvider(BaseProvider):
             self._definition.reasoning_format == "provider_default"
             and self._messages is None
         ):
-            output_config = request.output_config or {}
+            output_config = (
+                request.output_config if request.output_config is not None else {}
+            )
             request = request.model_copy(
                 update={
                     "thinking": None,
@@ -318,7 +320,9 @@ class CustomProvider(BaseProvider):
                 update={
                     "reasoning": {
                         key: value
-                        for key, value in (request.reasoning or {}).items()
+                        for key, value in (
+                            request.reasoning if request.reasoning is not None else {}
+                        ).items()
                         if key != "effort"
                     }
                 }

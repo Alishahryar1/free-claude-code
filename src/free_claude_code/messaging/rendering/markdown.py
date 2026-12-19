@@ -227,9 +227,9 @@ class MarkdownDialect:
                         in_cell = True
                         cell_parts = []
                     elif tt == "inline" and in_cell:
-                        cell_parts.append(
-                            _render_inline_table_plain(tokens[j].children or [])
-                        )
+                        children = tokens[j].children
+                        if children is not None:
+                            cell_parts.append(_render_inline_table_plain(children))
                     elif tt in {"th_close", "td_close"} and in_cell:
                         cell = " ".join(cell_parts).strip()
                         current_row.append(cell)
@@ -288,7 +288,7 @@ class MarkdownDialect:
                 out.append(f"```\n{code}\n```")
                 out.append("\n")
             elif t == "inline":
-                children = tok.children or []
+                children = tok.children if tok.children is not None else []
                 if in_heading:
                     # Nested bold would close the heading's own bold early.
                     inner = self._render_inline(

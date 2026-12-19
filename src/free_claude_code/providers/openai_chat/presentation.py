@@ -263,7 +263,7 @@ class ChatStreamPresenter(_ChatPresentation):
         yield from self._extra_reasoning_events(delta, self._output)
 
         refusal = delta.get("refusal")
-        if isinstance(self._output, AnthropicChatStreamOutput) and refusal:
+        if isinstance(self._output, AnthropicChatStreamOutput) and bool(refusal):
             self._refused = True
             yield from _iter_visible_text_events(self._output, json_text(refusal))
         content = delta.get("content")

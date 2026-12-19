@@ -39,7 +39,7 @@ class ManagedClaudeSessionManager:
         """
         self.workspace = workspace_path
         self.proxy_root_url = proxy_root_url
-        self.allowed_dirs = allowed_dirs or []
+        self.allowed_dirs = allowed_dirs if allowed_dirs is not None else []
         self.claude_bin = claude_bin
         self.auth_token = auth_token
         self._log_raw_cli_diagnostics = log_raw_cli_diagnostics

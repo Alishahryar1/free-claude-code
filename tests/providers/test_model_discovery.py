@@ -70,7 +70,7 @@ def _manager(
             provider_id: FakeProvider(error=ConnectionError("Local fixture is offline"))
             for provider_id in ("lmstudio", "llamacpp", "ollama")
         },
-        **(providers or {}),
+        **(providers if providers is not None else {}),
     }
     return ProviderRuntimeManager(
         settings,

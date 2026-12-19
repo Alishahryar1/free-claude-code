@@ -70,7 +70,9 @@ class ProviderExecutor:
         self._responses_token_counter = responses_token_counter
         self._generation_id = generation_id
         self._log_raw_payloads = log_raw_payloads
-        self._request_headers = MappingProxyType(dict(request_headers or {}))
+        self._request_headers = MappingProxyType(
+            dict(request_headers) if request_headers is not None else {}
+        )
 
     def stream_native_messages(
         self,

@@ -154,7 +154,7 @@ def plan_automatic_web_search(
             "Anthropic web_search must not define description or input_schema."
         )
 
-    options = tool.model_extra or {}
+    options = tool.model_extra if tool.model_extra is not None else {}
     unsupported = sorted(set(options) - _WEB_SEARCH_OPTION_FIELDS)
     if len(unsupported) > 0:
         raise InvalidRequestError(

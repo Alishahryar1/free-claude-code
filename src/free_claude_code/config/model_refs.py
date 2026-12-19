@@ -50,7 +50,7 @@ def is_retired_model_ref(model_ref: str) -> bool:
     """Recognize complete references owned by a retired provider."""
 
     provider, separator, model = model_ref.strip().partition("/")
-    return provider in RETIRED_PROVIDER_IDS and bool(separator and model.strip())
+    return provider in RETIRED_PROVIDER_IDS and separator != "" and model.strip() != ""
 
 
 def parse_model_fallbacks(value: object) -> object:
@@ -69,9 +69,10 @@ def parse_model_fallbacks(value: object) -> object:
         else:
             value = value.split(",")
     if is_list_or_tuple(value):
-        return (
-            tuple({"model": item} if isinstance(item, str) else item for item in value)
-            or None
+        if len(value) == 0:
+            return None
+        return tuple(
+            {"model": item} if isinstance(item, str) else item for item in value
         )
     return value
 
@@ -200,7 +201,14 @@ def configured_chat_model_refs(
             settings.model_opus,
             settings.model_sonnet,
             settings.model_haiku,
-            *(entry.model for entry in settings.model_fallbacks or ()),
+            *(
+                entry.model
+                for entry in (
+                    settings.model_fallbacks
+                    if settings.model_fallbacks is not None
+                    else ()
+                )
+            ),
         )
         if model_ref is not None
     )

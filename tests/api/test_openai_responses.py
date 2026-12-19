@@ -866,7 +866,7 @@ def _response(
         "created_at": 1,
         "model": _PUBLIC_MODEL,
         "status": status,
-        "output": output or [],
+        "output": output if output is not None and len(output) > 0 else [],
         "error": error,
         "incomplete_details": incomplete_details,
         "usage": (

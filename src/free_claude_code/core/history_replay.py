@@ -390,7 +390,7 @@ def resolve_messages_replay(content: Sequence[JsonValue]) -> list[JsonValue]:
         anchor, final = group.get("anchor"), group.get("final")
         if anchor is not None and final is not None and anchor[0] >= final[0]:
             raise HistoryReplayError("Reasoning replay final precedes its anchor.")
-        target = anchor or final
+        target = anchor if anchor is not None else final
         assert target is not None
         index, key, record = target
         if final is not None:
@@ -491,7 +491,7 @@ def _replay_readable(
     item: Mapping[str, JsonValue], record: ReplayRecord | None
 ) -> list[tuple[str, bool]]:
     native = readable_reasoning(record.native) if record is not None else []
-    return native or readable_reasoning(item)
+    return native if len(native) > 0 else readable_reasoning(item)
 
 
 def tool_history_context[K](item: Mapping[K, object]) -> str:
@@ -1199,7 +1199,7 @@ def _restore_gemini_parts(
         raise HistoryReplayError(
             "Native Gemini state belongs to a different connection"
         )
-    tool_defaults = record.tool_defaults or {}
+    tool_defaults = record.tool_defaults if record.tool_defaults is not None else {}
     restored = deepcopy(list(json_objects(record.native["parts"])))
     continuation = record.continuation
     if continuation is not None and continuation.echo is None:
@@ -1211,7 +1211,9 @@ def _restore_gemini_parts(
         if continuation is not None and continuation.echo is not None
         else restored
     )
-    thoughts = any(part.get("thought") and part.get("text") for part in echo)
+    thoughts = any(
+        bool(part.get("thought")) and bool(part.get("text")) for part in echo
+    )
     visible_echo = _visible_gemini_parts(echo, thoughts=thoughts)
     visible_native = _visible_gemini_parts(expected, thoughts=thoughts)
     native_calls = iter(

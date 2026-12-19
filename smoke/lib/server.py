@@ -62,9 +62,12 @@ def start_server(
     if env_overrides is not None and len(env_overrides) > 0:
         env.update(env_overrides)
 
-    cmd = command or cmd_fcc_server()
+    cmd = command if command is not None and len(command) > 0 else cmd_fcc_server()
 
-    caller_home = any(key in (env_overrides or {}) for key in ("HOME", "USERPROFILE"))
+    caller_home = any(
+        key in (env_overrides if env_overrides is not None else {})
+        for key in ("HOME", "USERPROFILE")
+    )
     with (
         server_environment(env, caller_home=caller_home) as child_env,
         log_path.open("ab") as log_file,

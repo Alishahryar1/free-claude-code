@@ -178,7 +178,7 @@ def _responses_payload(
         "object": "response",
         "model": model,
         "status": status,
-        "output": output or [],
+        "output": output if output is not None and len(output) > 0 else [],
         "error": error,
         "usage": None,
     }
@@ -283,9 +283,11 @@ def fallback_client(
         lease: object,
     ) -> ControlledFallbackProvider:
         del lease
-        return {"nvidia_nim": primary, "groq": fallback, **(extra_providers or {})}[
-            provider_id
-        ]
+        return {
+            "nvidia_nim": primary,
+            "groq": fallback,
+            **(extra_providers if extra_providers is not None else {}),
+        }[provider_id]
 
     with (
         patch(

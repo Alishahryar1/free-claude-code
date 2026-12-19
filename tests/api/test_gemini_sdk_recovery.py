@@ -29,6 +29,26 @@ with warnings.catch_warnings():
     from google.genai import types
 
 
+def _candidates(
+    responses: list[types.GenerateContentResponse],
+) -> list[types.Candidate]:
+    return [
+        candidate
+        for response in responses
+        if response.candidates is not None
+        for candidate in response.candidates
+    ]
+
+
+def _parts(candidates: list[types.Candidate]) -> list[types.Part]:
+    return [
+        part
+        for candidate in candidates
+        if candidate.content is not None and candidate.content.parts is not None
+        for part in candidate.content.parts
+    ]
+
+
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("client_api", ["models", "chat_curated", "chat_comprehensive"])
 @pytest.mark.parametrize("empty_terminal", [False, True])
@@ -209,19 +229,10 @@ def test_sdk_recovers_and_replays_native_generation(
                         model="public", contents=[initial], config=config
                     )
                 ]
-            parts = [
-                part
-                for response in responses
-                for candidate in response.candidates or []
-                if candidate.content is not None
-                for part in candidate.content.parts or []
-            ]
+            candidates = _candidates(responses)
+            parts = _parts(candidates)
             assert (
-                sum(
-                    candidate.finish_reason is not None
-                    for response in responses
-                    for candidate in response.candidates or []
-                )
+                sum(candidate.finish_reason is not None for candidate in candidates)
                 == 1
             )
             signatures = [
@@ -379,11 +390,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
                 responses = list(chat.send_message_stream("hello"))
                 followup = chat.send_message("next")
             assert any(
-                part.text == "FOLLOWUP_OK"
-                for response in responses
-                for candidate in response.candidates or []
-                if candidate.content is not None
-                for part in candidate.content.parts or []
+                part.text == "FOLLOWUP_OK" for part in _parts(_candidates(responses))
             )
             assert followup.text == "FOLLOWUP_OK"
             assert executed == [1.5]

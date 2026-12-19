@@ -56,7 +56,7 @@ async def create_provider(
         partial(
             _load_constructor,
             provider_id,
-            provider_loaders or {},
+            provider_loaders if provider_loaders is not None else {},
             settings,
             api_key_number,
         )

@@ -32,8 +32,11 @@ def model_metadata(
                 "supported": adaptive,
                 **{
                     level: {"supported": True}
-                    for level in supported_efforts
-                    or ["low", "medium", "high", "xhigh", "max"]
+                    for level in (
+                        supported_efforts
+                        if supported_efforts is not None and len(supported_efforts) > 0
+                        else ["low", "medium", "high", "xhigh", "max"]
+                    )
                 },
             },
         },

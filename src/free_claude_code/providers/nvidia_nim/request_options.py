@@ -46,7 +46,9 @@ def _apply_nim_messages_request_options(
     reasoning: ReasoningPolicy,
 ) -> None:
     """Copy Messages-only fields, then apply the common NIM finalizer."""
-    extra_body = deepcopy(request_data.extra_body or {})
+    extra_body = deepcopy(
+        request_data.extra_body if request_data.extra_body is not None else {}
+    )
     _set_extra(extra_body, "top_k", request_data.top_k, ignore_value=-1)
     if len(extra_body) > 0:
         body["extra_body"] = extra_body

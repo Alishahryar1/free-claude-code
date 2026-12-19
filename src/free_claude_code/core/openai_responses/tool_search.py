@@ -98,7 +98,9 @@ def active_client_tools(
     tools: list[JsonObject] | None, history: ClientSearchHistory
 ) -> list[JsonObject]:
     """Resolve discoveries in history order, with explicit current tools last."""
-    return _merge_tool_groups([*history.output_tools.values(), tools or []])
+    return _merge_tool_groups(
+        [*history.output_tools.values(), tools if tools is not None else []]
+    )
 
 
 def _merge_tool_groups(groups: list[list[JsonObject]]) -> list[JsonObject]:

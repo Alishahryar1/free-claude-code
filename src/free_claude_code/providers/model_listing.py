@@ -470,7 +470,7 @@ def _input_modalities(
     if len(boolean_paths) == 0:
         return fixed
 
-    modalities = set(fixed or ())
+    modalities = set(fixed) if fixed is not None else set()
     for modality, path in boolean_paths:
         enabled = _path(item, path)
         if not isinstance(enabled, bool):

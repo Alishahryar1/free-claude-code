@@ -245,7 +245,7 @@ def _responses_wire_payload(
         "object": "response",
         "model": "nvidia_nim/test-model",
         "status": status,
-        "output": output or [],
+        "output": output if output is not None and len(output) > 0 else [],
         "error": error,
         "usage": None,
     }

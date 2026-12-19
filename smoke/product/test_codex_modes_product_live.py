@@ -395,7 +395,7 @@ async def _exercise(
                     ]
                     if mode == "auto_review":
                         assert len(reviews) > 0 and all(
-                            object_payload(item)["complete"]
+                            object_payload(item)["complete"] is True
                             and object_payload(item)["title"] == "Auto-review: Approved"
                             for item in reviews
                         ), detail

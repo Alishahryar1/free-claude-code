@@ -95,7 +95,9 @@ def create_test_app(
     store.initialize()  # API-only tests do not run the production ASGI lifespan.
     if settings is None:
         settings = store.read().settings
-    connected_accounts = dict(connected_accounts or {})
+    connected_accounts = (
+        dict(connected_accounts) if connected_accounts is not None else {}
+    )
 
     def connected_provider_ids() -> tuple[str, ...]:
         return tuple(

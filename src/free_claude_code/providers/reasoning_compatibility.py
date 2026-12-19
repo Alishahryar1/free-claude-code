@@ -47,7 +47,9 @@ def prepare_messages_reasoning(
         ReasoningCapability.NONE,
         ReasoningCapability.OPTIONAL,
     } or (capability is ReasoningCapability.OPTIONAL and not can_disable)
-    output_config = dict(request.output_config or {})
+    output_config = (
+        dict(request.output_config) if request.output_config is not None else {}
+    )
     _ = output_config.pop("effort", None)
     limit = request.max_tokens
     if normal_allowance:
@@ -59,7 +61,7 @@ def prepare_messages_reasoning(
     return request.model_copy(
         update={
             "thinking": None,
-            "output_config": output_config or None,
+            "output_config": output_config if len(output_config) > 0 else None,
             "max_tokens": limit,
         }
     ), ReasoningPolicy.off() if disable else ReasoningPolicy.provider_default()

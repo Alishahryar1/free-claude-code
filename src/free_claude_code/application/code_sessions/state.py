@@ -658,7 +658,7 @@ class SessionState:
             update={
                 "status": status,
                 "error": message,
-                "error_details": error_details or {},
+                "error_details": error_details if error_details is not None else {},
                 "finished_at": now_ms(),
             }
         )

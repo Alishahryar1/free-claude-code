@@ -355,7 +355,7 @@ def messages_to_gemini(
     request: MessagesRequest, *, allow_pending_calls: bool = False
 ) -> JsonObject:
     body = dump_messages_request(request)
-    unsupported = set(request.model_extra or {})
+    unsupported = set(request.model_extra) if request.model_extra is not None else set()
     unsupported.update(
         key for key in ("mcp_servers", "extra_body") if bool(body.get(key))
     )

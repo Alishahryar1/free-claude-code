@@ -284,7 +284,7 @@ class ResponsesToolCallBuffer:
             (
                 "response.output_item.done",
                 {
-                    **(done_event or {}),
+                    **(done_event if done_event is not None else {}),
                     "type": "response.output_item.done",
                     "output_index": index,
                     "item": final,

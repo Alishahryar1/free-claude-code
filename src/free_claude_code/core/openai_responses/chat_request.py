@@ -319,10 +319,10 @@ class _ResponsesChatInputBuilder:
             content = item.get("content")
             signed = (
                 self._structured_reasoning_details
-                and encrypted
+                and encrypted != ""
                 and not is_replay(encrypted)
                 and (
-                    full_text
+                    len(full_text) > 0
                     or (
                         isinstance(content, list)
                         and any(
@@ -411,7 +411,7 @@ def build_responses_chat_request(
             {"role": "system", "content": "\n\n".join(system_parts)},
         )
 
-    tools, available_tool_names = _chat_tools(request.tools)
+    tools, available_tool_names = _chat_tools(request.listed_tools)
     names = builder.called_tool_names
     if request.tool_choice != "none" and len(tools) > 0:
         names = names | available_tool_names
@@ -431,12 +431,12 @@ def build_responses_chat_request(
     if request.metadata is not None:
         body["metadata"] = request.metadata
 
-    extra: JsonObject = request.model_extra or {}
+    extra: JsonObject = request.model_extra if request.model_extra is not None else {}
     for field_name in _CHAT_OPTION_FIELDS:
         value = extra.get(field_name)
         if value is not None:
             body[field_name] = value
-    if response_format := _chat_response_format(extra.get("text")):
+    if (response_format := _chat_response_format(extra.get("text"))) is not None:
         body["response_format"] = response_format
 
     tool_names = OpenAIToolNameCodec.from_names(names)
@@ -582,11 +582,11 @@ def _apply_reasoning_text(
 
 
 def _chat_tools(
-    tools: list[JsonObject] | None,
+    tools: Sequence[JsonObject],
 ) -> tuple[list[JsonObject], frozenset[str]]:
     converted: list[JsonObject] = []
     names: set[str] = set()
-    for tool in tools or ():
+    for tool in tools:
         tool_type = tool.get("type")
         if tool_type == "function":
             converted_tool, name = _chat_function_tool(tool)

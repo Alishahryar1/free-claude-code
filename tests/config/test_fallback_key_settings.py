@@ -25,7 +25,8 @@ CUSTOM_ID = "custom_" + "a" * 32
 def snapshot(
     managed: dict[str, str], process: dict[str, str] | None = None
 ) -> ManagedConfigSnapshot:
-    process = process or {}
+    if process is None:
+        process = {}
     effective = compose_settings_snapshot(managed, process)
     return ManagedConfigSnapshot(
         effective.settings, effective.sources, managed, process, Path("unused.env")

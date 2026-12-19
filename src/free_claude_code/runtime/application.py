@@ -122,7 +122,9 @@ class ApplicationRuntime:
         self._database = database
         self._folder_picker = NativeFolderPicker()
         self._restart_callback = restart_callback
-        self._connected_accounts = dict(connected_accounts or {})
+        self._connected_accounts = (
+            dict(connected_accounts) if connected_accounts is not None else {}
+        )
         self._connected_account_revisions = {
             provider_id: manager.status().revision
             for provider_id, manager in self._connected_accounts.items()
@@ -365,7 +367,7 @@ class ApplicationRuntime:
                     reason="admin_apply",
                 )
             self._pending_fields = list(prepared.pending_fields)
-            automatic = bool(prepared.pending_fields and self._signal_restart())
+            automatic = len(prepared.pending_fields) > 0 and self._signal_restart()
             if automatic:
                 self._pending_fields = []
             result["restart"] = self._restart_metadata(

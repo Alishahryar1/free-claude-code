@@ -234,10 +234,10 @@ class StructuredReasoningStream:
             captured = bool(native) and output.capture_reasoning_record(
                 native, replay_owner=group.replay_owner
             )
-            captured_zero = bool(
+            captured_zero = (
                 not captured
                 and output.replay_origin is not None
-                and _native_aliases(group)
+                and len(_native_aliases(group)) > 0
                 and any(
                     protected_reasoning(detail)
                     for slot, detail in enumerate(group.details)

@@ -43,10 +43,10 @@ def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[Json
             # Some variants put content directly on the result.
             if not bool(msg_obj) and isinstance(res.get("content"), list):
                 msg_obj = {"content": res.get("content")}
-        if not msg_obj:
+        if not bool(msg_obj):
             msg_obj = event.get("message")
         # Some variants put content directly on the event.
-        if not msg_obj and isinstance(event.get("content"), list):
+        if not bool(msg_obj) and isinstance(event.get("content"), list):
             msg_obj = {"content": event.get("content")}
 
     if isinstance(msg_obj, dict):

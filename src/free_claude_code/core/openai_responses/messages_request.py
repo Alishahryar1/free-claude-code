@@ -1,7 +1,7 @@
 """Direct Responses-to-Messages conversion with explicit replay and tool identity."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, cast
@@ -124,11 +124,11 @@ def _arguments(value: JsonValue) -> JsonObject:
 
 
 class _ToolScope:
-    def __init__(self, tools: list[JsonObject] | None, items: list[JsonValue]) -> None:
+    def __init__(self, tools: Sequence[JsonObject], items: list[JsonValue]) -> None:
         self._flat: dict[str, ResponsesToolIdentity] = {}
         self._declared: set[ResponsesToolIdentity] = set()
         definitions: list[tuple[ResponsesToolIdentity, JsonObject]] = []
-        for tool in tools or ():
+        for tool in tools:
             if tool.get("type") == "namespace":
                 _fields(tool, {"type", "name", "description", "tools"}, "Namespace")
                 namespace = _string(tool.get("name"), "namespace.name")
@@ -276,7 +276,8 @@ class _ToolScope:
             and len(self.tools) > 0
             and (choice is None or choice["type"] != "none")
         ):
-            choice = choice or {"type": "auto"}
+            if choice is None:
+                choice = {"type": "auto"}
             choice["disable_parallel_tool_use"] = True
         return choice
 
@@ -515,7 +516,7 @@ class _MessagesInput:
 
 def build_responses_messages_suffix(items: list[JsonValue]) -> list[JsonObject]:
     """Convert delivered assistant fragments, which may contain only a summary."""
-    builder = _MessagesInput(_ToolScope(None, items), assistant_fragment=True)
+    builder = _MessagesInput(_ToolScope((), items), assistant_fragment=True)
     for item in items:
         builder.add(item)
     builder.finish()
@@ -609,7 +610,7 @@ def build_responses_messages_request(
                 "Messages upstream supports only automatic reasoning summaries."
             )
     items = _items(request.input)
-    scope = _ToolScope(request.tools, items)
+    scope = _ToolScope(request.listed_tools, items)
     builder = _MessagesInput(scope)
     if request.instructions is not None:
         builder.system.append({"type": "text", "text": request.instructions})

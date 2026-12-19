@@ -1017,7 +1017,11 @@ async def test_nim_normalization_preserves_reasoning_chunks(
     ]
 
     def reasoning_text(chunk: ChatCompletionChunk) -> str:
-        extra: dict[str, object] = chunk.choices[0].delta.model_extra or {}
+        extra: dict[str, object] = (
+            chunk.choices[0].delta.model_extra
+            if chunk.choices[0].delta.model_extra is not None
+            else {}
+        )
         return string_payload(extra["reasoning_content"])
 
     assert "".join(reasoning_text(chunk) for chunk in normalized) == _MINIMAX_MARKUP

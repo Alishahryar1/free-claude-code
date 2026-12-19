@@ -385,7 +385,9 @@ def nvidia_nim_cli_model_refs(
         raise ValueError("FCC_SMOKE_NIM_MODELS must list at least one model")
 
     models: list[tuple[str, str]] = []
-    base_models = explicit_models or NVIDIA_NIM_CLI_DEFAULT_MODELS
+    base_models = (
+        explicit_models if len(explicit_models) > 0 else NVIDIA_NIM_CLI_DEFAULT_MODELS
+    )
     base_source = (
         "FCC_SMOKE_NIM_MODELS" if len(explicit_models) > 0 else "nvidia_nim_cli_default"
     )
@@ -415,7 +417,11 @@ def openrouter_free_cli_model_refs(
         )
 
     models: list[tuple[str, str]] = []
-    base_models = explicit_models or OPENROUTER_FREE_CLI_DEFAULT_MODELS
+    base_models = (
+        explicit_models
+        if len(explicit_models) > 0
+        else OPENROUTER_FREE_CLI_DEFAULT_MODELS
+    )
     base_source = (
         "FCC_SMOKE_OPENROUTER_FREE_MODELS"
         if len(explicit_models) > 0

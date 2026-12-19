@@ -44,7 +44,10 @@ class ManagedClaudeSession:
         self.config = ManagedClaudeConfig(
             workspace_path=os.path.normpath(os.path.abspath(workspace_path)),
             proxy_root_url=proxy_root_url,
-            allowed_dirs=[os.path.normpath(d) for d in (allowed_dirs or [])],
+            allowed_dirs=[
+                os.path.normpath(d)
+                for d in (allowed_dirs if allowed_dirs is not None else [])
+            ],
             claude_bin=claude_bin,
             auth_token=auth_token,
         )

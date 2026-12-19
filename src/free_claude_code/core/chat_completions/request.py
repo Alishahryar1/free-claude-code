@@ -47,7 +47,8 @@ class ChatRequest(BaseModel):
             and not isinstance(self.stream_options["include_usage"], (bool, type(None)))
         ):
             raise ValueError("stream_options.include_usage must be a boolean")
-        for tool in self.tools or []:
+        tools = self.tools if self.tools is not None else ()
+        for tool in tools:
             kind = tool.get("type")
             declaration = tool.get(str(kind))
             if kind in {"function", "custom"} and (
@@ -489,7 +490,8 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
         choice_payload["disable_parallel_tool_use"] = not bool(
             body["parallel_tool_calls"]
         )
-    if fmt := request.response_format:
+    fmt = request.response_format
+    if fmt is not None and len(fmt) > 0:
         if fmt.get("type") == "json_schema":
             result["output_config"] = {
                 "format": {
@@ -619,7 +621,8 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
         )
     if body.get("reasoning_effort") is not None:
         result["reasoning"] = {"effort": body["reasoning_effort"]}
-    if fmt := request.response_format:
+    fmt = request.response_format
+    if fmt is not None and len(fmt) > 0:
         result["text"] = {
             "format": {"type": "json_schema", **json_object(fmt["json_schema"])}
             if fmt.get("type") == "json_schema"

@@ -550,7 +550,11 @@ class FakeCLISession:
 
 class FakeCLIManager:
     def __init__(self, event_batches: list[list[JsonObject]] | None = None) -> None:
-        self.event_batches = event_batches or [default_cli_events("fake_session_1")]
+        self.event_batches = (
+            event_batches
+            if event_batches is not None and len(event_batches) > 0
+            else [default_cli_events("fake_session_1")]
+        )
         self.sessions: list[FakeCLISession] = []
         self.registered: list[tuple[str, str]] = []
         self.removed: list[str] = []

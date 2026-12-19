@@ -83,15 +83,15 @@ def _apply_native_reasoning(
         else None,
     )
     body["max_tokens"] = options.max_tokens
-    thinking = dict(raw_thinking or {})
+    thinking = dict(raw_thinking) if raw_thinking is not None else {}
     for key in ("type", "enabled", "budget_tokens", "display"):
         _ = thinking.pop(key, None)
-    thinking.update(options.thinking or {})
+    thinking.update(options.thinking if options.thinking is not None else {})
     if len(thinking) > 0:
         body["thinking"] = thinking
     else:
         _ = body.pop("thinking", None)
-    output = dict(raw_output or {})
+    output = dict(raw_output) if raw_output is not None else {}
     _ = output.pop("effort", None)
     if options.output_effort is not None:
         output["effort"] = options.output_effort

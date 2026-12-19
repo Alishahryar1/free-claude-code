@@ -2409,12 +2409,13 @@ async def test_buffer_staging_and_each_flush_preserve_commit_and_observer_order(
     async def observe_save(
         session: CodeSession, revision: int, **values: Unpack[ProgressChanges]
     ) -> None:
-        if values.get("items"):
+        items = values.get("items")
+        if items is not None and len(items) > 0:
             assert service.cursor == before.cursor
         await save(session, revision, **values)
-        if values.get("items"):
+        if items is not None and len(items) > 0:
             assert service.cursor == before.cursor
-            writes.append(tuple(values["items"]))
+            writes.append(tuple(items))
 
     monkeypatch.setattr(code_store, "save_progress", observe_save)
     try:

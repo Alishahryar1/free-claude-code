@@ -246,7 +246,7 @@ def token_evidence(
     lower = combined.lower()
     return {
         "feature": feature,
-        "marker_present": bool(marker and marker in combined),
+        "marker_present": marker != "" and marker in combined,
         "thinking_delta_count": combined.count("thinking_delta"),
         "tool_use_count": combined.count('"tool_use"'),
         "tool_result_count": combined.count('"tool_result"'),

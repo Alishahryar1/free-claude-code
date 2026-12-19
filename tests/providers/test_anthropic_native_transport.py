@@ -36,7 +36,9 @@ async def collect(
     request_headers: Mapping[str, str] | None = None,
     reasoning_override: ReasoningPolicy | None = None,
 ) -> list[str]:
-    request = NativeMessagesRequest(body or native_body())
+    request = NativeMessagesRequest(
+        body if body is not None and len(body) > 0 else native_body()
+    )
     return [
         frame
         async for event in p.stream_native_messages(

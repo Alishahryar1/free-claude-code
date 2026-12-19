@@ -116,7 +116,7 @@ def stream_end(
                     "id": "resp_test",
                     "object": "response",
                     "status": "failed" if failed else "completed",
-                    "output": output or [],
+                    "output": output if output is not None and len(output) > 0 else [],
                     "error": {"message": "cut", "code": "upstream"} if failed else None,
                     "extension": {"keep": 7},
                 }

@@ -346,7 +346,9 @@ class OpenAIChatTransport:
         _ = raw.pop("stream", None)
         if not request.stream:
             raw["stream_options"] = {
-                **(request.stream_options or {}),
+                **(
+                    request.stream_options if request.stream_options is not None else {}
+                ),
                 "include_usage": True,
             }
         # Ingress is JSON wire data, not SDK kwargs. A literal extra_body or
@@ -845,7 +847,9 @@ class _ChatAttempt(TransportAttempt):
             delta: object = choice.delta
             metadata: JsonObject = {}
             if isinstance(delta, ChoiceDelta):
-                extras: JsonObject = delta.model_extra or {}
+                extras: JsonObject = (
+                    delta.model_extra if delta.model_extra is not None else {}
+                )
                 metadata = {
                     "reasoning_details": extras.get("reasoning_details"),
                     "audio": bool(delta.audio),

@@ -275,7 +275,7 @@ class PacketPublication:
             if self._wire_api == "chat" and frame.strip() == "data: [DONE]":
                 return self._release_content(frame, synthetic=synthetic), True
             if any(
-                line.strip() and not line.startswith(":")
+                line.strip() != "" and not line.startswith(":")
                 for line in re.split(r"\r\n|\r|\n", frame)
             ):
                 return self._release_content(frame, synthetic=synthetic), True

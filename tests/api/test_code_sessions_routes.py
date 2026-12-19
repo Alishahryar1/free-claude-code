@@ -135,9 +135,9 @@ async def test_mode_is_saved_but_native_defaults_stay_private(
     detail = response_object(await client.get(path))
     assert object_payload(detail["run"])["mode"] == "auto_review"
     assert "native_permission_defaults" not in object_payload(detail["session"])
-    assert (
-        await code.get_detail(string_payload(session["id"]))
-    ).session.native_permission_defaults
+    stored = await code.get_detail(string_payload(session["id"]))
+    defaults = stored.session.native_permission_defaults
+    assert defaults is not None and len(defaults) > 0
     rejected = await client.patch(
         path,
         json={

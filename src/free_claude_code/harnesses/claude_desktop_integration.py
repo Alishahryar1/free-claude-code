@@ -323,7 +323,7 @@ def _current(library: _Library, values: JsonObject, token_path: Path) -> bool:
 
 
 def _update_profile(library: _Library, values: JsonObject, token_path: Path) -> bool:
-    profile = dict(library.profile or {})
+    profile = dict(library.profile) if library.profile is not None else {}
     token = str(values[_KEY])
     headers = {
         k: v for k, v in _headers(profile).items() if k.lower() != _VIEW_HEADER.lower()
@@ -377,7 +377,7 @@ def _disconnect(library: _Library, path: Path, intent: bool | None) -> None:
         entries = list(library.entries)
         if not any(entry["id"] == DEFAULT_ID for entry in entries):
             entries.append(default)
-        metadata = dict(library.metadata or {})
+        metadata = dict(library.metadata) if library.metadata is not None else {}
         metadata.update({"entries": entries, "appliedId": DEFAULT_ID})
         _ = metadata.pop("hybridPointer", None)
         _write(library.metadata_path, metadata)
@@ -396,7 +396,7 @@ def _disconnect(library: _Library, path: Path, intent: bool | None) -> None:
     library = _load(library.root)
     entries = [entry for entry in library.entries if entry["id"] != FCC_ID]
     if len(entries) != len(library.entries):
-        metadata = dict(library.metadata or {})
+        metadata = dict(library.metadata) if library.metadata is not None else {}
         metadata["entries"] = entries
         _write(library.metadata_path, metadata)
     remaining = _load(library.root)
@@ -443,7 +443,7 @@ def configure(
         _update_profile(library, values, token_path)
         entries = [entry for entry in library.entries if entry["id"] != FCC_ID]
         entries.append({"id": FCC_ID, "name": "FCC"})
-        metadata = dict(library.metadata or {})
+        metadata = dict(library.metadata) if library.metadata is not None else {}
         metadata.update({"entries": entries, "appliedId": FCC_ID})
         _ = metadata.pop("hybridPointer", None)
         _write(library.metadata_path, metadata)

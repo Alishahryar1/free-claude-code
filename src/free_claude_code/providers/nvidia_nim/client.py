@@ -184,9 +184,9 @@ def _is_degraded_function(body: Mapping[object, object]) -> bool:
         return False
     function_ref, separator, state = detail.lower().partition(": ")
     function_id = function_ref.removeprefix("function id ").strip(" '\"")
-    return bool(
-        separator
+    return (
+        separator != ""
         and function_ref.startswith("function id ")
-        and function_id
+        and function_id != ""
         and state.strip() == _DEGRADED_FUNCTION_STATE
     )

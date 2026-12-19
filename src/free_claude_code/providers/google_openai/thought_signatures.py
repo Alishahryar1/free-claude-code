@@ -20,7 +20,12 @@ def apply_google_thought_signatures(
     if not isinstance(messages, list):
         return
     apply_native_message_signatures(messages)
-    _apply_cached_tool_call_signatures(messages, tool_call_extra_content_by_id or {})
+    _apply_cached_tool_call_signatures(
+        messages,
+        tool_call_extra_content_by_id
+        if tool_call_extra_content_by_id is not None
+        else {},
+    )
     _apply_missing_current_turn_signatures(messages)
 
 

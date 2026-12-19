@@ -71,7 +71,7 @@ class ContinuationOverlap:
         if data.get("type") == "content_block_start":
             block = json_object(data.get("content_block", {}))
             field = "thinking" if self._channel == "thinking" else "text"
-            if block.get("type") == field and block.get(field):
+            if block.get("type") == field and bool(block.get(field)):
                 text, block[field] = block[field], ""
                 return [
                     *self._feed(data),
@@ -122,7 +122,8 @@ class ContinuationOverlap:
         if kind in {"response.completed", "response.incomplete"}:
             supplied = {text.key for text in texts}
             if any(
-                part.text and key not in supplied for key, part in self._parts.items()
+                part.text != "" and key not in supplied
+                for key, part in self._parts.items()
             ):
                 self._inconsistent()
 

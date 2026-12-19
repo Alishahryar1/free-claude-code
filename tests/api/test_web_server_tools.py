@@ -154,8 +154,11 @@ def _provider_tool_events(
     calls.extend(
         (name, {"query": f"extra-{index}"}) for index in range(additional_calls)
     )
-    calls.extend((name, item) for item in additional_inputs or [])
-    calls.extend(ordinary_calls or [])
+    calls.extend(
+        (name, item)
+        for item in (additional_inputs if additional_inputs is not None else [])
+    )
+    calls.extend(ordinary_calls if ordinary_calls is not None else [])
     events = [
         format_sse_event(
             "message_start",

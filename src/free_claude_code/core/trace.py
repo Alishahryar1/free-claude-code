@@ -152,7 +152,7 @@ async def traced_async_stream[T: str | _FramedOutput](
     extra: TraceFields | None = None,
 ) -> AsyncGenerator[T]:
     """Emit TRACE rows when a text stream completes, fails, cancels, or periodically."""
-    common = dict(extra or {})
+    common = dict(extra) if extra is not None else {}
     count = 0
     nbytes = 0
     interrupted = False

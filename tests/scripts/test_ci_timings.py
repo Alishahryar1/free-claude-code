@@ -37,7 +37,9 @@ def archive(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as output:
         output.writestr("manifest.json", json.dumps(manifest))
-        for name, data in (values or maps()).items():
+        for name, data in (
+            values if values is not None and len(values) > 0 else maps()
+        ).items():
             output.writestr(name, json.dumps(data))
     return buffer.getvalue()
 
@@ -51,8 +53,8 @@ class FakeGitHub(timing.GitHub):
     ) -> None:
         super().__init__("owner/repo")
         self.runs = list(runs)
-        self.by_run = artifacts or {}
-        self.blobs = blobs or {}
+        self.by_run = artifacts if artifacts is not None and len(artifacts) > 0 else {}
+        self.blobs = blobs if blobs is not None and len(blobs) > 0 else {}
         self.downloaded: list[int] = []
         self.queried_history = False
 

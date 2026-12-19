@@ -59,7 +59,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> 
         report = wait_report(
             output,
             lambda r: (
-                r.get("intersects_screen")
+                r.get("intersects_screen") is True
                 and r.get("server_status") == ServerStatus.RUNNING
             ),
             process,
@@ -175,7 +175,7 @@ def test_installed_native_app_lifecycle(installed_desktop: InstalledDesktop) -> 
         report = wait_report(
             output,
             lambda r: (
-                r.get("intersects_screen")
+                r.get("intersects_screen") is True
                 and r.get("server_status") == ServerStatus.RUNNING
             ),
             process,

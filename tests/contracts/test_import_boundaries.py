@@ -950,7 +950,9 @@ def _scan_imports(
     package_root: Path, *, known_modules: set[str] | None = None
 ) -> list[ImportRecord]:
     module_paths = _module_paths(package_root)
-    modules = set(module_paths) | (known_modules or set())
+    modules = set(module_paths) | (
+        known_modules if known_modules is not None else set()
+    )
     records: list[ImportRecord] = []
     for importer, path in sorted(module_paths.items()):
         visitor = _ImportVisitor(

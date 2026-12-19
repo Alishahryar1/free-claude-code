@@ -219,7 +219,12 @@ class WebToolService:
         if len(tool_calls) == 0 and (
             stop_reason == "tool_use"
             or (
-                (plan.request.tool_choice or {}).get("type") == "any"
+                (
+                    plan.request.tool_choice
+                    if plan.request.tool_choice is not None
+                    else {}
+                ).get("type")
+                == "any"
                 and stop_reason == "end_turn"
             )
         ):

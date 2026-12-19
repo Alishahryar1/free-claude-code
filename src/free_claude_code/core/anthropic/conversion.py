@@ -91,7 +91,9 @@ def resolve_anthropic_tool_choice(
 
 def unrepresentable_client_tool_constraints(tool: Tool) -> list[str]:
     """Identify Anthropic constraints a plain upstream function cannot enforce."""
-    options: Mapping[str, object] = tool.model_extra or {}
+    options: Mapping[str, object] = (
+        tool.model_extra if tool.model_extra is not None else {}
+    )
     unsupported = [
         key
         for key in ("strict", "defer_loading")

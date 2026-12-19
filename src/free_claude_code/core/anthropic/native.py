@@ -122,7 +122,8 @@ def build_native_messages_request(
         raise NativeMessagesError("Messages input must not be empty.")
     body = dump_messages_request(request)
     raw_request = cast(JsonObject, request.model_dump(mode="json", exclude_none=True))
-    for name in request.model_extra or ():
+    extras = request.model_extra
+    for name in extras if extras is not None else ():
         if name not in raw_request:
             continue
         if name not in _NATIVE_EXTRA_FIELDS:
@@ -161,7 +162,7 @@ def build_native_messages_request(
                 )
             body[name] = deepcopy(value)
     apply_messages_options(body, options)
-    betas = tuple(request.betas or ())
+    betas = tuple(request.betas) if request.betas is not None else ()
     if any(_BETA_NAME.fullmatch(beta) is None for beta in betas):
         raise NativeMessagesError("Messages beta names must be valid header tokens.")
     validate_messages_json(body)

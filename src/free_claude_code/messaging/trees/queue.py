@@ -9,8 +9,9 @@ class MessageNodeQueue:
     def __init__(self, items: list[str] | None = None) -> None:
         self._deque: deque[str] = deque()
         self._set: set[str] = set()
-        for item in items or []:
-            self.put(item)
+        if items is not None:
+            for item in items:
+                _ = self.put(item)
 
     def put(self, item: str) -> bool:
         """Append a unique item and report whether the queue changed."""

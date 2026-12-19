@@ -25,7 +25,10 @@ from tests.wire_payload import object_payload
 def snapshot(
     values: Mapping[str, str] | None = None, process: dict[str, str] | None = None
 ) -> ManagedConfigSnapshot:
-    values, process = values or {}, process or {}
+    values, process = (
+        values if values is not None else {},
+        process if process is not None else {},
+    )
     result = compose_settings_snapshot(values, process)
     return ManagedConfigSnapshot(
         result.settings, result.sources, values, process, Path("unused.env")
@@ -39,7 +42,7 @@ def mutate(
     values: JsonObject | None = None,
     routes: dict[str, str | None] | None = None,
 ) -> PreparedAdminUpdate:
-    values = dict(values or {})
+    values = dict(values) if values is not None else {}
     if "api_key" in values:
         public = load_config_response(state, revision_key=b"test-revision-key")
         rows = public["custom_providers"]
@@ -61,7 +64,7 @@ def mutate(
             object_payload(projection), values.pop("api_key")
         )
     return prepare_admin_update(
-        routes or {},
+        routes if routes is not None else {},
         state,
         state.settings,
         CustomProviderMutation(

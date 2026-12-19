@@ -634,7 +634,11 @@ def finalize_chat_call(
         raise chat_failure("Completed tool call has an invalid name")
     name = codec.decode(encoded_name)
     function["name"] = name
-    if kind == "function" and (mapping := aliases.get(name)):
+    if (
+        kind == "function"
+        and (mapping := aliases.get(name)) is not None
+        and len(mapping) > 0
+    ):
         arguments = function["arguments"]
         if not isinstance(arguments, str):
             raise chat_failure("Completed tool call has invalid arguments")
