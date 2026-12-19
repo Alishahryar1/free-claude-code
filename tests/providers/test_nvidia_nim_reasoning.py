@@ -30,7 +30,7 @@ async def test_named_effort_reaches_nim_without_numeric_budget(
     policy: ReasoningPolicy,
     expected: str | None,
 ) -> None:
-    def responder(bodies: list[JsonObject]):
+    def responder(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         body = bodies[-1]
         assert body.get("reasoning_effort") == expected
         assert "reasoning_budget" not in body

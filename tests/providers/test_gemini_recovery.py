@@ -33,6 +33,14 @@ from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
 from tests.api.test_response_streams import _serve
 from tests.api.test_unified_thinking_recovery import completed_thinking_and_text
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import (
+    chat_response,
+    collect,
+    collect_frames,
+    gemini_content,
+    gemini_request,
+    gemini_thought_text,
+)
 from tests.providers.history_support import events_for, history_harness
 from tests.providers.messages_support import (
     Endpoint,
@@ -42,12 +50,6 @@ from tests.providers.messages_support import (
     messages_transport,
 )
 from tests.providers.test_gemini_review_regressions import TOOLS, transport
-from tests.providers.test_gemini_transport import (
-    chat_response,
-    collect,
-    collect_frames,
-    gemini_request,
-)
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -84,7 +86,7 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
         "responses", reply, max_attempts=3 if interrupt_again else 2
     ) as (_, bodies, adapter):
 
-        async def send(request: GeminiRequest):
+        async def send(request: GeminiRequest) -> JsonObject:
             response = await gemini_sse_streaming_response(
                 adapter.stream_gemini(
                     request,
@@ -112,10 +114,8 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
                 generationConfig={"thinkingConfig": {"includeThoughts": True}}
             )
         )
-        content = value["candidates"][0]["content"]
-        visible = "".join(
-            part.get("text", "") for part in content["parts"] if part.get("thought")
-        )
+        content = gemini_content(value)
+        visible = gemini_thought_text(object_array(content["parts"]))
         assert visible == "Find 17." + suffix
         await send(
             gemini_request(
@@ -185,14 +185,11 @@ async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
             value, _ = await collect_frames(response.body_iterator)
         finally:
             await response.aclose()
-        content = value["candidates"][0]["content"]
-        assert (
-            "".join(
-                part.get("text", "") for part in content["parts"] if part.get("thought")
-            )
-            == "PlanAct"
+        content = gemini_content(value)
+        assert gemini_thought_text(object_array(content["parts"])) == "PlanAct"
+        assert all(
+            "thoughtSignature" not in part for part in object_array(content["parts"])
         )
-        assert all("thoughtSignature" not in part for part in content["parts"])
         followup = gemini_request(
             contents=[content, {"role": "user", "parts": [{"text": "Next"}]}]
         )
@@ -277,15 +274,13 @@ async def test_public_continuation_uses_delivered_thinking_without_native_copies
         assert ("original thought" in json.dumps(body)) is visible
     signatures = [
         part["thoughtSignature"]
-        for part in value["candidates"][0]["content"]["parts"]
+        for part in gemini_parts(value)
         if "thoughtSignature" in part
     ]
     assert not signatures
-    assert "".join(
-        part.get("text", "")
-        for part in value["candidates"][0]["content"]["parts"]
-        if part.get("thought")
-    ) == ("original thoughtreplacement thought" if visible else "")
+    assert gemini_thought_text(gemini_parts(value)) == (
+        "original thoughtreplacement thought" if visible else ""
+    )
 
 
 @pytest.mark.asyncio
@@ -394,11 +389,9 @@ async def test_public_continuation_retains_unencrypted_responses_reasoning(
             await response.aclose()
     assert len(bodies) == 2
     assert ("original summary" in json.dumps(bodies[1])) is visible
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert all("thoughtSignature" not in part for part in parts)
-    assert "".join(part.get("text", "") for part in parts if part.get("thought")) == (
-        "original summary" if visible else ""
-    )
+    assert gemini_thought_text(parts) == ("original summary" if visible else "")
 
 
 @pytest.mark.asyncio
@@ -457,14 +450,14 @@ async def test_messages_success_keeps_completed_reasoning_replay_and_calls() -> 
             value, _ = await collect_frames(response.body_iterator)
         finally:
             await response.aclose()
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert len(requests) == 1
     assert len([part for part in parts if "functionCall" in part]) == 1
     carriers = [
         part["thoughtSignature"] for part in parts if "thoughtSignature" in part
     ]
     assert len(carriers) == 1
-    bundle = decode_bundle(carriers[0])
+    bundle = decode_bundle(string_payload(carriers[0]))
     assert bundle is not None and bundle.records[0].native["signature"] == "signed"
 
 
@@ -527,16 +520,22 @@ async def test_responses_handoff_keeps_source_order_and_echo_ownership(
         finally:
             await response.aclose()
     assert len(bodies) == 1
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     bundle = decode_bundle(
-        next(part["thoughtSignature"] for part in parts if "thoughtSignature" in part)
+        next(
+            string_payload(part["thoughtSignature"])
+            for part in parts
+            if "thoughtSignature" in part
+        )
     )
     assert bundle is not None
     assert [record.native for record in bundle.records] == [first, second]
     assert bundle.protected_echo == ((1, 0, 4), (0, 4, 9))
-    assert [part["functionCall"]["id"] for part in parts if "functionCall" in part] == [
-        "call_read"
-    ]
+    assert [
+        object_payload(part["functionCall"])["id"]
+        for part in parts
+        if "functionCall" in part
+    ] == ["call_read"]
     assert "usageMetadata" not in value
 
 

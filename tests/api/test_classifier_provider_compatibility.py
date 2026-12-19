@@ -30,13 +30,13 @@ from tests.api.model_fallback_support import (
     ControlledFallbackProvider,
     execution_failure,
 )
+from tests.providers.gemini_support import gemini_sse
 from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
     sdk_chat_chunk,
 )
-from tests.providers.test_gemini import _sse
 from tests.stream_contracts import text_content, thinking_content
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import decode_object, int_payload, object_payload
@@ -133,7 +133,7 @@ async def test_native_gemini_classifier_preserves_reasoning_preparation(
                 "unrelated": {"message": "Invalid tool schema", "param": "tools"},
             }[rejection]
             return native_httpx.Response(400, json={"error": error})
-        return _sse(
+        return gemini_sse(
             [
                 {"text": "Private classifier reasoning", "thought": True},
                 {"text": "<severity>0</severity>"},

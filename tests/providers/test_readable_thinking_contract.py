@@ -27,6 +27,13 @@ from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import (
+    collect,
+    gemini_content,
+    gemini_parts,
+    gemini_request,
+    gemini_thought_text,
+)
 from tests.providers.history_support import (
     chat_reasoning_events,
     events_for,
@@ -34,7 +41,6 @@ from tests.providers.history_support import (
     saved_reply,
 )
 from tests.providers.messages_support import Endpoint
-from tests.providers.test_gemini_transport import collect, gemini_request
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -106,11 +112,8 @@ async def test_unsigned_thinking_has_only_client_native_history(
                     provider_call(request.model, reasoning=ReasoningPolicy.on()),
                 )
             value, chunks = await collect(stream)
-            parts = value["candidates"][0]["content"]["parts"]
-            assert (
-                "".join(p.get("text", "") for p in parts if p.get("thought"))
-                == "Find 17."
-            )
+            parts = gemini_parts(value)
+            assert gemini_thought_text(parts) == "Find 17."
             assert all("thoughtSignature" not in part for part in parts)
         else:
             chunks: list[str] = [
@@ -247,10 +250,8 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
                     provider_call("model", reasoning=ReasoningPolicy.on()),
                 )
             )
-            content = value["candidates"][0]["content"]
-            visible = "".join(
-                part.get("text", "") for part in content["parts"] if part.get("thought")
-            )
+            content = gemini_content(value)
+            visible = gemini_thought_text(object_array(content["parts"]))
             assert visible == (parsed + native if parsed_first else native + parsed)
             await collect(
                 provider.stream_gemini(
@@ -400,7 +401,7 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
                 provider_call("model", reasoning=ReasoningPolicy.on()),
             )
         )
-        content = value["candidates"][0]["content"]
+        content = gemini_content(value)
         if echo == "streamed":
             content["parts"] = [
                 part
@@ -415,12 +416,14 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
         elif echo == "cli":
             # Gemini CLI 0.29.5 processStreamResponse drops all thought Parts.
             content["parts"] = [
-                part for part in content["parts"] if not part.get("thought")
+                part
+                for part in object_array(content["parts"])
+                if not part.get("thought")
             ]
         bundle = decode_bundle(
             next(
-                p["thoughtSignature"]
-                for p in content["parts"]
+                string_payload(p["thoughtSignature"])
+                for p in object_array(content["parts"])
                 if p.get("thoughtSignature")
             )
         )

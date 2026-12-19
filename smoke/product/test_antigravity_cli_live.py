@@ -25,8 +25,8 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.harnesses.antigravity_support import write_previous_connection
+from tests.providers.gemini_support import chat_response
 from tests.providers.test_custom_provider import definition, event, provider
-from tests.providers.test_gemini_transport import chat_response
 from tests.wire_payload import decode_object, string_payload
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("clients")]

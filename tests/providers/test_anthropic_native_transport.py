@@ -34,7 +34,7 @@ async def collect(
     response_model: str | None = None,
     request_headers: Mapping[str, str] | None = None,
     reasoning_override: ReasoningPolicy | None = None,
-):
+) -> list[str]:
     request = NativeMessagesRequest(body or native_body())
     return [
         frame

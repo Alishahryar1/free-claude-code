@@ -23,6 +23,7 @@ from free_claude_code.config import paths
 from free_claude_code.config.loader import ManagedConfigSnapshot, ManagedConfigStore
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime, RestartCallback
 from free_claude_code.runtime.asgi import RuntimeASGIApp
@@ -32,7 +33,7 @@ from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from free_claude_code.runtime.sqlite_database import SQLiteDatabase
 from tests.code_sessions_support import FakeHarness
 from tests.web_tools_support import StubWebToolsClient
-from tests.wire_payload import object_payload, response_object
+from tests.wire_payload import object_payload, response_object, string_payload
 
 
 @pytest.mark.parametrize("owner_kind", ["desktop", "terminal"])
@@ -310,7 +311,7 @@ def test_supervised_http_apply_finishes_and_reconnects(
         assert release.wait(10)
         commit(self, values, expected)
 
-    def wait_status(client: httpx.Client, old_id: str | None = None):
+    def wait_status(client: httpx.Client, old_id: str | None = None) -> JsonObject:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             assert not errors
@@ -360,7 +361,7 @@ def test_supervised_http_apply_finishes_and_reconnects(
                 == f"http://127.0.0.1:{port}/admin"
             )
             if not stop_during_commit:
-                after = wait_status(client, before["instance_id"])
+                after = wait_status(client, string_payload(before["instance_id"]))
                 assert after["pending_fields"] == []
                 assert len(runtimes) == 2
                 assert runtimes[0].is_closed

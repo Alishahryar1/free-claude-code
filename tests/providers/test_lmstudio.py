@@ -275,7 +275,7 @@ async def test_context_metadata_wait_keeps_event_loop_responsive(
         events.append("metadata returned")
         return response
 
-    async def asynchronous_lookup(*args: object, **kwargs: object):
+    async def asynchronous_lookup(*args: object, **kwargs: object) -> httpx.Response:
         loop.call_soon_threadsafe(events.append, "peer ran")
         await asyncio.sleep(0)
         events.append("metadata returned")
@@ -538,7 +538,9 @@ async def test_cancelling_primary_context_validation_closes_lookup(
         fallback = FakeProvider() if wire == "messages" else ResponsesFakeProvider()
         providers = {"provider": provider, "fallback": fallback}
 
-        def resolve_provider(name: str, _api_key_number: int):
+        def resolve_provider(
+            name: str, _api_key_number: int
+        ) -> FakeProvider | LMStudioProvider | ResponsesFakeProvider:
             return providers[name]
 
         executor = ProviderExecutor(
@@ -896,7 +898,7 @@ async def test_concurrent_requests_share_lookup_but_validate_their_own_prompt() 
         calls += 1
         return httpx2.Response(200, stream=body)
 
-    async def validate(provider: LMStudioProvider, estimate: int):
+    async def validate(provider: LMStudioProvider, estimate: int) -> FailureKind | None:
         try:
             await provider._validate_context_budget(
                 {"messages": [{"content": "word " * estimate}]}
@@ -1051,7 +1053,9 @@ async def test_context_rejection_before_first_event_allows_fallback(wire: str) -
         fallback = FakeProvider() if wire == "messages" else ResponsesFakeProvider()
         providers = {"provider": provider, "fallback": fallback}
 
-        def resolve_provider(name: str, _api_key_number: int):
+        def resolve_provider(
+            name: str, _api_key_number: int
+        ) -> FakeProvider | LMStudioProvider | ResponsesFakeProvider:
             return providers[name]
 
         executor = ProviderExecutor(

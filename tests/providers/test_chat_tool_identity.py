@@ -35,13 +35,15 @@ def call(
 
 
 @pytest.fixture
-def call_consumer():
+def call_consumer() -> tuple[
+    Callable[[JsonObject], None], Callable[[], list[JsonObject]]
+]:
     buffer = ChatToolCallBuffer()
 
     def add(delta: JsonObject) -> None:
         assert buffer.feed(event([delta])) == []
 
-    def completed():
+    def completed() -> list[JsonObject]:
         output = deepcopy(buffer).feed(event(finish="tool_calls"))
         return [
             {

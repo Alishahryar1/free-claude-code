@@ -202,7 +202,7 @@ async def test_manual_preset_respects_cap_before_resolving_budget(
     )
     info = ProviderModelInfo("m", max_output_tokens=cap)
 
-    async def consume():
+    async def consume() -> list[str]:
         if ingress == "messages":
             stream = instance.stream_messages(
                 MessagesRequest(
@@ -292,7 +292,7 @@ async def test_concurrent_models_keep_independent_limits() -> None:
         definition(api_format="anthropic_messages"), messages_handler=reply
     )
 
-    async def call(model: str, cap: int):
+    async def call(model: str, cap: int) -> list[str]:
         stream = instance.stream_messages(
             MessagesRequest(
                 model=model,

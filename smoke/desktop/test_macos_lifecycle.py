@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from free_claude_code.cli.commands import ServerStatus
+from free_claude_code.core.json_types import JsonObject
 from smoke.desktop.conftest import InstalledDesktop
 from smoke.desktop.support import bundle_pids, capture, launched, wait_report
 from tests.wire_payload import (
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS")
 
 
-def wait_status(port: int, *, previous: str | None = None):
+def wait_status(port: int, *, previous: str | None = None) -> JsonObject:
     deadline = time.monotonic() + 30
     with httpx.Client(trust_env=False, timeout=1) as client:
         while time.monotonic() < deadline:

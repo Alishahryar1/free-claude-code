@@ -315,7 +315,9 @@ def test_serve_supervisor_restarts_when_app_requests_restart() -> None:
 
     apps: list[FakeApp] = []
 
-    def build_asgi_app(_settings: Settings, restart_callback: Callable[[], None]):
+    def build_asgi_app(
+        _settings: Settings, restart_callback: Callable[[], None]
+    ) -> FakeApp:
         restart_callbacks.append(restart_callback)
         app = FakeApp(runtime=FakeRuntime(instance_id=f"instance-{len(apps)}"))
         apps.append(app)
@@ -343,7 +345,7 @@ def test_serve_supervisor_restarts_when_app_requests_restart() -> None:
                 assert self.should_exit is True
                 self.config.app.runtime.is_closed = True
 
-    def fake_config(app: FakeApp, **kwargs: object):
+    def fake_config(app: FakeApp, **kwargs: object) -> FakeConfig:
         return FakeConfig(app)
 
     with (

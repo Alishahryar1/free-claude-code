@@ -55,15 +55,17 @@ from tests.wire_payload import (
 )
 
 
-def message(role: str, content: Sequence[Mapping[str, object]] | str):
+def message(role: str, content: Sequence[Mapping[str, JsonValue]] | str) -> JsonObject:
     return {"role": role, "content": content}
 
 
-def tool(name: str, description: str, input_schema: Mapping[str, JsonValue]):
+def tool(
+    name: str, description: str, input_schema: Mapping[str, JsonValue]
+) -> JsonObject:
     return {"name": name, "description": description, "input_schema": input_schema}
 
 
-def block(**fields: object):
+def block(**fields: JsonValue) -> JsonObject:
     return fields
 
 
@@ -163,7 +165,7 @@ def _alias_request(
     )
 
 
-def _alias_events():
+def _alias_events() -> list[JsonObject]:
     template = events_for("chat")[0]
     return [
         {
@@ -209,7 +211,9 @@ async def test_argument_aliases_survive_request_corrections(
         request.extra_body = {"chat_template": "custom_template"}
     original = deepcopy(request.model_dump())
 
-    def responder(bodies: list[JsonObject]):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1 and correction:
             return 400, {"message": f"Unsupported field: {correction}"}
         return 200, _alias_events()
@@ -281,9 +285,11 @@ async def test_argument_aliases_survive_shared_history_correction(
         ),
     )
 
-    def responder(bodies: list[JsonObject]):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1:
-            error = {
+            error: JsonObject = {
                 "code": "invalid_encrypted_content",
                 "message": "The encrypted content could not be verified.",
             }
@@ -311,7 +317,7 @@ async def test_argument_aliases_survive_shared_history_correction(
     assert all(NIM_TOOL_ARGUMENT_ALIASES_KEY not in body for body in bodies)
 
 
-def _input_json_deltas(events: list[str]):
+def _input_json_deltas(events: list[str]) -> list[str]:
     deltas = []
     for event in events:
         if "event: content_block_delta" not in event:
@@ -322,7 +328,9 @@ def _input_json_deltas(events: list[str]):
             payload = decode_object(line[6:])
             delta = payload.get("delta", {})
             if object_payload(delta).get("type") == "input_json_delta":
-                deltas.append(object_payload(delta).get("partial_json", ""))
+                deltas.append(
+                    string_payload(object_payload(delta).get("partial_json", ""))
+                )
     return deltas
 
 
@@ -540,7 +548,9 @@ async def test_reasoning_rejection_preserves_normal_output_allowance() -> None:
     request.max_tokens = 64
     original = deepcopy(request.model_dump())
 
-    def responder(bodies: list[JsonObject]):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1:
             return 400, {"message": "Reasoning is mandatory and cannot be disabled."}
         return 200, _alias_events()
@@ -989,7 +999,7 @@ async def test_tool_call_stream(nim_provider: NvidiaNimProvider) -> None:
         assert "search" in starts[0]
 
 
-def _read_tools(wire: Literal["messages", "responses"]):
+def _read_tools(wire: Literal["messages", "responses"]) -> list[JsonObject]:
     schema = {
         "type": "object",
         "properties": {"path": {"type": "string"}},

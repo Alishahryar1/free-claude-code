@@ -12,6 +12,7 @@ import pytest_asyncio
 from free_claude_code.application.code_sessions import CodeConflictError, CodeService
 from free_claude_code.application.code_sessions import service as service_module
 from free_claude_code.application.code_sessions.models import (
+    CodeHistory,
     CodeItem,
     CodeMode,
     CodeRun,
@@ -32,6 +33,7 @@ from tests.code_sessions_support import (
     CodexPackets,
     FakeConnection,
     FakeHarness,
+    FakeSelection,
     close_code_database,
 )
 from tests.fixture_types import DatabaseFactory, ProgressChanges
@@ -206,7 +208,7 @@ async def test_cold_history_gate_serializes_owner_creation_without_blocking_othe
 
     async def gated_read(
         session_id: str, before: tuple[int, int] | None, include_item_ids: Sequence[str]
-    ):
+    ) -> CodeHistory:
         if session_id == sessions[0].id:
             entered.set()
             await release.wait()
@@ -282,7 +284,9 @@ async def test_catalog_wait_releases_session_lock_and_revalidates_before_admissi
     entered, release = asyncio.Event(), asyncio.Event()
     prepare = harness.prepare
 
-    async def held_prepare(model: str, effort: str | None, mode: CodeMode):
+    async def held_prepare(
+        model: str, effort: str | None, mode: CodeMode
+    ) -> FakeSelection:
         entered.set()
         await release.wait()
         return await prepare(model, effort, mode)
@@ -1486,7 +1490,7 @@ async def test_same_send_id_in_two_sessions_has_independent_receipts(
     looked_up = 0
     barrier = asyncio.Event()
 
-    async def simultaneous_lookup(session_id: str, run_id: str):
+    async def simultaneous_lookup(session_id: str, run_id: str) -> CodeRun | None:
         nonlocal looked_up
         result = await original(session_id, run_id)
         looked_up += 1
@@ -1517,7 +1521,7 @@ async def test_same_send_id_in_two_sessions_has_independent_receipts(
     assert sum(len(connection.inputs) for connection in harness.connections) == 2
 
 
-async def idle_native(code: tuple[CodeService, FakeHarness, Path]):
+async def idle_native(code: tuple[CodeService, FakeHarness, Path]) -> CodeSession:
     service, harness, _ = code
     session = await session_for(code)
     await service.send(

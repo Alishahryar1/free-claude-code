@@ -26,10 +26,9 @@ from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import gemini_sse, messages_ingress
 from tests.providers.history_support import history_harness
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_gemini import _request as gemini_ingress_request
-from tests.providers.test_gemini import _sse as gemini_sse
 from tests.providers.test_stream_failure_resolution_transports import (
     _drain_gemini,
     _events,
@@ -272,9 +271,7 @@ async def test_gemini_continuation_drops_a_rejected_reasoning_control() -> None:
         admission=immediate_admission(max_attempts=5),
         transport=httpx.MockTransport(reply),
     )
-    request = gemini_ingress_request("messages").model_copy(
-        update={"model": "gemini-2.5-flash"}
-    )
+    request = messages_ingress().model_copy(update={"model": "gemini-2.5-flash"})
     try:
         await delivered(
             provider.stream_messages(

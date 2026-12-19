@@ -117,7 +117,7 @@ async def test_cancelled_reader_drains_before_writer_enters(
     loop = asyncio.get_running_loop()
     status, configure = vscode.status, vscode.configure
 
-    def held(path: Path):
+    def held(path: Path) -> JsonObject:
         if not entered.is_set():
             loop.call_soon_threadsafe(entered.set)
             assert release.wait(5)
@@ -215,7 +215,7 @@ async def test_connect_and_onboarding_share_write_ownership(
     path = claude_onboarding.state_path()
     path.write_text('{"theme":"dark"}')
 
-    def held(path: Path):
+    def held(path: Path) -> JsonObject:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -269,7 +269,7 @@ async def test_cancelled_onboarding_write_is_drained_before_shutdown(
     loop = asyncio.get_running_loop()
     complete = claude_onboarding.complete
 
-    def held(path: Path):
+    def held(path: Path) -> JsonObject:
         loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
         return complete(path)

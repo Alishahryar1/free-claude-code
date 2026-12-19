@@ -23,6 +23,7 @@ from tests.wire_payload import (
     object_payload,
     response_object,
     response_payload,
+    string_payload,
 )
 
 
@@ -1832,7 +1833,7 @@ def hold_code_reads(page: Page, endpoint: str | None = None) -> None:
     )
 
 
-def send_from_other_client(page: Page, url: str, text: str):
+def send_from_other_client(page: Page, url: str, text: str) -> str:
     endpoint = url.replace("/admin/code/", "/admin/api/code/sessions/")
     detail = response_object(page.request.get(endpoint))
     response = page.request.post(
@@ -1845,7 +1846,7 @@ def send_from_other_client(page: Page, url: str, text: str):
         },
     )
     assert response.ok, response.text()
-    return response_object(response)["id"]
+    return string_payload(response_object(response)["id"])
 
 
 @pytest.mark.parametrize("choice", ["off", "low", "medium", "high", "xhigh", "max"])

@@ -240,7 +240,9 @@ class _DeleteBot:
     delete_message: AsyncMock
 
 
-def _bulk_messenger(bulk_outcomes: Sequence[TelegramError]):
+def _bulk_messenger(
+    bulk_outcomes: Sequence[TelegramError],
+) -> tuple[telegram_io.TelegramMessenger, _DeleteBot]:
     """A messenger whose bot fails bulk deletes as scripted and logs single ones."""
     bulk = iter(bulk_outcomes)
 

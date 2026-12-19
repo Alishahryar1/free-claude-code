@@ -172,7 +172,7 @@ async def test_telegram_quiesce_attempts_all_steps_after_failure(
             if step == failing_step:
                 raise RuntimeError(step)
 
-        def action(step: str):
+        def action(step: str) -> Callable[[], Awaitable[None]]:
             async def run() -> None:
                 await record(step)
 
@@ -223,7 +223,7 @@ async def test_telegram_close_attempts_all_steps_after_failure(
             if step == failing_step:
                 raise RuntimeError(step)
 
-        def action(step: str):
+        def action(step: str) -> Callable[[], Awaitable[None]]:
             async def run() -> None:
                 await record(step)
 

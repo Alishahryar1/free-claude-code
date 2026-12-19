@@ -18,9 +18,9 @@ from free_claude_code.providers.custom import CustomProvider
 from free_claude_code.providers.runtime.config import build_custom_provider_config
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_delivered_stream_recovery import text_events
+from tests.providers.gemini_support import chat_response
 from tests.providers.support import immediate_admission
 from tests.providers.test_custom_provider import completion, definition, provider
-from tests.providers.test_gemini_transport import chat_response
 from tests.wire_payload import (
     decode_object,
     object_array,

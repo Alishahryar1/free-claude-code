@@ -11,8 +11,15 @@ from free_claude_code.core.history_replay import readable_reasoning
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.deepseek.client import _PROFILE, DeepSeekChatBehavior
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import (
+    chat_response,
+    collect,
+    gemini_parts,
+    gemini_request,
+    gemini_thought_text,
+)
 from tests.providers.test_gemini_review_regressions import transport
-from tests.providers.test_gemini_transport import chat_response, collect, gemini_request
+from tests.wire_payload import string_payload
 
 
 @pytest.mark.asyncio
@@ -64,9 +71,9 @@ async def test_native_fallback_field_and_computation_policy(
                 provider_call("model", reasoning=policy),
             )
         )
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     bundles = [
-        decode_bundle(part["thoughtSignature"])
+        decode_bundle(string_payload(part["thoughtSignature"]))
         for part in parts
         if "thoughtSignature" in part
     ]
@@ -129,9 +136,7 @@ async def test_mixed_native_and_structured_reasoning_retains_distinct_text(
                 gemini_request(), provider_call("model")
             )
         )
-    bundle = decode_bundle(
-        value["candidates"][0]["content"]["parts"][-1]["thoughtSignature"]
-    )
+    bundle = decode_bundle(string_payload(gemini_parts(value)[-1]["thoughtSignature"]))
     assert bundle is not None
     assert bundle.records[0].native["reasoning_content"] == native
     readable = readable_reasoning(bundle.records[0].native)
@@ -170,12 +175,9 @@ async def test_equal_independent_groups_are_not_deduplicated(structured: bool) -
                 provider_call("model"),
             )
         )
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert all("thoughtSignature" not in part for part in parts)
-    assert (
-        "".join(part.get("text", "") for part in parts if part.get("thought"))
-        == "same thoughtsame thought"
-    )
+    assert gemini_thought_text(parts) == "same thoughtsame thought"
 
 
 @pytest.mark.asyncio
@@ -197,7 +199,7 @@ async def test_parsed_think_tags_do_not_become_native_reasoning_fields() -> None
                 provider_call("model"),
             )
         )
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert any(part.get("text") == "parsed thought" for part in parts)
     assert not any("thoughtSignature" in part for part in parts)
 
@@ -237,8 +239,6 @@ async def test_abandoned_invisible_attempt_does_not_publish_its_reasoning(
         )
     assert calls == 2
     assert "discarded" not in "".join(chunks)
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert all("thoughtSignature" not in part for part in parts)
-    assert "".join(part.get("text", "") for part in parts if part.get("thought")) == (
-        "winning thought" if visible else ""
-    )
+    assert gemini_thought_text(parts) == ("winning thought" if visible else "")

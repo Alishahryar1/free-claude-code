@@ -1,6 +1,6 @@
 """Independent candidate execution with request-local delivery evidence."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -54,7 +54,9 @@ async def test_delivery_and_opening_are_deferred_and_packets_preserved() -> None
         finally:
             closed.append(current_stream_delivery())
 
-    async def open_candidate(index: object, candidate: object, continuation: object):
+    async def open_candidate(
+        index: object, candidate: object, continuation: object
+    ) -> AsyncIterator[StreamOutput]:
         seen.append(current_stream_delivery())
         return body()
 
@@ -117,7 +119,11 @@ async def test_interleaved_sequences_use_their_own_latest_delivered_prefix() -> 
     opened = []
     closed = []
 
-    def opener(label: str):
+    def opener(
+        label: str,
+    ) -> Callable[
+        [int, object, ContinuationSeed | None], Awaitable[AsyncIterator[StreamOutput]]
+    ]:
         async def body(index: int) -> AsyncIterator[StreamOutput]:
             try:
                 yield StreamOutput((f"{label}-{index}",))
@@ -134,7 +140,7 @@ async def test_interleaved_sequences_use_their_own_latest_delivered_prefix() -> 
 
         async def open_candidate(
             index: int, candidate: object, continuation: ContinuationSeed | None
-        ):
+        ) -> AsyncIterator[StreamOutput]:
             opened.append((label, index, continuation))
             return body(index)
 

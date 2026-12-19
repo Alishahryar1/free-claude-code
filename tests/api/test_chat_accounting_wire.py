@@ -1,6 +1,6 @@
 """OpenRouter accounting traverses the SDK and public/private destination paths."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from copy import deepcopy
 from typing import Never
 
@@ -110,7 +110,9 @@ def destination_stream(
     return send(wire, [{"role": "user", "content": "hello"}], tools=tools)
 
 
-async def consume(body: AsyncIterator[StreamOutput], wire: WireProtocol, public: bool):
+async def consume(
+    body: AsyncIterator[StreamOutput], wire: WireProtocol, public: bool
+) -> Sequence[str]:
     if not public:
         return await collect_response(body, protocol=wire)
     if wire != "gemini":

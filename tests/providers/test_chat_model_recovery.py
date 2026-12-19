@@ -25,7 +25,7 @@ async def test_allowed_model_override_uses_effective_wire_model_for_recovery() -
         jitter=0,
     )
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonObject | list[JsonObject]]:
         if bodies[-1]["model"] == "healthy":
             return 200, text_events("chat", "worked")
         return 503, {"type": "server_error", "message": "Unavailable"}
@@ -39,7 +39,7 @@ async def test_allowed_model_override_uses_effective_wire_model_for_recovery() -
         ),
     ) as (_, bodies, provider):
 
-        async def send(model: str, override: str, public_model: str):
+        async def send(model: str, override: str, public_model: str) -> list[str]:
             return [
                 frame
                 async for event in provider.stream_messages(

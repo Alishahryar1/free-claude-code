@@ -14,7 +14,7 @@ from tests.api.test_four_protocol_matrix import (
     matrix_app,
     response_value,
 )
-from tests.providers.test_gemini import _sse
+from tests.providers.gemini_support import gemini_sse
 from tests.wire_payload import chat_message, decode_object, object_array
 
 
@@ -41,7 +41,7 @@ def test_signed_no_argument_call_can_be_echoed(
 
     def reply(request: Request) -> httpx.Response:
         sent.append(decode_object(request.content))
-        return _sse([native_part] if len(sent) == 1 else [{"text": "done"}])
+        return gemini_sse([native_part] if len(sent) == 1 else [{"text": "done"}])
 
     streaming = wire == "responses"
     with TestClient(matrix_app("gemini", native_reply=reply)) as client:

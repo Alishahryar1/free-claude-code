@@ -251,7 +251,7 @@ async def _collect_stream(
     request: MessagesRequest,
     *,
     reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-):
+) -> list[str]:
     """Collect all SSE events from a stream."""
     from free_claude_code.application.response_collection import collect_response
 

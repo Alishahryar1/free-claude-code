@@ -37,7 +37,7 @@ async def _retained_handle_probe(directory: str, cancel: bool) -> None:
         _initial,
         stdout: int = asyncio.subprocess.PIPE,
         stderr: int = asyncio.subprocess.PIPE,
-    ):
+    ) -> asyncio.subprocess.Process:
         nonlocal process
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -113,7 +113,9 @@ class DialogProcess:
         self.process: asyncio.subprocess.Process
         self.captures = []
 
-    async def spawn(self, _initial_path, stdout: int, stderr: int):
+    async def spawn(
+        self, _initial_path, stdout: int, stderr: int
+    ) -> asyncio.subprocess.Process:
         self.captures.extend((stdout, stderr))
         self.process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -240,7 +242,9 @@ async def test_spawn_and_result_failures_close_captures_before_unregister(
     captures = []
     registrations = []
 
-    async def spawn(initial: str | None, stdout: int, stderr: int):
+    async def spawn(
+        initial: str | None, stdout: int, stderr: int
+    ) -> asyncio.subprocess.Process:
         captures.extend((stdout, stderr))
         if spawn_fails:
             raise FileNotFoundError("Native executable disappeared")

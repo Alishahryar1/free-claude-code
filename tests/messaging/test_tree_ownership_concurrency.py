@@ -16,6 +16,7 @@ from free_claude_code.messaging.trees.transitions import (
     CancellationReason,
     CancellationResult,
     CancellationUiOwner,
+    CompletionResult,
     MessageSubtreeRemovalResult,
     NodeClaim,
 )
@@ -183,7 +184,7 @@ async def test_terminal_operation_serializes_with_successor_task_publication(
     assert tree is not None
     original_finish = tree.finish_and_claim_next
 
-    async def pause_after_successor_selection(claim_id: str):
+    async def pause_after_successor_selection(claim_id: str) -> CompletionResult:
         completion = await original_finish(claim_id)
         if completion.next_claim is not None:
             successor_selected.set()

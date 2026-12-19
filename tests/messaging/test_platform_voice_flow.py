@@ -14,6 +14,7 @@ from free_claude_code.messaging.platforms.voice_flow import (
     audio_suffix_from_metadata,
     is_audio_metadata,
 )
+from free_claude_code.messaging.trees import QueueDecision
 from free_claude_code.messaging.trees.runtime import MessageTree
 from free_claude_code.messaging.voice import PendingVoiceClaim, Transcriber
 from free_claude_code.messaging.workflow import MessagingWorkflow
@@ -478,7 +479,7 @@ async def test_reply_command_cancels_voice_at_tree_admission_commit(
     release_admission = asyncio.Event()
     original_enqueue_or_claim = MessageTree.enqueue_or_claim
 
-    async def mutate_then_block(tree: MessageTree, node_id: str):
+    async def mutate_then_block(tree: MessageTree, node_id: str) -> QueueDecision:
         decision = await original_enqueue_or_claim(tree, node_id)
         if node_id == "voice":
             admission_mutated.set()

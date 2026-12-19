@@ -1,6 +1,6 @@
 """Buffered native calls still satisfy the destination's executable wire contract."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from copy import deepcopy
 from typing import Never
 
@@ -37,7 +37,7 @@ from tests.wire_payload import (
 )
 
 
-async def public_frames(body: AsyncIterator[StreamOutput], wire: str):
+async def public_frames(body: AsyncIterator[StreamOutput], wire: str) -> list[str]:
     if wire == "chat":
 
         def fail(error: BaseException) -> Never:
@@ -55,7 +55,7 @@ async def public_frames(body: AsyncIterator[StreamOutput], wire: str):
         await response.aclose()
 
 
-def truncated_messages():
+def truncated_messages() -> list[JsonObject]:
     events = tool_events("messages", "{}")
     object_payload(events[-2]["delta"])["stop_reason"] = "max_tokens"
     events[-2:-2] = [
@@ -82,7 +82,7 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
 ) -> None:
     events = truncated_messages()
 
-    async def consume(body: AsyncIterator[StreamOutput]):
+    async def consume(body: AsyncIterator[StreamOutput]) -> Sequence[str]:
         return (
             await public_frames(body, "messages")
             if public
@@ -131,7 +131,7 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
     assert object_payload(output[-2]["delta"])["stop_reason"] == "max_tokens"
 
 
-def parallel_responses():
+def parallel_responses() -> list[JsonObject]:
     events = tool_events("responses", "{}")
     first = object_payload(events[1]["item"])
     second = {**first, "id": "fc_second", "call_id": "call_second"}

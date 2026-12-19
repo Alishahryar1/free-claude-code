@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import Page, Route, expect
 
 from e2e.provider_support import close_provider, open_provider
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.runtime import ProviderRuntime
 
 
@@ -26,7 +27,7 @@ def admin_client_files(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ProviderRuntime, "resolve_provider", timeout_local)
 
 
-def timeout_probe(provider_id: str):
+def timeout_probe(provider_id: str) -> JsonObject:
     return {
         "provider_id": provider_id,
         "status": "offline",

@@ -12,12 +12,17 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.gemini import GeminiProvider
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import (
+    collect_ingress,
+    gemini_sse,
+    ingress_request,
+    messages_ingress,
+)
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     stream_provider_request,
 )
-from tests.providers.test_gemini import _collect, _request, _sse
 from tests.wire_payload import decode_object, object_payload
 
 
@@ -34,17 +39,17 @@ async def test_fcc_effort_uses_shared_budget_on_every_ingress(
 
     def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
-        return _sse([{"text": "answer"}])
+        return gemini_sse([{"text": "answer"}])
 
     provider = GeminiProvider(
         make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
         admission=immediate_admission(),
         transport=httpx.MockTransport(reply),
     )
-    request = _request(wire).model_copy(update={"model": model}, deep=True)
+    request = ingress_request(wire).model_copy(update={"model": model}, deep=True)
     original = request.model_dump()
     try:
-        await _collect(
+        await collect_ingress(
             wire,
             stream_provider_request(
                 provider, wire, request, reasoning=ReasoningPolicy.on(effort=effort)
@@ -111,7 +116,7 @@ async def test_discovery_capability_drives_classifier_allowance(
                 },
             )
         bodies.append(decode_object(request.content))
-        return _sse([{"text": "verdict"}])
+        return gemini_sse([{"text": "verdict"}])
 
     provider = GeminiProvider(
         make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),
@@ -121,10 +126,10 @@ async def test_discovery_capability_drives_classifier_allowance(
     try:
         info = next(iter(await provider.list_model_infos()))
         assert info.reasoning_capability.value == capability
-        request = _request("messages").model_copy(
+        request = messages_ingress().model_copy(
             update={"model": info.model_id, "max_tokens": 64}
         )
-        await _collect(
+        await collect_ingress(
             "messages",
             provider.stream_messages(
                 request,

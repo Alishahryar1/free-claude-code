@@ -29,10 +29,9 @@ from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import gemini_sse, messages_ingress
 from tests.providers.history_support import history_harness
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_gemini import _request as gemini_ingress_request
-from tests.providers.test_gemini import _sse as gemini_sse
 from tests.wire_payload import string_payload
 
 
@@ -88,7 +87,7 @@ async def _drain_gemini(provider: GeminiProvider) -> None:
         _ = [
             frame
             async for chunk in provider.stream_messages(
-                gemini_ingress_request("messages"),
+                messages_ingress(),
                 provider_call("public", request_id="matrix"),
             )
             for frame in chunk.frames

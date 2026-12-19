@@ -352,7 +352,7 @@ def test_connection_setup_failure_closes_raw_connection(
         timeout: float,
         autocommit: bool,
         check_same_thread: bool,
-    ):
+    ) -> FailedSetup:
         connection = connect(
             database,
             uri=uri,

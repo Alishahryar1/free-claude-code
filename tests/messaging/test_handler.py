@@ -817,7 +817,9 @@ async def test_stop_all_applies_immutable_ui_ownership_and_snapshots(
         snapshots=(snapshot,),
     )
 
-    async def commit_cancel(*, reason: object, on_committed: Callable[[], None]):
+    async def commit_cancel(
+        *, reason: object, on_committed: Callable[[], None]
+    ) -> CancellationResult:
         on_committed()
         return result
 
@@ -927,7 +929,9 @@ async def test_stop_all_persists_committed_transition_before_cli_shutdown(
         shutdown_started.set()
         await release_shutdown.wait()
 
-    async def commit_cancel(*, reason: object, on_committed: Callable[[], None]):
+    async def commit_cancel(
+        *, reason: object, on_committed: Callable[[], None]
+    ) -> CancellationResult:
         on_committed()
         return result
 

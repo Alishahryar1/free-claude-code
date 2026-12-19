@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from copy import deepcopy
 
 import pytest
+from starlette.responses import Response
 
 from free_claude_code.api.response_streams import (
     openai_responses_sse_streaming_response,
@@ -22,7 +23,7 @@ from tests.wire_payload import array_payload, object_payload, string_payload
 
 @pytest.fixture(autouse=True)
 def public_responses(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def response(wire: str, body: AsyncIterator[StreamOutput]):
+    async def response(wire: str, body: AsyncIterator[StreamOutput]) -> Response:
         assert wire == "responses"
         return await openai_responses_sse_streaming_response(
             body,
@@ -40,7 +41,7 @@ def interrupted_search(
     *,
     text: str = "",
     terminal: str = "failed",
-):
+) -> list[JsonObject]:
     events = text_events("responses", text, complete=False)
     if not text:
         events = events[:1]
@@ -124,7 +125,7 @@ async def test_final_search_failure_keeps_native_error_metadata_and_valid_output
 ) -> None:
     source = []
 
-    def failed(bodies: list[JsonObject]):
+    def failed(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         source.extend(interrupted_search(bodies, status, text="Saved text"))
         return 200, source
 

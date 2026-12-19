@@ -28,7 +28,7 @@ from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.recovery_policy import RecoveryTiming
 from tests.api.test_response_streams import _json_error
 from tests.provider_calls import provider_call
-from tests.providers.test_gemini_transport import chat_response, gemini_request
+from tests.providers.gemini_support import chat_response, gemini_request
 from tests.providers.test_google_cache_provenance import history_request
 from tests.providers.test_lmstudio import (
     completion_response,

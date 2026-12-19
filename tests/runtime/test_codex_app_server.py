@@ -65,7 +65,7 @@ def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FactoryPeer
     async def start(
         *command: str,
         **kwargs: Unpack[ProcessOptions],
-    ):
+    ) -> asyncio.subprocess.Process:
         if command[0] != "test-codex":
             return await spawn(*command, **kwargs)
         peer.command, peer.env = command, dict(kwargs.get("env", {}))
@@ -245,7 +245,7 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
     async def selection_for(model: str, effort: str | None, mode: CodeMode):
         selection = await prepare(model, effort, mode)
 
-        async def open_native(cwd: str, sink: EventSink):
+        async def open_native(cwd: str, sink: EventSink) -> CodexAppServer:
             release = tmp_path / f"release-{len(connections)}"
             releases.append(release)
 
@@ -406,7 +406,9 @@ async def test_missing_native_permission_settings_rejects_thread_preparation(
         await native.create_thread()
 
 
-async def connect(tmp_path: Path, mode: str):
+async def connect(
+    tmp_path: Path, mode: str
+) -> tuple[CodexAppServer, list[HarnessEvent], asyncio.Event, asyncio.Event]:
     events = []
     completed = asyncio.Event()
     prompted = asyncio.Event()
@@ -517,7 +519,7 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
     async def select(model: str, effort: str | None, mode: CodeMode):
         selection = await prepare(model, effort, mode)
 
-        async def open_native(cwd: str, sink: EventSink):
+        async def open_native(cwd: str, sink: EventSink) -> CodexAppServer:
             native = CodexAppServer(
                 [
                     sys.executable,

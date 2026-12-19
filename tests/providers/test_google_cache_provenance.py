@@ -14,6 +14,7 @@ from free_claude_code.core.gemini.replay import decode_bundle
 from free_claude_code.core.history_replay import ReplayOrigin
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 from free_claude_code.providers.google_openai.provider import GoogleChatBehavior
 from free_claude_code.providers.google_openai.thought_signatures import (
@@ -22,18 +23,24 @@ from free_claude_code.providers.google_openai.thought_signatures import (
 from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.openai_chat.transport import OpenAIChatTransport
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import (
+    chat_response,
+    collect,
+    gemini_parts,
+    gemini_request,
+)
 from tests.providers.test_gemini_review_regressions import (
     CALL,
     GOOGLE_PROFILE,
     TOOLS,
     transport,
 )
-from tests.providers.test_gemini_transport import chat_response, collect, gemini_request
 from tests.wire_payload import (
     array_payload,
     decode_object,
     object_array,
     object_payload,
+    string_payload,
 )
 
 
@@ -122,7 +129,7 @@ def history_request(
 
 async def consume(
     adapter: OpenAIChatTransport, wire: str, model: str = "model", replay: bool = False
-):
+) -> list[StreamOutput]:
     request = history_request(wire, model=model, replay=replay)
     if isinstance(request, MessagesRequest):
         stream = adapter.stream_messages(request, provider_call(request.model))
@@ -251,7 +258,7 @@ async def test_renewable_callback_is_resolved_once_per_attempt_and_pins_provenan
                 )
             )
             bundle = decode_bundle(
-                value["candidates"][0]["content"]["parts"][-1]["thoughtSignature"]
+                string_payload(gemini_parts(value)[-1]["thoughtSignature"])
             )
             assert bundle is not None
             expected = replay_origin(
@@ -430,7 +437,7 @@ async def test_buffered_recovery_metadata_uses_replacement_credentials() -> None
             adapter.stream_gemini(gemini_request(tools=TOOLS), provider_call("model"))
         )
         bundle = decode_bundle(
-            value["candidates"][0]["content"]["parts"][-1]["thoughtSignature"]
+            string_payload(gemini_parts(value)[-1]["thoughtSignature"])
         )
         assert bundle is not None
         source = replay_origin(

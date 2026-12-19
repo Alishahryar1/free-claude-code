@@ -66,13 +66,13 @@ GEMINI_PARTS = [
 def test_messages_custom_tool_type_is_translated_to_native_gemini(
     tool_type: str | None,
 ) -> None:
-    from tests.providers.test_gemini import _sse
+    from tests.providers.gemini_support import gemini_sse
 
     bodies = []
 
     def reply(request: httpx.Request | httpx2.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
-        return _sse([{"text": "hello"}])
+        return gemini_sse([{"text": "hello"}])
 
     tool = {"name": "read", "description": "Read a file", "input_schema": SCHEMA}
     if tool_type is not None:
@@ -364,13 +364,13 @@ def test_gemini_rejects_invalid_responses_text_controls(
 def test_gemini_preserves_valid_responses_text_controls(
     text_controls: JsonValue, expected_config: JsonObject
 ) -> None:
-    from tests.providers.test_gemini import _sse
+    from tests.providers.gemini_support import gemini_sse
 
     sent: list[JsonObject] = []
 
     def reply(request: httpx.Request) -> httpx.Response:
         sent.append(decode_object(request.content))
-        return _sse([{"text": '{"answer":"yes"}'}])
+        return gemini_sse([{"text": '{"answer":"yes"}'}])
 
     app = matrix_app("gemini", native_reply=reply)
     path, body = ingress_request("responses", True)

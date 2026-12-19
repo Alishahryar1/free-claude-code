@@ -305,7 +305,9 @@ def test_provider_responses_smoke_sends_conversation_identity(
                 )
             )
 
-    def capture(*args: object, headers: Mapping[str, str], **kwargs: object):
+    def capture(
+        *args: object, headers: Mapping[str, str], **kwargs: object
+    ) -> ResponsesStream:
         captured.append(httpx.Headers(headers))
         return ResponsesStream()
 

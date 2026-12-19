@@ -163,7 +163,7 @@ async def test_concurrent_models_use_independent_conversion_capabilities() -> No
     try:
         await p.list_model_infos()
 
-        async def messages():
+        async def messages() -> list[str]:
             return [
                 frame
                 async for event in p.stream_messages(
@@ -180,7 +180,7 @@ async def test_concurrent_models_use_independent_conversion_capabilities() -> No
                 for frame in event.frames
             ]
 
-        async def responses():
+        async def responses() -> list[str]:
             return [
                 frame
                 async for event in p.stream_responses(
@@ -238,7 +238,7 @@ async def test_refresh_does_not_mutate_an_inflight_model_record() -> None:
 
     p = provider(handle)
 
-    async def run():
+    async def run() -> list[str]:
         return [
             frame
             async for event in p.stream_messages(

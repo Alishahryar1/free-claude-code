@@ -211,7 +211,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
             sent = []
             pending = True
 
-            async def receive():
+            async def receive() -> Message:
                 nonlocal pending
                 if pending:
                     pending = False

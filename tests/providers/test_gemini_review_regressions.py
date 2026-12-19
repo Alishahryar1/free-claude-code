@@ -20,14 +20,24 @@ from free_claude_code.providers.openai_chat import OpenAIChatTransport
 from free_claude_code.providers.openai_chat.client import OpenAIAsyncCredentialProvider
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.provider_calls import provider_call
+from tests.providers.gemini_support import (
+    chat_response,
+    collect,
+    gemini_content,
+    gemini_request,
+)
 from tests.providers.support import immediate_admission
-from tests.providers.test_gemini_transport import chat_response, collect, gemini_request
 from tests.providers.test_lmstudio import (
     completion_response,
     metadata_response,
     provider_with_http,
 )
-from tests.wire_payload import array_payload, decode_object, object_payload
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_array,
+    object_payload,
+)
 
 
 def transport(
@@ -94,9 +104,11 @@ async def test_plain_reasoning_survives_gemini_round_trip(
         value, _ = await collect(
             adapter.stream_gemini(request, provider_call(request.model))
         )
-        content = value["candidates"][0]["content"]
+        content = gemini_content(value)
         signatures = [
-            p["thoughtSignature"] for p in content["parts"] if "thoughtSignature" in p
+            p["thoughtSignature"]
+            for p in object_array(content["parts"])
+            if "thoughtSignature" in p
         ]
         assert not signatures
         result = (
@@ -165,7 +177,7 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
                     tools=TOOLS,
                     contents=[
                         {"role": "user", "parts": [{"text": "hello"}]},
-                        value["candidates"][0]["content"],
+                        gemini_content(value),
                         {
                             "role": "user",
                             "parts": [

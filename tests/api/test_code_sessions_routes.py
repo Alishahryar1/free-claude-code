@@ -291,7 +291,7 @@ async def test_folder_selection_only_returns_to_requesting_form(
     selected = None if cancelled else str(folder)
     hints = []
 
-    async def pick(initial_path: str):
+    async def pick(initial_path: str) -> str | None:
         hints.append(initial_path)
         return selected
 

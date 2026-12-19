@@ -318,7 +318,9 @@ async def test_stop_all_tasks_saves_tree_for_cancelled_nodes() -> None:
         snapshots=(snapshot,),
     )
 
-    async def commit_cancel(*, reason: object, on_committed: Callable[[], None]):
+    async def commit_cancel(
+        *, reason: object, on_committed: Callable[[], None]
+    ) -> CancellationResult:
         on_committed()
         return result
 
