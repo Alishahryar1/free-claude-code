@@ -84,9 +84,7 @@ async def runtime(request: pytest.FixtureRequest) -> AsyncIterator[ApplicationRu
 
 async def settle(runtime: ApplicationRuntime) -> None:
     await finish_discovery(runtime.provider_manager)
-    task = runtime.integrations._vscode_update.task
-    if task is not None:
-        await asyncio.wait_for(asyncio.shield(task), 5)
+    await asyncio.wait_for(runtime.integrations.wait_background_tasks(), 5)
 
 
 @pytest.mark.asyncio
@@ -172,7 +170,10 @@ async def test_bad_file_does_not_fail_catalog_and_disconnect_needs_no_catalog(
     _ = path.write_text("{broken")
     await runtime.integrations.refresh_vscode_chat()
     await settle(runtime)
-    assert runtime.integrations._vscode_update.state == "failed"
+    assert (
+        object_payload(runtime.integrations.snapshot()["vscode-chat"])["state"]
+        == "failed"
+    )
     assert runtime.provider_manager.catalog_status()["catalog_file"] == "ready"
     path.unlink()
     await runtime.integrations.connect_vscode_chat()
@@ -208,7 +209,10 @@ async def test_startup_refreshes_owned_group_and_only_writes_once(
     await runtime.integrations.refresh_vscode_chat()
     await settle(runtime)
     assert path.stat().st_mtime_ns == before
-    assert not runtime.integrations._vscode_update.changed
+    assert (
+        object_payload(runtime.integrations.snapshot()["vscode-chat"])["changed"]
+        is False
+    )
 
 
 @pytest.mark.asyncio
@@ -277,7 +281,10 @@ async def test_codex_publication_failure_does_not_block_vscode(
     await finish_publication(runtime.provider_manager)
     await settle(runtime)
     assert runtime.provider_manager.catalog_status()["catalog_file"] == "failed"
-    assert runtime.integrations._vscode_update.state == "ready"
+    assert (
+        object_payload(runtime.integrations.snapshot()["vscode-chat"])["state"]
+        == "ready"
+    )
     assert "nvidia_nim/new" in [
         m["id"]
         for m in object_array(

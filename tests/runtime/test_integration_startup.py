@@ -5,7 +5,7 @@ import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Never
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -124,9 +124,7 @@ async def test_jetbrains_startup_refresh_and_failed_discovery_allow_disconnect(
     )
     try:
         await runtime.start()
-        await asyncio.wait_for(
-            require_present(runtime.integrations._jetbrains_update.task), 5
-        )
+        await finish(runtime)
         status = await runtime.integrations.jetbrains_acp_status()
         assert status["connected"] is True
         assert object_payload(status["update"])["changed"] is True
@@ -143,9 +141,7 @@ async def test_jetbrains_startup_refresh_and_failed_discovery_allow_disconnect(
         )
         jb.registry_path().unlink()
         await runtime.integrations.refresh_jetbrains_acp()
-        await asyncio.wait_for(
-            require_present(runtime.integrations._jetbrains_update.task), 5
-        )
+        await finish(runtime)
         status = await runtime.integrations.jetbrains_acp_status()
         assert object_payload(status["update"])["state"] == "failed"
         assert status["connected"] is True
@@ -157,13 +153,7 @@ async def test_jetbrains_startup_refresh_and_failed_discovery_allow_disconnect(
 
 
 async def finish(runtime: ApplicationRuntime) -> None:
-    await asyncio.wait_for(
-        asyncio.gather(
-            require_present(runtime.integrations._claude_update.task),
-            require_present(runtime.integrations._codex_update.task),
-        ),
-        5,
-    )
+    await asyncio.wait_for(runtime.integrations.wait_background_tasks(), 5)
 
 
 @pytest.mark.asyncio
@@ -197,7 +187,7 @@ async def test_startup_refreshes_old_connections_and_status_is_read_only(
             is False
         )
         await runtime.integrations.refresh_claude_vscode()
-        await require_present(runtime.integrations._claude_update.task)
+        await finish(runtime)
         assert (await runtime.integrations.claude_vscode_status())["connected"] is False
     finally:
         await runtime.close()
@@ -326,11 +316,15 @@ async def test_update_failure_is_isolated_and_retry_finishes(
             == "failed"
         )
         assert "CLAUDE_CODE_DISABLE_ADVISOR_TOOL" not in claude.read_text()
-        await runtime.integrations.refresh_claude_vscode()
-        task = runtime.integrations._claude_update.task
-        await runtime.integrations.refresh_claude_vscode()
-        assert runtime.integrations._claude_update.task is task
-        await asyncio.wait_for(require_present(task), 5)
+        with patch.object(
+            claude_integration,
+            "refresh_connected",
+            wraps=claude_integration.refresh_connected,
+        ) as refresh:
+            await runtime.integrations.refresh_claude_vscode()
+            await runtime.integrations.refresh_claude_vscode()
+            await finish(runtime)
+            refresh.assert_called_once()
         assert (await runtime.integrations.claude_vscode_status())["connected"] is True
     finally:
         await runtime.close()
@@ -476,7 +470,7 @@ async def test_desktop_startup_rotates_selected_profile_and_disconnect_stays_off
     _ = profile.write_text(json.dumps(config))
     try:
         await runtime.start()
-        await require_present(runtime.integrations._desktop_update.task)
+        await finish(runtime)
         refreshed = decode_object(profile.read_text())
         assert refreshed["inferenceModels"] == models
         assert refreshed["inferenceGatewayApiKey"] == TOKEN
@@ -489,7 +483,7 @@ async def test_desktop_startup_rotates_selected_profile_and_disconnect_stays_off
         assert before == {p: p.stat().st_mtime_ns for p in root.rglob("*.json")}
         await runtime.integrations.disconnect_claude_desktop()
         await runtime.integrations.refresh_claude_desktop()
-        await require_present(runtime.integrations._desktop_update.task)
+        await finish(runtime)
         assert (await runtime.integrations.claude_desktop_status())[
             "connected"
         ] is False
@@ -507,13 +501,13 @@ async def test_desktop_failure_does_not_block_other_startup(
     monkeypatch.setattr(desktop, "refresh_connected", fail)
     try:
         await runtime.start()
-        await require_present(runtime.integrations._desktop_update.task)
         await finish(runtime)
-        assert runtime.integrations._desktop_update.state == "failed"
-        assert "private-invalid-file" not in require_present(
-            runtime.integrations._desktop_update.message
-        )
-        assert runtime.integrations._claude_update.state == "ready"
-        assert runtime.integrations._codex_update.state == "ready"
+        updates = runtime.integrations.snapshot()
+        desktop_update = object_payload(updates["claude-desktop"])
+        assert desktop_update["state"] == "failed"
+        message = desktop_update["message"]
+        assert isinstance(message, str) and "private-invalid-file" not in message
+        assert object_payload(updates["claude-vscode"])["state"] == "ready"
+        assert object_payload(updates["codex"])["state"] == "ready"
     finally:
         await runtime.close()
