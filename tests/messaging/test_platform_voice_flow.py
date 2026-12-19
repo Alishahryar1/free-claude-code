@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -18,6 +18,7 @@ from free_claude_code.messaging.trees.runtime import MessageTree
 from free_claude_code.messaging.voice import PendingVoiceClaim, Transcriber
 from free_claude_code.messaging.workflow import MessagingWorkflow
 from tests.fixture_types import IncomingMessageFactory
+from tests.messaging.doubles import MockCliManager, MockMessagingStore, MockPlatform
 
 VOICE_SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
@@ -322,9 +323,9 @@ async def test_voice_flow_cancel_during_transcription_suppresses_late_failure() 
 
 @pytest.mark.asyncio
 async def test_reply_stop_status_survives_late_transcription_success(
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     flow, transcriber = _flow()
@@ -460,9 +461,9 @@ async def test_voice_flow_cancel_during_handoff_suppresses_late_handler_error() 
 async def test_reply_command_cancels_voice_at_tree_admission_commit(
     command: str,
     monkeypatch: pytest.MonkeyPatch,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     flow, _transcriber = _flow()
@@ -531,9 +532,9 @@ async def test_reply_command_cancels_voice_at_tree_admission_commit(
 @pytest.mark.parametrize("command", ["/stop", "/clear"])
 async def test_global_command_rejects_transcription_that_finishes_late(
     command: str,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     flow, transcriber = _flow()
@@ -585,9 +586,9 @@ async def test_global_command_rejects_transcription_that_finishes_late(
 @pytest.mark.parametrize("command", ["/stop", "/clear"])
 async def test_transcribed_global_command_does_not_cancel_its_own_handoff(
     command: str,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     flow, transcriber = _flow()
     transcriber.run.return_value = command

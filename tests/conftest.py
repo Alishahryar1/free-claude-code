@@ -1,11 +1,9 @@
-import asyncio
 import contextlib
 import os
 from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Unpack
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
@@ -35,6 +33,12 @@ from tests.fixture_types import (
     IncomingMessageFactory,
     IncomingMessageOverrides,
     MessagingStoreFactory,
+)
+from tests.messaging.doubles import (
+    MockCliManager,
+    MockCliSession,
+    MockMessagingStore,
+    MockPlatform,
 )
 from tests.providers.support import (
     immediate_admission,
@@ -208,66 +212,23 @@ def llamacpp_provider(provider_config: object):
 
 
 @pytest.fixture
-def mock_cli_session():
-    from free_claude_code.messaging.managed_protocols import (
-        ManagedClaudeSessionProtocol,
-    )
-
-    session = MagicMock(spec=ManagedClaudeSessionProtocol)
-    session.start_task = MagicMock()  # This will return an async generator
-    session.is_busy = False
-    return session
+def mock_cli_session() -> MockCliSession:
+    return MockCliSession()
 
 
 @pytest.fixture
-def mock_cli_manager():
-    from free_claude_code.messaging.managed_protocols import (
-        ManagedClaudeSessionManagerProtocol,
-    )
-
-    manager = MagicMock(spec=ManagedClaudeSessionManagerProtocol)
-    manager.get_or_create_session = AsyncMock()
-    manager.register_real_session_id = AsyncMock(return_value=True)
-    manager.stop_all = AsyncMock()
-    manager.remove_session = AsyncMock(return_value=True)
-    manager.get_stats = MagicMock(return_value={"active_sessions": 0})
-    return manager
+def mock_cli_manager() -> MockCliManager:
+    return MockCliManager()
 
 
 @pytest.fixture
-def mock_platform():
-    from free_claude_code.messaging.platforms.ports import OutboundMessenger
-
-    platform = MagicMock(spec=OutboundMessenger)
-    platform.send_message = AsyncMock(return_value="msg_123")
-    platform.edit_message = AsyncMock()
-    platform.delete_message = AsyncMock()
-    platform.queue_send_message = AsyncMock(return_value="msg_123")
-    platform.queue_edit_message = AsyncMock()
-    platform.queue_delete_messages = AsyncMock()
-    platform.cancel_pending_voice = AsyncMock(return_value=None)
-    platform.cancel_all_pending_voices = AsyncMock(return_value=())
-    platform.cancel_pending_voices_in_scope = AsyncMock(return_value=())
-
-    def _fire_and_forget(task: object):
-        if asyncio.iscoroutine(task):
-            # Create a task to avoid "coroutine was never awaited" warning
-            return asyncio.create_task(task)
-        return None
-
-    platform.fire_and_forget = MagicMock(side_effect=_fire_and_forget)
-    return platform
+def mock_platform() -> MockPlatform:
+    return MockPlatform()
 
 
 @pytest.fixture
-def mock_session_store():
-    from free_claude_code.messaging.trees import ConversationSnapshot, MessagingStore
-
-    store = AsyncMock(spec=MessagingStore)
-    tracked_message_ids: list[str] = []
-    store.get_tracked_message_ids_for_chat.return_value = tracked_message_ids
-    store.load_conversation_snapshot.return_value = ConversationSnapshot()
-    return store
+def mock_session_store() -> MockMessagingStore:
+    return MockMessagingStore()
 
 
 @pytest.fixture

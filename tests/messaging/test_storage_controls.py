@@ -4,7 +4,7 @@ import asyncio
 import sqlite3
 from collections.abc import Callable
 from typing import Never
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
@@ -16,6 +16,7 @@ from free_claude_code.messaging.trees.transitions import FailureResult, NodeClai
 from free_claude_code.messaging.workflow import MessagingWorkflow
 from free_claude_code.runtime.messaging_sqlite import SQLiteMessagingStore
 from tests.fixture_types import MessagingStoreFactory
+from tests.messaging.doubles import MockCliManager, MockPlatform
 
 pytestmark = pytest.mark.asyncio
 
@@ -36,8 +37,8 @@ async def control(workflow: MessagingWorkflow, operation: str):
 @pytest.mark.parametrize("write_fails", [False, True])
 async def test_delayed_prompt_is_invalidated_only_by_committed_control(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     operation: str,
     write_fails: bool,
 ) -> None:
@@ -102,8 +103,8 @@ async def test_delayed_prompt_is_invalidated_only_by_committed_control(
 
 async def test_failed_clear_preserves_delayed_startup_notice(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
 ) -> None:
     storage = await messaging_store_factory()
     workflow = MessagingWorkflow(
@@ -149,8 +150,8 @@ async def test_failed_clear_preserves_delayed_startup_notice(
 @pytest_asyncio.fixture
 async def interrupted_workflow(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(
@@ -232,7 +233,7 @@ async def test_controls_during_interrupted_cleanup_preserve_ownership_and_feedba
         list[FailureResult],
         set[str],
     ],
-    mock_cli_manager: MagicMock,
+    mock_cli_manager: MockCliManager,
     operation: str,
     remaining_feedback: set[str],
 ) -> None:
@@ -276,7 +277,7 @@ async def test_failed_control_during_cleanup_preserves_other_workers_and_gate(
         list[FailureResult],
         set[str],
     ],
-    mock_cli_manager: MagicMock,
+    mock_cli_manager: MockCliManager,
     operation: str,
 ) -> None:
     workflow, storage, _release, _notifications, cancelled = interrupted_workflow
@@ -320,8 +321,8 @@ async def test_failed_control_during_cleanup_preserves_other_workers_and_gate(
 )
 async def test_committed_barrier_survives_postcommit_failure(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     operation: str,
     failure: str,
 ) -> None:
@@ -396,8 +397,8 @@ async def test_committed_barrier_survives_postcommit_failure(
 @pytest.mark.parametrize("operation", ["stop", "clear"])
 async def test_successful_empty_control_still_invalidates_delayed_admission(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     operation: str,
 ) -> None:
     storage = await messaging_store_factory()

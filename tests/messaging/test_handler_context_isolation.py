@@ -7,6 +7,7 @@ import pytest
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.messaging.workflow import MessagingWorkflow
 from tests.fixture_types import IncomingMessageFactory
+from tests.messaging.doubles import MockCliManager, MockMessagingStore, MockPlatform
 
 
 async def _wait_for_idle(handler: MessagingWorkflow) -> None:
@@ -36,9 +37,9 @@ def _session_factory(calls: list[tuple[str, str | None, bool]]):
 
 @pytest.mark.asyncio
 async def test_sibling_replies_fork_from_parent_session_id(
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     calls: list[tuple[str, str | None, bool]] = []
@@ -70,9 +71,9 @@ async def test_sibling_replies_fork_from_parent_session_id(
 
 @pytest.mark.asyncio
 async def test_grandchild_reply_forks_from_branch_session(
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     calls: list[tuple[str, str | None, bool]] = []

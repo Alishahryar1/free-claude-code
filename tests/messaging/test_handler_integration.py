@@ -9,13 +9,16 @@ from free_claude_code.messaging.models import MessageScope
 from free_claude_code.messaging.trees import MessageState
 from free_claude_code.messaging.workflow import MessagingWorkflow
 from tests.fixture_types import IncomingMessageFactory
+from tests.messaging.doubles import MockCliManager, MockMessagingStore, MockPlatform
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat_1")
 
 
 @pytest.fixture
 def handler_integration(
-    mock_platform: MagicMock, mock_cli_manager: MagicMock, mock_session_store: AsyncMock
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
 ) -> MessagingWorkflow:
     return MessagingWorkflow(mock_platform, mock_cli_manager, mock_session_store)
 
@@ -36,8 +39,8 @@ async def _wait_for_idle(handler: MessagingWorkflow) -> None:
 @pytest.mark.asyncio
 async def test_full_conversation_flow_single_user(
     handler_integration: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_platform.queue_send_message = AsyncMock(side_effect=["s1", "s2"])
@@ -98,8 +101,8 @@ async def test_full_conversation_flow_single_user(
 @pytest.mark.asyncio
 async def test_error_propagation_chain(
     handler_integration: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     started = asyncio.Event()
@@ -138,8 +141,8 @@ async def test_error_propagation_chain(
 @pytest.mark.asyncio
 async def test_different_trees_process_independently(
     handler_integration: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     session_one = MagicMock()

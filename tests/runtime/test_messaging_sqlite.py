@@ -5,7 +5,7 @@ import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing, suppress
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 import pytest_asyncio
@@ -26,6 +26,7 @@ from free_claude_code.runtime.sqlite_database import (
     required_column,
 )
 from tests.assertions import require_present
+from tests.messaging.doubles import MockPlatform
 from tests.wire_payload import object_payload
 
 pytestmark = pytest.mark.asyncio
@@ -902,7 +903,7 @@ async def test_worker_write_failure_interrupts_queue_and_new_reply_recovers(
 
 
 async def test_shutdown_drains_workers_even_when_interruption_cannot_be_saved(
-    storage: SQLiteMessagingStore, mock_platform: MagicMock
+    storage: SQLiteMessagingStore, mock_platform: MockPlatform
 ) -> None:
     started, stopped = asyncio.Event(), asyncio.Event()
     cli = AsyncMock()
