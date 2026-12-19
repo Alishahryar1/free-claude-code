@@ -130,8 +130,6 @@ class TestCLIParser:
             "source": "exit",
             "exit_code": 1,
         }
-        message: str = result[0]["message"]
-        assert "exit" in message.lower() or "code" in message.lower()
 
     def test_parse_invalid_event(self) -> None:
         """Test parsing returns empty list for unrecognized event."""

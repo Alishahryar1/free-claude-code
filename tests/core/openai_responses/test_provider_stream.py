@@ -12,7 +12,7 @@ from tests.stream_contracts import assert_anthropic_stream_contract, thinking_co
 from tests.wire_payload import object_payload, string_payload
 
 
-def _terminal_usage(usage: dict[str, object]) -> JsonObject:
+def _terminal_usage(usage: JsonObject) -> JsonObject:
     stream = ResponsesProviderStream(
         origin=ReplayOrigin("test", "responses", "", "", "m"),
         message_id="msg_test",
@@ -238,8 +238,8 @@ def test_responses_provider_stream_preserves_reasoning_tools_usage_and_ids() -> 
     ],
 )
 def test_responses_provider_stream_preserves_trustworthy_cache_partitions(
-    details: dict[str, object],
-    expected: dict[str, object],
+    details: JsonObject,
+    expected: JsonObject,
 ) -> None:
     assert (
         _terminal_usage(

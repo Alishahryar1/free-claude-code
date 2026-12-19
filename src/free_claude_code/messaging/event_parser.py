@@ -4,12 +4,12 @@ This parser emits an ordered stream of low-level events suitable for building a
 Claude Code-like transcript in messaging UIs.
 """
 
-from typing import Any
-
 from loguru import logger
 
+from free_claude_code.core.json_types import JsonObject, JsonValue
 
-def parse_cli_event(event: Any, *, log_raw_cli: bool = False) -> list[dict[str, Any]]:
+
+def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[JsonObject]:
     """
     Parse a CLI event and return a structured result.
 
@@ -25,7 +25,7 @@ def parse_cli_event(event: Any, *, log_raw_cli: bool = False) -> list[dict[str, 
         return []
 
     etype = event.get("type")
-    results: list[dict[str, Any]] = []
+    results: list[JsonObject] = []
 
     # Some CLI/proxy layers emit "system" events that are not user-visible and
     # carry no transcript content. Ignore them explicitly to avoid noisy logs.
@@ -49,8 +49,8 @@ def parse_cli_event(event: Any, *, log_raw_cli: bool = False) -> list[dict[str, 
         if not msg_obj and isinstance(event.get("content"), list):
             msg_obj = {"content": event.get("content")}
 
-    if msg_obj and isinstance(msg_obj, dict):
-        content = msg_obj.get("content", [])
+    if isinstance(msg_obj, dict):
+        content = msg_obj.get("content")
         if isinstance(content, list):
             # Preserve order exactly as content blocks appear.
             for c in content:
@@ -87,7 +87,7 @@ def parse_cli_event(event: Any, *, log_raw_cli: bool = False) -> list[dict[str, 
 
     # 2. Handle streaming deltas
     if etype == "content_block_delta":
-        delta = event.get("delta", {})
+        delta = event.get("delta")
         if isinstance(delta, dict):
             if delta.get("type") == "text_delta":
                 return [
@@ -116,7 +116,7 @@ def parse_cli_event(event: Any, *, log_raw_cli: bool = False) -> list[dict[str, 
 
     # 3. Handle tool usage start
     if etype == "content_block_start":
-        block = event.get("content_block", {})
+        block = event.get("content_block")
         if isinstance(block, dict):
             btype = block.get("type")
             if btype == "thinking":
