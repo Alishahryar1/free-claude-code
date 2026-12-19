@@ -1,6 +1,13 @@
 """Provider test helpers with explicit admission ownership."""
 
-from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+)
+from contextlib import asynccontextmanager
 from inspect import isawaitable
 from types import SimpleNamespace
 from typing import cast
@@ -42,6 +49,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
     create_openai_chat_provider,
 )
+from free_claude_code.providers.openai_chat.client import create_chat_client
 from free_claude_code.providers.opencode import OpenCodeProvider
 from tests.provider_calls import provider_call
 from tests.wire_payload import (
@@ -143,6 +151,35 @@ def sdk_chat_chunk(value: object) -> ChatCompletionChunk:
     chunk = construct_type(value=payload, type_=ChatCompletionChunk)
     assert isinstance(chunk, ChatCompletionChunk)
     return chunk
+
+
+@asynccontextmanager
+async def scripted_chat[T: OpenAIChatProvider](
+    build: Callable[[], T],
+) -> AsyncGenerator[tuple[T, AsyncMock]]:
+    """Intercept this provider's completions without replacing its SDK setup."""
+    clients: list[AsyncOpenAI] = []
+
+    def capture[**P](factory: Callable[P, AsyncOpenAI]) -> Callable[P, AsyncOpenAI]:
+        def create(*args: P.args, **kwargs: P.kwargs) -> AsyncOpenAI:
+            client = factory(*args, **kwargs)
+            clients.append(client)
+            return client
+
+        return create
+
+    with patch(
+        "free_claude_code.providers.openai_chat.provider.create_chat_client",
+        capture(create_chat_client),
+    ):
+        provider = build()
+    try:
+        (client,) = clients
+        create = AsyncMock()
+        with patch.object(client.chat.completions, "create", create):
+            yield provider, create
+    finally:
+        await provider.cleanup()
 
 
 def assert_chat_client(

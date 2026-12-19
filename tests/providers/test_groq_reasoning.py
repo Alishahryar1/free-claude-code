@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx2
 import openai
@@ -36,6 +36,7 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     messages_chat_body,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content
@@ -148,58 +149,55 @@ def _sent(create: AsyncMock, index: int) -> JsonObject:
 async def test_classifier_correction_does_not_change_later_requests(
     message: str,
 ) -> None:
-    provider = _provider()
-    sent = []
+    async with scripted_chat(_provider) as (provider, mock_create):
+        sent = []
 
-    async def create(**body: object) -> SDKStreamDouble[ChatCompletionChunk]:
-        sent.append(body)
-        if len(sent) == 1:
-            raise _BadRequest(message, body={"message": message})
-        return SDKStreamDouble(_successful_stream("<severity>0</severity>"))
+        async def create(**body: object) -> SDKStreamDouble[ChatCompletionChunk]:
+            sent.append(body)
+            if len(sent) == 1:
+                raise _BadRequest(message, body={"message": message})
+            return SDKStreamDouble(_successful_stream("<severity>0</severity>"))
 
-    try:
-        with patch.object(provider._client.chat.completions, "create", create):
-            classifier = "".join(
-                [
-                    frame
-                    async for event in provider.stream_messages(
-                        make_messages_request(_MODEL, max_tokens=64),
-                        provider_call(
-                            "opaque-model-a",
-                            reasoning=ReasoningPolicy.prefer_off(),
-                            model_info=ProviderModelInfo(
-                                _MODEL,
-                                reasoning_capability=ReasoningCapability.OPTIONAL,
-                            ),
+        mock_create.side_effect = create
+        classifier = "".join(
+            [
+                frame
+                async for event in provider.stream_messages(
+                    make_messages_request(_MODEL, max_tokens=64),
+                    provider_call(
+                        "opaque-model-a",
+                        reasoning=ReasoningPolicy.prefer_off(),
+                        model_info=ProviderModelInfo(
+                            _MODEL,
+                            reasoning_capability=ReasoningCapability.OPTIONAL,
                         ),
-                    )
-                    for frame in event.frames
-                ]
-            )
-            ordinary = "".join(
-                [
-                    frame
-                    async for event in provider.stream_messages(
-                        _request(),
-                        provider_call(
-                            "opaque-model-a",
-                            reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
-                        ),
-                    )
-                    for frame in event.frames
-                ]
-            )
-    finally:
-        await provider.cleanup()
+                    ),
+                )
+                for frame in event.frames
+            ]
+        )
+        ordinary = "".join(
+            [
+                frame
+                async for event in provider.stream_messages(
+                    _request(),
+                    provider_call(
+                        "opaque-model-a",
+                        reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                    ),
+                )
+                for frame in event.frames
+            ]
+        )
 
-    assert text_content(parse_sse_text(classifier)) == "<severity>0</severity>"
-    assert text_content(parse_sse_text(ordinary)) == "<severity>0</severity>"
-    assert len(sent) == 3
-    assert sent[2]["reasoning_effort"] == "high"
-    assert sent[0]["reasoning_effort"] == "none"
-    assert sent[0]["max_completion_tokens"] == 64
-    assert "reasoning_effort" not in sent[1]
-    assert "max_completion_tokens" not in sent[1]
+        assert text_content(parse_sse_text(classifier)) == "<severity>0</severity>"
+        assert text_content(parse_sse_text(ordinary)) == "<severity>0</severity>"
+        assert len(sent) == 3
+        assert sent[2]["reasoning_effort"] == "high"
+        assert sent[0]["reasoning_effort"] == "none"
+        assert sent[0]["max_completion_tokens"] == 64
+        assert "reasoning_effort" not in sent[1]
+        assert "max_completion_tokens" not in sent[1]
 
 
 def test_parse_exact_issue_vocabulary_excludes_rejected_value() -> None:
@@ -451,17 +449,14 @@ async def test_initial_reasoning_policy_reaches_sdk_wire(
 
 @pytest.mark.asyncio
 async def test_exact_issue_retries_with_default_and_learns_model() -> None:
-    provider = _provider()
-    policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
-    create = AsyncMock(
-        side_effect=[
+    async with scripted_chat(_provider) as (provider, create):
+        policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
+        create.side_effect = [
             _vocabulary_error(),
             SDKStreamDouble(_successful_stream()),
             SDKStreamDouble(_successful_stream()),
         ]
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         await _drain(provider, policy)
         assert create.await_count == 2
         assert _sent(create, 0)["reasoning_effort"] == "high"
@@ -472,8 +467,8 @@ async def test_exact_issue_retries_with_default_and_learns_model() -> None:
 
         await _drain(provider, policy)
 
-    assert create.await_count == 3
-    assert _sent(create, 2)["reasoning_effort"] == "default"
+        assert create.await_count == 3
+        assert _sent(create, 2)["reasoning_effort"] == "default"
 
 
 def test_cached_none_default_preserves_off() -> None:
@@ -518,22 +513,21 @@ def test_cached_named_vocabulary_omits_unrepresentable_off() -> None:
 
 @pytest.mark.asyncio
 async def test_unknown_vocabulary_retries_without_effort_and_negative_caches() -> None:
-    provider = _provider()
-    create = AsyncMock(
-        side_effect=[
+    async with scripted_chat(_provider) as (provider, create):
+        create.side_effect = [
             _vocabulary_error("`balanced` or `extreme`"),
             SDKStreamDouble(_successful_stream()),
         ]
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         await _drain(provider, ReasoningPolicy.on(effort=ReasoningEffort.HIGH))
 
-    assert "reasoning_effort" not in _sent(create, 1)
-    assert _reasoning_vocabularies(provider)[_MODEL] == frozenset()
-    assert "reasoning_effort" not in messages_chat_body(
-        provider, _request(), reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
-    )
+        assert "reasoning_effort" not in _sent(create, 1)
+        assert _reasoning_vocabularies(provider)[_MODEL] == frozenset()
+        assert "reasoning_effort" not in messages_chat_body(
+            provider,
+            _request(),
+            reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+        )
 
 
 def test_reasoning_cache_isolated_by_opaque_model_id() -> None:
@@ -552,181 +546,169 @@ def test_reasoning_cache_isolated_by_opaque_model_id() -> None:
 
 @pytest.mark.asyncio
 async def test_concurrent_first_requests_can_learn_without_state_corruption() -> None:
-    provider = _provider()
-    policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
-    initial_calls = 0
-    release_initial_errors = asyncio.Event()
-    sent_efforts: list[str | None] = []
+    async with scripted_chat(_provider) as (provider, mock_create):
+        policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
+        initial_calls = 0
+        release_initial_errors = asyncio.Event()
+        sent_efforts: list[str | None] = []
 
-    async def create(**kwargs: object) -> SDKStreamDouble[ChatCompletionChunk]:
-        nonlocal initial_calls
-        effort = kwargs.get("reasoning_effort")
-        sent_efforts.append(effort if isinstance(effort, str) else None)
-        if effort == "high":
-            initial_calls += 1
-            if initial_calls == 2:
-                release_initial_errors.set()
-            await release_initial_errors.wait()
-            raise _vocabulary_error()
-        return SDKStreamDouble(_successful_stream())
+        async def create(**kwargs: object) -> SDKStreamDouble[ChatCompletionChunk]:
+            nonlocal initial_calls
+            effort = kwargs.get("reasoning_effort")
+            sent_efforts.append(effort if isinstance(effort, str) else None)
+            if effort == "high":
+                initial_calls += 1
+                if initial_calls == 2:
+                    release_initial_errors.set()
+                await release_initial_errors.wait()
+                raise _vocabulary_error()
+            return SDKStreamDouble(_successful_stream())
 
-    mock_create = AsyncMock(side_effect=create)
-    with patch.object(provider._client.chat.completions, "create", mock_create):
+        mock_create.side_effect = create
         await asyncio.gather(_drain(provider, policy), _drain(provider, policy))
 
-    assert mock_create.await_count == 4
-    assert sent_efforts.count("high") == 2
-    assert sent_efforts.count("default") == 2
-    assert _reasoning_vocabularies(provider) == {_MODEL: frozenset({"none", "default"})}
+        assert mock_create.await_count == 4
+        assert sent_efforts.count("high") == 2
+        assert sent_efforts.count("default") == 2
+        assert _reasoning_vocabularies(provider) == {
+            _MODEL: frozenset({"none", "default"})
+        }
 
 
 @pytest.mark.asyncio
 async def test_stale_cache_self_heals_without_guessing_original_effort() -> None:
-    provider = _provider()
-    policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
-    _reasoning_vocabularies(provider)[_MODEL] = frozenset({"none", "default"})
-    create = AsyncMock(
-        side_effect=[
+    async with scripted_chat(_provider) as (provider, create):
+        policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
+        _reasoning_vocabularies(provider)[_MODEL] = frozenset({"none", "default"})
+        create.side_effect = [
             _vocabulary_error("`low`, `medium`, or `high`", current="default"),
             SDKStreamDouble(_successful_stream()),
         ]
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         await _drain(provider, policy)
 
-    assert _sent(create, 0)["reasoning_effort"] == "default"
-    assert "reasoning_effort" not in _sent(create, 1)
-    assert _reasoning_vocabularies(provider)[_MODEL] == frozenset(
-        {"low", "medium", "high"}
-    )
-    rebuilt = messages_chat_body(provider, _request(), reasoning=policy)
-    assert rebuilt["reasoning_effort"] == "high"
+        assert _sent(create, 0)["reasoning_effort"] == "default"
+        assert "reasoning_effort" not in _sent(create, 1)
+        assert _reasoning_vocabularies(provider)[_MODEL] == frozenset(
+            {"low", "medium", "high"}
+        )
+        rebuilt = messages_chat_body(provider, _request(), reasoning=policy)
+        assert rebuilt["reasoning_effort"] == "high"
 
 
 @pytest.mark.asyncio
 async def test_unrelated_400_propagates_without_cache_poisoning() -> None:
-    provider = _provider()
-    create = AsyncMock(side_effect=_BadRequest("messages: invalid role 'wizard'"))
+    async with scripted_chat(_provider) as (provider, create):
+        create.side_effect = _BadRequest("messages: invalid role 'wizard'")
 
-    with (
-        patch.object(provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
-        await _drain(provider, ReasoningPolicy.on(effort=ReasoningEffort.HIGH))
+        with pytest.raises(ExecutionFailure):
+            await _drain(provider, ReasoningPolicy.on(effort=ReasoningEffort.HIGH))
 
-    assert create.await_count == 1
-    assert _reasoning_vocabularies(provider) == {}
+        assert create.await_count == 1
+        assert _reasoning_vocabularies(provider) == {}
 
 
 @pytest.mark.asyncio
 async def test_nested_unrelated_allow_list_cannot_retry_or_poison_cache() -> None:
-    provider = _provider()
-    error = _BadRequest(
-        "invalid request",
-        body={
-            "param": "reasoning_effort",
-            "details": [{"message": "temperature must be one of low, medium, or high"}],
-        },
-    )
-    create = AsyncMock(side_effect=error)
+    async with scripted_chat(_provider) as (provider, create):
+        error = _BadRequest(
+            "invalid request",
+            body={
+                "param": "reasoning_effort",
+                "details": [
+                    {"message": "temperature must be one of low, medium, or high"}
+                ],
+            },
+        )
+        create.side_effect = error
 
-    with (
-        patch.object(provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
-        await _drain(provider, ReasoningPolicy.off())
+        with pytest.raises(ExecutionFailure):
+            await _drain(provider, ReasoningPolicy.off())
 
-    assert create.await_count == 1
-    assert _sent(create, 0)["reasoning_effort"] == "none"
-    assert _reasoning_vocabularies(provider) == {}
+        assert create.await_count == 1
+        assert _sent(create, 0)["reasoning_effort"] == "none"
+        assert _reasoning_vocabularies(provider) == {}
 
 
 @pytest.mark.asyncio
 async def test_advertised_current_value_does_not_retry_or_cache() -> None:
-    provider = _provider()
-    create = AsyncMock(side_effect=_vocabulary_error("`low`, `medium`, or `high`"))
+    async with scripted_chat(_provider) as (provider, create):
+        create.side_effect = _vocabulary_error("`low`, `medium`, or `high`")
 
-    with (
-        patch.object(provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
-        await _drain(provider, ReasoningPolicy.on(effort=ReasoningEffort.HIGH))
+        with pytest.raises(ExecutionFailure):
+            await _drain(provider, ReasoningPolicy.on(effort=ReasoningEffort.HIGH))
 
-    assert create.await_count == 1
-    assert _reasoning_vocabularies(provider) == {}
+        assert create.await_count == 1
+        assert _reasoning_vocabularies(provider) == {}
 
 
 @pytest.mark.asyncio
 async def test_last_attempt_learns_but_does_not_exceed_budget() -> None:
-    provider = _provider(max_attempts=1)
-    policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
-    create = AsyncMock(side_effect=_vocabulary_error())
+    async with scripted_chat(lambda: _provider(max_attempts=1)) as (provider, create):
+        policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
+        create.side_effect = _vocabulary_error()
 
-    with (
-        patch.object(provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
-        await _drain(provider, policy)
+        with pytest.raises(ExecutionFailure):
+            await _drain(provider, policy)
 
-    assert create.await_count == 1
-    assert _reasoning_vocabularies(provider)[_MODEL] == frozenset({"none", "default"})
-    assert (
-        messages_chat_body(provider, _request(), reasoning=policy)["reasoning_effort"]
-        == "default"
-    )
+        assert create.await_count == 1
+        assert _reasoning_vocabularies(provider)[_MODEL] == frozenset(
+            {"none", "default"}
+        )
+        assert (
+            messages_chat_body(provider, _request(), reasoning=policy)[
+                "reasoning_effort"
+            ]
+            == "default"
+        )
 
 
 @pytest.mark.asyncio
 async def test_output_cap_and_reasoning_corrections_share_one_session() -> None:
-    provider = _provider()
-    cap_error = _BadRequest("max_completion_tokens must be less than or equal to 40960")
-    create = AsyncMock(
-        side_effect=[
+    async with scripted_chat(_provider) as (provider, create):
+        cap_error = _BadRequest(
+            "max_completion_tokens must be less than or equal to 40960"
+        )
+        create.side_effect = [
             cap_error,
             _vocabulary_error(),
             SDKStreamDouble(_successful_stream()),
         ]
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         await _drain(
             provider,
             ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
             make_messages_request(_MODEL, max_tokens=64_000),
         )
 
-    assert create.await_count == 3
-    assert _sent(create, 1)["max_completion_tokens"] == 40_960
-    assert _sent(create, 1)["reasoning_effort"] == "high"
-    assert _sent(create, 2)["max_completion_tokens"] == 40_960
-    assert _sent(create, 2)["reasoning_effort"] == "default"
+        assert create.await_count == 3
+        assert _sent(create, 1)["max_completion_tokens"] == 40_960
+        assert _sent(create, 1)["reasoning_effort"] == "high"
+        assert _sent(create, 2)["max_completion_tokens"] == 40_960
+        assert _sent(create, 2)["reasoning_effort"] == "default"
 
 
 @pytest.mark.asyncio
 async def test_corrected_request_cannot_enter_vocabulary_retry_loop() -> None:
-    provider = _provider()
-    create = AsyncMock(side_effect=[_vocabulary_error(), _vocabulary_error()])
+    async with scripted_chat(_provider) as (provider, create):
+        create.side_effect = [_vocabulary_error(), _vocabulary_error()]
 
-    with (
-        patch.object(provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
-        await _drain(provider, ReasoningPolicy.on(effort=ReasoningEffort.HIGH))
+        with pytest.raises(ExecutionFailure):
+            await _drain(provider, ReasoningPolicy.on(effort=ReasoningEffort.HIGH))
 
-    assert create.await_count == 2
+        assert create.await_count == 2
 
 
 @pytest.mark.asyncio
 async def test_reasoning_correction_emits_one_downstream_lifecycle() -> None:
-    provider = _provider()
-    request = _request()
-    policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
-    create = AsyncMock(
-        side_effect=[_vocabulary_error(), SDKStreamDouble(_successful_stream())]
-    )
+    async with scripted_chat(_provider) as (provider, create):
+        request = _request()
+        policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
+        create.side_effect = [
+            _vocabulary_error(),
+            SDKStreamDouble(_successful_stream()),
+        ]
 
-    with patch.object(provider._client.chat.completions, "create", create):
         raw = "".join(
             [
                 frame
@@ -737,14 +719,14 @@ async def test_reasoning_correction_emits_one_downstream_lifecycle() -> None:
             ]
         )
 
-    events = parse_sse_text(raw)
-    assert create.await_count == 2
-    assert create.await_args_list[0].kwargs["reasoning_effort"] == "high"
-    assert create.await_args_list[1].kwargs["reasoning_effort"] == "default"
-    assert "visible" in raw
-    assert "event: error" not in raw
-    assert sum(event.event == "message_start" for event in events) == 1
-    assert sum(event.event == "content_block_start" for event in events) == 1
-    assert sum(event.event == "content_block_stop" for event in events) == 1
-    assert sum(event.event == "message_delta" for event in events) == 1
-    assert sum(event.event == "message_stop" for event in events) == 1
+        events = parse_sse_text(raw)
+        assert create.await_count == 2
+        assert create.await_args_list[0].kwargs["reasoning_effort"] == "high"
+        assert create.await_args_list[1].kwargs["reasoning_effort"] == "default"
+        assert "visible" in raw
+        assert "event: error" not in raw
+        assert sum(event.event == "message_start" for event in events) == 1
+        assert sum(event.event == "content_block_start" for event in events) == 1
+        assert sum(event.event == "content_block_stop" for event in events) == 1
+        assert sum(event.event == "message_delta" for event in events) == 1
+        assert sum(event.event == "message_stop" for event in events) == 1

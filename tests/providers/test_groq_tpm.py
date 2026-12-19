@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from copy import deepcopy
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import httpx2
 import openai
@@ -24,6 +24,7 @@ from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
+    scripted_chat,
     sdk_chat_chunk,
 )
 
@@ -304,13 +305,10 @@ def test_non_authoritative_tpm_rejection_is_not_corrected(
 
 @pytest.mark.asyncio
 async def test_tpm_correction_emits_one_downstream_lifecycle() -> None:
-    provider = _provider()
-    request = make_messages_request(_MODEL, max_tokens=_ORIGINAL_MAX)
-    create = AsyncMock(
-        side_effect=[_status_error(), SDKStreamDouble(_successful_stream())]
-    )
+    async with scripted_chat(_provider) as (provider, create):
+        request = make_messages_request(_MODEL, max_tokens=_ORIGINAL_MAX)
+        create.side_effect = [_status_error(), SDKStreamDouble(_successful_stream())]
 
-    with patch.object(provider._client.chat.completions, "create", create):
         raw = "".join(
             [
                 frame
@@ -322,42 +320,40 @@ async def test_tpm_correction_emits_one_downstream_lifecycle() -> None:
             ]
         )
 
-    events = parse_sse_text(raw)
-    assert create.await_count == 2
-    assert create.await_args_list[0].kwargs["max_completion_tokens"] == _ORIGINAL_MAX
-    assert create.await_args_list[1].kwargs["max_completion_tokens"] == _CORRECTED_MAX
-    assert "working" in raw
-    assert "event: error" not in raw
-    assert sum(event.event == "message_start" for event in events) == 1
-    assert sum(event.event == "message_stop" for event in events) == 1
+        events = parse_sse_text(raw)
+        assert create.await_count == 2
+        assert (
+            create.await_args_list[0].kwargs["max_completion_tokens"] == _ORIGINAL_MAX
+        )
+        assert (
+            create.await_args_list[1].kwargs["max_completion_tokens"] == _CORRECTED_MAX
+        )
+        assert "working" in raw
+        assert "event: error" not in raw
+        assert sum(event.event == "message_start" for event in events) == 1
+        assert sum(event.event == "message_stop" for event in events) == 1
 
 
 @pytest.mark.asyncio
 async def test_tpm_correction_is_one_shot_per_request() -> None:
-    provider = _provider()
-    create = AsyncMock(side_effect=[_status_error(), _status_error()])
+    async with scripted_chat(_provider) as (provider, create):
+        create.side_effect = [_status_error(), _status_error()]
 
-    with (
-        patch.object(provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
-        await _drain(provider)
+        with pytest.raises(ExecutionFailure):
+            await _drain(provider)
 
-    assert create.await_count == 2
+        assert create.await_count == 2
 
 
 @pytest.mark.asyncio
 async def test_tpm_correction_respects_physical_attempt_ceiling() -> None:
-    provider = _provider(max_attempts=1)
-    create = AsyncMock(side_effect=_status_error())
+    async with scripted_chat(lambda: _provider(max_attempts=1)) as (provider, create):
+        create.side_effect = _status_error()
 
-    with (
-        patch.object(provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
-        await _drain(provider)
+        with pytest.raises(ExecutionFailure):
+            await _drain(provider)
 
-    assert create.await_count == 1
+        assert create.await_count == 1
 
 
 def _reasoning_error() -> openai.APIStatusError:
@@ -373,48 +369,44 @@ def _reasoning_error() -> openai.APIStatusError:
 async def test_tpm_and_reasoning_corrections_compose(
     errors: tuple[str, str],
 ) -> None:
-    provider = _provider()
-    failures = {
-        "tpm": _status_error(),
-        "reasoning": _reasoning_error(),
-    }
-    create = AsyncMock(
-        side_effect=[
+    async with scripted_chat(_provider) as (provider, create):
+        failures = {
+            "tpm": _status_error(),
+            "reasoning": _reasoning_error(),
+        }
+        create.side_effect = [
             *(failures[name] for name in errors),
             SDKStreamDouble(_successful_stream()),
         ]
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         await _drain(
             provider, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
         )
 
-    assert create.await_count == 3
-    accepted = create.await_args_list[2].kwargs
-    assert accepted["max_completion_tokens"] == _CORRECTED_MAX
-    assert accepted["reasoning_effort"] == "default"
+        assert create.await_count == 3
+        accepted = create.await_args_list[2].kwargs
+        assert accepted["max_completion_tokens"] == _CORRECTED_MAX
+        assert accepted["reasoning_effort"] == "default"
 
 
 @pytest.mark.asyncio
 async def test_distinct_requests_get_independent_tpm_corrections() -> None:
-    provider = _provider()
-    second_error = _status_error(
-        detail=_detail("tokens per minute (TPM): Limit 8000, Requested 22000")
-    )
-    create = AsyncMock(
-        side_effect=[
+    async with scripted_chat(_provider) as (provider, create):
+        second_error = _status_error(
+            detail=_detail("tokens per minute (TPM): Limit 8000, Requested 22000")
+        )
+        create.side_effect = [
             _status_error(),
             SDKStreamDouble(_successful_stream()),
             second_error,
             SDKStreamDouble(_successful_stream()),
         ]
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         await _drain(provider)
         await _drain(provider, max_tokens=20_000)
 
-    assert create.await_count == 4
-    assert create.await_args_list[1].kwargs["max_completion_tokens"] == _CORRECTED_MAX
-    assert create.await_args_list[3].kwargs["max_completion_tokens"] == 6_000
+        assert create.await_count == 4
+        assert (
+            create.await_args_list[1].kwargs["max_completion_tokens"] == _CORRECTED_MAX
+        )
+        assert create.await_args_list[3].kwargs["max_completion_tokens"] == 6_000

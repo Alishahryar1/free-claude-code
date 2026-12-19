@@ -11,12 +11,10 @@ from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.reasoning import client_reasoning_policy
 from free_claude_code.config.provider_catalog import (
-    MISTRAL_DEFAULT_BASE,
     XAI_DEFAULT_BASE,
 )
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
-from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.mistral import MistralProvider
 from free_claude_code.providers.mistral.caching import (
     MISTRAL_AFFINITY_HEADER,
@@ -35,19 +33,6 @@ from tests.providers.support import (
 )
 
 SESSION_HEADERS = {"x-opencode-session": "sess-123"}
-
-
-@pytest.fixture
-def mistral_config() -> ProviderConfig:
-    return make_provider_config(
-        api_key="test_mistral_key",
-        base_url=MISTRAL_DEFAULT_BASE,
-    )
-
-
-@pytest.fixture
-def mistral_provider(mistral_config: ProviderConfig) -> MistralProvider:
-    return MistralProvider(mistral_config, admission=immediate_admission())
 
 
 def _text_chunk(text: str = "Hello back!") -> ChatCompletionChunk:
@@ -159,22 +144,20 @@ def test_affinity_headers_forward_only_the_affinity_header() -> None:
 
 @pytest.mark.asyncio
 async def test_stream_messages_sends_affinity_header(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_messages_request("devstral-small-latest")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(_single_chunk_stream())
+    mock_create.return_value = SDKStreamDouble(_single_chunk_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model, request_headers=SESSION_HEADERS)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model, request_headers=SESSION_HEADERS)
+        )
+        for frame in event.frames
+    ]
 
     assert any("Hello back!" in event for event in events)
     assert mock_create.await_args is not None
@@ -193,22 +176,21 @@ async def test_stream_messages_sends_affinity_header(
     ],
 )
 async def test_stream_messages_without_session_header_sends_no_extra_headers(
-    mistral_provider: MistralProvider, request_headers: dict[str, str] | None
+    mistral_chat: tuple[MistralProvider, AsyncMock],
+    request_headers: dict[str, str] | None,
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_messages_request("devstral-small-latest")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(_single_chunk_stream())
+    mock_create.return_value = SDKStreamDouble(_single_chunk_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model, request_headers=request_headers)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model, request_headers=request_headers)
+        )
+        for frame in event.frames
+    ]
 
     assert any("Hello back!" in event for event in events)
     assert mock_create.await_args is not None
@@ -217,28 +199,26 @@ async def test_stream_messages_without_session_header_sends_no_extra_headers(
 
 @pytest.mark.asyncio
 async def test_stream_messages_affinity_header_survives_reasoning_retry(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_messages_request("devstral-small-latest")
     error = _make_bad_request_error("Unsupported field: reasoning_effort")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = [error, SDKStreamDouble(_single_chunk_stream())]
+    mock_create.side_effect = [error, SDKStreamDouble(_single_chunk_stream())]
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req,
-                provider_call(
-                    req.model,
-                    reasoning=client_reasoning_policy(req),
-                    request_headers=SESSION_HEADERS,
-                ),
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req,
+            provider_call(
+                req.model,
+                reasoning=client_reasoning_policy(req),
+                request_headers=SESSION_HEADERS,
+            ),
+        )
+        for frame in event.frames
+    ]
 
     assert mock_create.await_count == 2
     for call in mock_create.await_args_list:
@@ -248,22 +228,20 @@ async def test_stream_messages_affinity_header_survives_reasoning_retry(
 
 @pytest.mark.asyncio
 async def test_stream_responses_sends_affinity_header(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     request = OpenAIResponsesRequest(model="devstral-small-latest", input="hi")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(_single_chunk_stream())
+    mock_create.return_value = SDKStreamDouble(_single_chunk_stream())
 
-        chunks = [
-            frame
-            async for chunk in mistral_provider.stream_responses(
-                request, provider_call(request.model, request_headers=SESSION_HEADERS)
-            )
-            for frame in chunk.frames
-        ]
+    chunks = [
+        frame
+        async for chunk in mistral_provider.stream_responses(
+            request, provider_call(request.model, request_headers=SESSION_HEADERS)
+        )
+        for frame in chunk.frames
+    ]
 
     assert chunks
     assert mock_create.await_args is not None
@@ -274,22 +252,20 @@ async def test_stream_responses_sends_affinity_header(
 
 @pytest.mark.asyncio
 async def test_stream_responses_without_session_header_sends_no_extra_headers(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     request = OpenAIResponsesRequest(model="devstral-small-latest", input="hi")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(_single_chunk_stream())
+    mock_create.return_value = SDKStreamDouble(_single_chunk_stream())
 
-        chunks = [
-            frame
-            async for chunk in mistral_provider.stream_responses(
-                request, provider_call(request.model)
-            )
-            for frame in chunk.frames
-        ]
+    chunks = [
+        frame
+        async for chunk in mistral_provider.stream_responses(
+            request, provider_call(request.model)
+        )
+        for frame in chunk.frames
+    ]
 
     assert chunks
     assert mock_create.await_args is not None
@@ -325,8 +301,9 @@ async def test_other_openai_chat_providers_do_not_send_affinity_headers() -> Non
 
 @pytest.mark.asyncio
 async def test_stream_messages_maps_cached_usage_to_anthropic_fields(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_messages_request("devstral-small-latest")
 
     async def fake_stream() -> AsyncIterator[ChatCompletionChunk]:
@@ -367,18 +344,15 @@ async def test_stream_messages_maps_cached_usage_to_anthropic_fields(
             )
         )
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(fake_stream())
+    mock_create.return_value = SDKStreamDouble(fake_stream())
 
-        chunks = [
-            frame
-            async for chunk in mistral_provider.stream_messages(
-                req, provider_call(req.model, request_headers=SESSION_HEADERS)
-            )
-            for frame in chunk.frames
-        ]
+    chunks = [
+        frame
+        async for chunk in mistral_provider.stream_messages(
+            req, provider_call(req.model, request_headers=SESSION_HEADERS)
+        )
+        for frame in chunk.frames
+    ]
 
     parsed = parse_sse_text("".join(chunks))
     usage = next(

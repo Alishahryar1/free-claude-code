@@ -40,14 +40,6 @@ def make_request(**overrides: object) -> MessagesRequest:
 
 
 @pytest.fixture
-def mistral_config() -> ProviderConfig:
-    return make_provider_config(
-        api_key="test_mistral_key",
-        base_url=MISTRAL_DEFAULT_BASE,
-    )
-
-
-@pytest.fixture
 def mistral_provider(mistral_config: ProviderConfig) -> MistralProvider:
     return MistralProvider(mistral_config, admission=immediate_admission())
 
@@ -303,8 +295,11 @@ def test_reasoning_off_keeps_replay_separate_from_new_turn_compute() -> None:
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(mistral_provider: MistralProvider) -> None:
+async def test_stream_messages_text(
+    mistral_chat: tuple[MistralProvider, AsyncMock],
+) -> None:
     """Text content deltas are emitted as text blocks."""
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -323,29 +318,25 @@ async def test_stream_messages_text(mistral_provider: MistralProvider) -> None:
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
-
-        assert any(
-            '"text_delta"' in event and "Hello back!" in event for event in events
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model)
         )
+        for frame in event.frames
+    ]
+
+    assert any('"text_delta"' in event and "Hello back!" in event for event in events)
 
 
 @pytest.mark.asyncio
 async def test_stream_messages_reasoning_content(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
     """reasoning_content deltas are emitted as thinking blocks."""
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -364,28 +355,26 @@ async def test_stream_messages_reasoning_content(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
-
-        assert any(
-            '"thinking_delta"' in event and "Thinking..." in event for event in events
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model)
         )
+        for frame in event.frames
+    ]
+
+    assert any(
+        '"thinking_delta"' in event and "Thinking..." in event for event in events
+    )
 
 
 @pytest.mark.asyncio
 async def test_stream_messages_native_mistral_thinking_chunk(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -409,18 +398,15 @@ async def test_stream_messages_native_mistral_thinking_chunk(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model)
+        )
+        for frame in event.frames
+    ]
 
     assert any(
         '"thinking_delta"' in event and "Native thought." in event for event in events
@@ -429,8 +415,9 @@ async def test_stream_messages_native_mistral_thinking_chunk(
 
 @pytest.mark.asyncio
 async def test_stream_messages_native_mistral_text_chunk(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -449,26 +436,24 @@ async def test_stream_messages_native_mistral_text_chunk(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model)
+        )
+        for frame in event.frames
+    ]
 
     assert any('"text_delta"' in event and "Native text." in event for event in events)
 
 
 @pytest.mark.asyncio
 async def test_stream_messages_preserves_native_thinking_and_string_text(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = sdk_chat_chunk(
@@ -491,18 +476,15 @@ async def test_stream_messages_preserves_native_thinking_and_string_text(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model)
+        )
+        for frame in event.frames
+    ]
 
     event_text = "\n".join(events)
     assert '"thinking_delta"' in event_text
@@ -513,8 +495,9 @@ async def test_stream_messages_preserves_native_thinking_and_string_text(
 
 @pytest.mark.asyncio
 async def test_stream_messages_preserves_native_reasoning_and_string_text(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = sdk_chat_chunk(
@@ -537,18 +520,15 @@ async def test_stream_messages_preserves_native_reasoning_and_string_text(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model)
+        )
+        for frame in event.frames
+    ]
 
     event_text = "\n".join(events)
     assert "Native reasoning." in event_text
@@ -557,8 +537,9 @@ async def test_stream_messages_preserves_native_reasoning_and_string_text(
 
 @pytest.mark.asyncio
 async def test_stream_messages_preserves_mixed_native_content_array(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -583,18 +564,15 @@ async def test_stream_messages_preserves_mixed_native_content_array(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model)
+        )
+        for frame in event.frames
+    ]
 
     event_text = "\n".join(events)
     assert "Native thought." in event_text
@@ -603,8 +581,9 @@ async def test_stream_messages_preserves_mixed_native_content_array(
 
 @pytest.mark.asyncio
 async def test_stream_messages_ignores_unknown_native_content_chunks(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -628,18 +607,15 @@ async def test_stream_messages_ignores_unknown_native_content_chunks(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model)
+        )
+        for frame in event.frames
+    ]
 
     event_text = "\n".join(events)
     assert "reference_ids" not in event_text
@@ -648,8 +624,9 @@ async def test_stream_messages_ignores_unknown_native_content_chunks(
 
 @pytest.mark.asyncio
 async def test_stream_messages_suppresses_native_mistral_thinking_when_disabled(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -674,18 +651,15 @@ async def test_stream_messages_suppresses_native_mistral_thinking_when_disabled(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for event in mistral_provider.stream_messages(
-                req, provider_call(req.model, reasoning=REASONING_OFF)
-            )
-            for frame in event.frames
-        ]
+    events = [
+        frame
+        async for event in mistral_provider.stream_messages(
+            req, provider_call(req.model, reasoning=REASONING_OFF)
+        )
+        for frame in event.frames
+    ]
 
     event_text = "\n".join(events)
     assert "Hidden." not in event_text
@@ -694,8 +668,9 @@ async def test_stream_messages_suppresses_native_mistral_thinking_when_disabled(
 
 @pytest.mark.asyncio
 async def test_stream_messages_retries_without_mistral_reasoning_on_rejection(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request(
         system=None,
         messages=[
@@ -740,18 +715,15 @@ async def test_stream_messages_retries_without_mistral_reasoning_on_rejection(
 
     error = _make_bad_request_error("Unsupported field: reasoning_effort")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
+    mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
 
-        events = [
-            frame
-            async for e in mistral_provider.stream_messages(
-                req, provider_call(req.model, reasoning=client_reasoning_policy(req))
-            )
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in mistral_provider.stream_messages(
+            req, provider_call(req.model, reasoning=client_reasoning_policy(req))
+        )
+        for frame in e.frames
+    ]
 
     assert mock_create.await_count == 2
     first_call = mock_create.await_args_list[0].kwargs
@@ -767,8 +739,9 @@ async def test_stream_messages_retries_without_mistral_reasoning_on_rejection(
 
 @pytest.mark.asyncio
 async def test_stream_messages_reasoning_retry_preserves_visible_text_and_tools(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request(
         system=None,
         messages=[
@@ -812,18 +785,15 @@ async def test_stream_messages_reasoning_retry_preserves_visible_text_and_tools(
 
     error = _make_bad_request_error("Unsupported field: reasoning_effort")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
+    mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
 
-        events = [
-            frame
-            async for e in mistral_provider.stream_messages(
-                req, provider_call(req.model, reasoning=client_reasoning_policy(req))
-            )
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in mistral_provider.stream_messages(
+            req, provider_call(req.model, reasoning=client_reasoning_policy(req))
+        )
+        for frame in e.frames
+    ]
 
     second_call = mock_create.await_args_list[1].kwargs
     assert second_call["messages"] == mock_create.await_args_list[0].kwargs["messages"]
@@ -833,8 +803,9 @@ async def test_stream_messages_reasoning_retry_preserves_visible_text_and_tools(
 
 @pytest.mark.asyncio
 async def test_stream_messages_retries_on_mistral_422_reasoning_rejection(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -855,18 +826,15 @@ async def test_stream_messages_retries_on_mistral_422_reasoning_rejection(
         body={"detail": [{"loc": ["body", "reasoning_effort"]}]},
     )
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
+    mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
 
-        events = [
-            frame
-            async for e in mistral_provider.stream_messages(
-                req, provider_call(req.model, reasoning=client_reasoning_policy(req))
-            )
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in mistral_provider.stream_messages(
+            req, provider_call(req.model, reasoning=client_reasoning_policy(req))
+        )
+        for frame in e.frames
+    ]
 
     assert mock_create.await_count == 2
     assert "reasoning_effort" not in mock_create.await_args_list[1].kwargs
@@ -875,8 +843,9 @@ async def test_stream_messages_retries_on_mistral_422_reasoning_rejection(
 
 @pytest.mark.asyncio
 async def test_stream_messages_retries_when_model_disables_reasoning_input(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request(
         system=None,
         messages=[
@@ -904,18 +873,13 @@ async def test_stream_messages_retries_when_model_disables_reasoning_input(
 
     error = _make_bad_request_error("Reasoning input is not enabled for this model")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
+    mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
 
-        events = [
-            frame
-            async for e in mistral_provider.stream_messages(
-                req, provider_call(req.model)
-            )
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in mistral_provider.stream_messages(req, provider_call(req.model))
+        for frame in e.frames
+    ]
 
     assert mock_create.await_count == 2
     second_call = mock_create.await_args_list[1].kwargs
@@ -926,24 +890,22 @@ async def test_stream_messages_retries_when_model_disables_reasoning_input(
 
 @pytest.mark.asyncio
 async def test_stream_messages_unrelated_bad_request_does_not_retry(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
     error = _make_bad_request_error("Unsupported field: top_k")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = error
+    mock_create.side_effect = error
 
-        with pytest.raises(ExecutionFailure) as exc_info:
-            [
-                frame
-                async for e in mistral_provider.stream_messages(
-                    req, provider_call(req.model)
-                )
-                for frame in e.frames
-            ]
+    with pytest.raises(ExecutionFailure) as exc_info:
+        [
+            frame
+            async for e in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
+            for frame in e.frames
+        ]
 
     assert mock_create.await_count == 1
     assert "Invalid request sent to provider" in exc_info.value.message
@@ -951,24 +913,22 @@ async def test_stream_messages_unrelated_bad_request_does_not_retry(
 
 @pytest.mark.asyncio
 async def test_stream_messages_generic_thinking_error_does_not_retry(
-    mistral_provider: MistralProvider,
+    mistral_chat: tuple[MistralProvider, AsyncMock],
 ) -> None:
+    mistral_provider, mock_create = mistral_chat
     req = make_request()
     error = _make_bad_request_error("The model was thinking, but top_k is unsupported")
 
-    with patch.object(
-        mistral_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = error
+    mock_create.side_effect = error
 
-        with pytest.raises(ExecutionFailure) as exc_info:
-            [
-                frame
-                async for e in mistral_provider.stream_messages(
-                    req, provider_call(req.model)
-                )
-                for frame in e.frames
-            ]
+    with pytest.raises(ExecutionFailure) as exc_info:
+        [
+            frame
+            async for e in mistral_provider.stream_messages(
+                req, provider_call(req.model)
+            )
+            for frame in e.frames
+        ]
 
     assert mock_create.await_count == 1
     assert "Invalid request sent to provider" in exc_info.value.message

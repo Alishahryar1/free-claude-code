@@ -3,7 +3,6 @@
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import override
-from unittest.mock import AsyncMock, patch
 
 import openai
 import pytest
@@ -41,6 +40,7 @@ from tests.providers.support import (
     completed_chat_stream,
     immediate_admission,
     make_provider_config,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import object_payload
@@ -377,19 +377,18 @@ def test_stream_usage_rejection_does_not_match_unrelated_400() -> None:
 async def test_openai_chat_stream_requests_usage_and_uses_provider_prompt_tokens() -> (
     None
 ):
-    provider = _UsageTestProvider()
-    request = make_messages_request(model="m")
-    usage = CompletionUsage(
-        completion_tokens=4,
-        prompt_tokens=22,
-        total_tokens=26,
-        prompt_tokens_details=PromptTokensDetails(
-            cached_tokens=15,
-            cache_write_tokens=3,
-        ),
-    )
-    create = AsyncMock(
-        return_value=SDKStreamDouble(
+    async with scripted_chat(_UsageTestProvider) as (provider, create):
+        request = make_messages_request(model="m")
+        usage = CompletionUsage(
+            completion_tokens=4,
+            prompt_tokens=22,
+            total_tokens=26,
+            prompt_tokens_details=PromptTokensDetails(
+                cached_tokens=15,
+                cache_write_tokens=3,
+            ),
+        )
+        create.return_value = SDKStreamDouble(
             _stream(
                 [
                     _chunk(content="hello"),
@@ -398,9 +397,7 @@ async def test_openai_chat_stream_requests_usage_and_uses_provider_prompt_tokens
                 ]
             )
         )
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         events = [
             frame
             async for event in provider.stream_messages(
@@ -409,45 +406,44 @@ async def test_openai_chat_stream_requests_usage_and_uses_provider_prompt_tokens
             for frame in event.frames
         ]
 
-    create.assert_awaited_once()
-    await_args = create.await_args
-    assert await_args is not None
-    assert await_args.kwargs["stream_options"] == {"include_usage": True}
-    parsed = parse_sse_text("".join(events))
-    start_usage = next(
-        object_payload(event.data["message"])["usage"]
-        for event in parsed
-        if event.event == "message_start"
-    )
-    final_usage = next(
-        event.data["usage"] for event in parsed if event.event == "message_delta"
-    )
-    assert object_payload(start_usage)["input_tokens"] == 7
-    assert final_usage == {
-        "input_tokens": 4,
-        "output_tokens": 4,
-        "cache_read_input_tokens": 15,
-        "cache_creation_input_tokens": 3,
-    }
-    assert sum(event.event == "message_delta" for event in parsed) == 1
-    assert sum(event.event == "message_stop" for event in parsed) == 1
+        create.assert_awaited_once()
+        await_args = create.await_args
+        assert await_args is not None
+        assert await_args.kwargs["stream_options"] == {"include_usage": True}
+        parsed = parse_sse_text("".join(events))
+        start_usage = next(
+            object_payload(event.data["message"])["usage"]
+            for event in parsed
+            if event.event == "message_start"
+        )
+        final_usage = next(
+            event.data["usage"] for event in parsed if event.event == "message_delta"
+        )
+        assert object_payload(start_usage)["input_tokens"] == 7
+        assert final_usage == {
+            "input_tokens": 4,
+            "output_tokens": 4,
+            "cache_read_input_tokens": 15,
+            "cache_creation_input_tokens": 3,
+        }
+        assert sum(event.event == "message_delta" for event in parsed) == 1
+        assert sum(event.event == "message_stop" for event in parsed) == 1
 
 
 @pytest.mark.asyncio
 async def test_openai_chat_nonstream_message_uses_final_cache_partition() -> None:
-    provider = _UsageTestProvider()
-    request = make_messages_request(model="m")
-    usage = CompletionUsage(
-        completion_tokens=4,
-        prompt_tokens=22,
-        total_tokens=26,
-        prompt_tokens_details=PromptTokensDetails(
-            cached_tokens=15,
-            cache_write_tokens=3,
-        ),
-    )
-    create = AsyncMock(
-        return_value=SDKStreamDouble(
+    async with scripted_chat(_UsageTestProvider) as (provider, create):
+        request = make_messages_request(model="m")
+        usage = CompletionUsage(
+            completion_tokens=4,
+            prompt_tokens=22,
+            total_tokens=26,
+            prompt_tokens_details=PromptTokensDetails(
+                cached_tokens=15,
+                cache_write_tokens=3,
+            ),
+        )
+        create.return_value = SDKStreamDouble(
             _stream(
                 [
                     _chunk(content="hello"),
@@ -456,9 +452,7 @@ async def test_openai_chat_nonstream_message_uses_final_cache_partition() -> Non
                 ]
             )
         )
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         message, error, _complete = await aggregate_anthropic_sse_to_message(
             collected_frames(
                 provider.stream_messages(
@@ -468,30 +462,31 @@ async def test_openai_chat_nonstream_message_uses_final_cache_partition() -> Non
             )
         )
 
-    assert error is None
-    assert message["usage"] == {
-        "input_tokens": 4,
-        "output_tokens": 4,
-        "cache_read_input_tokens": 15,
-        "cache_creation_input_tokens": 3,
-    }
+        assert error is None
+        assert message["usage"] == {
+            "input_tokens": 4,
+            "output_tokens": 4,
+            "cache_read_input_tokens": 15,
+            "cache_creation_input_tokens": 3,
+        }
 
 
 @pytest.mark.asyncio
 async def test_openai_chat_responses_stream_preserves_cache_write_usage() -> None:
-    provider = _UsageTestProvider()
-    request = OpenAIResponsesRequest.model_validate({"model": "m", "input": "hello"})
-    usage = CompletionUsage(
-        completion_tokens=4,
-        prompt_tokens=22,
-        total_tokens=26,
-        prompt_tokens_details=PromptTokensDetails(
-            cached_tokens=15,
-            cache_write_tokens=3,
-        ),
-    )
-    create = AsyncMock(
-        return_value=SDKStreamDouble(
+    async with scripted_chat(_UsageTestProvider) as (provider, create):
+        request = OpenAIResponsesRequest.model_validate(
+            {"model": "m", "input": "hello"}
+        )
+        usage = CompletionUsage(
+            completion_tokens=4,
+            prompt_tokens=22,
+            total_tokens=26,
+            prompt_tokens_details=PromptTokensDetails(
+                cached_tokens=15,
+                cache_write_tokens=3,
+            ),
+        )
+        create.return_value = SDKStreamDouble(
             _stream(
                 [
                     _chunk(content="hello"),
@@ -500,9 +495,7 @@ async def test_openai_chat_responses_stream_preserves_cache_write_usage() -> Non
                 ]
             )
         )
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         events = [
             frame
             async for event in provider.stream_responses(
@@ -511,31 +504,30 @@ async def test_openai_chat_responses_stream_preserves_cache_write_usage() -> Non
             for frame in event.frames
         ]
 
-    completed = next(
-        event.data["response"]
-        for event in parse_sse_text("".join(events))
-        if event.event == "response.completed"
-    )
-    assert object_payload(completed)["usage"] == {
-        "input_tokens": 22,
-        "input_tokens_details": {
-            "cached_tokens": 15,
-            "cache_write_tokens": 3,
-        },
-        "output_tokens": 4,
-        "output_tokens_details": {"reasoning_tokens": 0},
-        "total_tokens": 26,
-    }
+        completed = next(
+            event.data["response"]
+            for event in parse_sse_text("".join(events))
+            if event.event == "response.completed"
+        )
+        assert object_payload(completed)["usage"] == {
+            "input_tokens": 22,
+            "input_tokens_details": {
+                "cached_tokens": 15,
+                "cache_write_tokens": 3,
+            },
+            "output_tokens": 4,
+            "output_tokens_details": {"reasoning_tokens": 0},
+            "total_tokens": 26,
+        }
 
 
 @pytest.mark.asyncio
 async def test_openai_chat_stream_keeps_response_model_separate_from_upstream_model() -> (
     None
 ):
-    provider = _UsageTestProvider()
-    request = make_messages_request(model="upstream/model")
-    create = AsyncMock(
-        return_value=SDKStreamDouble(
+    async with scripted_chat(_UsageTestProvider) as (provider, create):
+        request = make_messages_request(model="upstream/model")
+        create.return_value = SDKStreamDouble(
             _stream(
                 [
                     _chunk(content="hello"),
@@ -543,9 +535,7 @@ async def test_openai_chat_stream_keeps_response_model_separate_from_upstream_mo
                 ]
             )
         )
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         events = [
             frame
             async for event in provider.stream_messages(
@@ -554,32 +544,29 @@ async def test_openai_chat_stream_keeps_response_model_separate_from_upstream_mo
             for frame in event.frames
         ]
 
-    assert create.await_args is not None
-    assert create.await_args.kwargs["model"] == "upstream/model"
-    message_start = next(
-        event.data["message"]
-        for event in parse_sse_text("".join(events))
-        if event.event == "message_start"
-    )
-    assert object_payload(message_start)["model"] == "anthropic/test/upstream/model"
+        assert create.await_args is not None
+        assert create.await_args.kwargs["model"] == "upstream/model"
+        message_start = next(
+            event.data["message"]
+            for event in parse_sse_text("".join(events))
+            if event.event == "message_start"
+        )
+        assert object_payload(message_start)["model"] == "anthropic/test/upstream/model"
 
 
 @pytest.mark.asyncio
 async def test_openai_chat_stream_retries_without_usage_when_option_is_rejected() -> (
     None
 ):
-    provider = _UsageTestProvider()
-    create = AsyncMock(
-        side_effect=[
+    async with scripted_chat(_UsageTestProvider) as (provider, create):
+        create.side_effect = [
             _bad_request(
                 "stream_options is unsupported",
                 {"error": {"message": "stream_options is unsupported"}},
             ),
             completed_chat_stream(),
         ]
-    )
 
-    with patch.object(provider._client.chat.completions, "create", create):
         _ = [
             frame
             async for event in provider.stream_messages(
@@ -588,6 +575,8 @@ async def test_openai_chat_stream_retries_without_usage_when_option_is_rejected(
             for frame in event.frames
         ]
 
-    assert create.await_count == 2
-    assert create.await_args_list[0].kwargs["stream_options"] == {"include_usage": True}
-    assert "stream_options" not in create.await_args_list[1].kwargs
+        assert create.await_count == 2
+        assert create.await_args_list[0].kwargs["stream_options"] == {
+            "include_usage": True
+        }
+        assert "stream_options" not in create.await_args_list[1].kwargs

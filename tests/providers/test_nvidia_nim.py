@@ -660,8 +660,11 @@ def test_startup_and_build_request_issue_206_post_tool_text(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_text(nim_provider: NvidiaNimProvider) -> None:
+async def test_stream_messages_text(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
     """Test streaming text response."""
+    nim_provider, mock_create = nim_chat
     req = make_request()
 
     # Create mock chunks
@@ -686,39 +689,37 @@ async def test_stream_messages_text(nim_provider: NvidiaNimProvider) -> None:
         yield sdk_chat_chunk(mock_chunk1)
         yield sdk_chat_chunk(mock_chunk2)
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for e in nim_provider.stream_messages(req, provider_call(req.model))
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in nim_provider.stream_messages(req, provider_call(req.model))
+        for frame in e.frames
+    ]
 
-        assert len(events) > 0
-        assert "event: message_start" in events[0]
+    assert len(events) > 0
+    assert "event: message_start" in events[0]
 
-        text_content = ""
-        for e in events:
-            if "event: content_block_delta" in e and '"text_delta"' in e:
-                for line in e.splitlines():
-                    if line.startswith("data: "):
-                        data = decode_object(line[6:])
-                        if "delta" in data and "text" in object_payload(data["delta"]):
-                            text_content += string_payload(
-                                object_payload(data["delta"])["text"]
-                            )
+    text_content = ""
+    for e in events:
+        if "event: content_block_delta" in e and '"text_delta"' in e:
+            for line in e.splitlines():
+                if line.startswith("data: "):
+                    data = decode_object(line[6:])
+                    if "delta" in data and "text" in object_payload(data["delta"]):
+                        text_content += string_payload(
+                            object_payload(data["delta"])["text"]
+                        )
 
-        assert "Hello World" in text_content
+    assert "Hello World" in text_content
 
 
 @pytest.mark.asyncio
 async def test_stream_messages_thinking_reasoning_content(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
     """Test streaming with native reasoning_content."""
+    nim_provider, mock_create = nim_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -742,37 +743,31 @@ async def test_stream_messages_thinking_reasoning_content(
         yield sdk_chat_chunk(mock_chunk)
         yield sdk_chat_chunk(stop_chunk)
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for e in nim_provider.stream_messages(req, provider_call(req.model))
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in nim_provider.stream_messages(req, provider_call(req.model))
+        for frame in e.frames
+    ]
 
-        # Check for thinking_delta
-        found_thinking = False
-        for e in events:
-            if (
-                "event: content_block_delta" in e
-                and '"thinking_delta"' in e
-                and "Thinking..." in e
-            ):
-                found_thinking = True
-        assert found_thinking
+    # Check for thinking_delta
+    found_thinking = False
+    for e in events:
+        if (
+            "event: content_block_delta" in e
+            and '"thinking_delta"' in e
+            and "Thinking..." in e
+        ):
+            found_thinking = True
+    assert found_thinking
 
 
 @pytest.mark.asyncio
 async def test_stream_messages_suppresses_thinking_when_disabled(
-    provider_config: ProviderConfig,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
-    provider = NvidiaNimProvider(
-        provider_config,
-        admission=immediate_admission(),
-    )
+    provider, mock_create = nim_chat
     req = make_request()
 
     mock_chunk = MagicMock()
@@ -789,18 +784,15 @@ async def test_stream_messages_suppresses_thinking_when_disabled(
     async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
-    with patch.object(
-        provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for e in provider.stream_messages(
-                req, provider_call(req.model, reasoning=REASONING_OFF)
-            )
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in provider.stream_messages(
+            req, provider_call(req.model, reasoning=REASONING_OFF)
+        )
+        for frame in e.frames
+    ]
 
     event_text = "".join(events)
     assert "thinking_delta" not in event_text
@@ -817,12 +809,9 @@ def _make_bad_request_error(message: str) -> openai.BadRequestError:
 
 @pytest.mark.asyncio
 async def test_stream_messages_retries_without_chat_template(
-    provider_config: ProviderConfig,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
-    provider = NvidiaNimProvider(
-        provider_config,
-        admission=immediate_admission(),
-    )
+    provider, mock_create = nim_chat
     req = make_request(
         model="mistralai/mixtral-8x7b-instruct-v0.1",
         extra_body={"chat_template": "custom_template"},
@@ -844,18 +833,15 @@ async def test_stream_messages_retries_without_chat_template(
         "chat_template is not supported for Mistral tokenizers."
     )
 
-    with patch.object(
-        provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = [first_error, SDKStreamDouble(mock_stream())]
+    mock_create.side_effect = [first_error, SDKStreamDouble(mock_stream())]
 
-        events = [
-            frame
-            async for e in provider.stream_messages(
-                req, provider_call(req.model, reasoning=REASONING_ON)
-            )
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in provider.stream_messages(
+            req, provider_call(req.model, reasoning=REASONING_ON)
+        )
+        for frame in e.frames
+    ]
 
     assert mock_create.await_count == 2
 
@@ -879,12 +865,9 @@ async def test_stream_messages_retries_without_chat_template(
 
 @pytest.mark.asyncio
 async def test_stream_messages_retries_without_chat_template_kwargs_issue_993(
-    provider_config: ProviderConfig,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
-    provider = NvidiaNimProvider(
-        provider_config,
-        admission=immediate_admission(),
-    )
+    provider, mock_create = nim_chat
     req = make_request(
         model="mistralai/mistral-small-4-119b-2603",
         extra_body={"chat_template_kwargs": {"custom": "value"}},
@@ -906,18 +889,15 @@ async def test_stream_messages_retries_without_chat_template_kwargs_issue_993(
         "chat_template is not supported for Mistral tokenizers."
     )
 
-    with patch.object(
-        provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = [first_error, SDKStreamDouble(mock_stream())]
+    mock_create.side_effect = [first_error, SDKStreamDouble(mock_stream())]
 
-        events = [
-            frame
-            async for e in provider.stream_messages(
-                req, provider_call(req.model, reasoning=REASONING_ON)
-            )
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in provider.stream_messages(
+            req, provider_call(req.model, reasoning=REASONING_ON)
+        )
+        for frame in e.frames
+    ]
 
     assert mock_create.await_count == 2
 
@@ -937,33 +917,28 @@ async def test_stream_messages_retries_without_chat_template_kwargs_issue_993(
 
 @pytest.mark.asyncio
 async def test_stream_messages_does_not_retry_unrelated_bad_request(
-    provider_config: ProviderConfig,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
-    provider = NvidiaNimProvider(
-        provider_config,
-        admission=immediate_admission(),
-    )
+    provider, mock_create = nim_chat
     req = make_request(model="mistralai/mixtral-8x7b-instruct-v0.1")
 
-    with patch.object(
-        provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = _make_bad_request_error("unrelated bad request")
+    mock_create.side_effect = _make_bad_request_error("unrelated bad request")
 
-        with pytest.raises(ExecutionFailure) as exc_info:
-            [
-                frame
-                async for e in provider.stream_messages(req, provider_call(req.model))
-                for frame in e.frames
-            ]
+    with pytest.raises(ExecutionFailure) as exc_info:
+        [
+            frame
+            async for e in provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
+        ]
 
     assert mock_create.await_count == 1
     assert "Invalid request sent to provider" in exc_info.value.message
 
 
 @pytest.mark.asyncio
-async def test_tool_call_stream(nim_provider: NvidiaNimProvider) -> None:
+async def test_tool_call_stream(nim_chat: tuple[NvidiaNimProvider, AsyncMock]) -> None:
     """Test streaming tool calls."""
+    nim_provider, mock_create = nim_chat
     req = make_request()
 
     # Mock tool call delta
@@ -986,22 +961,19 @@ async def test_tool_call_stream(nim_provider: NvidiaNimProvider) -> None:
 
         yield _content_chunk(None, finish_reason="tool_calls")
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for e in nim_provider.stream_messages(req, provider_call(req.model))
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in nim_provider.stream_messages(req, provider_call(req.model))
+        for frame in e.frames
+    ]
 
-        starts = [
-            e for e in events if "event: content_block_start" in e and '"tool_use"' in e
-        ]
-        assert len(starts) == 1
-        assert "search" in starts[0]
+    starts = [
+        e for e in events if "event: content_block_start" in e and '"tool_use"' in e
+    ]
+    assert len(starts) == 1
+    assert "search" in starts[0]
 
 
 def _read_tools(wire: Literal["messages", "responses"]) -> list[JsonObject]:
@@ -1202,9 +1174,10 @@ async def test_nim_structured_tool_arguments_are_preserved(
 
 @pytest.mark.asyncio
 async def test_stream_messages_restores_aliased_tool_arguments(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
     """NIM-safe argument aliases are restored before Anthropic SSE emission."""
+    nim_provider, mock_create = nim_chat
     req = make_request(
         tools=[
             tool(
@@ -1232,16 +1205,13 @@ async def test_stream_messages_restores_aliased_tool_arguments(
 
         yield _content_chunk(None, finish_reason="tool_calls")
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for e in nim_provider.stream_messages(req, provider_call(req.model))
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in nim_provider.stream_messages(req, provider_call(req.model))
+        for frame in e.frames
+    ]
 
     await_args = mock_create.await_args
     assert await_args is not None
@@ -1263,9 +1233,10 @@ async def test_stream_messages_restores_aliased_tool_arguments(
 
 @pytest.mark.asyncio
 async def test_stream_messages_buffers_chunked_aliased_tool_arguments(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
     """Chunked aliased args are emitted once as restored Claude Code args."""
+    nim_provider, mock_create = nim_chat
     req = make_request(
         tools=[
             tool(
@@ -1299,16 +1270,13 @@ async def test_stream_messages_buffers_chunked_aliased_tool_arguments(
 
         yield _content_chunk(None, finish_reason="tool_calls")
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for e in nim_provider.stream_messages(req, provider_call(req.model))
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in nim_provider.stream_messages(req, provider_call(req.model))
+        for frame in e.frames
+    ]
 
     deltas = _input_json_deltas(events)
     assert len(deltas) == 1
@@ -1317,8 +1285,9 @@ async def test_stream_messages_buffers_chunked_aliased_tool_arguments(
 
 @pytest.mark.asyncio
 async def test_stream_messages_restores_nested_aliased_tool_arguments(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
+    nim_provider, mock_create = nim_chat
     req = make_request(
         tools=[
             tool(
@@ -1353,16 +1322,13 @@ async def test_stream_messages_restores_nested_aliased_tool_arguments(
 
         yield _content_chunk(None, finish_reason="tool_calls")
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for e in nim_provider.stream_messages(req, provider_call(req.model))
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in nim_provider.stream_messages(req, provider_call(req.model))
+        for frame in e.frames
+    ]
 
     deltas = _input_json_deltas(events)
     assert len(deltas) == 1
@@ -1373,8 +1339,9 @@ async def test_stream_messages_restores_nested_aliased_tool_arguments(
 
 @pytest.mark.asyncio
 async def test_stream_messages_task_tool_preserves_background_true(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
+    nim_provider, mock_create = nim_chat
     req = make_request(
         tools=[
             tool(
@@ -1409,16 +1376,13 @@ async def test_stream_messages_task_tool_preserves_background_true(
 
         yield _content_chunk(None, finish_reason="tool_calls")
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.return_value = SDKStreamDouble(mock_stream())
+    mock_create.return_value = SDKStreamDouble(mock_stream())
 
-        events = [
-            frame
-            async for e in nim_provider.stream_messages(req, provider_call(req.model))
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in nim_provider.stream_messages(req, provider_call(req.model))
+        for frame in e.frames
+    ]
 
     deltas = _input_json_deltas(events)
     assert len(deltas) == 1
@@ -1427,8 +1391,9 @@ async def test_stream_messages_task_tool_preserves_background_true(
 
 @pytest.mark.asyncio
 async def test_stream_messages_retries_without_reasoning_content(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
+    nim_provider, mock_create = nim_chat
     req = make_request(
         system=None,
         messages=[
@@ -1471,16 +1436,13 @@ async def test_stream_messages_retries_without_reasoning_content(
 
     error = _make_bad_request_error("Unsupported field: reasoning_content")
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
+    mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
 
-        events = [
-            frame
-            async for e in nim_provider.stream_messages(req, provider_call(req.model))
-            for frame in e.frames
-        ]
+    events = [
+        frame
+        async for e in nim_provider.stream_messages(req, provider_call(req.model))
+        for frame in e.frames
+    ]
 
     assert mock_create.await_count == 2
     first_call = mock_create.await_args_list[0].kwargs
@@ -1495,24 +1457,20 @@ async def test_stream_messages_retries_without_reasoning_content(
 
 @pytest.mark.asyncio
 async def test_stream_messages_bad_request_without_reasoning_budget_does_not_retry(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
+    nim_provider, mock_create = nim_chat
     req = make_request()
     error = _make_bad_request_error("Unsupported field: top_k")
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = error
+    mock_create.side_effect = error
 
-        with pytest.raises(ExecutionFailure) as exc_info:
-            [
-                frame
-                async for e in nim_provider.stream_messages(
-                    req, provider_call(req.model)
-                )
-                for frame in e.frames
-            ]
+    with pytest.raises(ExecutionFailure) as exc_info:
+        [
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
+        ]
 
     assert mock_create.await_count == 1
     assert "Invalid request sent to provider" in exc_info.value.message
@@ -1520,24 +1478,20 @@ async def test_stream_messages_bad_request_without_reasoning_budget_does_not_ret
 
 @pytest.mark.asyncio
 async def test_stream_messages_unrelated_internal_error_does_not_downgrade(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
+    nim_provider, mock_create = nim_chat
     req = make_request()
     error = _make_internal_server_error("unrelated internal provider failure")
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = error
+    mock_create.side_effect = error
 
-        with pytest.raises(ExecutionFailure) as exc_info:
-            [
-                frame
-                async for e in nim_provider.stream_messages(
-                    req, provider_call(req.model)
-                )
-                for frame in e.frames
-            ]
+    with pytest.raises(ExecutionFailure) as exc_info:
+        [
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
+        ]
 
     assert mock_create.await_count == PROVIDER_MAX_ATTEMPTS_DEFAULT
     assert all(
@@ -1549,26 +1503,22 @@ async def test_stream_messages_unrelated_internal_error_does_not_downgrade(
 
 @pytest.mark.asyncio
 async def test_stream_messages_internal_reasoning_content_error_does_not_downgrade(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
+    nim_provider, mock_create = nim_chat
     req = make_request()
     error = _make_internal_server_error(
         "reasoning_content could not be processed by the upstream model"
     )
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = error
+    mock_create.side_effect = error
 
-        with pytest.raises(ExecutionFailure) as exc_info:
-            [
-                frame
-                async for e in nim_provider.stream_messages(
-                    req, provider_call(req.model)
-                )
-                for frame in e.frames
-            ]
+    with pytest.raises(ExecutionFailure) as exc_info:
+        [
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
+        ]
 
     assert mock_create.await_count == PROVIDER_MAX_ATTEMPTS_DEFAULT
     assert all(

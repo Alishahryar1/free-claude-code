@@ -5,9 +5,11 @@ Covers the pure parse/clamp helpers and the provider behavior that clamps
 and learns the cap so later requests clamp proactively.
 """
 
-from unittest.mock import AsyncMock, patch
+from collections.abc import AsyncIterator
+from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import GROQ_DEFAULT_BASE
@@ -25,6 +27,7 @@ from tests.providers.support import (
     completed_chat_stream,
     immediate_admission,
     make_provider_config,
+    scripted_chat,
 )
 
 
@@ -232,8 +235,7 @@ def test_clamp_ignores_bool_values() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.fixture
-def groq_provider() -> GroqProvider:
+def _groq_provider() -> GroqProvider:
     return GroqProvider(
         make_provider_config(
             api_key="test_groq_key",
@@ -241,6 +243,12 @@ def groq_provider() -> GroqProvider:
         ),
         admission=immediate_admission(),
     )
+
+
+@pytest_asyncio.fixture
+async def groq_chat() -> AsyncIterator[tuple[GroqProvider, AsyncMock]]:
+    async with scripted_chat(_groq_provider) as chat:
+        yield chat
 
 
 async def _send(provider: GroqProvider, max_tokens: int = 64000) -> None:
@@ -268,8 +276,9 @@ def _ok() -> SDKStreamDouble[ChatCompletionChunk]:
 
 @pytest.mark.asyncio
 async def test_cap_rejection_clamps_and_learns_for_the_next_request(
-    groq_provider: GroqProvider,
+    groq_chat: tuple[GroqProvider, AsyncMock],
 ) -> None:
+    groq_provider, create = groq_chat
     error = _BadRequest(
         "invalid request",
         body={
@@ -282,69 +291,58 @@ async def test_cap_rejection_clamps_and_learns_for_the_next_request(
             "param": "max_completion_tokens",
         },
     )
-    create = AsyncMock(side_effect=[error, _ok(), _ok()])
+    create.side_effect = [error, _ok(), _ok()]
 
-    with patch.object(groq_provider._client.chat.completions, "create", create):
-        await _send(groq_provider)
-        await _send(groq_provider)
+    await _send(groq_provider)
+    await _send(groq_provider)
 
     assert _sent_caps(create) == [64000, 16384, 16384]
 
 
 @pytest.mark.asyncio
 async def test_learned_cap_clamps_a_later_request_without_a_rejection(
-    groq_provider: GroqProvider,
+    groq_chat: tuple[GroqProvider, AsyncMock],
 ) -> None:
+    groq_provider, create = groq_chat
     error = _BadRequest("max_completion_tokens must be less than or equal to 40960")
-    create = AsyncMock(side_effect=[error, _ok(), _ok()])
+    create.side_effect = [error, _ok(), _ok()]
 
-    with patch.object(groq_provider._client.chat.completions, "create", create):
-        await _send(groq_provider)
-        await _send(groq_provider, max_tokens=50000)
+    await _send(groq_provider)
+    await _send(groq_provider, max_tokens=50000)
 
     assert _sent_caps(create) == [64000, 40960, 40960]
 
 
 @pytest.mark.asyncio
 async def test_unrelated_400_is_not_clamped_and_propagates(
-    groq_provider: GroqProvider,
+    groq_chat: tuple[GroqProvider, AsyncMock],
 ) -> None:
-    create = AsyncMock(
-        side_effect=[_BadRequest("messages: invalid role 'wizard'"), _ok()]
-    )
+    groq_provider, create = groq_chat
+    create.side_effect = [_BadRequest("messages: invalid role 'wizard'"), _ok()]
 
-    with (
-        patch.object(groq_provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
+    with pytest.raises(ExecutionFailure):
         await _send(groq_provider)
-    with patch.object(groq_provider._client.chat.completions, "create", create):
-        await _send(groq_provider)
+    await _send(groq_provider)
 
     assert _sent_caps(create) == [64000, 64000]
 
 
 @pytest.mark.asyncio
 async def test_mixed_field_400_does_not_retry_or_poison_learned_cap(
-    groq_provider: GroqProvider,
+    groq_chat: tuple[GroqProvider, AsyncMock],
 ) -> None:
+    groq_provider, create = groq_chat
     error_body = {
         "param": "temperature",
         "message": "max_completion_tokens must not exceed 2",
     }
-    create = AsyncMock(
-        side_effect=[
-            _BadRequest(f"Error code: 400 - {error_body}", body=error_body),
-            _ok(),
-        ]
-    )
+    create.side_effect = [
+        _BadRequest(f"Error code: 400 - {error_body}", body=error_body),
+        _ok(),
+    ]
 
-    with (
-        patch.object(groq_provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
+    with pytest.raises(ExecutionFailure):
         await _send(groq_provider)
-    with patch.object(groq_provider._client.chat.completions, "create", create):
-        await _send(groq_provider)
+    await _send(groq_provider)
 
     assert _sent_caps(create) == [64000, 64000]
