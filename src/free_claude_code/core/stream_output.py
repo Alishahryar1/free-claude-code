@@ -5,7 +5,13 @@ from dataclasses import dataclass
 
 from .anthropic.streaming.decoder import AnthropicSSEDecoder
 from .chat_completions.response import chat_delta
-from .json_types import json_index, json_object, json_objects, optional_string
+from .json_types import (
+    json_index,
+    json_object,
+    json_objects,
+    json_objects_or_empty,
+    optional_string,
+)
 from .openai_responses import is_client_call
 from .stream_recovery import CompletedCall as CompletedCall
 
@@ -60,7 +66,7 @@ def call_references(frames: Iterable[str]) -> tuple[CompletedCall, ...]:
                     )
             for choice in json_objects(data.get("choices", [])):
                 delta = chat_delta(choice)
-                for call in json_objects(delta.get("tool_calls") or []):
+                for call in json_objects_or_empty(delta.get("tool_calls")):
                     function = json_object(
                         call.get("function") or call.get("custom") or {}
                     )

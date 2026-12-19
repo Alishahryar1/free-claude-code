@@ -13,7 +13,13 @@ from .delivered_response import (
 )
 from .failures import ExecutionFailure, FailureKind
 from .gemini.response import gemini_finished, gemini_parts
-from .json_types import DecimalJsonObject, json_index, json_object, json_objects
+from .json_types import (
+    DecimalJsonObject,
+    json_index,
+    json_object,
+    json_objects,
+    json_objects_or_empty,
+)
 from .openai_responses import is_client_call
 
 if TYPE_CHECKING:
@@ -274,7 +280,7 @@ class ContinuationStream:
             or any(
                 part.get("text") or part.get("refusal")
                 for field in ("content", "summary")
-                for part in json_objects(item.get(field) or [])
+                for part in json_objects_or_empty(item.get(field))
             )
             for item in items
         )

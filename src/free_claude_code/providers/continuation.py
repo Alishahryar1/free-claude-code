@@ -19,7 +19,9 @@ from free_claude_code.core.json_types import (
     JsonValue,
     json_array,
     json_object,
+    json_object_or_empty,
     json_objects,
+    json_objects_or_empty,
     optional_string,
 )
 from free_claude_code.core.openai_responses import is_client_call
@@ -161,7 +163,7 @@ class SourceRecoveryState:
                 # The Messages parser classifies malformed block events for retries.
                 return
             block = payload.get("content_block")
-            delta = json_object(payload.get("delta") or {})
+            delta = json_object_or_empty(payload.get("delta"))
             # Stream pieces are not complete replay records, so nothing is decoded.
             if any(
                 value.get("type") == "redacted_thinking"
@@ -254,7 +256,7 @@ class SourceRecoveryState:
             or part.get("type")
             not in ("output_text", "refusal", "reasoning_text", "summary_text")
             for field in ("content", "summary")
-            for part in json_objects(item.get(field) or [])
+            for part in json_objects_or_empty(item.get(field))
         ):
             self.unsafe_reason = "native_content"
             self._handoff_blocked = True
@@ -298,9 +300,9 @@ def _structured_output(
     body: Mapping[str, JsonValue], protocol: UpstreamProtocol
 ) -> bool:
     if protocol == "gemini":
-        config = json_object(body.get("generationConfig") or {})
-        format_ = json_object(config.get("responseFormat") or {})
-        text = json_object(format_.get("text") or {})
+        config = json_object_or_empty(body.get("generationConfig"))
+        format_ = json_object_or_empty(config.get("responseFormat"))
+        text = json_object_or_empty(format_.get("text"))
         return (
             config.get("responseMimeType") == "application/json"
             or text.get("mimeType") == "APPLICATION_JSON"
@@ -311,11 +313,11 @@ def _structured_output(
             )
         )
     if protocol == "chat":
-        extra = json_object(body.get("extra_body") or {})
+        extra = json_object_or_empty(body.get("extra_body"))
         value = extra.get("response_format", body.get("response_format"))
     else:
-        options = json_object(
-            body.get("text" if protocol == "responses" else "output_config") or {}
+        options = json_object_or_empty(
+            body.get("text" if protocol == "responses" else "output_config")
         )
         value = options.get("format")
     return is_structured_text_format(value)

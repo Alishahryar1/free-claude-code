@@ -5,7 +5,14 @@ from uuid import uuid4
 
 from ..failures import ExecutionFailure
 from ..history_replay import ReplayOrigin, ReplayRecord
-from ..json_types import JsonObject, JsonValue, json_object, json_objects
+from ..json_types import (
+    JsonObject,
+    JsonValue,
+    json_object,
+    json_object_or_empty,
+    json_objects,
+    json_objects_or_empty,
+)
 from ..openai_responses import responses_event_index
 from ..openai_tool_names import OpenAIToolNameCodec
 from .response import GeminiOutput, conversion_failure, function_arguments
@@ -74,9 +81,9 @@ class GeminiResponsesStream:
             self._output.order_records(sorted(self._items))
             reason = "SAFETY" if self._refusal else "STOP"
             if event_type == "response.incomplete":
-                incomplete = json_object(response.get("incomplete_details") or {}).get(
-                    "reason"
-                )
+                incomplete = json_object_or_empty(
+                    response.get("incomplete_details")
+                ).get("reason")
                 if incomplete not in ("max_output_tokens", "content_filter"):
                     raise conversion_failure(
                         f"Gemini cannot represent Responses incomplete reason {incomplete}"
@@ -236,7 +243,7 @@ class GeminiResponsesStream:
         events: list[str] = []
         if kind in ("message", "reasoning"):
             for field in ("summary", "content"):
-                for position, part in enumerate(json_objects(item.get(field) or [])):
+                for position, part in enumerate(json_objects_or_empty(item.get(field))):
                     events.extend(self._part(index, field, position, part))
             if complete and kind == "reasoning":
                 self._output.capture(

@@ -10,7 +10,14 @@ from ..history_replay import (
     encode_replay,
     protected_reasoning,
 )
-from ..json_types import JsonObject, JsonValue, json_object, json_objects
+from ..json_types import (
+    JsonObject,
+    JsonValue,
+    json_object,
+    json_object_or_empty,
+    json_objects,
+    json_objects_or_empty,
+)
 from ..openai_responses import responses_event_index
 from .response import ChatOutput, chat_failure
 
@@ -68,9 +75,9 @@ class ChatResponsesStream:
                 events.extend(self._item(index, item, complete=True))
             reason = "tool_calls" if self._calls != 0 else "stop"
             if event_type == "response.incomplete":
-                incomplete = json_object(response.get("incomplete_details") or {}).get(
-                    "reason"
-                )
+                incomplete = json_object_or_empty(
+                    response.get("incomplete_details")
+                ).get("reason")
                 if incomplete not in ("max_output_tokens", "content_filter"):
                     raise chat_failure(
                         f"Chat cannot represent Responses incomplete reason {incomplete}"
@@ -231,7 +238,7 @@ class ChatResponsesStream:
         events: list[str] = []
         if kind in ("message", "reasoning"):
             for field in ("summary", "content"):
-                for position, part in enumerate(json_objects(item.get(field) or [])):
+                for position, part in enumerate(json_objects_or_empty(item.get(field))):
                     events.extend(self._part(index, position, part))
             if complete and kind == "reasoning" and protected_reasoning(item):
                 events.extend(

@@ -23,6 +23,7 @@ from free_claude_code.core.json_types import (
     JsonObject,
     json_object,
     json_objects,
+    json_objects_or_empty,
     json_text,
     normalize_empty_array_field,
 )
@@ -230,7 +231,7 @@ class ChatStreamPresenter(_ChatPresentation):
         if chunk_usage is not None:
             self._usage_info = chunk_usage
 
-        choices = json_objects(chunk.get("choices") or [])
+        choices = json_objects_or_empty(chunk.get("choices"))
         choice = next(choices, None)
         if choice is None:
             return

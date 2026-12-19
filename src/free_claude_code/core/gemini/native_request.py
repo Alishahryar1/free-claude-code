@@ -29,7 +29,9 @@ from ..json_types import (
     JsonValue,
     json_array,
     json_object,
+    json_object_or_empty,
     json_objects,
+    json_objects_or_empty,
     json_text,
 )
 from ..openai_request_hints import OPENAI_REQUEST_HINTS
@@ -259,7 +261,7 @@ def chat_to_gemini(
                 key: value for key, value in message.items() if key != "content"
             }
             parts.extend(_reasoning(reasoning))
-            for detail in json_objects(message.get("reasoning_details") or []):
+            for detail in json_objects_or_empty(message.get("reasoning_details")):
                 if detail.get("type") == "reasoning.encrypted":
                     parts.extend(_reasoning(detail))
                 elif detail.get("type") not in (
@@ -317,7 +319,7 @@ def chat_to_gemini(
     if len(system) > 0:
         result["systemInstruction"] = {"parts": system}
     declarations = []
-    for tool in json_objects(body.get("tools") or []):
+    for tool in json_objects_or_empty(body.get("tools")):
         if tool.get("type") != "function":
             raise GeminiConversionError("Native Gemini supports function tools only")
         function = json_object(tool["function"])
@@ -478,7 +480,7 @@ def messages_to_gemini(
     }.items():
         if body.get(source) is not None:
             config[target] = body[source]
-    output = json_object(body.get("output_config") or {})
+    output = json_object_or_empty(body.get("output_config"))
     if not {"effort", "format"}.issuperset(output):
         raise GeminiConversionError("Unsupported Messages output_config")
     if fmt := output.get("format"):
@@ -648,7 +650,7 @@ def responses_to_gemini(
     if len(system) > 0:
         result["systemInstruction"] = {"parts": system}
     declarations = []
-    for tool in json_objects(body.get("tools") or []):
+    for tool in json_objects_or_empty(body.get("tools")):
         if tool.get("type") != "function":
             raise GeminiConversionError("Native Gemini supports function tools only")
         if tool.get("strict"):

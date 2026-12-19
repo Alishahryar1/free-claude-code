@@ -15,13 +15,14 @@ from ..json_types import (
     json_array,
     json_index,
     json_object,
+    json_object_or_empty,
     json_objects,
 )
 
 
 def chat_delta[T](choice: Mapping[str, JsonTree[T]]) -> dict[str, JsonTree[T]]:
     """A stop choice can omit its delta or carry an empty placeholder."""
-    return json_object(choice.get("delta") or {})
+    return json_object_or_empty(choice.get("delta"))
 
 
 def chat_frame(payload: JsonObject) -> str:

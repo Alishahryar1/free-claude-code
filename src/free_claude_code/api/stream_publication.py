@@ -17,7 +17,7 @@ from free_claude_code.core.gemini.response import gemini_finished, gemini_parts
 from free_claude_code.core.json_types import (
     DecimalJsonObject,
     DecimalJsonValue,
-    json_array,
+    json_array_or_empty,
     json_objects,
     json_text,
     optional_string,
@@ -188,7 +188,7 @@ class PacketPublication:
             if self._wire_api == "chat":
                 message = self._delivered.items.get(0, {})
                 self._chat_details = _ChatDetails(
-                    len(json_array(message.get("reasoning_details") or []))
+                    len(json_array_or_empty(message.get("reasoning_details")))
                 )
         elif self._continuation.active:
             self._continuation.restart_attempt()

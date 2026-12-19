@@ -7,7 +7,13 @@ from free_claude_code.core.text import text_or
 
 from ..anthropic.native_stream import NativeMessagesStreamState
 from ..history_replay import ReplayOrigin, ReplayRecord, encode_replay
-from ..json_types import JsonObject, JsonValue, json_object, json_text
+from ..json_types import (
+    JsonObject,
+    JsonValue,
+    json_object,
+    json_object_or_empty,
+    json_text,
+)
 from .response import ChatOutput, chat_failure
 
 
@@ -47,11 +53,11 @@ class ChatMessagesStream:
         if event_type == "message_start":
             if self._output.include_usage:
                 message = json_object(data["message"])
-                self._usage.update(json_object(message.get("usage") or {}))
+                self._usage.update(json_object_or_empty(message.get("usage")))
             return self._output.start()
         if event_type == "message_delta":
             if self._output.include_usage:
-                self._usage.update(json_object(data.get("usage") or {}))
+                self._usage.update(json_object_or_empty(data.get("usage")))
         elif event_type == "content_block_start":
             content = json_object(data["content_block"])
             kind = json_text(content["type"])

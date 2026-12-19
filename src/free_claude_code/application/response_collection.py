@@ -10,6 +10,7 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import (
     json_index,
     json_object,
+    json_object_or_empty,
     json_objects,
     load_json_value,
 )
@@ -118,7 +119,7 @@ def _validate(
                     error = data.get("error")
                     if not error:
                         error = json_object(data.get("response", {})).get("error")
-                    error = json_object(error or {})
+                    error = json_object_or_empty(error)
                     if protocol == "messages":
                         raise anthropic_failure_from_error(error)
                     raise _failure(

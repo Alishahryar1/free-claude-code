@@ -16,6 +16,7 @@ from .json_types import (
     is_wire_mapping,
     json_array,
     json_object,
+    json_object_or_empty,
     json_objects,
     load_json_value,
 )
@@ -1228,7 +1229,7 @@ def _restore_gemini_parts(
         name = call.get("name")
         defaults = tool_defaults.get(name) if isinstance(name, str) else None
         if isinstance(defaults, dict):
-            original_args = json_object(call.get("args") or {})
+            original_args = json_object_or_empty(call.get("args"))
             echo_args = json_object(echo_call.get("args", {}))
             expected_args = json_object(expected_call.get("args", {}))
             for key, value in defaults.items():

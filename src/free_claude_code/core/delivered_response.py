@@ -19,10 +19,12 @@ from .history_replay import (
 from .json_types import (
     DecimalJsonObject,
     DecimalJsonValue,
-    json_array,
+    json_array_or_empty,
     json_index,
     json_object,
+    json_object_or_empty,
     json_objects,
+    json_objects_or_empty,
     json_text,
 )
 from .openai_responses import is_client_call
@@ -48,12 +50,12 @@ def responses_text_constraint(data: Mapping[str, DecimalJsonValue]) -> str | Non
     part = data.get("part")
     if data.get("logprobs") or (isinstance(part, dict) and part.get("logprobs")):
         return "text_logprobs"
-    items = [data.get("item"), *json_array(response.get("output") or [])]
+    items = [data.get("item"), *json_array_or_empty(response.get("output"))]
     if any(
         part.get("logprobs")
         for item in items
         if isinstance(item, dict)
-        for part in json_objects(item.get("content") or [])
+        for part in json_objects_or_empty(item.get("content"))
     ):
         return "text_logprobs"
     return None
@@ -264,12 +266,12 @@ class DeliveredResponse:
         kind = data.get("type")
         index = data.get("output_index")
         recorded = self.items.get(index, {}) if isinstance(index, int) else {}
-        previous = json_array(recorded.get("content") or [])
+        previous = json_array_or_empty(recorded.get("content"))
         if kind in ("response.output_item.added", "response.output_item.done"):
             item = json_object(data.get("item", {}))
             if item.get("type") != "message":
                 return False
-            parts = enumerate(json_objects(item.get("content") or []))
+            parts = enumerate(json_objects_or_empty(item.get("content")))
         elif kind in ("response.content_part.added", "response.content_part.done"):
             parts = [
                 (
@@ -393,7 +395,7 @@ class DeliveredResponse:
                 self.unsafe_reason = "opaque_reasoning"
             if any(
                 part.get("type") == "refusal"
-                for part in json_objects(item.get("content") or [])
+                for part in json_objects_or_empty(item.get("content"))
             ):
                 self.unsafe_reason = "refusal"
             if kind.endswith(".done"):
@@ -424,7 +426,7 @@ class DeliveredResponse:
             position = json_index(
                 data.get("summary_index" if field == "summary" else "content_index", 0)
             )
-            parts = json_array(item.get(field) or [])
+            parts = json_array_or_empty(item.get(field))
             item[field] = parts
             while len(parts) <= position:
                 parts.append({})
@@ -471,7 +473,7 @@ class DeliveredResponse:
             position = json_index(
                 data.get("summary_index" if field == "summary" else "content_index", 0)
             )
-            parts = json_array(item.get(field) or [])
+            parts = json_array_or_empty(item.get(field))
             item[field] = parts
             while len(parts) <= position:
                 parts.append(
@@ -544,7 +546,7 @@ class DeliveredResponse:
             elif kind == "message":
                 text.extend(
                     json_text(part.get("text", ""))
-                    for part in json_objects(item.get("content") or [])
+                    for part in json_objects_or_empty(item.get("content"))
                 )
             elif kind == "reasoning":
                 record = unprotected_replay(item.get("encrypted_content"))
@@ -606,7 +608,7 @@ class DeliveredResponse:
             else:
                 for field in ("content", "summary"):
                     for position, part in enumerate(
-                        json_objects(item.get(field) or [])
+                        json_objects_or_empty(item.get(field))
                     ):
                         key = (index, field, position)
                         if key in self._part_closed:
@@ -686,7 +688,7 @@ class DeliveredResponse:
         return [{"type": "response.completed", "response": response}]
 
     def usage(self, output: list[DecimalJsonObject] | None = None) -> DecimalJsonObject:
-        initial = deepcopy(json_object(self.header.get("usage") or {}))
+        initial = deepcopy(json_object_or_empty(self.header.get("usage")))
         reported_input = initial.get("input_tokens")
         input_tokens = (
             reported_input if isinstance(reported_input, (int, float, Decimal)) else 0

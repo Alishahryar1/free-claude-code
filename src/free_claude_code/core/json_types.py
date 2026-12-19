@@ -44,6 +44,23 @@ def json_array[T](value: JsonTree[T]) -> list[JsonTree[T]]:
     return value
 
 
+def json_object_or_empty[T](value: JsonTree[T] | None) -> dict[str, JsonTree[T]]:
+    """Accept empty provider placeholders only where the object is optional."""
+    return json_object(value) if bool(value) else {}
+
+
+def json_array_or_empty[T](value: JsonTree[T] | None) -> list[JsonTree[T]]:
+    """Accept empty provider placeholders only where the array is optional."""
+    return json_array(value) if bool(value) else []
+
+
+def json_objects_or_empty[T](
+    value: JsonTree[T] | None,
+) -> Iterator[dict[str, JsonTree[T]]]:
+    if bool(value):
+        yield from json_objects(value)
+
+
 def normalize_empty_array_field(payload: JsonObject, key: str) -> None:
     """Canonicalize empty provider placeholders in a known array field."""
     value = payload.get(key)

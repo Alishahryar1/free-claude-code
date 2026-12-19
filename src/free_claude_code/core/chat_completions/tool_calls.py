@@ -11,7 +11,9 @@ from free_claude_code.core.json_types import (
     JsonValue,
     json_index,
     json_object,
+    json_object_or_empty,
     json_objects,
+    json_objects_or_empty,
     load_json_value,
 )
 
@@ -128,7 +130,7 @@ class _PendingCall:
     def add(self, fragment: Mapping[str, JsonValue], *, tool_id: str | None) -> None:
         if isinstance(fragment.get("custom"), Mapping):
             self.kind = "custom"
-        function = json_object(fragment.get(self.kind) or {})
+        function = json_object_or_empty(fragment.get(self.kind))
         if name := function.get("name"):
             if not isinstance(name, str):
                 raise chat_failure("Tool name fragment must be a string")
@@ -212,7 +214,7 @@ class ChatToolCallBuffer:
     def feed(
         self, payload: Mapping[str, JsonValue]
     ) -> list[ChatSourceOutput | CompletedChatBatch]:
-        choices = list(json_objects(payload.get("choices") or []))
+        choices = list(json_objects_or_empty(payload.get("choices")))
         active = []
         seen = set()
         for choice in choices:
@@ -338,7 +340,7 @@ class ChatToolCallBuffer:
             choice_index = json_index(choice.get("index", 0))
             if choice_index in self._finished:
                 raise chat_failure("Chat choice changed after completion")
-            for fragment in json_objects(chat_delta(choice).get("tool_calls") or []):
+            for fragment in json_objects_or_empty(chat_delta(choice).get("tool_calls")):
                 resolver = self._identities.setdefault(
                     choice_index, ToolCallIdentityResolver(self._buffer.budget)
                 )
@@ -546,7 +548,7 @@ def _accounting_choice(
 def _native_parts(payload: Mapping[str, JsonValue]) -> list[JsonObject]:
     """Separate standard content from calls without guessing opaque associations."""
     data = dict(payload)
-    choices = list(json_objects(data.get("choices") or []))
+    choices = list(json_objects_or_empty(data.get("choices")))
     if not any(chat_delta(choice).get("tool_calls") for choice in choices):
         return [data]
     if any(

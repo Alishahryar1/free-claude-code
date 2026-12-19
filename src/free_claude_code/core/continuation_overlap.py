@@ -16,6 +16,7 @@ from .json_types import (
     json_index,
     json_object,
     json_objects,
+    json_objects_or_empty,
     json_text,
 )
 from .recovery_limits import RECOVERY_RETENTION_BYTES
@@ -301,7 +302,7 @@ class ContinuationOverlap:
                 (identity, position * 2 + rank), (index, rank, position), part, "text"
             )
             for rank, (field, kind) in enumerate(fields)
-            for position, part in enumerate(json_objects(item.get(field) or []))
+            for position, part in enumerate(json_objects_or_empty(item.get(field)))
             if part.get("type") == kind
         ]
 

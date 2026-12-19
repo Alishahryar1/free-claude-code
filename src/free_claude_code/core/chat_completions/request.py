@@ -5,8 +5,6 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from free_claude_code.core.json_types import load_json_value
-
 from ..history_replay import decode_replay, is_replay, readable_reasoning
 from ..json_types import (
     JsonObject,
@@ -14,7 +12,9 @@ from ..json_types import (
     json_array,
     json_object,
     json_objects,
+    json_objects_or_empty,
     json_text,
+    load_json_value,
 )
 from ..openai_request_hints import OPENAI_REQUEST_HINTS
 
@@ -287,7 +287,7 @@ def _messages_content(value: JsonValue) -> list[JsonValue]:
 
 
 def _reasoning_items(message: JsonObject) -> list[JsonObject]:
-    details = json_objects(message.get("reasoning_details") or [])
+    details = json_objects_or_empty(message.get("reasoning_details"))
     readable: list[tuple[JsonValue, str, bool]] = [
         (None, text, False)
         for key in ("reasoning_content", "reasoning")
@@ -373,7 +373,7 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
 
 def _tools(body: JsonObject) -> list[JsonObject]:
     result = []
-    for tool in json_objects(body.get("tools") or []):
+    for tool in json_objects_or_empty(body.get("tools")):
         function = tool.get("function")
         if tool.get("type") != "function" or not isinstance(function, dict):
             raise ChatConversionError("Only function tools can be translated")

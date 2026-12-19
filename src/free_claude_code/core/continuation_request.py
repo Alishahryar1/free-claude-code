@@ -25,7 +25,7 @@ from .json_types import (
     JsonObject,
     JsonValue,
     json_array,
-    json_objects,
+    json_objects_or_empty,
     json_text,
     load_json_value,
 )
@@ -194,7 +194,7 @@ class ContinuationRequest:
             for item in items:
                 _ = item.pop("status", None)
                 if self.protocol == "chat" and item.get("type") == "message":
-                    parts = list(json_objects(item.get("content") or []))
+                    parts = list(json_objects_or_empty(item.get("content")))
                     text = "".join(
                         str(part.get("text") or "")
                         for part in parts
