@@ -109,7 +109,7 @@ async def test_legacy_session_json_restores_through_workflow_and_routes_reply(
     mock_platform: MockPlatform,
     mock_cli_manager: MockCliManager,
 ) -> None:
-    legacy_tree = {
+    legacy_tree: JsonObject = {
         "root_id": "A",
         "nodes": {
             "A": {
@@ -132,7 +132,7 @@ async def test_legacy_session_json_restores_through_workflow_and_routes_reply(
             }
         },
     }
-    conversation = {"trees": {"A": legacy_tree}}
+    conversation: JsonObject = {"trees": {"A": legacy_tree}}
     payload: JsonObject = (
         {"conversation": conversation, "message_log": {}}
         if wrapped

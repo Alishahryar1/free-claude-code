@@ -266,7 +266,7 @@ async def test_messages_handler_forwards_utility_requests(
 
     if stream:
         assert isinstance(response, StreamingResponse)
-        assert response.media_type == "text/event-stream"
+        assert response.headers["content-type"].partition(";")[0] == "text/event-stream"
         wire = await _streaming_body_text(response)
         events = [
             load_json_value(line[6:])

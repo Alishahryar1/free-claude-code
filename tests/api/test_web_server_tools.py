@@ -171,7 +171,7 @@ def _local_tool_body(
         settings, _PROVIDER_IDS[0]
     ).resolve_messages_request(request)
     body = service.try_stream_messages(routed, request_id="req_local_tool")
-    assert isinstance(body, AsyncGenerator)
+    assert body is not None
 
     async def frames() -> AsyncGenerator[str]:
         try:
@@ -2306,7 +2306,7 @@ async def test_service_streams_forced_web_search_by_default(
     response = await service.create(request)
 
     assert isinstance(response, StreamingResponse)
-    assert response.media_type == "text/event-stream"
+    assert response.headers["content-type"].partition(";")[0] == "text/event-stream"
     raw = await _streaming_body_text(response)
     assert "event: message_start" in raw
     assert "DeepSeek V4 Released" in raw

@@ -215,8 +215,14 @@ async def test_modes_are_shared_across_transports_and_cached(protocol: str) -> N
         await saved_reply(send("messages", readable_history()), "messages")
         assert len(bodies) == 4
         assert bodies[2] == bodies[3] or protocol == "responses"
-        for index, expected in enumerate([("Old", "New"), ("New",), (), ()]):
-            serialized = json.dumps(bodies[index])
+        expected_thoughts: tuple[tuple[str, ...], ...] = (
+            ("Old", "New"),
+            ("New",),
+            (),
+            (),
+        )
+        for body, expected in zip(bodies, expected_thoughts, strict=True):
+            serialized = json.dumps(body)
             for thought in ("Old", "New"):
                 assert (thought in serialized) == (thought in expected)
             assert "First answer" in serialized and "Next answer" in serialized

@@ -598,7 +598,7 @@ def test_static_first_party_import_graph_is_acyclic() -> None:
 
 
 def test_cycle_detector_reports_exact_strongly_connected_components() -> None:
-    graph = {
+    graph: dict[str, set[str]] = {
         "package.a": {"package.b"},
         "package.b": {"package.a"},
         "package.c": set(),

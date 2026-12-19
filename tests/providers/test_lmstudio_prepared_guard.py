@@ -4,7 +4,7 @@ import json
 import time
 from collections.abc import Mapping
 from copy import deepcopy
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
@@ -211,13 +211,11 @@ async def test_local_rejection_abandons_probe_without_upstream_rejection(
             await original_check(body)
 
         provider._chat._validate_prepared_body = validate
+        rejected = AsyncMock(wraps=admission._attempt_rejected)
+        abandoned = AsyncMock(wraps=admission._attempt_abandoned)
         with (
-            patch.object(
-                admission, "_attempt_rejected", wraps=admission._attempt_rejected
-            ) as rejected,
-            patch.object(
-                admission, "_attempt_abandoned", wraps=admission._attempt_abandoned
-            ) as abandoned,
+            patch.object(admission, "_attempt_rejected", rejected),
+            patch.object(admission, "_attempt_abandoned", abandoned),
         ):
             with pytest.raises(ExecutionFailure) as caught:
                 _ = [

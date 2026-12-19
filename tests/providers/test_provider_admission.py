@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import httpx2
@@ -524,8 +524,9 @@ async def test_openai_413_does_not_retry_sleep_or_open_recovery() -> None:
         attempts += 1
         raise error
 
+    sleep = AsyncMock()
     with (
-        patch("free_claude_code.providers.admission.asyncio.sleep") as sleep,
+        patch("free_claude_code.providers.admission.asyncio.sleep", sleep),
         patch("free_claude_code.providers.admission.trace_event") as trace,
         pytest.raises(openai.APIStatusError),
     ):

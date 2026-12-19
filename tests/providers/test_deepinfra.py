@@ -13,6 +13,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import DEEPINFRA_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import is_list_or_tuple
 from free_claude_code.core.reasoning import (
     ReasoningCapability,
     ReasoningEffort,
@@ -57,7 +58,7 @@ def _catalog_model(
     ):
         if value is not _MISSING:
             item[field] = (
-                list(value) if field == "tags" and isinstance(value, tuple) else value
+                list(value) if field == "tags" and is_list_or_tuple(value) else value
             )
     return item
 

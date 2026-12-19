@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from urllib.parse import urlparse, urlsplit
@@ -93,7 +93,7 @@ class WebToolService:
 
     def try_stream_messages(
         self, routed: RoutedMessagesRequest, *, request_id: str
-    ) -> AsyncIterator[StreamOutput] | None:
+    ) -> AsyncGenerator[StreamOutput] | None:
         """Validate synchronously; return a lazy body only for handled requests."""
         request = routed.request
         plan = plan_automatic_web_search(request, web_tools_enabled=self._enabled)
@@ -140,7 +140,7 @@ class WebToolService:
         *,
         request_id: str,
         fallback_input_tokens: int,
-    ) -> AsyncIterator[StreamOutput]:
+    ) -> AsyncGenerator[StreamOutput]:
         """Keep one provider decision private, then replay it or execute search."""
         translated = replace(routed, request=plan.request)
         trace_event(
@@ -373,7 +373,7 @@ class WebToolService:
         response_model: str,
         provider_usage: Mapping[str, object] | None = None,
         domains: WebSearchDomainFilter | None = None,
-    ) -> AsyncIterator[StreamOutput]:
+    ) -> AsyncGenerator[StreamOutput]:
         context = ServerToolResponseContext(
             message_id=f"msg_{uuid.uuid4()}",
             tool_id=f"srvtoolu_{uuid.uuid4().hex}",

@@ -244,15 +244,8 @@ def _bulk_messenger(
     bulk_outcomes: Sequence[TelegramError],
 ) -> tuple[telegram_io.TelegramMessenger, _DeleteBot]:
     """A messenger whose bot fails bulk deletes as scripted and logs single ones."""
-    bulk = iter(bulk_outcomes)
-
-    async def delete_messages(*, chat_id: object, message_ids: object) -> None:
-        outcome = next(bulk)
-        if isinstance(outcome, BaseException):
-            raise outcome
-
     bot = _DeleteBot(
-        delete_messages=AsyncMock(side_effect=delete_messages),
+        delete_messages=AsyncMock(side_effect=bulk_outcomes),
         delete_message=AsyncMock(),
     )
     messenger = telegram_io.TelegramMessenger(

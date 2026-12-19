@@ -53,9 +53,13 @@ def _startup_notice(chat_id: str = _SCOPE.chat_id) -> MessagingStartupNotice:
     return MessagingStartupNotice(chat_id=chat_id, transport_label="Bot API")
 
 
-async def _event_stream(events: Sequence[JsonObject]) -> AsyncIterator[JsonObject]:
+async def _event_stream(
+    events: Sequence[JsonObject | Exception],
+) -> AsyncIterator[JsonObject]:
     for event in events:
         await asyncio.sleep(0)
+        if isinstance(event, Exception):
+            raise event
         yield event
 
 
@@ -82,7 +86,7 @@ def _snapshot(root_id: str = "root_1") -> TreeSnapshot:
     return TreeSnapshot(scope=_SCOPE, root_id=root_id, nodes={})
 
 
-def _session(events: Sequence[JsonObject]) -> MockCliSession:
+def _session(events: Sequence[JsonObject | Exception]) -> MockCliSession:
     session = MockCliSession()
     session.start_task.return_value = _event_stream(events)
     return session
@@ -1330,15 +1334,7 @@ async def test_unexpected_runner_exception_uses_detailed_task_failed_ui(
 ) -> None:
     claim = _claim()
 
-    async def failing_start(
-        *args: object, **kwargs: object
-    ) -> AsyncIterator[JsonObject]:
-        raise ValueError("runner exploded")
-        if False:
-            yield {}
-
-    session = MagicMock()
-    session.start_task = failing_start
+    session = _session([ValueError("runner exploded")])
     mock_cli_manager.get_or_create_session.return_value = (
         session,
         "session_1",

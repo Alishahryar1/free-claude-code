@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Mapping
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from unittest.mock import patch
 
@@ -785,5 +785,5 @@ def test_settings_validated_replacement_preserves_original(
 def test_settings_defaults_do_not_contain_empty_enum_strings() -> None:
     fields: list[tuple[str, object]] = list(Settings())
     for _name, value in fields:
-        if isinstance(value, Enum):
-            assert value.value
+        if isinstance(value, StrEnum):
+            assert value != ""
