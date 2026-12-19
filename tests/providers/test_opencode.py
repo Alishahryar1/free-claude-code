@@ -3,7 +3,7 @@
 import asyncio
 import json
 from copy import deepcopy
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import httpx2
@@ -1144,9 +1144,10 @@ async def test_warm_startup_rejects_unknown_and_route_specific_fields() -> None:
 
 @pytest.mark.asyncio
 async def test_cleanup_closes_catalog_when_generation_close_fails() -> None:
-    generation = AsyncMock(spec=AsyncOpenAI)
-    generation.close.side_effect = RuntimeError("generation close failed")
-    catalog = AsyncMock(spec=httpx.AsyncClient)
+    generation_close = AsyncMock(side_effect=RuntimeError("generation close failed"))
+    catalog_close = AsyncMock()
+    generation = MagicMock(spec=AsyncOpenAI, close=generation_close)
+    catalog = MagicMock(spec=httpx.AsyncClient, aclose=catalog_close)
     with patch(
         "free_claude_code.providers.opencode.provider.create_chat_client",
         return_value=generation,
@@ -1161,8 +1162,8 @@ async def test_cleanup_closes_catalog_when_generation_close_fails() -> None:
     with pytest.raises(RuntimeError, match="generation close failed"):
         await provider.cleanup()
 
-    generation.close.assert_awaited_once()
-    catalog.aclose.assert_awaited_once()
+    generation_close.assert_awaited_once()
+    catalog_close.assert_awaited_once()
 
 
 @pytest.mark.parametrize("provider_id", ["opencode_zen", "opencode_go"])
