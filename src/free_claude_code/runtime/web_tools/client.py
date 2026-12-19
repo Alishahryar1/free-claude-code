@@ -1,9 +1,7 @@
 """Outbound HTTP for web_search / web_fetch with operation-scoped resources."""
 
 import asyncio
-import codecs
 import socket
-from collections.abc import AsyncIterator
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
@@ -31,33 +29,25 @@ from .egress import (
     StreamAddress,
     get_validated_stream_addrinfos_for_egress,
 )
-from .parsers import HTMLTextParser, MetaCharsetParser, SearchResultParser
-
-
-async def _iter_response_body_under_cap(
-    response: httpx.Response, max_bytes: int
-) -> AsyncIterator[bytes]:
-    if max_bytes <= 0:
-        return
-    received = 0
-    async for chunk in response.aiter_bytes(chunk_size=65_536):
-        if received >= max_bytes:
-            break
-        remaining = max_bytes - received
-        if len(chunk) <= remaining:
-            received += len(chunk)
-            yield chunk
-            if received >= max_bytes:
-                break
-        else:
-            yield chunk[:remaining]
-            break
+from .parsers import (
+    HTMLTextParser,
+    SearchResultParser,
+    declared_html_charset,
+    text_encoding,
+)
 
 
 async def _read_response_body_capped(response: httpx.Response, max_bytes: int) -> bytes:
-    return b"".join(
-        [piece async for piece in _iter_response_body_under_cap(response, max_bytes)]
-    )
+    if max_bytes <= 0:
+        return b""
+    remaining = max_bytes
+    parts: list[bytes] = []
+    async for chunk in response.aiter_bytes(chunk_size=65_536):
+        parts.append(chunk[:remaining])
+        remaining -= len(chunk)
+        if remaining <= 0:
+            break
+    return b"".join(parts)
 
 
 _NUMERIC_RESOLVE_FLAGS = socket.AI_NUMERICHOST | socket.AI_NUMERICSERV
@@ -140,59 +130,6 @@ async def _drain_aiohttp_body_capped(
             break
 
 
-def _text_encoding(charset: str | None) -> str:
-    """Return a usable text codec name from a charset label, defaulting to utf-8."""
-    if isinstance(charset, str) and charset != "":
-        try:
-            name = codecs.lookup(charset).name
-            _ = b"a".decode(name, "replace")  # rejects non-text codecs such as base64
-            return name
-        except LookupError, ValueError:
-            pass
-    return "utf-8"
-
-
-# HTML decodes these labels with a wider codec than Python's codec of the same
-# name (WHATWG Encoding Standard), e.g. iso-8859-1 as windows-1252.
-_HTML_DECODERS = {
-    "ascii": "cp1252",
-    "iso8859-1": "cp1252",
-    "iso8859-9": "cp1254",
-    "iso8859-11": "cp874",
-    "tis-620": "cp874",
-    "shift_jis": "cp932",
-    "gb2312": "gb18030",
-    "gbk": "gb18030",
-    "euc_kr": "cp949",
-    "big5": "big5hkscs",
-}
-_BOM_CODECS = (
-    (codecs.BOM_UTF8, "utf-8-sig"),
-    (codecs.BOM_UTF16_LE, "utf-16"),
-    (codecs.BOM_UTF16_BE, "utf-16"),
-)
-
-
-def _declared_html_charset(body: bytes) -> str | None:
-    """Return the charset a <meta> tag declares in the first 1024 bytes, as browsers prescan.
-
-    A byte order mark wins over the tag, as in browsers. A page that can
-    declare UTF-16 in ASCII bytes is not UTF-16, so that maps to utf-8.
-    """
-    for bom, codec in _BOM_CODECS:
-        if body.startswith(bom):
-            return codec
-    parser = MetaCharsetParser()
-    # latin-1 maps each byte to one character, so ASCII markup reads unchanged.
-    parser.feed(body[:1024].decode("latin-1"))
-    if parser.charset is None:
-        return None
-    charset = _text_encoding(parser.charset)
-    if charset.startswith("utf-16"):
-        return "utf-8"
-    return _HTML_DECODERS.get(charset, charset)
-
-
 class HTTPWebToolsClient:
     """Stateless adapter; each call owns its HTTP resources until completion."""
 
@@ -268,8 +205,8 @@ class HTTPWebToolsClient:
                     )
                     charset = response.charset
                     if charset in (None, "") and "html" in content_type.lower():
-                        charset = _declared_html_charset(body_bytes)
-                    encoding = _text_encoding(charset)
+                        charset = declared_html_charset(body_bytes)
+                    encoding = text_encoding(charset)
             finally:
                 await connector.close()
 

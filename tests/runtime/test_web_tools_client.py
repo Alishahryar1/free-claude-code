@@ -13,6 +13,10 @@ from aiohttp.abc import AbstractResolver
 
 from free_claude_code.core.web_tools import WebSearchResult
 from free_claude_code.runtime.web_tools import client as web_client
+from free_claude_code.runtime.web_tools.parsers import (
+    declared_html_charset,
+    text_encoding,
+)
 from tests.assertions import cancel_and_assert_cancelled
 
 
@@ -62,6 +66,30 @@ async def test_search_request_parsing_limit_and_client_closure(
         for index in range(10)
     ]
     assert len(clients) == 1 and clients[0].is_closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cap", [500, 65_536])
+async def test_search_stops_at_the_response_byte_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    cap: int,
+) -> None:
+    link = b'<a href="/l/?uddg=https%3A%2F%2Fexample.com">First</a>'
+    later = b'<a href="/l/?uddg=https%3A%2F%2Fother.example">Later</a>'
+
+    class Results(httpx.AsyncByteStream):
+        @override
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield (link.rjust(cap) + later).ljust(65_536)
+            pytest.fail("Search read another chunk after reaching the limit")
+
+    monkeypatch.setattr(web_client.constants, "MAX_WEB_FETCH_RESPONSE_BYTES", cap)
+    clients = _httpx_clients(
+        monkeypatch, lambda request: httpx.Response(200, stream=Results())
+    )
+    results = await web_client.HTTPWebToolsClient().search("test")
+    assert results == [WebSearchResult(title="First", url="https://example.com")]
+    assert clients[0].is_closed
 
 
 @pytest.mark.asyncio
@@ -391,7 +419,7 @@ async def test_fetch_charset_and_content_type_handling(
     ],
 )
 def test_text_encoding(charset: str | None, expected: str) -> None:
-    assert web_client._text_encoding(charset) == expected
+    assert text_encoding(charset) == expected
 
 
 @pytest.mark.parametrize(
@@ -431,4 +459,4 @@ def test_text_encoding(charset: str | None, expected: str) -> None:
     ],
 )
 def test_declared_html_charset(body: bytes, expected: str | None) -> None:
-    assert web_client._declared_html_charset(body) == expected
+    assert declared_html_charset(body) == expected

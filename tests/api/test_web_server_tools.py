@@ -62,7 +62,6 @@ from free_claude_code.providers.openai_chat.stream_output import (
 from free_claude_code.runtime.web_tools import egress as web_egress
 from free_claude_code.runtime.web_tools.client import (
     HTTPWebToolsClient,
-    _read_response_body_capped,
 )
 from free_claude_code.runtime.web_tools.egress import (
     get_validated_stream_addrinfos_for_egress,
@@ -2463,39 +2462,6 @@ async def test_streams_web_fetch_error_summary_verbose_includes_exception_class(
         ]
     )
     assert "OSError" in raw
-
-
-@pytest.mark.asyncio
-async def test_read_response_body_capped_truncates_single_oversized_chunk() -> None:
-    cap = 500
-
-    async def aiter_bytes(chunk_size: object = None) -> AsyncIterator[bytes]:
-        yield b"z" * (cap * 20)
-
-    response = MagicMock()
-    response.aiter_bytes = aiter_bytes
-
-    out = await _read_response_body_capped(response, cap)
-    assert len(out) == cap
-    assert out == b"z" * cap
-
-
-@pytest.mark.asyncio
-async def test_read_response_body_capped_stops_after_first_chunk_when_oversized() -> (
-    None
-):
-    cap = 300
-    chunk_calls = {"n": 0}
-
-    async def aiter_bytes(chunk_size: object = None) -> AsyncIterator[bytes]:
-        chunk_calls["n"] += 1
-        yield b"y" * (cap * 10)
-
-    response = MagicMock()
-    response.aiter_bytes = aiter_bytes
-
-    assert await _read_response_body_capped(response, cap) == b"y" * cap
-    assert chunk_calls["n"] == 1
 
 
 @pytest.mark.asyncio
