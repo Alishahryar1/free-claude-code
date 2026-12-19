@@ -188,7 +188,9 @@ class OpenAICodexProvider(BaseProvider):
         self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
         return self._responses.stream_messages(
-            request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
+            request,
+            call,
+            endpoint_context=self._endpoint(session_id=_messages_session_id(call)),
         )
 
     @override
@@ -213,6 +215,26 @@ class OpenAICodexProvider(BaseProvider):
         return self._responses.stream_responses(
             request, call, endpoint_context=self._endpoint(session_id=str(uuid.uuid4()))
         )
+
+
+def _messages_session_id(call: ProviderCall) -> str:
+    """Keep Codex routing affinity within a Claude Code conversation."""
+    values = [
+        value
+        for key, value in call.request_headers.items()
+        if key.lower() == "x-claude-code-session-id"
+    ]
+    if len(values) == 1 and len(values[0]) == 36:
+        try:
+            session = uuid.UUID(values[0])
+        except ValueError:
+            pass
+        else:
+            if session.int and str(session) == values[0].lower():
+                return str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, f"fcc:codex:messages:{session}")
+                )
+    return str(uuid.uuid4())
 
 
 def _model_list_client_version() -> str:
