@@ -221,7 +221,7 @@ class NativeMessagesStreamState:
             arguments = streamed_tool_arguments(
                 "".join(block.parts), block.body["input"]
             )
-        self._blocks.pop(index)
+        del self._blocks[index]
         return CompletedMessagesBlock(block.body, arguments)
 
 

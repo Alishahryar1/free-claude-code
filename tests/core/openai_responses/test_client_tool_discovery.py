@@ -434,7 +434,7 @@ def test_interrupted_discovery_is_excluded_before_tool_activation(
         else [AGENTS],
     }
     if implicit_execution == "call":
-        call.pop("execution")
+        del call["execution"]
     elif implicit_execution == "output":
         result["execution"] = None
     user: JsonObject = {"role": "user", "content": "Find a tool"}
@@ -1277,7 +1277,7 @@ def test_discovery_execution_is_inferred_from_the_matching_record(
     }
     item = call if missing_side == "call" else result
     if missing == "omitted":
-        item.pop("execution")
+        del item["execution"]
     else:
         item["execution"] = missing
     request = OpenAIResponsesRequest(

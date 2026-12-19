@@ -210,7 +210,7 @@ async def test_native_chat_never_releases_calls_without_unambiguous_ids(
         ).append(other)
         events = [events[0], events[-1]]
     elif invalid is None:
-        first.pop("id")
+        del first["id"]
     else:
         object_payload(first)["id"] = invalid
     prefix = {
@@ -261,7 +261,7 @@ async def test_native_complete_calls_require_execution_identity(
 ) -> None:
     events = tool_events(protocol, "{}")
     if protocol == "messages":
-        object_payload(events[1]["content_block"]).pop(field)
+        del object_payload(events[1]["content_block"])[field]
 
         def callback(_: object) -> httpx.Response:
             return httpx.Response(
@@ -318,7 +318,7 @@ async def test_native_json_messages_validate_the_same_complete_call_identity(
     if invalid == "duplicate":
         content.append(deepcopy(block))
     else:
-        block.pop(invalid)
+        del block[invalid]
 
     def callback(_: object) -> httpx.Response:
         return httpx.Response(

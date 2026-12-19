@@ -101,7 +101,7 @@ def test_graph_restore_normalizes_legacy_parent_to_prompt_reference() -> None:
     graph = MessageTreeGraph(_root())
     _add(graph, "child", "status-child", "root")
     snapshot = graph.snapshot()
-    snapshot.nodes["child"].pop("parent_reference_id")
+    del snapshot.nodes["child"]["parent_reference_id"]
 
     restored = MessageTreeGraph.from_snapshot(snapshot)
 

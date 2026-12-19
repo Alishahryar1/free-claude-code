@@ -135,7 +135,7 @@ def test_invalid_toolchain_stops_before_installer_changes(
 def test_missing_release_pin_rejects_handoff_before_download(
     release_harness: InstallerHarness,
 ) -> None:
-    release_harness.env.pop("FCC_INSTALL_VERSION")
+    del release_harness.env["FCC_INSTALL_VERSION"]
     result = release_harness.run()
     assert result.returncode != 0
     assert "handoff" in result.stdout + result.stderr
@@ -2186,7 +2186,7 @@ def test_install_sh_infers_home_for_replacement_uv(
 ) -> None:
     (posix_harness.bin_dir / "opencode").unlink()
     inferred_home = Path(posix_harness.env["FAKE_INFERRED_HOME"])
-    posix_harness.env.pop("HOME")
+    del posix_harness.env["HOME"]
     if cargo_layout:
         posix_harness.env["UV_INSTALL_DIR"] = str(inferred_home / ".cargo")
 
@@ -6409,7 +6409,7 @@ def test_install_ps1_preview_creates_no_log_or_probe(
     powershell_harness: PowerShellHarness,
     option: str,
 ) -> None:
-    powershell_harness.env.pop("FCC_INSTALL_VERSION")
+    del powershell_harness.env["FCC_INSTALL_VERSION"]
     result = powershell_harness.run(option)
     assert result.returncode == 0, result.stderr
     assert powershell_harness.calls() == []
@@ -6423,7 +6423,7 @@ def test_install_sh_preview_creates_no_log_or_probe(
     posix_harness: PosixHarness,
     option: str,
 ) -> None:
-    posix_harness.env.pop("FCC_INSTALL_VERSION")
+    del posix_harness.env["FCC_INSTALL_VERSION"]
     result = posix_harness.run(option)
     assert result.returncode == 0, result.stderr
     assert posix_harness.calls() == []

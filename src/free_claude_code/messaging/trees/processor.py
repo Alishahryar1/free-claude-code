@@ -97,7 +97,7 @@ class TreeQueueProcessor:
         except BaseException:
             claim_runner.close()
             if self._tasks.get(key) is slot:
-                self._tasks.pop(key)
+                del self._tasks[key]
             if not self._tasks:
                 self._idle.set()
             raise
@@ -226,7 +226,7 @@ class TreeQueueProcessor:
         finally:
             key = self._key(slot.claim)
             if self._tasks.get(key) is slot:
-                self._tasks.pop(key)
+                del self._tasks[key]
             if not self._tasks:
                 self._idle.set()
 

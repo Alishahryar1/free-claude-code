@@ -215,7 +215,7 @@ def test_unmarked_vscode_settings_are_preserved_without_blocking(
     document = decode_object(paths.claude_vscode.read_text())
     if key == "claudeCode.disableLoginPrompt":
         if value is None:
-            document.pop(key)
+            del document[key]
         else:
             document[key] = value
     else:
@@ -251,7 +251,7 @@ def test_vscode_cleanup_uses_gateway_identity_without_optional_flags(
     document["editor.fontSize"] = 17
     if change in {"login", "both"}:
         if remove:
-            document.pop("claudeCode.disableLoginPrompt")
+            del document["claudeCode.disableLoginPrompt"]
         else:
             document["claudeCode.disableLoginPrompt"] = False
     entries = document["claudeCode.environmentVariables"]

@@ -137,7 +137,7 @@ async def test_captured_copilot_tool_identity_survives_stream_and_result_continu
 ) -> None:
     capture = _capture()
     if missing_delta_id:
-        capture[5].pop("item_id")
+        del capture[5]["item_id"]
     call_id = _item(capture[2])["call_id"]
     harness = Harness(tmp_path, CopilotEgress.RESPONSES)
     harness.responses_content = responses_sse(*capture).encode()
@@ -453,7 +453,7 @@ async def test_copilot_rejects_incomplete_or_changed_tool_identity(
 ) -> None:
     capture = _capture()
     if missing:
-        _item(capture[2]).pop(field)
+        del _item(capture[2])[field]
     else:
         _item(capture[11])[field] = "different"
         _output(capture[-1])[0][field] = "different"

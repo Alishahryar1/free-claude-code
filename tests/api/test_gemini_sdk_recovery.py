@@ -80,7 +80,7 @@ def test_sdk_recovers_and_replays_native_generation(
     ]
     signed: JsonObject = {"role": "model", "parts": signed_parts}
     if case == "unsigned":
-        signed_parts[0].pop("thoughtSignature")
+        del signed_parts[0]["thoughtSignature"]
     elif empty_terminal:
         signature = signed_parts[0].pop("thoughtSignature")
         signed_parts.append({"thoughtSignature": signature})
@@ -109,8 +109,8 @@ def test_sdk_recovers_and_replays_native_generation(
                     if case == "defaults":
                         function["args"] = {"amount": 1.5}
                     else:
-                        function.pop("args")
-                        function.pop("id")
+                        del function["args"]
+                        del function["id"]
                 assert array_payload(value["contents"])[-2] == expected
             event = {
                 "candidates": [
@@ -129,7 +129,7 @@ def test_sdk_recovers_and_replays_native_generation(
             if empty_terminal:
                 candidate = object_array(events[0]["candidates"])[0]
                 content = object_payload(candidate["content"])
-                candidate.pop("finishReason")
+                del candidate["finishReason"]
                 terminal: JsonObject = {"index": 0, "finishReason": "STOP"}
                 if case != "unsigned":
                     terminal["content"] = {
@@ -144,9 +144,9 @@ def test_sdk_recovers_and_replays_native_generation(
                     ]
                 )
             if case == "no_role":
-                object_payload(object_array(events[0]["candidates"])[0]["content"]).pop(
+                del object_payload(object_array(events[0]["candidates"])[0]["content"])[
                     "role"
-                )
+                ]
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},

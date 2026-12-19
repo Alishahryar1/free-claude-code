@@ -299,7 +299,7 @@ def _write_run(connection: sqlite3.Connection, run: CodeRun) -> None:
         "mode",
         "created_at",
     ):
-        values.pop(key)
+        del values[key]
     _update(
         connection,
         "code_runs",
@@ -333,7 +333,7 @@ def _write_item(connection: sqlite3.Connection, item: CodeItem) -> None:
         raise CodeConflictError("This transcript entry belongs to different work.")
     values = _values(item)
     for key in ("id", "session_id", "run_id", "sequence"):
-        values.pop(key)
+        del values[key]
     _update(
         connection,
         "code_items",
@@ -380,7 +380,7 @@ def _write_prompt(connection: sqlite3.Connection, prompt: CodePrompt) -> None:
         raise CodeConflictError("This native prompt is no longer active.")
     values = _values(prompt)
     for key in ("id", "session_id"):
-        values.pop(key)
+        del values[key]
     _update(
         connection,
         "code_prompts",

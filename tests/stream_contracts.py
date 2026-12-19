@@ -98,7 +98,7 @@ def assert_anthropic_stream_contract(
         if event.event == "content_block_stop":
             index = event_index(event)
             assert index in open_blocks, f"stop for unopened block {index}"
-            open_blocks.pop(index)
+            del open_blocks[index]
 
     assert open_blocks == {}, f"unclosed blocks: {open_blocks}"
     assert seen_blocks, "stream did not emit any content blocks"

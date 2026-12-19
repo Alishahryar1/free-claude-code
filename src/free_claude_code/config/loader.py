@@ -196,7 +196,7 @@ class ManagedConfigStore:
             )
             if removed:
                 for key in removed:
-                    managed.pop(key)
+                    del managed[key]
                 atomic_write_managed_config(managed, path=self.path)
             return removed
 

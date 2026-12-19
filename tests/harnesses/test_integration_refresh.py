@@ -77,7 +77,7 @@ def test_refresh_does_not_claim_unrecognized_claude(
     settings, state = tmp_path / "settings.json", tmp_path / ".claude.json"
     document = decode_object(json.dumps(OLD_CLAUDE))
     if change == "disconnected":
-        document.pop("claudeCode.disableLoginPrompt")
+        del document["claudeCode.disableLoginPrompt"]
     elif change in {"url", "token"}:
         object_payload(
             array_payload(document["claudeCode.environmentVariables"])[

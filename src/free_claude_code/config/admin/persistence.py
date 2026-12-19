@@ -101,7 +101,7 @@ def target_values_with_updates(
     known = recognized_env_keys()
     for key in tuple(values):
         if key in known and key != FCC_CONFIG_SCHEMA_ENV and not values[key].strip():
-            values.pop(key)
+            del values[key]
 
     for key, submitted in updates.items():
         field = FIELD_BY_KEY.get(key)
@@ -177,7 +177,7 @@ def prepare_admin_update(
         except ConfigConflictError:
             raise
         except ValueError as exc:
-            resolved.pop(key)
+            del resolved[key]
             credential_errors.append(str(exc))
             if isinstance(exc, CredentialEditError):
                 row_errors.extend(exc.row_errors)

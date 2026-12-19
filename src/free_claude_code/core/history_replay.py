@@ -1292,7 +1292,7 @@ def _prepare_gemini_history(
                     and alias in call_aliases
                 ):
                     call_aliases.remove(alias)
-                    result.pop("id")
+                    del result["id"]
             projected.append(content)
             continue
         parts, carrier_index, continuation_context = _restore_gemini_parts(

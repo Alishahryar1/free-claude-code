@@ -105,7 +105,7 @@ def normalize_retired_model_settings(
             if preserve_empty_overrides:
                 normalized[key] = DEFAULT_MODEL if key == "MODEL" else ""
             else:
-                normalized.pop(key)
+                del normalized[key]
         elif key in normalized:
             normalized[key] = replace_retired_model_ref(normalized[key])
     try:

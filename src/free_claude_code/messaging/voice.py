@@ -363,14 +363,14 @@ class PendingVoiceRegistry:
         if remaining != 0:
             self._active_cancellations[claim] = remaining
         else:
-            self._active_cancellations.pop(claim)
+            del self._active_cancellations[claim]
 
     def _remove(self, entry: _PendingVoice) -> None:
         voice_key = (entry.claim.scope, entry.claim.voice_message_id)
         if self._pending.get(voice_key) is entry:
-            self._pending.pop(voice_key)
+            del self._pending[voice_key]
         if entry.status_message_id is None:
             return
         status_key = (entry.claim.scope, entry.status_message_id)
         if self._pending.get(status_key) is entry:
-            self._pending.pop(status_key)
+            del self._pending[status_key]

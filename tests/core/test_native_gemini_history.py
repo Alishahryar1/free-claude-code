@@ -243,7 +243,7 @@ def test_native_signed_call_accepts_only_declared_default_additions(
             }
         ],
     }
-    body.pop("tools")
+    del body["tools"]
     if added:
         with pytest.raises(HistoryReplayError, match="edited"):
             prepare_history(body, ORIGIN)

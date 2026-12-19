@@ -266,7 +266,7 @@ async def test_rejects_missing_or_wrongly_typed_required_catalog_metadata(
 ) -> None:
     item = _catalog_model()
     if value is None:
-        item.pop(field)
+        del item[field]
     else:
         item[field] = value
     monkeypatch.setattr(

@@ -194,7 +194,7 @@ def cleanup_previous_connection(path: Path, state: Path) -> bool:
             else:
                 updated.pop("customModelsConfig", None)
         if updated.get("modelProvider") == "gemini":
-            updated.pop("modelProvider")
+            del updated["modelProvider"]
             updated.update(connection.previous_provider)
         _write_native(path, document, updated)
         state.unlink()

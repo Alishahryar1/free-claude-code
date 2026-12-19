@@ -984,7 +984,7 @@ async def test_selected_model_and_effort_are_session_settings_captured_on_send(
     assert connection.efforts == ["medium", "high", "medium"]
     assert {value[2] for value in connection.inputs} == {"provider/other"}
     assert len(harness.connections) == 1
-    harness.configurations.pop("provider/other")
+    del harness.configurations["provider/other"]
     with pytest.raises(CodeValidationError, match="unavailable"):
         await service.send(
             session.id,
@@ -2620,7 +2620,7 @@ async def test_startup_reconciles_persisted_deletion_without_another_native_dele
     await service.close()
     await code_store.database.close()
     if not native_exists:
-        harness.histories.pop(require_present(session.native_thread_id))
+        del harness.histories[require_present(session.native_thread_id)]
     restarted_store = SQLiteCodeStore(
         database_factory(directory / "code.db", directory / "code.lock")
     )

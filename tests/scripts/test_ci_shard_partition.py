@@ -135,7 +135,7 @@ def test_recorded_timings_partition_once_and_only_store_fresh_measurements(
         durations[baseline[0]] = 100.0
     if weights == "uneven":
         durations.update(dict.fromkeys(baseline[1:], 1.0))
-        durations.pop(baseline[-1])  # A newly added test has no prior timing.
+        del durations[baseline[-1]]  # A newly added test has no prior timing.
     durations["test_deleted.py::test_old"] = 50.0
     frozen = effective_durations(durations)
     selected: list[str] = []

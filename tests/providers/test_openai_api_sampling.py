@@ -423,7 +423,7 @@ async def test_history_and_sampling_corrections_preserve_each_other(
                 "content": "Saved reasoning",
             }
         else:
-            expected.pop("temperature")
+            del expected["temperature"]
         assert without_empty_reasoning(bodies[index + 1]) == without_empty_reasoning(
             expected
         )

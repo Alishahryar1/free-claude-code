@@ -70,7 +70,7 @@ class TreeRepository:
         for reference_id in reference_ids:
             key = (identity.scope, reference_id)
             if self._reference_to_tree.get(key) == identity:
-                self._reference_to_tree.pop(key)
+                del self._reference_to_tree[key]
 
     def remove_tree(
         self,

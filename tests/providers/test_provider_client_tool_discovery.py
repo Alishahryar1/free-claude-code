@@ -380,8 +380,8 @@ async def test_provider_discovery_call_and_result_round_trip(
             ]
         )
         if omit_discovery_metadata:
-            history[-1].pop("execution")
-            history[-1].pop("status")
+            del history[-1]["execution"]
+            del history[-1]["status"]
         call = object_array((await turn())["output"])[0]
         assert call["type"] == ("custom_tool_call" if custom else "function_call")
         assert call.get("namespace") == namespace

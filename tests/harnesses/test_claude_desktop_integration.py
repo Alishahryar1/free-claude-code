@@ -336,7 +336,7 @@ def test_model_override_survives_refresh_and_connect(
         profile(tmp_path).read_bytes(),
         profile(tmp_path).stat().st_mtime_ns,
     ) == before
-    config.pop("inferenceModels")
+    del config["inferenceModels"]
     write(profile(tmp_path), config)
     assert not desktop.refresh_connected(tmp_path, URL, TOKEN, disconnect_path=record)
     assert "inferenceModels" not in read(profile(tmp_path))
@@ -589,7 +589,7 @@ def test_disconnect_recovers_orphan_after_delete_failure(
     )
     if missing_header:
         config = read(profile(tmp_path))
-        config.pop("inferenceCustomHeaders")
+        del config["inferenceCustomHeaders"]
         write(profile(tmp_path), config)
     unlink = Path.unlink
 

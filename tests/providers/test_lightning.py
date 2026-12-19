@@ -191,7 +191,7 @@ async def test_rejects_catalog_item_without_model_id(
     lightning_provider: OpenAIChatProvider,
 ) -> None:
     item = _catalog_model()
-    item.pop("id")
+    del item["id"]
     monkeypatch.setattr(
         lightning_provider._client.models,
         "list",

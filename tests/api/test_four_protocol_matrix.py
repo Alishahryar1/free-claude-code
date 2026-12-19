@@ -759,7 +759,7 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
         # The existing Messages -> Responses codec retains signed fields, but
         # has never retained arbitrary block extensions. New paths retain both.
         if wire == "responses":
-            expected.pop("extension")
+            del expected["extension"]
         assert replayed == expected
     elif protocol == "responses":
         assert native_reasoning(protocol) in array_payload(bodies[1]["input"])

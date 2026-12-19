@@ -240,7 +240,7 @@ def consolidate_managed_config(
     _materialize_auth_state(values, process, had_legacy_state=base_path is not None)
     for key in tuple(values):
         if key in known and key != FCC_CONFIG_SCHEMA_ENV and not values[key].strip():
-            values.pop(key)
+            del values[key]
     values[FCC_CONFIG_SCHEMA_ENV] = CONFIG_SCHEMA_VERSION
     normalized = _normalize_credential_lists(
         normalize_retired_model_settings(values, preserve_empty_overrides=False),
@@ -268,7 +268,7 @@ def _normalize_credential_lists(
                 continue
             raise ValueError(f"{key}: {exc}") from None
         if encoded is None:
-            normalized.pop(key)
+            del normalized[key]
         else:
             normalized[key] = encoded
     if CUSTOM_PROVIDERS_ENV in normalized:

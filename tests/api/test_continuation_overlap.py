@@ -300,7 +300,7 @@ async def test_messages_replay_across_blocks_uses_the_same_rule(
                 event["index"] = index
             if seeded:
                 object_payload(part[0]["content_block"])["text"] = text
-                part.pop(1)
+                del part[1]
             events.extend(part)
         return 200, [*events, *template[-2:]]
 

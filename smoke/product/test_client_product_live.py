@@ -487,7 +487,7 @@ def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
             env.pop(key, None)
         for key in tuple(env):
             if key.startswith("FCC_HERMES_"):
-                env.pop(key)
+                del env[key]
         env.update(
             {
                 "HOST": "127.0.0.1",
@@ -1023,7 +1023,7 @@ def test_grok_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
             env.pop(key, None)
         for key in tuple(env):
             if key.startswith("FCC_GROK_") or key.startswith("GROK_"):
-                env.pop(key)
+                del env[key]
         env.pop("XAI_API_KEY", None)
         env.update(
             {
@@ -1109,7 +1109,7 @@ def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
             env.pop(key, None)
         for key in tuple(env):
             if key.startswith("FCC_MUSE_"):
-                env.pop(key)
+                del env[key]
         for key in (
             "META_API_KEY",
             "MUSE_MODEL",
@@ -1540,7 +1540,7 @@ def _isolated_dsh_env(
         env.pop(key, None)
     for key in tuple(env):
         if key.startswith("FCC_DSH_"):
-            env.pop(key)
+            del env[key]
     env.update(
         {
             "HOST": "127.0.0.1",

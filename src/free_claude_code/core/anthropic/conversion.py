@@ -498,14 +498,14 @@ class _OpenAIChatHistoryLedger:
             segment = self._segments[0]
             if isinstance(segment, _PlainSegment):
                 self._output.extend(segment.messages)
-                self._segments.pop(0)
+                del self._segments[0]
                 continue
             if any(
                 tool_id not in self._tool_results
                 for tool_id in segment.required_tool_ids
             ):
                 return
-            self._segments.pop(0)
+            del self._segments[0]
             self._output.append(segment.assistant_message)
             results = [
                 self._tool_results.pop(tool_id) for tool_id in segment.required_tool_ids

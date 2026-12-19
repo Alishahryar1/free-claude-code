@@ -136,7 +136,7 @@ class ManagedClaudeSessionManager:
                 )
                 return False
 
-            self._pending_sessions.pop(temp_id)
+            del self._pending_sessions[temp_id]
             self._sessions[real_session_id] = session
             self._temp_to_real[temp_id] = real_session_id
             self._real_to_temp[real_session_id] = temp_id

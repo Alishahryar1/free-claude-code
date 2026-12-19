@@ -164,7 +164,7 @@ async def test_completed_readable_carrier_without_deltas_counts_as_output(
     wire: WireProtocol,
 ) -> None:
     continuation = reasoning_events()
-    continuation.pop(2)
+    del continuation[2]
     async with history_harness(
         "responses",
         lambda bodies: (
@@ -186,7 +186,7 @@ async def test_completed_readable_carrier_without_deltas_is_continuation_context
     wire: WireProtocol,
 ) -> None:
     first = reasoning_events()[:-1]
-    first.pop(2)
+    del first[2]
     first = followed_by_text(first, "Hello ")
     async with history_harness(
         "responses",

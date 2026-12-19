@@ -60,7 +60,7 @@ def unsigned_events(protocol: str) -> list[JsonObject]:
             ],
         }
     elif protocol == "messages":
-        object_payload(events[1]["content_block"]).pop("signature")
+        del object_payload(events[1]["content_block"])["signature"]
     else:
         for event in events:
             items = [object_payload(event["item"])] if "item" in event else []

@@ -190,7 +190,7 @@ def _record_rejects_control(
             match[0] for match in re.finditer(r"[a-z_][a-z_0-9]*", str(param).lower())
         ]
         while parts and parts[0] in ("body", "request", "extra_body"):
-            parts.pop(0)
+            del parts[0]
         expected = [part.lower() for part in field if part != "extra_body"]
         matches = parts[: len(expected)] == expected or parts == [field[-1].lower()]
         if not matches:

@@ -89,7 +89,7 @@ def test_cleanup_restores_only_previous_connection_and_preserves_history(
 ) -> None:
     path, state = native_files
     document = decode_object(path.read_text())
-    document.pop("modelProvider")
+    del document["modelProvider"]
     document.update(previous)
     path.write_text(json.dumps(document))
     original = write_previous_connection(path, state)

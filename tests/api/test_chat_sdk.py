@@ -117,8 +117,8 @@ def tool_turn(protocol: str, protected: bool) -> list[JsonObject]:
         if protected:
             parts[-1]["thoughtSignature"] = "YWJj"
         else:
-            parts.pop(0)
-            parts[0].pop("thoughtSignature")
+            del parts[0]
+            del parts[0]["thoughtSignature"]
     elif protocol == "messages":
         split_thinking(events)
     return events

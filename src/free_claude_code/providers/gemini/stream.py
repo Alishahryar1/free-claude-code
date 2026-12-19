@@ -237,7 +237,7 @@ class GeminiStream:
                             )
                         ]
                         if not content["parts"]:
-                            candidate.pop("content")
+                            del candidate["content"]
                     if candidate.get("finishReason"):
                         self._terminal = deepcopy(result)
                         if not any(
@@ -248,7 +248,7 @@ class GeminiStream:
                             json_array(self._terminal["candidates"])[0]
                         )
                         terminal_candidate.pop("content", None)
-                        candidate.pop("finishReason")
+                        del candidate["finishReason"]
                 if not any(
                     json_object(candidate.get("content", {})).get("parts")
                     for candidate in json_objects(result.get("candidates", []))
