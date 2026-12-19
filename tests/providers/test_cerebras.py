@@ -15,6 +15,7 @@ from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     profiled_provider,
@@ -295,8 +296,4 @@ async def test_stream_messages_reasoning(cerebras_provider: OpenAIChatProvider) 
 
 @pytest.mark.asyncio
 async def test_cleanup(cerebras_provider: OpenAIChatProvider) -> None:
-    cerebras_provider._client = AsyncMock()
-
-    await cerebras_provider.cleanup()
-
-    cerebras_provider._client.close.assert_called_once()
+    await assert_cleanup_closes_client(cerebras_provider)

@@ -16,6 +16,7 @@ from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     sdk_chat_chunk,
@@ -321,8 +322,4 @@ async def test_stream_messages_reasoning_content(groq_provider: GroqProvider) ->
 
 @pytest.mark.asyncio
 async def test_cleanup(groq_provider: GroqProvider) -> None:
-    groq_provider._client = AsyncMock()
-
-    await groq_provider.cleanup()
-
-    groq_provider._client.close.assert_called_once()
+    await assert_cleanup_closes_client(groq_provider)

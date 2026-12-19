@@ -1,7 +1,5 @@
 """Tests for the Fireworks AI OpenAI-chat provider."""
 
-from unittest.mock import AsyncMock, MagicMock
-
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -11,6 +9,7 @@ from free_claude_code.core.anthropic.models import Message, MessagesRequest
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_OFF,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     profiled_provider,
@@ -147,9 +146,4 @@ def test_build_request_body_rejects_reserved_extra_body_keys(
 async def test_cleanup_closes_openai_client(
     fireworks_provider: OpenAIChatProvider,
 ) -> None:
-    fireworks_provider._client = MagicMock()
-    fireworks_provider._client.close = AsyncMock()
-
-    await fireworks_provider.cleanup()
-
-    fireworks_provider._client.close.assert_awaited_once()
+    await assert_cleanup_closes_client(fireworks_provider)

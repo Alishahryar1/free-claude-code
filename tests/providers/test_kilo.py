@@ -3,7 +3,7 @@
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from openai.types.chat import ChatCompletionChunk
@@ -24,6 +24,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     reasoning_for,
@@ -524,9 +525,4 @@ async def test_model_list_rejects_malformed_payload(
 
 @pytest.mark.asyncio
 async def test_cleanup_closes_openai_client(kilo_provider: KiloProvider) -> None:
-    kilo_provider._client = MagicMock()
-    kilo_provider._client.close = AsyncMock()
-
-    await kilo_provider.cleanup()
-
-    kilo_provider._client.close.assert_awaited_once()
+    await assert_cleanup_closes_client(kilo_provider)

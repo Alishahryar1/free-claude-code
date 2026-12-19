@@ -14,6 +14,7 @@ from free_claude_code.providers.openai_chat import (
 )
 from tests.providers.support import (
     REASONING_OFF,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     profiled_provider,
@@ -153,9 +154,4 @@ async def test_lists_models_from_openai_models_endpoint(
 
 @pytest.mark.asyncio
 async def test_cleanup_closes_openai_client(wafer_provider: OpenAIChatProvider) -> None:
-    wafer_provider._client = MagicMock()
-    wafer_provider._client.close = AsyncMock()
-
-    await wafer_provider.cleanup()
-
-    wafer_provider._client.close.assert_awaited_once()
+    await assert_cleanup_closes_client(wafer_provider)

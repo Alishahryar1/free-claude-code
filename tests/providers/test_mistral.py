@@ -23,6 +23,7 @@ from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     reasoning_for,
@@ -983,11 +984,7 @@ def test_retry_body_without_reasoning_returns_none(
 @pytest.mark.asyncio
 async def test_cleanup(mistral_provider: MistralProvider) -> None:
     """cleanup closes the OpenAI client."""
-    mistral_provider._client = AsyncMock()
-
-    await mistral_provider.cleanup()
-
-    mistral_provider._client.close.assert_called_once()
+    await assert_cleanup_closes_client(mistral_provider)
 
 
 def _make_bad_request_error(message: str) -> openai.BadRequestError:

@@ -1,7 +1,5 @@
 """Tests for the Z.ai OpenAI-chat provider surfaces."""
 
-from unittest.mock import AsyncMock, MagicMock
-
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -14,6 +12,7 @@ from free_claude_code.core.anthropic.models import Message, MessagesRequest
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.fixture_parameters import fixture_parameter
 from tests.providers.support import (
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     profiled_provider,
@@ -154,9 +153,4 @@ def test_build_request_body_replays_prior_reasoning_content(
 
 @pytest.mark.asyncio
 async def test_cleanup_closes_openai_client(zai_provider: OpenAIChatProvider) -> None:
-    zai_provider._client = MagicMock()
-    zai_provider._client.close = AsyncMock()
-
-    await zai_provider.cleanup()
-
-    zai_provider._client.close.assert_awaited_once()
+    await assert_cleanup_closes_client(zai_provider)

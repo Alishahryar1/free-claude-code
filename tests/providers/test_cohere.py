@@ -16,6 +16,7 @@ from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     profiled_provider,
@@ -318,8 +319,4 @@ async def test_stream_messages_reasoning_content(
 
 @pytest.mark.asyncio
 async def test_cleanup(cohere_provider: OpenAIChatProvider) -> None:
-    cohere_provider._client = AsyncMock()
-
-    await cohere_provider.cleanup()
-
-    cohere_provider._client.close.assert_called_once()
+    await assert_cleanup_closes_client(cohere_provider)

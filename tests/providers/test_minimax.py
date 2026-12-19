@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from openai.types.chat import ChatCompletionChunk
@@ -17,6 +17,7 @@ from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     profiled_provider,
@@ -194,9 +195,4 @@ async def test_stream_preserves_reasoning_content(
 async def test_cleanup_closes_openai_client(
     minimax_provider: OpenAIChatProvider,
 ) -> None:
-    minimax_provider._client = MagicMock()
-    minimax_provider._client.close = AsyncMock()
-
-    await minimax_provider.cleanup()
-
-    minimax_provider._client.close.assert_awaited_once()
+    await assert_cleanup_closes_client(minimax_provider)

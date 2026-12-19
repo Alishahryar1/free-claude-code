@@ -26,7 +26,7 @@ async def test_slow_integration_writer_does_not_block_another(
     entered, release = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
 
-    def held(*_args, **_kwargs) -> dict[str, bool]:
+    def held(*_args: object, **_kwargs: object) -> dict[str, bool]:
         loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
         return {"connected": True}
@@ -305,7 +305,7 @@ async def test_cancelled_onboarding_write_is_drained_before_shutdown(
 async def test_continuously_changed_generation_has_bounded_retry(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    entered, release = asyncio.Queue(), threading.Semaphore(0)
+    entered, release = asyncio.Queue[str](), threading.Semaphore(0)
     loop = asyncio.get_running_loop()
 
     def held(

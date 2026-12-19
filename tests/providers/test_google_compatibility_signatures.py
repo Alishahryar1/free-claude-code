@@ -9,6 +9,7 @@ from openai.types.chat import ChatCompletionChunk
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import ReplayOrigin
+from free_claude_code.core.json_types import is_wire_dict
 from free_claude_code.providers.google_openai import (
     GOOGLE_SKIP_THOUGHT_SIGNATURE_VALIDATOR,
     GoogleOpenAIProvider,
@@ -20,6 +21,7 @@ from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     reasoning_for,
@@ -240,13 +242,13 @@ async def test_stream_messages_text(gemini_provider: GoogleOpenAIProvider) -> No
         kwargs = mock_create.call_args.kwargs
         assert "reasoning_effort" not in kwargs
         extra_body = kwargs.get("extra_body")
-        assert isinstance(extra_body, dict)
+        assert is_wire_dict(extra_body)
         literal_extra_body = extra_body.get("extra_body")
-        assert isinstance(literal_extra_body, dict)
+        assert is_wire_dict(literal_extra_body)
         google = literal_extra_body.get("google")
-        assert isinstance(google, dict)
+        assert is_wire_dict(google)
         thinking_config = google.get("thinking_config")
-        assert isinstance(thinking_config, dict)
+        assert is_wire_dict(thinking_config)
         assert thinking_config.get("include_thoughts") is True
 
 
@@ -476,8 +478,4 @@ async def test_stream_messages_reasoning_content(
 
 @pytest.mark.asyncio
 async def test_cleanup(gemini_provider: GoogleOpenAIProvider) -> None:
-    gemini_provider._client = AsyncMock()
-
-    await gemini_provider.cleanup()
-
-    gemini_provider._client.close.assert_called_once()
+    await assert_cleanup_closes_client(gemini_provider)

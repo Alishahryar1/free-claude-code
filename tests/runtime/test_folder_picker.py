@@ -34,7 +34,7 @@ async def _retained_handle_probe(directory: str, cancel: bool) -> None:
     process = None
 
     async def spawn(
-        _initial,
+        _initial: str | None,
         stdout: int = asyncio.subprocess.PIPE,
         stderr: int = asyncio.subprocess.PIPE,
     ) -> asyncio.subprocess.Process:
@@ -111,10 +111,10 @@ class DialogProcess:
         self.return_spawn = asyncio.Event()
         self.return_spawn.set()
         self.process: asyncio.subprocess.Process
-        self.captures = []
+        self.captures: list[int] = []
 
     async def spawn(
-        self, _initial_path, stdout: int, stderr: int
+        self, _initial_path: str | None, stdout: int, stderr: int
     ) -> asyncio.subprocess.Process:
         self.captures.extend((stdout, stderr))
         self.process = await asyncio.create_subprocess_exec(
@@ -277,7 +277,7 @@ async def test_selection_failure_racing_shutdown_is_reported_to_request(
     picker = NativeFolderPicker()
     started = asyncio.Event()
 
-    async def spawn(_initial, stdout: object, stderr: object) -> Never:
+    async def spawn(_initial: str | None, stdout: int, stderr: int) -> Never:
         started.set()
         await picker._stop.wait()
         raise FileNotFoundError("Native picker disappeared while shutdown started")

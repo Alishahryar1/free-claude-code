@@ -18,6 +18,7 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
@@ -50,22 +51,13 @@ async def test_http_and_admin_serve_while_selected_catalog_is_held() -> None:
 
     provider.list_model_infos = AsyncMock(side_effect=list_models)
 
-    async def construct(
-        _provider_id,
-        _settings,
-        _admission_registry,
-        _api_key_number,
-        _history_cache=None,
-    ) -> MagicMock:
-        return provider
-
     manager = ProviderRuntimeManager(
         _settings(),
         runtime_factory=lambda settings, admission_registry, history_cache=None: (
             ProviderRuntime(
                 settings,
                 admission_registry,
-                provider_constructor=construct,
+                provider_constructor=AsyncMock(return_value=provider),
             )
         ),
     )
@@ -115,10 +107,10 @@ async def test_independent_provider_and_cancelled_waiter_share_initialization() 
 
     async def construct(
         provider_id: str,
-        _settings,
-        _admission_registry,
-        _api_key_number,
-        _history_cache=None,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> MagicMock:
         return slow if provider_id == "groq" else fast
 
@@ -180,14 +172,19 @@ async def test_wait_timeout_does_not_cancel_initializer_and_settled_work_still_w
 async def test_failed_discovery_construction_recovers_in_same_generation(
     refresh: bool,
 ) -> None:
-    provider = MagicMock(spec=BaseProvider)
+    cleanup = AsyncMock()
+    provider = MagicMock(spec=BaseProvider, cleanup=cleanup)
     provider.list_model_infos = AsyncMock(
         return_value=frozenset({ProviderModelInfo("one")})
     )
     attempts = 0
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> MagicMock:
         nonlocal attempts
         attempts += 1
@@ -219,7 +216,7 @@ async def test_failed_discovery_construction_recovers_in_same_generation(
         assert attempts == 2
     finally:
         await manager.close()
-    provider.cleanup.assert_awaited_once_with()
+    cleanup.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
@@ -233,7 +230,11 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
     construction = None
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> MagicMock:
         nonlocal attempts, construction
         attempts += 1
@@ -331,19 +332,10 @@ async def test_late_retired_discovery_cannot_replace_current_metadata() -> None:
 
         provider.list_model_infos = AsyncMock(side_effect=models)
 
-        async def construct(
-            _provider_id,
-            _settings,
-            _admission_registry,
-            _api_key_number,
-            _history_cache=None,
-        ) -> MagicMock:
-            return provider
-
         return ProviderRuntime(
             settings,
             admission_registry,
-            provider_constructor=construct,
+            provider_constructor=AsyncMock(return_value=provider),
         )
 
     manager = ProviderRuntimeManager(_settings(), runtime_factory=factory)
@@ -385,22 +377,13 @@ async def test_catalog_publication_exposes_configured_models_before_discovery(
 
     provider.list_model_infos = AsyncMock(side_effect=models)
 
-    async def construct(
-        _provider_id,
-        _settings,
-        _admission_registry,
-        _api_key_number,
-        _history_cache=None,
-    ) -> MagicMock:
-        return provider
-
     manager = ProviderRuntimeManager(
         _settings(),
         runtime_factory=lambda settings, admission_registry, history_cache=None: (
             ProviderRuntime(
                 settings,
                 admission_registry,
-                provider_constructor=construct,
+                provider_constructor=AsyncMock(return_value=provider),
             )
         ),
         model_catalog_publisher=CodexModelCatalogPublisher(path),
@@ -448,15 +431,10 @@ async def test_catalog_wait_follows_replacement(
 
         provider.list_model_infos = AsyncMock(side_effect=models)
 
-        async def construct(
-            _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-        ) -> MagicMock:
-            return provider
-
         return ProviderRuntime(
             settings,
             admission_registry,
-            provider_constructor=construct,
+            provider_constructor=AsyncMock(return_value=provider),
         )
 
     path = tmp_path / "catalog.json"
@@ -512,18 +490,13 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
 
     provider.list_model_infos = AsyncMock(side_effect=models)
 
-    async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ) -> MagicMock:
-        return provider
-
     manager = ProviderRuntimeManager(
         _settings(),
         runtime_factory=lambda settings, admission_registry, history_cache=None: (
             ProviderRuntime(
                 settings,
                 admission_registry,
-                provider_constructor=construct,
+                provider_constructor=AsyncMock(return_value=provider),
             )
         ),
     )

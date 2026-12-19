@@ -1,7 +1,5 @@
 """Tests for the Novita AI OpenAI-chat provider."""
 
-from unittest.mock import AsyncMock, MagicMock
-
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -13,6 +11,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     profiled_provider,
@@ -160,9 +159,4 @@ def test_build_request_body_omits_thinking_field_by_default(
 async def test_cleanup_closes_openai_client(
     novita_provider: OpenAIChatProvider,
 ) -> None:
-    novita_provider._client = MagicMock()
-    novita_provider._client.close = AsyncMock()
-
-    await novita_provider.cleanup()
-
-    novita_provider._client.close.assert_awaited_once()
+    await assert_cleanup_closes_client(novita_provider)

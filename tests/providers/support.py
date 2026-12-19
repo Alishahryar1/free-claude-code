@@ -4,7 +4,7 @@ from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 from inspect import isawaitable
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import httpx2
@@ -136,6 +136,17 @@ def sdk_chat_chunk(value: object) -> ChatCompletionChunk:
     chunk = construct_type(value=payload, type_=ChatCompletionChunk)
     assert isinstance(chunk, ChatCompletionChunk)
     return chunk
+
+
+async def assert_cleanup_closes_client(provider: OpenAIChatProvider) -> None:
+    client = provider._client
+    assert not client.is_closed()
+    close = AsyncMock(wraps=client.close)
+    with patch.object(client, "close", close):
+        await provider.cleanup()
+    close.assert_called_once_with()
+    close.assert_awaited_once_with()
+    assert client.is_closed()
 
 
 class SDKStreamDouble[EventT](AsyncIterator[EventT]):

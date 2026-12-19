@@ -1,7 +1,7 @@
 """Tests for the Kimi OpenAI-chat provider."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -12,6 +12,7 @@ from free_claude_code.config.provider_catalog import KIMI_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import Message, MessagesRequest
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     profiled_provider,
@@ -124,9 +125,4 @@ async def test_model_list_uses_openai_client_models_endpoint(
 
 @pytest.mark.asyncio
 async def test_cleanup_closes_openai_client(kimi_provider: OpenAIChatProvider) -> None:
-    kimi_provider._client = MagicMock()
-    kimi_provider._client.close = AsyncMock()
-
-    await kimi_provider.cleanup()
-
-    kimi_provider._client.close.assert_awaited_once()
+    await assert_cleanup_closes_client(kimi_provider)

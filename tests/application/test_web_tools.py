@@ -19,7 +19,7 @@ from free_claude_code.core.web_tools import WebFetchResult
 from tests.web_tools_support import StubWebToolsClient
 
 
-async def _no_provider(_provider_id, _api_key_number) -> Never:
+async def _no_provider(_provider_id: str, _api_key_number: int) -> Never:
     pytest.fail("This request must not resolve a provider")
 
 
@@ -92,7 +92,7 @@ async def test_concurrent_requests_keep_their_own_egress_policy() -> None:
 
     class Client(StubWebToolsClient):
         def __init__(self):
-            self.policies = []
+            self.policies: list[WebFetchEgressPolicy] = []
 
         @override
         async def fetch(

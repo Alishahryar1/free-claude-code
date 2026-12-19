@@ -3,7 +3,7 @@
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import openai
@@ -26,6 +26,7 @@ from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     SDKStreamDouble,
+    assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
     reasoning_for,
@@ -527,9 +528,4 @@ async def test_model_infos_filter_tool_models_and_thinking_metadata(
 async def test_cleanup_closes_openai_client(
     open_router_provider: OpenRouterProvider,
 ) -> None:
-    open_router_provider._client = MagicMock()
-    open_router_provider._client.close = AsyncMock()
-
-    await open_router_provider.cleanup()
-
-    open_router_provider._client.close.assert_awaited_once()
+    await assert_cleanup_closes_client(open_router_provider)
