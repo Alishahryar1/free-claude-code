@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import Never, cast
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -104,7 +104,7 @@ def test_generation_http_errors_convert_structured_details_to_text(path: str) ->
     detail = {"reason": "invalid request"}
 
     @app.delete(path)
-    async def _raise_http_exception() -> Never:
+    async def _raise_http_exception() -> None:
         raise HTTPException(400, detail=detail)
 
     response = TestClient(app).delete(path)
@@ -117,7 +117,7 @@ def test_create_app_application_error_handler_returns_anthropic_format() -> None
     app = create_test_app(_settings(log_api_error_tracebacks=False))
 
     @app.get("/raise_application")
-    async def _raise_application() -> Never:
+    async def _raise_application() -> None:
         raise InvalidRequestError("bad request")
 
     response = TestClient(app).get("/raise_application")
@@ -135,7 +135,7 @@ def test_application_error_handler_does_not_log_error_message() -> None:
     secret = "provider-upstream-secret-detail"
 
     @app.get("/raise_application_secret")
-    async def _raise_application_secret() -> Never:
+    async def _raise_application_secret() -> None:
         raise InvalidRequestError(secret)
 
     with patch("free_claude_code.api.app.logger.error") as log_error:
@@ -155,7 +155,7 @@ def test_create_app_general_exception_handler_returns_correlated_500() -> None:
     app = create_test_app(_settings(log_api_error_tracebacks=False))
 
     @app.get("/raise_general")
-    async def _raise_general() -> Never:
+    async def _raise_general() -> None:
         raise RuntimeError("boom")
 
     response = TestClient(app, raise_server_exceptions=False).get("/raise_general")
@@ -172,7 +172,7 @@ def test_general_exception_default_log_excludes_exception_message() -> None:
     secret = "user-provided-secret-token-xyzzy"
 
     @app.get("/raise_secret")
-    async def _raise_secret() -> Never:
+    async def _raise_secret() -> None:
         raise ValueError(secret)
 
     with patch("free_claude_code.api.app.logger.error") as log_error:
