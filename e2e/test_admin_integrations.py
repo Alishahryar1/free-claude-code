@@ -39,7 +39,7 @@ def test_connection_check_uses_disabled_loading_button(
     page.goto(f"{admin_base_url}/admin/integrations")
     button = page.locator(f"#{button_id}")
     for visit in range(2):
-        if visit:
+        if visit != 0:
             page.get_by_role("button", name="Providers", exact=True).click()
             page.get_by_role("button", name="Integrations", exact=True).click()
         expect(button).to_be_disabled()

@@ -166,7 +166,7 @@ class SessionState:
             key: item
             for key, item in self._items.items()
             if key in pinned
-            or (self.busy and self._run and item.run_id == self._run.id)
+            or (self.busy and self._run is not None and item.run_id == self._run.id)
         }
         run_ids = {item.run_id for item in self._items.values()}
         if self._run is not None:
@@ -294,7 +294,11 @@ class SessionState:
         return session, run, item
 
     def active_run(self, run_id: str) -> CodeRun | None:
-        return self._run if self._run and self._run.id == run_id and self.busy else None
+        return (
+            self._run
+            if self._run is not None and self._run.id == run_id and self.busy
+            else None
+        )
 
     def request_stop(self) -> SessionProgress | None:
         run = self._run
@@ -467,7 +471,9 @@ class SessionState:
         if existing is None:
             self._sequence += 1
         preserve = bool(historical and existing and existing.complete)
-        raw = _merge_source(existing.raw if existing else {}, update.raw, preserve)
+        raw = _merge_source(
+            existing.raw if existing is not None else {}, update.raw, preserve
+        )
         text, detail = update.text, update.detail
         if historical and existing:
             text = (existing.text or text) if preserve else (text or existing.text)
@@ -475,14 +481,14 @@ class SessionState:
                 (existing.detail or detail) if preserve else (detail or existing.detail)
             )
         item = CodeItem(
-            id=existing.id if existing else str(uuid.uuid4()),
+            id=existing.id if existing is not None else str(uuid.uuid4()),
             session_id=self._session.id,
-            sequence=existing.sequence if existing else self._sequence,
+            sequence=existing.sequence if existing is not None else self._sequence,
             run_id=run.id,
             native_turn_id=update.turn_id,
             native_item_id=update.item_id,
             kind=update.kind,
-            title=update.title or (existing.title if existing else ""),
+            title=update.title or (existing.title if existing is not None else ""),
             text=text,
             detail=detail,
             raw=raw,
@@ -493,8 +499,10 @@ class SessionState:
         self._items[item.id] = item
         self._dirty.add(item.id)
         self._dirty_characters += abs(
-            len(item.text) - (len(existing.text) if existing else 0)
-        ) + abs(len(item.detail) - (len(existing.detail) if existing else 0))
+            len(item.text) - (len(existing.text) if existing is not None else 0)
+        ) + abs(
+            len(item.detail) - (len(existing.detail) if existing is not None else 0)
+        )
         return item, True
 
     def stage_review(
@@ -505,7 +513,7 @@ class SessionState:
         existing = self.native_item(update)
         if existing is not None and existing.complete and not update.complete:
             return None, False
-        target = self._runs[existing.run_id] if existing else self._run
+        target = self._runs[existing.run_id] if existing is not None else self._run
         item, changed = self.stage_item(update, target)
         previous = self._review_generations.get(item.id)
         if item.complete:
@@ -579,13 +587,17 @@ class SessionState:
         self, prompt_id: str, generation: str | None
     ) -> CodePrompt | None:
         current = self.pending_answer(prompt_id, generation)
-        return current.model_copy(update={"status": "resolved"}) if current else None
+        return (
+            current.model_copy(update={"status": "resolved"})
+            if current is not None
+            else None
+        )
 
     def expire_answer(self, prompt_id: str) -> CodePrompt | None:
         current = self._prompts.get(prompt_id)
         return (
             current.model_copy(update={"status": "expired"})
-            if current and current.status == "answering"
+            if current is not None and current.status == "answering"
             else None
         )
 

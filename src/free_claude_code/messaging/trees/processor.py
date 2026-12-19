@@ -200,7 +200,7 @@ class TreeQueueProcessor:
     async def _finish_and_continue(self, slot: _TaskSlot) -> None:
         current = asyncio.current_task()
         if current is not None:
-            while current.cancelling():
+            while current.cancelling() != 0:
                 current.uncancel()
         try:
             while True:
@@ -210,7 +210,7 @@ class TreeQueueProcessor:
                     break
                 except asyncio.CancelledError:
                     if current is not None:
-                        while current.cancelling():
+                        while current.cancelling() != 0:
                             current.uncancel()
                     continue
         except Exception as exc:

@@ -762,7 +762,7 @@ async def test_mode_change_and_send_compete_for_one_revision(
     )
     assert sum(isinstance(result, CodeConflictError) for result in results) == 1
     detail = await service.get_detail(session.id)
-    if detail.run:
+    if detail.run is not None:
         assert detail.run.mode == "config"
         await asyncio.wait_for(harness.started.wait(), 3)
         await harness.connections[0].finish("turn-1")
@@ -1238,7 +1238,7 @@ async def test_settings_and_send_compete_for_the_same_revision(
     assert sum(isinstance(result, CodeConflictError) for result in outcomes) == 1
     detail = await service.get_detail(session.id)
     assert detail.session.revision == session.revision + 1
-    if detail.run:
+    if detail.run is not None:
         assert detail.run.reasoning_effort == "medium"
     else:
         assert detail.session.reasoning_effort == "high"

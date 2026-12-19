@@ -52,7 +52,7 @@ def route() -> JsonObject:
 async def settle(runtime: ApplicationRuntime) -> None:
     await finish_discovery(runtime.provider_manager)
     task = runtime.integrations._dsh_update.task
-    if task:
+    if task is not None:
         await asyncio.wait_for(asyncio.shield(task), 5)
 
 

@@ -140,7 +140,7 @@ def _latest_run(connection: sqlite3.Connection, session_id: str) -> CodeRun | No
         "SELECT * FROM code_runs WHERE session_id = ? ORDER BY ordinal DESC LIMIT 1",
         (session_id,),
     ).fetchone()
-    return _record(CodeRun, row) if row else None
+    return _record(CodeRun, row) if row is not None else None
 
 
 def _active_prompts(
@@ -182,7 +182,7 @@ def _item_page(
         items,
         tuple(sorted(runs, key=lambda run: run.ordinal)),
         (required_column(last, "run_ordinal", int), items[0].sequence)
-        if last
+        if last is not None
         else None,
     )
 
@@ -194,6 +194,7 @@ def _idle(connection: sqlite3.Connection, session_id: str) -> None:
             "SELECT 1 FROM code_runs WHERE session_id = ? AND status IN ('preparing','running','stopping')",
             (session_id,),
         ).fetchone()
+        is not None
         or query_rows(
             connection,
             "SELECT 1 FROM code_prompts WHERE session_id = ? AND status IN ('pending','answering')",
@@ -450,16 +451,19 @@ class SQLiteCodeStore:
 
     async def create(self, session: CodeSession) -> CodeSession:
         def operation(connection: sqlite3.Connection) -> CodeSession:
-            if query_rows(
-                connection, "SELECT 1 FROM code_deleted WHERE id = ?", (session.id,)
-            ).fetchone():
+            if (
+                query_rows(
+                    connection, "SELECT 1 FROM code_deleted WHERE id = ?", (session.id,)
+                ).fetchone()
+                is not None
+            ):
                 raise CodeConflictError(
                     "This session was deleted. Create a new session."
                 )
             row = query_rows(
                 connection, "SELECT * FROM code_sessions WHERE id = ?", (session.id,)
             ).fetchone()
-            if row:
+            if row is not None:
                 previous = _record(CodeSession, row)
                 if previous.cwd != session.cwd or previous.harness != session.harness:
                     raise CodeConflictError(
@@ -500,7 +504,9 @@ class SQLiteCodeStore:
             ).fetchall()
             sessions = tuple(_record(CodeSession, row) for row in rows[:limit])
             last = sessions[-1] if sessions and len(rows) > limit else None
-            return CodePage(sessions, (last.updated_at, last.id) if last else None)
+            return CodePage(
+                sessions, (last.updated_at, last.id) if last is not None else None
+            )
 
         return await self._run(operation, write=False)
 
@@ -533,7 +539,7 @@ class SQLiteCodeStore:
                 "SELECT * FROM code_runs WHERE session_id = ? AND id = ?",
                 (session_id, run_id),
             ).fetchone()
-            return _record(CodeRun, row) if row else None
+            return _record(CodeRun, row) if row is not None else None
 
         return await self._run(operation, write=False)
 
@@ -557,7 +563,7 @@ class SQLiteCodeStore:
                 "SELECT * FROM code_runs WHERE session_id = ? ORDER BY ordinal DESC LIMIT 1",
                 (session_id,),
             ).fetchone()
-            return _record(CodeRun, row) if row else None
+            return _record(CodeRun, row) if row is not None else None
 
         return await self._run(operation, write=False)
 
@@ -672,7 +678,7 @@ class SQLiteCodeStore:
                 "SELECT * FROM code_items WHERE session_id = ? AND native_turn_id = ? AND native_item_id = ?",
                 (session_id, turn_id, item_id),
             ).fetchone()
-            return _record(CodeItem, row) if row else None
+            return _record(CodeItem, row) if row is not None else None
 
         return await self._run(operation, write=False)
 
@@ -766,7 +772,7 @@ class SQLiteCodeStore:
                 "SELECT * FROM code_runs WHERE session_id = ? AND id = ?",
                 (session.id, run.id),
             ).fetchone()
-            if row:
+            if row is not None:
                 receipt = _record(CodeRun, row)
                 if receipt.text != run.text:
                     raise CodeConflictError(

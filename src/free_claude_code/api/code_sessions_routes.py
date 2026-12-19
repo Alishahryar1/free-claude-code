@@ -222,7 +222,7 @@ async def delete(
     return {
         "session_id": session_id,
         "deleted": session is None,
-        "session": _session_payload(session) if session else None,
+        "session": _session_payload(session) if session is not None else None,
     }
 
 
@@ -307,7 +307,7 @@ def _prompt_payload(prompt: CodePrompt) -> JsonObject:
 def _detail_payload(detail: CodeDetail) -> JsonObject:
     return {
         "session": _session_payload(detail.session),
-        "run": _run_payload(detail.run) if detail.run else None,
+        "run": _run_payload(detail.run) if detail.run is not None else None,
         "runs": [_run_payload(run) for run in detail.runs],
         "active_prompt_ids": list(detail.active_prompt_ids),
         "active_review_ids": list(detail.active_review_ids),

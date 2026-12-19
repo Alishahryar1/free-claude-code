@@ -977,7 +977,7 @@ def _resolve_import_from_base(
     parents_to_remove = level - 1
     if parents_to_remove > len(package_parts):
         return None
-    if parents_to_remove:
+    if parents_to_remove != 0:
         del package_parts[-parents_to_remove:]
     if module is not None:
         package_parts.extend(module.split("."))

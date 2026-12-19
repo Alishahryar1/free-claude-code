@@ -84,7 +84,7 @@ def check_unmanaged() -> None:
             for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
                 try:
                     with winreg.OpenKey(hive, r"SOFTWARE\Policies\Claude") as key:
-                        if winreg.QueryInfoKey(key)[1]:
+                        if winreg.QueryInfoKey(key)[1] != 0:
                             raise ManagedDesktopError
                 except FileNotFoundError:
                     pass
@@ -223,7 +223,7 @@ def _load(root: Path) -> _Library:
             ):
                 raise ValueError("Invalid Desktop entry")
             entry_id = entry["id"]
-            if not re.fullmatch(r"[a-f0-9-]{36}", entry_id) or entry_id in ids:
+            if re.fullmatch(r"[a-f0-9-]{36}", entry_id) is None or entry_id in ids:
                 raise ValueError("Invalid or duplicate Desktop entry ID")
             if entry_id == FCC_ID and entry["name"] != "FCC":
                 raise ValueError("FCC profile ID is already used")

@@ -60,11 +60,11 @@ def test_claude_converters_preserve_artifact_rules_in_portable_pattern(
     translated = string_payload(object_payload(properties["name"])["pattern"])
     assert r"\p{" not in translated
     regex = re.compile(translated)
-    assert regex.fullmatch("demo")
-    assert not regex.fullmatch("bad\u2028name")
-    assert not regex.fullmatch("bad\U000e0001name")
-    assert not regex.fullmatch("a" * 201)
-    assert not regex.fullmatch("")
+    assert regex.fullmatch("demo") is not None
+    assert regex.fullmatch("bad\u2028name") is None
+    assert regex.fullmatch("bad\U000e0001name") is None
+    assert regex.fullmatch("a" * 201) is None
+    assert regex.fullmatch("") is None
     assert parameters["required"] == ["name"]
     assert request.model_dump() == original
 
@@ -206,10 +206,10 @@ def test_class_escaping_is_preserved(
     assert translated != pattern
     regex = re.compile(translated)
     if pattern == r"[^\p{Zl}][^\p{Zp}]":
-        assert regex.fullmatch(accepted)
-        assert not regex.fullmatch(excluded)
+        assert regex.fullmatch(accepted) is not None
+        assert regex.fullmatch(excluded) is None
     else:
-        assert all(not regex.fullmatch(char) for char in excluded)
+        assert all(regex.fullmatch(char) is None for char in excluded)
         assert all(regex.fullmatch(char) for char in accepted)
 
 

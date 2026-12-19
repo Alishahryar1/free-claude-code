@@ -158,7 +158,7 @@ def test_each_integration_finishes_without_slowest_card(
     page.route(f"**/admin/api/integrations/{held_id}", hold)
     page.goto(f"{admin_base_url}/admin/integrations")
     for visit in range(2):
-        if visit:
+        if visit != 0:
             page.get_by_role("button", name="Providers", exact=True).click()
             page.get_by_role("button", name="Integrations", exact=True).click()
         page.wait_for_function("count => window.heldChecks === count", arg=visit + 1)

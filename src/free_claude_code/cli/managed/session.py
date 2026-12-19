@@ -73,7 +73,7 @@ class ManagedClaudeSession:
         the pipe is read until EOF so a noisy child cannot fill the buffer and
         block forever.
         """
-        if not process.stderr:
+        if process.stderr is None:
             return b""
         parts: list[bytes] = []
         received = 0
@@ -83,7 +83,7 @@ class ManagedClaudeSession:
                 break
             if received < max_bytes:
                 take = min(len(chunk), max_bytes - received)
-                if take:
+                if take != 0:
                     parts.append(chunk[:take])
                     received += take
             # If already at cap, keep reading and discarding until EOF.
@@ -143,10 +143,10 @@ class ManagedClaudeSession:
                         else 0,
                     )
                     self.process = process
-                    if process.pid:
+                    if process.pid != 0:
                         register_pid(process.pid)
 
-                if not process.stdout:
+                if process.stdout is None:
                     yield {"type": "exit", "code": 1}
                     return
 
@@ -155,7 +155,7 @@ class ManagedClaudeSession:
                 )
                 buffer = bytearray()
                 stderr_task: asyncio.Task[bytes] | None = None
-                if process.stderr:
+                if process.stderr is not None:
                     stderr_task = asyncio.create_task(
                         self._drain_stderr_bounded(process)
                     )
@@ -244,7 +244,7 @@ class ManagedClaudeSession:
                 self._is_busy = False
                 if (
                     process
-                    and process.pid
+                    and process.pid != 0
                     and (termination_confirmed or process.returncode is not None)
                 ):
                     unregister_pid(process.pid)
@@ -268,7 +268,7 @@ class ManagedClaudeSession:
             if process is None:
                 return True
             if process.returncode is not None:
-                if process.pid:
+                if process.pid != 0:
                     unregister_pid(process.pid)
                 return True
 
@@ -280,7 +280,7 @@ class ManagedClaudeSession:
                 except TimeoutError:
                     process.kill()
                     await process.wait()
-                if process.pid:
+                if process.pid != 0:
                     unregister_pid(process.pid)
                 return True
             except Exception as e:

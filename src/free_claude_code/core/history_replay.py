@@ -485,7 +485,7 @@ def unprotected_replay(value: object) -> ReplayRecord | None:
 def _replay_readable(
     item: Mapping[str, JsonValue], record: ReplayRecord | None
 ) -> list[tuple[str, bool]]:
-    native = readable_reasoning(record.native) if record else []
+    native = readable_reasoning(record.native) if record is not None else []
     return native or readable_reasoning(item)
 
 
@@ -967,7 +967,9 @@ def _prepare_chat_content(
             if not isinstance(detail, dict):
                 continue
             record = _record(detail, "data", "signature", destination=destination)
-            native = record.native if record else {"reasoning_details": [detail]}
+            native = (
+                record.native if record is not None else {"reasoning_details": [detail]}
+            )
             parts = readable_reasoning(native)
             if record is None:
                 native_full.extend(text for text, _ in parts)
@@ -1245,7 +1247,7 @@ def _restore_gemini_parts(
     return (
         restored,
         carrier_index,
-        deepcopy(continuation.context) if continuation else (),
+        deepcopy(continuation.context) if continuation is not None else (),
     )
 
 

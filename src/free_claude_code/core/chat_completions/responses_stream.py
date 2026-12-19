@@ -66,7 +66,7 @@ class ChatResponsesStream:
                     position,
                 )
                 events.extend(self._item(index, item, complete=True))
-            reason = "tool_calls" if self._calls else "stop"
+            reason = "tool_calls" if self._calls != 0 else "stop"
             if event_type == "response.incomplete":
                 incomplete = json_object(response.get("incomplete_details") or {}).get(
                     "reason"

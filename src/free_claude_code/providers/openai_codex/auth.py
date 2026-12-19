@@ -151,7 +151,7 @@ def saved_connection_state() -> str:
     try:
         return (
             "connected"
-            if _read_saved_credentials(openai_auth_path())
+            if _read_saved_credentials(openai_auth_path()) is not None
             else "disconnected"
         )
     except OSError, ValueError:

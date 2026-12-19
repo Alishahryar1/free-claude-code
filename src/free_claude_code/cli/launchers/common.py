@@ -389,7 +389,7 @@ def run_client_process(
     process: subprocess.Popen[bytes] | None = None
     try:
         process = subprocess.Popen(command, env=dict(env))
-        if process.pid:
+        if process.pid != 0:
             register_pid(process.pid)
         return_code = process.wait()
     except FileNotFoundError:

@@ -668,7 +668,7 @@ class AnthropicToOpenAIConverter:
                 if block_type == "redacted_thinking"
                 else None
             )
-            if record := unprotected_replay(carrier):
+            if (record := unprotected_replay(carrier)) is not None:
                 thinking_seen = True
                 thinking_parts.extend(
                     text for text, _ in readable_reasoning(record.native)

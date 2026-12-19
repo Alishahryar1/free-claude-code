@@ -42,7 +42,7 @@ class AnthropicSSEDecoder:
         remainder = chunk[chunk_start:]
         if remainder:
             self._parts.append(remainder)
-        if chunk_start:
+        if chunk_start != 0:
             self._boundary_tail = remainder[-3:]
         else:
             self._boundary_tail = (self._boundary_tail + chunk)[-3:]

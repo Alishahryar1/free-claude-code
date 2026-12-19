@@ -33,7 +33,9 @@ def prepare_messages_reasoning(
     if reasoning.control is not ReasoningControl.PREFER_OFF:
         return request, reasoning
     capability = (
-        model_info.reasoning_capability if model_info else ReasoningCapability.UNKNOWN
+        model_info.reasoning_capability
+        if model_info is not None
+        else ReasoningCapability.UNKNOWN
     )
     disable = can_disable and capability not in {
         ReasoningCapability.NONE,
@@ -191,7 +193,7 @@ def _record_rejects_control(
         matches = parts[: len(expected)] == expected or parts == [field[-1].lower()]
         if not matches:
             return False
-        return bool(re.search(rejected, text) or _mandatory_reasoning(text))
+        return re.search(rejected, text) is not None or _mandatory_reasoning(text)
     if _mandatory_reasoning(text):
         return True
     name = re.escape(field[-1].lower()) + r"(?:\.[a-z_][a-z_0-9]*)*"

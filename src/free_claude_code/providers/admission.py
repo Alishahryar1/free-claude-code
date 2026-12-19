@@ -213,7 +213,7 @@ class ProviderExecution:
         }:
             raise RuntimeError("Generation requires a response delivery context")
         attempt = await self._controller._open_attempt(self, operation_kind)
-        if self._delivery and operation_kind in {
+        if self._delivery is not None and operation_kind in {
             ProviderOperationKind.GENERATION,
             ProviderOperationKind.CONTINUATION,
         }:

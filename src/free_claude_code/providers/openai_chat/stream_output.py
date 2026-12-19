@@ -406,7 +406,9 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         self._created_at = int(time.time())
         self._ledger = ResponsesOutputLedger()
         tool_events = tool_adapter.event_adapter()
-        self._events = ResponseEventBuilder(tool_events.feed if tool_events else None)
+        self._events = ResponseEventBuilder(
+            tool_events.feed if tool_events is not None else None
+        )
         self._completer = ResponseBlockCompleter(
             self._ledger,
             events=self._events,
@@ -524,7 +526,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         return events
 
     def _attach_reasoning_replay(self, data: str, source: int) -> list[str]:
-        if state := self._reasoning_states.get(source):
+        if (state := self._reasoning_states.get(source)) is not None:
             state.encrypted_content = data
         return []
 

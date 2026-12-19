@@ -153,10 +153,14 @@ class CopilotAuthManager:
             default_login_mode=ConnectedAccountLoginMode.DEVICE,
             attempt_id=self._attempt_id if connecting else None,
             mode=ConnectedAccountLoginMode.DEVICE if connecting else None,
-            verification_url=challenge.verification_url if challenge else None,
-            user_code=challenge.user_code if challenge else None,
+            verification_url=challenge.verification_url
+            if challenge is not None
+            else None,
+            user_code=challenge.user_code if challenge is not None else None,
             expires_at=self._expires_at if connecting else None,
-            model_count=len(self._broker.current_models) if self._broker else 0,
+            model_count=len(self._broker.current_models)
+            if self._broker is not None
+            else 0,
             message=self._last_error,
         )
 
@@ -467,7 +471,7 @@ class CopilotAuthManager:
             "enabled": enabled,
             "revision": revision,
             "identity": {"host": identity.host, "login": identity.login}
-            if identity
+            if identity is not None
             else None,
         }
         self._state_path.parent.mkdir(parents=True, exist_ok=True)

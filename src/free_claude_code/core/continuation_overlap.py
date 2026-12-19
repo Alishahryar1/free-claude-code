@@ -325,7 +325,7 @@ class ContinuationOverlap:
         self._pending = False
         self._parts = {}
         for key, part in candidates:
-            if not part.text or not remaining:
+            if not part.text or remaining == 0:
                 continue
             part.text = part.text[:remaining]
             remaining -= len(part.text)

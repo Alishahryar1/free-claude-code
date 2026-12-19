@@ -898,7 +898,7 @@ def test_dsh_cli_web_startup_e2e(
                 login = re.search(
                     r"dsh web: (http://\S+)", log_path.read_text(encoding="utf-8")
                 )
-                if login:
+                if login is not None:
                     break
                 time.sleep(0.1)
             assert login is not None, "DSH did not print its authenticated browser URL"

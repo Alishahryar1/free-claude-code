@@ -55,7 +55,7 @@ async def _finish_transition[T](awaitable: Coroutine[Any, Any, T]) -> T:
             if task.done():
                 return task.result()
             if current is not None:
-                while current.cancelling():
+                while current.cancelling() != 0:
                     current.uncancel()
 
 

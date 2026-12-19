@@ -45,7 +45,7 @@ def test_long_and_invalid_names_round_trip_through_portable_aliases() -> None:
     for name in names:
         alias = codec.encode(name)
         assert alias != name
-        assert _PORTABLE_NAME.fullmatch(alias)
+        assert _PORTABLE_NAME.fullmatch(alias) is not None
         assert codec.decode(alias) == name
 
 
@@ -56,7 +56,7 @@ def test_reported_102_character_name_becomes_portable() -> None:
     alias = OpenAIToolNameCodec.from_request(_request(name)).encode(name)
 
     assert len(alias) <= 64
-    assert _PORTABLE_NAME.fullmatch(alias)
+    assert _PORTABLE_NAME.fullmatch(alias) is not None
 
 
 def test_aliases_are_unique_for_names_with_the_same_long_prefix() -> None:

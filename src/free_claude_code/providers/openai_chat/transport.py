@@ -353,7 +353,7 @@ class OpenAIChatTransport:
         """Return the intended body, the body to send, and the client to send it."""
         body = self._output_caps.clamp(body)
         body, replaced = self._text_only.strip(body)
-        if replaced:
+        if replaced != 0:
             logger.warning(
                 "{}_REQUEST: model {} rejected media earlier; replaced {} media "
                 "part(s) with a note. The model will not see them.",

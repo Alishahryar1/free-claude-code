@@ -467,7 +467,9 @@ async def test_catalog_wait_follows_replacement(
     )
     lease = await manager.acquire() if retained_request else None
     request = (
-        asyncio.create_task(lease.resolve_provider("nvidia_nim")) if lease else None
+        asyncio.create_task(lease.resolve_provider("nvidia_nim"))
+        if lease is not None
+        else None
     )
     waiting = asyncio.create_task(manager.wait_for_model_catalog("nvidia_nim/one"))
     try:

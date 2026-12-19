@@ -84,13 +84,13 @@ class MessageTreeGraph:
 
     def get_parent(self, node_id: str) -> MessageNode | None:
         node = self._nodes.get(node_id)
-        if not node or not node.parent_id:
+        if node is None or not node.parent_id:
             return None
         return self._nodes.get(node.parent_id)
 
     def get_parent_session_id(self, node_id: str) -> str | None:
         parent = self.get_parent(node_id)
-        return parent.session_id if parent else None
+        return parent.session_id if parent is not None else None
 
     def find_node_by_status_message(self, status_msg_id: str) -> MessageNode | None:
         node_id = self._status_to_node.get(status_msg_id)
@@ -120,7 +120,7 @@ class MessageTreeGraph:
             current_id = stack.pop()
             result.append(current_id)
             node = self._nodes.get(current_id)
-            if node:
+            if node is not None:
                 stack.extend(node.children_ids)
         return result
 

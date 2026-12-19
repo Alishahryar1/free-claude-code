@@ -73,7 +73,7 @@ async def runtime(request: pytest.FixtureRequest):
 async def settle(runtime: ApplicationRuntime) -> None:
     await finish_discovery(runtime.provider_manager)
     task = runtime.integrations._vscode_update.task
-    if task:
+    if task is not None:
         await asyncio.wait_for(asyncio.shield(task), 5)
 
 

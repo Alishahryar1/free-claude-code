@@ -72,7 +72,7 @@ def getaddrinfo_rows_to_resolve_results(
         if family == socket.AF_INET6:
             if len(sockaddr) != 4:
                 continue
-            if sockaddr[3]:
+            if sockaddr[3] != 0:
                 resolved_host, port = socket.getnameinfo(sockaddr, _NAME_RESOLVE_FLAGS)
             else:
                 resolved_host, port = sockaddr[:2]

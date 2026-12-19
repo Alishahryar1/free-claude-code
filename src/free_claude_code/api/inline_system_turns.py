@@ -26,7 +26,7 @@ def reject_inline_system_turns(
     ):
         return
     user_agent = headers.get("user-agent", "") if headers is not None else ""
-    if match := _CLAUDE_CODE_VERSION.search(user_agent):
+    if (match := _CLAUDE_CODE_VERSION.search(user_agent)) is not None:
         raise InvalidRequestError(
             f"Claude Code {match.group(1)} sent a system message inside `messages`, "
             "which Free Claude Code can't accept. Run `claude update`, then "

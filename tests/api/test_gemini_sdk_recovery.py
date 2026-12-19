@@ -238,7 +238,11 @@ def test_sdk_recovers_and_replays_native_generation(
             assistant = types.Content(role="model", parts=parts)
             followup = types.Content(role="user", parts=[types.Part(text="next")])
             if args is not None:
-                call = next(part.function_call for part in parts if part.function_call)
+                call = next(
+                    part.function_call
+                    for part in parts
+                    if part.function_call is not None
+                )
                 assert call.args == (None if case == "null_fields" else args)
                 if case == "defaults":
                     call.args = {"amount": 1.5}

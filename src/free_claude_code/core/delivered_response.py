@@ -548,7 +548,7 @@ class DeliveredResponse:
                 thinking.extend(
                     value
                     for value, _ in readable_reasoning(
-                        record.native if record else item
+                        record.native if record is not None else item
                     )
                 )
 

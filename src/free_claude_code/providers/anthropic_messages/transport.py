@@ -538,7 +538,7 @@ class _MessagesAttempt(TransportAttempt):
                 if not attempt.accepted:
                     await attempt.accept()
                 for group in self._tool_buffer.feed(event_type, payload):
-                    if packet := _present(presenter, group):
+                    if (packet := _present(presenter, group)) is not None:
                         yield packet
                 if presenter.completed:
                     break
@@ -560,7 +560,7 @@ class _MessagesAttempt(TransportAttempt):
         if self._presenter is None:
             return
         for group in self._tool_buffer.abandon():
-            if packet := _present(self._presenter, group):
+            if (packet := _present(self._presenter, group)) is not None:
                 yield packet
 
     @override

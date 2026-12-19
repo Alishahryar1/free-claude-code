@@ -349,7 +349,9 @@ class TestBuildRequestBody:
             object_payload(array_payload(body["tools"])[51])["function"]
         )["name"]
         assert wire_name != long_name
-        assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", string_payload(wire_name))
+        assert (
+            re.fullmatch(r"[A-Za-z0-9_-]{1,64}", string_payload(wire_name)) is not None
+        )
         assert body[NIM_TOOL_ARGUMENT_ALIASES_KEY] == {
             long_name: {"_fcc_arg_type": "type"}
         }

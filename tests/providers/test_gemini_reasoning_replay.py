@@ -70,7 +70,9 @@ async def test_native_fallback_field_and_computation_policy(
         for part in parts
         if "thoughtSignature" in part
     ]
-    records = [record for bundle in bundles if bundle for record in bundle.records]
+    records = [
+        record for bundle in bundles if bundle is not None for record in bundle.records
+    ]
     assert bool(records) == structured
     if policy.output_enabled and structured:
         assert records[0].native["reasoning_content"] == "native thought"

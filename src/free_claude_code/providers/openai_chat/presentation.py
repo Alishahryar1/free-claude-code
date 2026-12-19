@@ -273,7 +273,7 @@ class ChatStreamPresenter:
         if is_context_window_finish_reason(self._finish_reason):
             raise context_window_exceeded_provider_failure()
         remaining = self._think_parser.flush()
-        if remaining:
+        if remaining is not None:
             if remaining.type == ContentType.THINKING:
                 if self._output_reasoning:
                     yield from self._output.ensure_reasoning_block(

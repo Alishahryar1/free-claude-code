@@ -464,11 +464,11 @@ def content_text(content: object) -> str:
 
 def extract_query(text: str) -> str:
     match = re.search(r"query:\s*(.+)", text, flags=re.IGNORECASE | re.DOTALL)
-    if match:
+    if match is not None:
         return match.group(1).strip().strip("\"'")
     return text.strip()
 
 
 def extract_url(text: str) -> str:
     match = re.search(r"https?://\S+", text)
-    return match.group(0).rstrip(").,]") if match else text.strip()
+    return match.group(0).rstrip(").,]") if match is not None else text.strip()

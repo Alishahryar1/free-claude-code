@@ -33,8 +33,9 @@ def canonical_position(value: JsonValue) -> int | None:
         return value
     if isinstance(value, float) and value.is_integer():
         return int(value)
-    if isinstance(value, str) and (
-        match := re.fullmatch(r"([+-]?[0-9]+)(?:\.0+)?", value)
+    if (
+        isinstance(value, str)
+        and (match := re.fullmatch(r"([+-]?[0-9]+)(?:\.0+)?", value)) is not None
     ):
         return int(match[1])
     return None

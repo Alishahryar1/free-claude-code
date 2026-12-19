@@ -58,7 +58,7 @@ class ContinuationRequest:
             history = [history]
         if not isinstance(history, list):
             raise TypeError(f"Expected a continuation history array for {field}")
-        if self._injected_rows:
+        if self._injected_rows != 0:
             # Targeted opaque-state corrections cannot delete this readable suffix.
             history = history[: -self._injected_rows]
         tail = self.history(seed, result)
@@ -241,7 +241,7 @@ class ContinuationRequest:
         source_paths: Mapping[HistoryPath, HistoryPath],
     ) -> tuple[JsonObject, ...] | None:
         """Capture the injected Gemini suffix after accepted request corrections."""
-        if self.protocol != "gemini" or not self._injected_rows:
+        if self.protocol != "gemini" or self._injected_rows == 0:
             return None
         start = len(cast(list[JsonObject], source["contents"])) - self._injected_rows
         return tuple(

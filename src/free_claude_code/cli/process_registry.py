@@ -28,7 +28,7 @@ def ensure_atexit_registered() -> None:
 
 
 def register_pid(pid: int) -> None:
-    if not pid:
+    if pid == 0:
         return
     ensure_atexit_registered()
     with _lock:
@@ -36,7 +36,7 @@ def register_pid(pid: int) -> None:
 
 
 def unregister_pid(pid: int) -> None:
-    if not pid:
+    if pid == 0:
         return
     with _lock:
         _pids.discard(pid)
@@ -44,7 +44,7 @@ def unregister_pid(pid: int) -> None:
 
 def kill_pid_tree_best_effort(pid: int) -> None:
     """Kill a tracked process and its children where the platform supports it."""
-    if not pid:
+    if pid == 0:
         return
     if os.name == "nt":
         try:

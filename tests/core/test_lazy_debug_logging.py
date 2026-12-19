@@ -118,7 +118,7 @@ async def _probe(level: str, raw: bool) -> None:
         )
         assert raw_payload.call_count == 2 * expected * raw
         assert bool(sanitize.call_count) == bool(expected)
-    if expected:
+    if expected != 0:
         payloads = [
             object_payload(object_payload(object_payload(row)["record"])["extra"])[
                 "trace_payload"

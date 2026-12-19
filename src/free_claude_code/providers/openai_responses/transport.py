@@ -557,7 +557,7 @@ class _ResponsesAttempt(TransportAttempt):
                 if (failed or context_exceeded) and group[-1][0] == upstream_event.type:
                     payload = group[-1][1]
                     continue
-                if packet := _present(presenter, group):
+                if (packet := _present(presenter, group)) is not None:
                     yield packet
             if failed:
                 raise responses_stream_failure_from_event(upstream_event.type, payload)
@@ -580,7 +580,7 @@ class _ResponsesAttempt(TransportAttempt):
         if self._presenter is None:
             return
         for group in self._tool_buffer.abandon():
-            if packet := _present(self._presenter, group):
+            if (packet := _present(self._presenter, group)) is not None:
                 yield packet
 
     @override

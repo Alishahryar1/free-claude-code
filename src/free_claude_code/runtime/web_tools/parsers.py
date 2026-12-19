@@ -84,9 +84,9 @@ class HTMLTextParser(HTMLParser):
             return
         if self._in_title:
             # An SVG <title> is an icon tooltip, not the document title.
-            if not self._svg_depth:
+            if self._svg_depth == 0:
                 self.title = f"{self.title} {text}".strip()
-        elif not self._skip_depth:
+        elif self._skip_depth == 0:
             self.text_parts.append(text)
 
 
@@ -109,5 +109,5 @@ class MetaCharsetParser(HTMLParser):
             self.charset = values["charset"].strip()
         elif values.get("http-equiv", "").strip().lower() == "content-type":
             match = _CONTENT_CHARSET.search(values.get("content", ""))
-            if match:
+            if match is not None:
                 self.charset = match.group(1)

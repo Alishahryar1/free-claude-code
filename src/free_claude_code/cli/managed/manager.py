@@ -192,7 +192,7 @@ class ManagedClaudeSessionManager:
                 else:
                     failures += 1
 
-            if failures:
+            if failures != 0:
                 raise RuntimeError(
                     f"Managed Claude session shutdown failures: {failures}."
                 )

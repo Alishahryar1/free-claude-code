@@ -130,7 +130,7 @@ class Run:
             or type(self.attempt) is not int
             or self.attempt < 1
             or not isinstance(self.sha, str)
-            or not re.fullmatch(r"[0-9a-f]{40}", self.sha)
+            or re.fullmatch(r"[0-9a-f]{40}", self.sha) is None
         ):
             raise ValueError("Invalid CI run identity")
         expected_shards(self.matrices)
@@ -227,7 +227,7 @@ def write_bundle(
 
 class GitHub:
     def __init__(self, repository: str):
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) is None:
             raise ValueError("Expected owner/repository")
         self.repository = repository
 
@@ -314,7 +314,7 @@ def prepare(run: Run, directory: Path, github: GitHub) -> int | None:
                     match = re.fullmatch(
                         re.escape(COMPLETE_PREFIX) + r"([1-9][0-9]*)", artifact["name"]
                     )
-                    if match and not artifact["expired"]:
+                    if match is not None and not artifact["expired"]:
                         candidates.append((int(match[1]), artifact["id"]))
                 for attempt, artifact_id in sorted(candidates, reverse=True):
                     try:

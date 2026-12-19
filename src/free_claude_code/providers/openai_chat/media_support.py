@@ -84,7 +84,7 @@ def without_media(body: Mapping[str, JsonValue]) -> tuple[JsonObject, int] | Non
         corrected = copy.copy(message)
         corrected["content"] = parts
         result.append(corrected)
-    if not replaced:
+    if replaced == 0:
         return None
     return {**body, "messages": result}, replaced
 

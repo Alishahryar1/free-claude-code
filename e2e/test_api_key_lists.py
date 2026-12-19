@@ -153,8 +153,10 @@ def test_warning_save_refreshes_masks_and_is_clean_then_rechecks_retained_rows(
         return tuple(
             CredentialCheck(
                 submission.key,
-                CredentialStatus.UNVERIFIED if index else CredentialStatus.VERIFIED,
-                "Verification timed out." if index else "Accepted.",
+                CredentialStatus.UNVERIFIED
+                if index != 0
+                else CredentialStatus.VERIFIED,
+                "Verification timed out." if index != 0 else "Accepted.",
                 index,
                 submission.provider_id,
             )

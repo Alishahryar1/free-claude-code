@@ -218,7 +218,7 @@ def test_fallback_sequence_uses_each_rows_selected_key(
     assert [
         token
         for index, token in enumerate(tokens)
-        if not index or token != tokens[index - 1]
+        if index == 0 or token != tokens[index - 1]
     ] == KEYS
     if failure_status == 429:
         assert tokens == (

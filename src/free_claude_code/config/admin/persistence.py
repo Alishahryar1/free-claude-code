@@ -199,7 +199,7 @@ def prepare_admin_update(
         try:
             custom_keys = resolve_credential_edit(
                 "custom:" + (custom_provider.provider_id or "new"),
-                definition.api_keys if definition else (),
+                definition.api_keys if definition is not None else (),
                 snapshot.sources["FCC_CUSTOM_PROVIDERS"].value,
                 submitted,
                 revision_key,

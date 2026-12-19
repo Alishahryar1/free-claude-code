@@ -45,7 +45,7 @@ class ThinkTagParser:
             else:
                 chunk = self._parse_inside_think()
 
-            if chunk:
+            if chunk is not None:
                 yield chunk
             elif len(self._buffer) == prev_len:
                 break

@@ -1549,8 +1549,8 @@ async def test_claude_artifact_pattern_is_portable_on_the_sdk_wire() -> None:
     regex = re.compile(
         string_payload(object_payload(object_payload(properties)["name"])["pattern"])
     )
-    assert regex.fullmatch("demo")
-    assert not regex.fullmatch("bad\U000e0001name")
+    assert regex.fullmatch("demo") is not None
+    assert regex.fullmatch("bad\U000e0001name") is None
     assert request.tools is not None
     assert request.tools[0].input_schema is not None
     assert request.tools[0].input_schema["properties"]["name"]["pattern"] == pattern

@@ -39,20 +39,20 @@ def release_paths(paths: list[str]) -> list[str]:
 def release_kind(title: str, paths: list[str]) -> str | None:
     match = PREFIX.fullmatch(title)
     released = release_paths(paths)
-    if not match and RESERVED.match(title):
+    if match is None and RESERVED.match(title) is not None:
         raise ValueError(
             "Use exactly patch: , minor: , or major: followed by a description"
         )
-    if released and not match:
+    if released and match is None:
         raise ValueError("Release changes require a patch: , minor: , or major: title")
-    if not released and match:
+    if not released and match is not None:
         raise ValueError("A non-release PR must not use a release prefix")
-    return match[1] if match else None
+    return match[1] if match is not None else None
 
 
 def next_version(previous: str, kind: str) -> str:
     match = VERSION.fullmatch(previous)
-    if not match:
+    if match is None:
         raise ValueError(f"Invalid release version: {previous}")
     major, minor, patch = map(int, match.groups())
     if kind == "major":
@@ -134,7 +134,7 @@ def main() -> int:
     args = _Arguments()
     parser.parse_args(namespace=args)
     try:
-        if args.pr_json:
+        if args.pr_json is not None:
             pr: _PullRequest = json.loads(args.pr_json.read_text(encoding="utf-8"))
             if pr["head"]["sha"] != git(
                 "rev-parse", "--verify", "--end-of-options", f"{args.head}^{{commit}}"

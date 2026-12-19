@@ -168,7 +168,9 @@ async def test_interleaved_sequences_use_their_own_latest_delivered_prefix() -> 
         right_prefix = _prefix("right extended")
         assert (await anext(right)).frames == ("right-2",)
         assert [
-            require_present(row[2]).readable_text("text") for row in opened if row[1]
+            require_present(row[2]).readable_text("text")
+            for row in opened
+            if row[1] != 0
         ] == [
             "left",
             "left extended",

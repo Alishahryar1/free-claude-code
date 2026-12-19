@@ -55,7 +55,7 @@ async def test_queued_integration_writer_does_not_block_another(
     try:
         async with update.access.read():
             first = asyncio.create_task(runtime.integrations.disconnect_vscode_chat())
-            while not update.access._waiting_writers:
+            while update.access._waiting_writers == 0:
                 await asyncio.sleep(0)
             result = await asyncio.wait_for(
                 runtime.integrations.disconnect_claude_vscode(), 1

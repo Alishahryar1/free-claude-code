@@ -129,7 +129,7 @@ def _error_texts(error: Exception) -> tuple[str, ...]:
 def _parse_cap(text: str) -> int | None:
     for pattern in _FIELD_BOUND_CAP_PATTERNS:
         match = pattern.search(text)
-        if match:
+        if match is not None:
             cap = int(match.group(1))
             if cap > 0:
                 return cap

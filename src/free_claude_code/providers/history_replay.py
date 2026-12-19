@@ -254,7 +254,10 @@ def history_retry_body(
                     break
         if invalid_id:
             value = original.get("id")
-            if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            if (
+                not isinstance(value, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]+", value) is not None
+            ):
                 continue
             corrected = "rs_" + hashlib.sha256(value.encode()).hexdigest()[:24]
             json_object(_history_child(parent, target_key))["id"] = corrected
@@ -389,7 +392,7 @@ def _rejected_record(
         r"(?:input|messages)(?:\[\d+\]|\.\d+)(?:(?:\.content|\.reasoning_details)(?:\[\d+\]|\.\d+))?",
         location,
     )
-    if match:
+    if match is not None:
         path = tuple(
             int(part) if part.isdigit() else part
             for part in (token[0] for token in re.finditer(r"[a-z_]+|\d+", match[0]))

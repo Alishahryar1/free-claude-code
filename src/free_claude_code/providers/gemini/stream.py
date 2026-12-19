@@ -327,7 +327,7 @@ class GeminiStream:
             else "refusal"
             if self._reason != "STOP"
             else "tool_use"
-            if self._tool_index
+            if self._tool_index != 0
             else "end_turn"
         )
         events.extend(

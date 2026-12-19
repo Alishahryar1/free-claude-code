@@ -34,6 +34,7 @@ def safe_discovery_failure_message(value: object) -> str:
     if isinstance(value, str) and (
         value in _FAILURE_MESSAGES.values()
         or re.fullmatch(r"The model-list request returned HTTP [1-5][0-9]{2}\.", value)
+        is not None
     ):
         return value
     return _FAILURE_MESSAGES["unknown"]

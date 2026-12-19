@@ -91,7 +91,7 @@ def _entry(document: JsonObject) -> tuple[JsonObject, JsonObject | None]:
 
 def _version(value: str) -> tuple[int, int, int] | None:
     match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", value)
-    return (int(match[1]), int(match[2]), int(match[3])) if match else None
+    return (int(match[1]), int(match[2]), int(match[3])) if match is not None else None
 
 
 def _node(
@@ -141,8 +141,9 @@ def _launch(previous: JsonObject) -> tuple[str, list[str]]:
         )
         version = installed["version"]
         package_spec = _object(_object(installed["distribution"])["npx"])["package"]
-        if not isinstance(version, str) or not re.fullmatch(
-            r"[0-9][A-Za-z0-9._-]*", version
+        if (
+            not isinstance(version, str)
+            or re.fullmatch(r"[0-9][A-Za-z0-9._-]*", version) is None
         ):
             raise SetupError(_MISSING)
         if package_spec != f"{_PACKAGE}@{version}":

@@ -247,7 +247,7 @@ class CodeService:
 
     def _discard_gate(self, session_id: str) -> None:
         gate = self._gates.get(session_id)
-        if gate is not None and not gate.users and session_id not in self._owners:
+        if gate is not None and gate.users == 0 and session_id not in self._owners:
             del self._gates[session_id]
 
     @asynccontextmanager
@@ -430,7 +430,7 @@ class CodeService:
         owner = await self._owner(session_id)
         async with self._locked(owner):
             previous = await self._store.get_run(session_id, operation_id)
-            if previous:
+            if previous is not None:
                 owner.state.check_receipt(previous, text)
                 return previous
             if expected_epoch != self.epoch:
@@ -445,7 +445,7 @@ class CodeService:
         )
         async with self._locked(owner):
             previous = await self._store.get_run(session_id, operation_id)
-            if previous:
+            if previous is not None:
                 owner.state.check_receipt(previous, text)
                 return previous
             if expected_epoch != self.epoch:
@@ -579,7 +579,7 @@ class CodeService:
             thread_id = owner.state.session.native_thread_id
             if thread_id is None:
                 async with self._locked(owner):
-                    if owner.state.run and owner.state.run.stop_requested:
+                    if owner.state.run is not None and owner.state.run.stop_requested:
                         await self._finish_locked(owner, "interrupted")
                         return
                 native = await connection.create_thread()
@@ -743,7 +743,7 @@ class CodeService:
                     )
                     self._publish_prompt(owner, expired)
         except Exception as exc:
-            if owner.state.run and owner.state.busy:
+            if owner.state.run is not None and owner.state.busy:
                 await self._fail(
                     owner,
                     owner.state.run.id,
@@ -865,12 +865,14 @@ class CodeService:
                     if owner.state.busy:
                         await self._finish_locked(
                             owner,
-                            "interrupted" if run and run.stop_requested else "failed",
+                            "interrupted"
+                            if run is not None and run.stop_requested
+                            else "failed",
                             event.message or "The Codex process ended.",
                         )
                     await self._expire_prompts_locked(owner)
         except Exception as exc:
-            if owner.state.run and owner.state.busy:
+            if owner.state.run is not None and owner.state.busy:
                 # Teardown must not wait for this native event dispatcher from inside
                 # its own callback. A separate owned job closes the connection.
                 self._job(self._fail(owner, owner.state.run.id, _error_message(exc)))
@@ -914,7 +916,7 @@ class CodeService:
                 if not owner.deleted and not owner.storage_failed:
                     await self._flush_locked(owner)
         except Exception as exc:
-            if owner.state.run:
+            if owner.state.run is not None:
                 await self._fail(owner, owner.state.run.id, _error_message(exc))
 
     async def _flush_locked(self, owner: _SessionRuntime) -> None:
@@ -1149,7 +1151,9 @@ class CodeService:
         return {
             "session_id": owner.state.session.id,
             "session": owner.state.session.model_dump(mode="json"),
-            "run": owner.state.run.model_dump(mode="json") if owner.state.run else None,
+            "run": owner.state.run.model_dump(mode="json")
+            if owner.state.run is not None
+            else None,
             "active_review_ids": list(owner.state.active_review_ids(owner.generation)),
             "version": self._version,
             "epoch": self.epoch,

@@ -52,7 +52,7 @@ class MessagingRateLimiter:
         """Start the owned worker on the current event loop."""
         if self._closed:
             raise RuntimeError("Messaging rate limiter is closed.")
-        if self._worker_task and not self._worker_task.done():
+        if self._worker_task is not None and not self._worker_task.done():
             return
         self._worker_task = asyncio.create_task(
             self._worker(), name="msg-limiter-worker"
@@ -173,7 +173,7 @@ class MessagingRateLimiter:
         cancellation: asyncio.CancelledError | None = None
         timeout_error: TimeoutError | None = None
         task = self._worker_task
-        if task and not task.done():
+        if task is not None and not task.done():
             task.cancel()
             try:
                 drain = asyncio.gather(task, return_exceptions=True)

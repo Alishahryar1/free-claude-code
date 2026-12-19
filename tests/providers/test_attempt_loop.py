@@ -215,7 +215,7 @@ async def _run(
     raised: BaseException | None = None
     try:
         plan = _plan(admission, Scripted, correction, **reporting)
-        with bind_stream_delivery(delivery) if delivery else nullcontext():
+        with bind_stream_delivery(delivery) if delivery is not None else nullcontext():
             async for output in run_attempts(plan):
                 frames.extend(output.frames)
     except Exception as error:

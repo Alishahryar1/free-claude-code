@@ -323,7 +323,7 @@ def test_workflow_owns_one_idempotent_triage_state() -> None:
 def test_release_tags_are_exact_stable_versions(tag: str, expected: str | None) -> None:
     pattern = _workflow_pattern("releaseVersionPattern")
     match = re.fullmatch(pattern, tag)
-    assert (match[1] if match else None) == expected
+    assert (match[1] if match is not None else None) == expected
 
 
 @pytest.mark.parametrize("form", ["legacy", "doctor"])

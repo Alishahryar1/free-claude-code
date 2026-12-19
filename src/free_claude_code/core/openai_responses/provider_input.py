@@ -230,7 +230,7 @@ def _assistant_items(
             if kind == "redacted_thinking"
             else None
         )
-        if record := unprotected_replay(carrier):
+        if (record := unprotected_replay(carrier)) is not None:
             items.append(
                 {
                     "id": new_reasoning_item_id(),

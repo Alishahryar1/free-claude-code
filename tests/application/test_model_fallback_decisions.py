@@ -129,7 +129,12 @@ async def _run(
         continuation: ContinuationSeed | None,
     ) -> AsyncIterator[StreamOutput]:
         outcome.opened.append(
-            (index, continuation.readable_text("text") if continuation else None)
+            (
+                index,
+                continuation.readable_text("text")
+                if continuation is not None
+                else None,
+            )
         )
         candidate = script[index]
         if candidate.at_open:
@@ -368,7 +373,9 @@ async def test_lmstudio_budget_rejection_of_a_continuation_keeps_the_seed() -> N
         async def open_candidate(
             index: int, _candidate, continuation: ContinuationSeed | None
         ):
-            seeds.append(continuation.readable_text("text") if continuation else None)
+            seeds.append(
+                continuation.readable_text("text") if continuation is not None else None
+            )
             if index == 1:
                 return lmstudio.stream_messages(
                     make_request(),

@@ -360,7 +360,7 @@ class PendingVoiceRegistry:
         if claim is None:
             return
         remaining = self._active_cancellations[claim] - 1
-        if remaining:
+        if remaining != 0:
             self._active_cancellations[claim] = remaining
         else:
             self._active_cancellations.pop(claim)

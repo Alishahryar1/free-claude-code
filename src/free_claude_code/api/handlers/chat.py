@@ -110,7 +110,11 @@ class ChatHandler:
                 context="CREATE_CHAT_ERROR",
                 request_id=request_id,
             )
-        kind = openai_error_type_for_failure(failure) if failure else "api_error"
+        kind = (
+            openai_error_type_for_failure(failure)
+            if failure is not None
+            else "api_error"
+        )
         trace_terminal_execution_error(
             wire_api="chat",
             request_id=request_id,

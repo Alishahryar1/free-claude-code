@@ -412,7 +412,7 @@ async def gemini_sse_streaming_response(
         failure = find_execution_failure(error)
         return gemini_frame(
             gemini_error_payload(
-                failure.status_code if failure else 500,
+                failure.status_code if failure is not None else 500,
                 safe_exception_message(failure or error),
             )
         )
@@ -422,8 +422,8 @@ async def gemini_sse_streaming_response(
         trace_terminal_execution_error(
             wire_api="gemini",
             request_id=request_id,
-            status_code=failure.status_code if failure else 500,
-            error_type=failure.kind.value if failure else "api_error",
+            status_code=failure.status_code if failure is not None else 500,
+            error_type=failure.kind.value if failure is not None else "api_error",
             error=error,
         )
 
@@ -449,7 +449,7 @@ async def chat_sse_streaming_response(
             openai_error_payload(
                 message=safe_exception_message(failure or error),
                 error_type=openai_error_type_for_failure(failure)
-                if failure
+                if failure is not None
                 else "api_error",
             )
         )
@@ -459,9 +459,9 @@ async def chat_sse_streaming_response(
         trace_terminal_execution_error(
             wire_api="chat",
             request_id=request_id,
-            status_code=failure.status_code if failure else 500,
+            status_code=failure.status_code if failure is not None else 500,
             error_type=openai_error_type_for_failure(failure)
-            if failure
+            if failure is not None
             else "api_error",
             error=error,
         )

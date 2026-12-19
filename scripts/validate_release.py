@@ -29,8 +29,11 @@ def validate(directory: Path, version: str) -> None:
     name = project["name"]
     if not isinstance(name, str):
         raise ValueError("Release source must declare a project name")
-    if not re.fullmatch(
-        r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version
+    if (
+        re.fullmatch(
+            r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version
+        )
+        is None
     ):
         raise ValueError("Expected a stable MAJOR.MINOR.PATCH release version")
     dynamic = project.get("dynamic")

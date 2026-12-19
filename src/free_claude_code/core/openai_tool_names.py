@@ -33,7 +33,9 @@ class OpenAIToolNameCodec:
         """Build order-independent aliases for the supplied non-empty names."""
         unique_names = {name for name in names if name}
         portable_names = {
-            name for name in unique_names if _PORTABLE_TOOL_NAME.fullmatch(name)
+            name
+            for name in unique_names
+            if _PORTABLE_TOOL_NAME.fullmatch(name) is not None
         }
         reserved = set(portable_names)
         original_to_alias: dict[str, str] = {}

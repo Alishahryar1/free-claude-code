@@ -1645,7 +1645,7 @@ def test_install_sh_rejects_exact_dsh_on_unsupported_node(
         and call != f"download:{METADATA_URL}"
         for call in posix_harness.calls()
     )
-    assert re.search(r"failed.*Preflight", result.stdout, re.IGNORECASE)
+    assert re.search(r"failed.*Preflight", result.stdout, re.IGNORECASE) is not None
 
 
 @pytest.mark.parametrize("node_version", ["22.18.0", "23.9.0", "not-a-version"])
@@ -1668,7 +1668,7 @@ def test_install_sh_rejects_incompatible_node_for_selected_dsh(
         and call != f"download:{METADATA_URL}"
         for call in posix_harness.calls()
     )
-    assert re.search(r"failed.*Preflight", result.stdout, re.IGNORECASE)
+    assert re.search(r"failed.*Preflight", result.stdout, re.IGNORECASE) is not None
 
 
 def test_install_sh_noninteractive_skips_dsh_without_node(
@@ -1805,7 +1805,10 @@ def test_install_sh_rejects_conflicting_rtk_command(
     assert "not a compatible Rust Token Killer installation" in result.stderr
     assert not any("rtk-ai/rtk" in call for call in posix_harness.calls())
     assert "fcc-server:--version" in posix_harness.calls()
-    assert re.search(r"failed.*RTK configuration", result.stdout, re.IGNORECASE)
+    assert (
+        re.search(r"failed.*RTK configuration", result.stdout, re.IGNORECASE)
+        is not None
+    )
 
 
 @pytest.mark.parametrize(
@@ -1827,7 +1830,10 @@ def test_install_sh_stops_when_rtk_setup_fails(
     assert result.returncode != 0
     assert "Free Claude Code is installed and verified." in result.stdout
     assert "fcc-server:--version" in posix_harness.calls()
-    assert re.search(r"failed.*RTK configuration", result.stdout, re.IGNORECASE)
+    assert (
+        re.search(r"failed.*RTK configuration", result.stdout, re.IGNORECASE)
+        is not None
+    )
 
 
 def test_install_sh_installs_then_updates_only_selected_agent(
@@ -5669,7 +5675,7 @@ def _assert_opencode_rtk_cleanup(
     harness: PosixHarness | PowerShellHarness, modified: bool
 ) -> None:
     native = _prepare_native_opencode_v1(harness) if modified else None
-    original = native.read_bytes() if native else None
+    original = native.read_bytes() if native is not None else None
     windows = isinstance(harness, PowerShellHarness)
     home = Path(harness.env["USERPROFILE" if windows else "HOME"])
     config = home / ".config" / "opencode"
@@ -5830,7 +5836,7 @@ def _assert_opencode_starting_late_blocks_mutation(
     assert "Close OpenCode" in result.stderr
     assert plugin.read_bytes() == contents
     assert not list(plugin.parents[1].glob("rtk-v1-*"))
-    if native:
+    if native is not None:
         assert not native.exists()
         assert not list(native.parent.glob(".opencode-*"))
 
@@ -6129,7 +6135,7 @@ def test_install_ps1_opencode_version_probe_runs_native_command(
     result = powershell_harness.run_functions(
         "Read-OpenCodeVersionOutput $env:TEST_OPENCODE"
     )
-    if exit_code:
+    if exit_code != 0:
         assert result.returncode != 0
         assert f"exit code {exit_code}" in result.stderr
     else:
@@ -6194,9 +6200,13 @@ def _assert_installer_recovers_after_verification_failure(
     assert not any(call.startswith("rtk:init") for call in harness.calls())
     assert not (home / "Desktop" / "Free Claude Code.lnk").exists()
     assert "Free Claude Code is installed and verified." not in failed.stdout
-    assert re.search(r"completed.*FCC package", failed.stdout, re.IGNORECASE)
-    assert re.search(r"failed.*FCC verification", failed.stdout, re.IGNORECASE)
-    assert re.search(r"not attempted.*RTK", failed.stdout, re.IGNORECASE)
+    assert (
+        re.search(r"completed.*FCC package", failed.stdout, re.IGNORECASE) is not None
+    )
+    assert (
+        re.search(r"failed.*FCC verification", failed.stdout, re.IGNORECASE) is not None
+    )
+    assert re.search(r"not attempted.*RTK", failed.stdout, re.IGNORECASE) is not None
     retry = next(
         line for line in failed.stdout.splitlines() if line.startswith("Retry:")
     )
@@ -6205,7 +6215,7 @@ def _assert_installer_recovers_after_verification_failure(
     assert len(logs) == 1
     first_log = logs[0].read_text(encoding="utf-8-sig")
     assert "fcc-server" in first_log
-    assert re.search(r"failed.*FCC verification", first_log, re.IGNORECASE)
+    assert re.search(r"failed.*FCC verification", first_log, re.IGNORECASE) is not None
     calls_before_retry = len(harness.calls())
 
     recovered = harness.run(*options)
@@ -6285,7 +6295,7 @@ def test_install_ps1_log_failure_preserves_installation_failure(
     assert result.returncode != 0
     output = result.stdout + result.stderr
     assert "53" in output
-    assert re.search(r"failed.*FCC package", output, re.IGNORECASE)
+    assert re.search(r"failed.*FCC package", output, re.IGNORECASE) is not None
     assert (home / ".fcc" / "logs").read_text(encoding="utf-8") == "not a directory"
 
 
@@ -6321,7 +6331,7 @@ def test_install_ps1_checks_selected_prerequisites_before_installing_uv(
     assert [
         call for call in powershell_harness.calls() if call.startswith("download:")
     ] == [f"download:{METADATA_URL}"]
-    assert re.search(r"failed.*Preflight", result.stdout, re.IGNORECASE)
+    assert re.search(r"failed.*Preflight", result.stdout, re.IGNORECASE) is not None
 
 
 def test_install_sh_log_failure_preserves_installation_failure(
@@ -6336,7 +6346,7 @@ def test_install_sh_log_failure_preserves_installation_failure(
     result = posix_harness.run(fail_step="fcc-install")
     assert result.returncode != 0
     assert "33" in result.stdout + result.stderr
-    assert re.search(r"failed.*FCC package", result.stdout, re.IGNORECASE)
+    assert re.search(r"failed.*FCC package", result.stdout, re.IGNORECASE) is not None
     assert (home / ".fcc/logs").read_text(encoding="utf-8") == "not a directory"
 
 

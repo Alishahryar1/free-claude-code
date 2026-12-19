@@ -251,8 +251,8 @@ def probe_harness(binary: str, args: tuple[str, ...]) -> dict[str, Any]:
         else:
             output = f"{output}\n{probe.stderr}"
         match = _VERSION.search(output) if isinstance(output, str) else None
-        result["version"] = match[1] if match else None
-        result["status"] = "available" if match else "unrecognized_version"
+        result["version"] = match[1] if match is not None else None
+        result["status"] = "available" if match is not None else "unrecognized_version"
     except subprocess.TimeoutExpired:
         result["status"] = "timeout"
     except OSError:
@@ -273,7 +273,7 @@ def harness_report() -> dict[str, Any]:
             raise TypeError(f"Invalid harness specification for {name}")
         args = (
             tuple(spec.compatibility_check.args)
-            if spec.compatibility_check
+            if spec.compatibility_check is not None
             else ("--version",)
         )
         result[name] = probe_harness(spec.binary_name, args)
@@ -307,8 +307,9 @@ def model_discovery_report(settings: Settings) -> dict[str, Any]:
         return unavailable
     providers = {}
     for provider_id, state in states.items():
-        if provider_id not in PROVIDER_CATALOG and not re.fullmatch(
-            r"custom_[a-f0-9]{32}", provider_id
+        if (
+            provider_id not in PROVIDER_CATALOG
+            and re.fullmatch(r"custom_[a-f0-9]{32}", provider_id) is None
         ):
             continue
         if state not in ("starting", "ready", "failed", "unavailable"):

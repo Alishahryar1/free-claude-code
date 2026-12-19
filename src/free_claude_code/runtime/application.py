@@ -393,7 +393,7 @@ class ApplicationRuntime:
             "startup": {
                 **self.provider_manager.catalog_status(),
                 "code": self._code_service.storage_status()
-                if self._code_service
+                if self._code_service is not None
                 else {"state": "disabled"},
                 "messaging": self._messaging.snapshot(),
                 "integrations": self._integrations.snapshot(),

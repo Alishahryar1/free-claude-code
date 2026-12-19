@@ -36,7 +36,7 @@ async def stream_model_candidates(
         raise RuntimeError("Generation requires a response delivery context")
     continuation: ContinuationSeed | None = None
     for index, candidate in enumerate(candidates):
-        if index:
+        if index != 0:
             # A replacement can fail before its provider opens an attempt.
             delivery.begin_attempt()
         target = candidate.target

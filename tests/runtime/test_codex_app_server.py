@@ -497,7 +497,9 @@ async def test_jsonl_large_unicode_events_can_precede_rpc_ack(tmp_path: Path) ->
         )
         await asyncio.wait_for(completed.wait(), 3)
         texts = [
-            event.item.text for event in events if event.item and event.item.complete
+            event.item.text
+            for event in events
+            if event.item is not None and event.item.complete
         ]
         assert texts == ["snow ☃ " * 16000]
     finally:

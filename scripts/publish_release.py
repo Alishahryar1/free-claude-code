@@ -57,7 +57,7 @@ def distribution_names(version: str) -> tuple[str, str]:
 
 class Publisher:
     def __init__(self, repository: str) -> None:
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) is None:
             raise ValueError("Expected owner/repository")
         self.repository = repository
 
@@ -96,7 +96,7 @@ class Publisher:
         return {release["tag_name"]: release for page in pages for release in page}
 
     def publish(self, target: str) -> None:
-        if not re.fullmatch(r"[0-9a-f]{40}", target):
+        if re.fullmatch(r"[0-9a-f]{40}", target) is None:
             raise ValueError("Release target must be a full commit SHA")
         command(["git", "fetch", "--tags", "origin", "main"])
         history = git("rev-list", "--first-parent", "origin/main").splitlines()
@@ -116,7 +116,7 @@ class Publisher:
         for line in git("show-ref", "--tags", "--dereference").splitlines():
             sha, ref = line.split()
             name = ref.removeprefix("refs/tags/").removesuffix("^{}")
-            if name.startswith("v") and VERSION.fullmatch(name[1:]):
+            if name.startswith("v") and VERSION.fullmatch(name[1:]) is not None:
                 tags[name] = sha
         previous = None
         for sha in history[history.index(target) + 1 :]:

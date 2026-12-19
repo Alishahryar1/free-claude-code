@@ -307,7 +307,7 @@ class _ResponsesChatInputBuilder:
             unsigned = unprotected_replay(encrypted)
             if unsigned is not None or not encrypted:
                 for text, _ in readable_reasoning(
-                    unsigned.native if unsigned else item
+                    unsigned.native if unsigned is not None else item
                 ):
                     _apply_reasoning_text(message, text, self._reasoning_replay)
                 continue
