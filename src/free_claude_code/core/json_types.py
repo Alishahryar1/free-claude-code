@@ -82,6 +82,13 @@ def is_wire_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
     return isinstance(value, Mapping)
 
 
+def is_wire_sequence(value: object) -> TypeGuard[Sequence[object]]:
+    """Recognize SDK arrays while keeping text and binary fields scalar."""
+    return isinstance(value, Sequence) and not isinstance(
+        value, str | bytes | bytearray
+    )
+
+
 def is_wire_list(value: object) -> TypeGuard[Sequence[object]]:
     """Read an SDK list before inspecting the shape of individual elements."""
     return isinstance(value, list)

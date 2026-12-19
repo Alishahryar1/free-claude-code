@@ -18,11 +18,11 @@ from free_claude_code.application.code_sessions.models import (
 from free_claude_code.core.json_types import JsonObject, JsonValue
 
 
-def object_value(value: object) -> JsonObject:
+def object_value(value: JsonValue) -> JsonObject:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def array_value(value: object) -> list[JsonValue]:
+def array_value(value: JsonValue) -> list[JsonValue]:
     return list(value) if isinstance(value, (list, tuple)) else []
 
 

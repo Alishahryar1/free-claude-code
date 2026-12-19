@@ -3,7 +3,6 @@
 from collections.abc import Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import TypeGuard
 
 from free_claude_code.core.history_replay import (
     ReplayRecord,
@@ -11,7 +10,12 @@ from free_claude_code.core.history_replay import (
     protected_reasoning,
     readable_reasoning,
 )
-from free_claude_code.core.json_types import JsonObject, wire_field
+from free_claude_code.core.json_types import (
+    JsonObject,
+    is_wire_mapping,
+    is_wire_sequence,
+    wire_field,
+)
 
 from .stream_output import ChatStreamOutput
 
@@ -351,9 +355,9 @@ def _reasoning_details(delta: object) -> Sequence[object]:
     details = wire_field(delta, "reasoning_details")
     if details is None:
         extra = wire_field(delta, "model_extra")
-        if isinstance(extra, Mapping):
+        if is_wire_mapping(extra):
             details = extra.get("reasoning_details")
-    return details if _is_sequence(details) else ()
+    return details if is_wire_sequence(details) else ()
 
 
 def _reasoning_detail_text(detail: object) -> str | None:
@@ -389,9 +393,3 @@ def _reasoning_detail_opaque(detail: object) -> list[str]:
         for key in keys
         if isinstance(value := wire_field(detail, key), str) and value
     ]
-
-
-def _is_sequence(value: object) -> TypeGuard[Sequence[object]]:
-    return isinstance(value, Sequence) and not isinstance(
-        value, str | bytes | bytearray
-    )

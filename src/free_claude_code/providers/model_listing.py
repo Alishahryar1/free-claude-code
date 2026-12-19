@@ -1,8 +1,7 @@
 """Provider model-list response parsing helpers."""
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import replace
-from typing import TypeIs
 
 from free_claude_code.application.model_metadata import (
     ProviderModelInfo as _ProviderModelInfo,
@@ -10,6 +9,7 @@ from free_claude_code.application.model_metadata import (
 from free_claude_code.core.json_types import (
     is_list_or_tuple,
     is_wire_mapping,
+    is_wire_sequence,
     wire_field,
 )
 from free_claude_code.core.model_capabilities import ModelInputModality
@@ -116,7 +116,7 @@ def extract_openai_model_infos(
             if values is None and exclude_missing_sequence_fields:
                 missing_sequence_field = True
                 continue
-            if not _is_sequence(values) or any(
+            if not is_wire_sequence(values) or any(
                 not isinstance(value, str) or not value.strip() for value in values
             ):
                 raise _malformed(
@@ -135,7 +135,7 @@ def extract_openai_model_infos(
             if values is None:
                 # Absent or null metadata proves nothing: keep the item listed.
                 continue
-            if not _is_sequence(values) or any(
+            if not is_wire_sequence(values) or any(
                 not isinstance(value, str) or not value.strip() for value in values
             ):
                 raise _malformed(
@@ -202,7 +202,7 @@ def extract_openai_model_infos(
         model_infos.setdefault(model_id, model_info)
         if aliases_field is not None:
             aliases = wire_field(item, aliases_field)
-            if not _is_sequence(aliases):
+            if not is_wire_sequence(aliases):
                 raise _malformed(
                     provider_name,
                     f"expected every {item_location} item to include "
@@ -237,7 +237,7 @@ def extract_tool_capable_model_infos(
             raise _malformed(provider_name, "expected every data item to include id")
 
         supported_parameters = wire_field(item, "supported_parameters")
-        if not _is_sequence(supported_parameters):
+        if not is_wire_sequence(supported_parameters):
             continue
         supported_parameter_names = {
             param for param in supported_parameters if isinstance(param, str)
@@ -299,7 +299,7 @@ def model_list_items(
     data = (
         payload if collection_field is None else wire_field(payload, collection_field)
     )
-    if not _is_sequence(data):
+    if not is_wire_sequence(data):
         location = (
             "root array"
             if collection_field is None
@@ -395,14 +395,8 @@ def _path(item: object, path: tuple[str, ...]) -> object:
     return current
 
 
-def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
-    return isinstance(value, Sequence) and not isinstance(
-        value, str | bytes | bytearray
-    )
-
-
 def _optional_string_sequence(value: object) -> tuple[str, ...] | None:
-    if value is _MISSING or value is None or not _is_sequence(value):
+    if value is _MISSING or value is None or not is_wire_sequence(value):
         return None
     strings: list[str] = []
     for item in value:
@@ -440,7 +434,7 @@ def optional_positive_int(value: object) -> int | None:
 def live_provider_context_window_consensus(item: object) -> int | None:
     """Return the common context limit across every advertised live route."""
     routes = _path(item, ("providers",))
-    if not _is_sequence(routes):
+    if not is_wire_sequence(routes):
         return None
     live_limits: list[int] = []
     for route in routes:

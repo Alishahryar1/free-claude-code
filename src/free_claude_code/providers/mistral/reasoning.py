@@ -2,9 +2,8 @@
 
 import json
 import sys
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from copy import deepcopy
-from typing import TypeGuard
 
 import openai
 from openai.types.chat.chat_completion_chunk import (
@@ -17,6 +16,7 @@ from free_claude_code.core.json_types import (
     JsonObject,
     JsonValue,
     is_wire_mapping,
+    is_wire_sequence,
     load_json_value,
     wire_field,
 )
@@ -181,7 +181,7 @@ def _content_with_prepended_thinking(
 def _content_to_mistral_text_chunks(content: object) -> list[JsonObject]:
     if isinstance(content, str):
         return [_text_chunk(content)] if content else []
-    if not _is_sequence(content):
+    if not is_wire_sequence(content):
         text = _clean_text(content)
         return [_text_chunk(text)] if text else []
 
@@ -197,7 +197,7 @@ def _content_to_mistral_text_chunks(content: object) -> list[JsonObject]:
 
 
 def _split_mistral_content(content: object) -> tuple[str | None, str | None, bool]:
-    if not _is_sequence(content):
+    if not is_wire_sequence(content):
         return None, None, False
 
     text_parts: list[str] = []
@@ -242,7 +242,7 @@ def _contains_reasoning_rejection(value: object) -> bool:
             if _contains_reasoning_rejection(item):
                 return True
         return False
-    if _is_sequence(value):
+    if is_wire_sequence(value):
         if _is_reasoning_field_path(value):
             return True
         return any(_contains_reasoning_rejection(item) for item in value)
@@ -252,7 +252,7 @@ def _contains_reasoning_rejection(value: object) -> bool:
 
 
 def _is_reasoning_field_path(value: object) -> bool:
-    if not _is_sequence(value):
+    if not is_wire_sequence(value):
         return False
     parts = [str(part).lower() for part in value]
     if any(part in _REASONING_FIELD_NAMES for part in parts):
@@ -336,7 +336,7 @@ def _chunk_reasoning(chunk: object) -> str | None:
 def _chunk_text(chunk: object) -> str:
     if isinstance(chunk, str):
         return chunk
-    if _is_sequence(chunk):
+    if is_wire_sequence(chunk):
         return "".join(_chunk_text(part) for part in chunk)
     text = wire_field(chunk, "text")
     if isinstance(text, str):
@@ -362,9 +362,3 @@ def _clean_text(value: object) -> str | None:
     if isinstance(value, str):
         return value if value else None
     return None
-
-
-def _is_sequence(value: object) -> TypeGuard[Sequence[object]]:
-    return isinstance(value, Sequence) and not isinstance(
-        value, str | bytes | bytearray
-    )

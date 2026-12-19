@@ -1,9 +1,7 @@
 """Kilo.ai model-catalog interpretation."""
 
-from collections.abc import Sequence
-
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.core.json_types import sdk_field
+from free_claude_code.core.json_types import is_wire_sequence, sdk_field
 from free_claude_code.providers.model_listing import (
     extract_tool_capable_model_infos,
     model_list_items,
@@ -45,6 +43,6 @@ def _model_id(item: object) -> str | None:
 
 
 def _string_values(value: object) -> set[str] | None:
-    if not isinstance(value, Sequence) or isinstance(value, str | bytes | bytearray):
+    if not is_wire_sequence(value):
         return None
     return {item.casefold() for item in value if isinstance(item, str)}
