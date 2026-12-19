@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal
+from typing import TypeGuard
 
 # Keep null in the type argument so helpers can infer it for ordinary JSON.
 type JsonTree[ExtraScalar] = (
@@ -67,8 +68,13 @@ def optional_string(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def is_wire_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
+    """Recognize a mapping from an SDK without assuming its keys or values are JSON."""
+    return isinstance(value, Mapping)
+
+
 def wire_field(item: object, name: str) -> object:
     """Read one field from an SDK object or an already serialized mapping."""
-    if isinstance(item, Mapping):
+    if is_wire_mapping(item):
         return item.get(name)
     return getattr(item, name, None)

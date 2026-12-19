@@ -17,7 +17,7 @@ from free_claude_code.core.diagnostics import (
     attached_upstream_error_body,
     reported_http_status,
 )
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import is_wire_mapping, load_json_value
 from free_claude_code.providers.canonical_failures import is_context_window_error_code
 
 _RATE_LIMIT_MARKERS = frozenset({"rate_limit", "rate limit", "too many requests"})
@@ -88,8 +88,7 @@ def auth_status(exc: Exception) -> int | None:
         return status if status in {401, 403} else None
     codes: list[object] = [getattr(exc, "code", None)]
     for item in _body_candidates(getattr(exc, "body", None)):
-        if isinstance(item, Mapping):
-            codes.extend((item.get("code"), item.get("type")))
+        codes.extend((item.get("code"), item.get("type")))
     for code in codes:
         if isinstance(code, str) and (
             status := anthropic_status_for_error_type(code)
@@ -112,7 +111,6 @@ def is_invalid_request(exc: Exception) -> bool:
     return any(
         isinstance(value, str) and anthropic_status_for_error_type(value.lower()) == 400
         for item in _body_candidates(getattr(exc, "body", None))
-        if isinstance(item, Mapping)
         for key in ("type", "code")
         if (value := item.get(key)) is not None
     )
@@ -132,10 +130,10 @@ def reports_context_window_exceeded(exc: Exception) -> bool:
         with suppress(Exception):
             bodies.append(getattr(response, "content", None))
     return any(
-        isinstance(item, Mapping)
-        and any(is_context_window_error_code(item.get(key)) for key in ("code", "type"))
+        is_context_window_error_code(item.get(key))
         for body in bodies
         for item in _body_candidates(body)
+        for key in ("code", "type")
     )
 
 
@@ -156,8 +154,6 @@ def error_text(exc: Exception) -> str:
 
 def _status_from_body(body: object) -> int | None:
     for item in _body_candidates(body):
-        if not isinstance(item, Mapping):
-            continue
         for key in ("status", "status_code", "code"):
             status = _coerce_status(item.get(key))
             if status is not None:
@@ -168,18 +164,23 @@ def _status_from_body(body: object) -> int | None:
     return None
 
 
-def _body_candidates(body: object) -> tuple[object, ...]:
+def error_mappings(body: object) -> tuple[Mapping[object, object], ...]:
+    """Read a structured SDK error and its optional nested error envelope."""
+    if not is_wire_mapping(body):
+        return ()
+    nested = body.get("error")
+    return (body, nested) if is_wire_mapping(nested) else (body,)
+
+
+def _body_candidates(body: object) -> tuple[Mapping[object, object], ...]:
     if isinstance(body, str):
         try:
             return _body_candidates(load_json_value(body))
         except ValueError:
-            return (body,)
+            return ()
     if isinstance(body, bytes):
         return _body_candidates(body.decode("utf-8", errors="replace"))
-    if isinstance(body, Mapping):
-        nested = body.get("error")
-        return (body, nested) if isinstance(nested, Mapping) else (body,)
-    return (body,)
+    return error_mappings(body)
 
 
 def _coerce_status(value: object) -> int | None:
@@ -190,7 +191,7 @@ def _coerce_status(value: object) -> int | None:
     return None
 
 
-def _status_from_type_fields(item: Mapping[str, object]) -> int | None:
+def _status_from_type_fields(item: Mapping[object, object]) -> int | None:
     text = " ".join(
         value.lower()
         for key in ("type", "code")

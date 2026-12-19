@@ -1,7 +1,7 @@
 """OpenAI Platform provider using the shared Responses transport."""
 
 import re
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from typing import override
 
 import httpx2
@@ -12,6 +12,7 @@ from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
+from free_claude_code.core.json_types import is_wire_mapping
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     ResponsesStreamFailure,
@@ -40,7 +41,7 @@ def _sampling_retry_body(rejection: Rejection) -> Proposal | None:
     if isinstance(error, APIStatusError) and error.status_code != 400:
         return None
     detail = error.body
-    if not isinstance(detail, Mapping):
+    if not is_wire_mapping(detail):
         return None
     param = detail.get("param")
     if not isinstance(param, str) or param not in {"temperature", "top_p"}:

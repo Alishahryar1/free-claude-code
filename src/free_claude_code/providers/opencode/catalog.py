@@ -9,6 +9,7 @@ from types import MappingProxyType
 import httpx
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.core.json_types import is_wire_mapping
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningCapability
 from free_claude_code.providers.admission import (
@@ -278,7 +279,7 @@ def _mapping(
     provider_name: str,
     location: str,
 ) -> Mapping[object, object]:
-    if isinstance(value, Mapping):
+    if is_wire_mapping(value):
         return value
     raise _catalog_error(provider_name, f"expected {location}")
 

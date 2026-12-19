@@ -4,13 +4,18 @@ import json
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any, override
+from typing import override
 
 import openai
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import JsonObject, load_json_value
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    is_wire_mapping,
+    load_json_value,
+)
 from free_claude_code.core.reasoning import (
     ReasoningEffort,
     ReasoningPolicy,
@@ -311,7 +316,9 @@ def _deduplicate_candidates(
     return tuple(result)
 
 
-def _parse_json_container(text: str) -> Mapping[Any, Any] | list[Any] | None:
+def _parse_json_container(
+    text: str,
+) -> Mapping[str, JsonValue] | list[JsonValue] | None:
     try:
         parsed = load_json_value(text)
     except json.JSONDecodeError:
@@ -319,12 +326,12 @@ def _parse_json_container(text: str) -> Mapping[Any, Any] | list[Any] | None:
     return parsed if isinstance(parsed, (Mapping, list)) else None
 
 
-def _body_error_candidates(value: Any) -> Iterator[_ErrorCandidate]:
+def _body_error_candidates(value: object) -> Iterator[_ErrorCandidate]:
     if isinstance(value, str):
         yield _ErrorCandidate(value)
         return
 
-    if isinstance(value, Mapping):
+    if is_wire_mapping(value):
         local_context = _mapping_names_reasoning_field(value)
         for key, child in value.items():
             if str(key).lower() in {"message", "detail"} and isinstance(child, str):

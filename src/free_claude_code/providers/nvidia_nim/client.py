@@ -3,7 +3,7 @@
 import json
 import re
 from collections.abc import Mapping
-from typing import Any, override
+from typing import override
 
 import openai
 
@@ -19,6 +19,7 @@ from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
     overloaded_provider_failure,
 )
+from free_claude_code.providers.failure_classification import error_mappings
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.openai_chat import (
     NO_REASONING,
@@ -130,7 +131,7 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
             return None
         if error.status_code not in (400, 500):
             return None
-        bodies = _nim_error_bodies(error)
+        bodies = error_mappings(error.body)
         if any(_is_context_window_exhaustion(body) for body in bodies):
             return context_window_exceeded_provider_failure()
         if isinstance(error, openai.BadRequestError) and any(
@@ -168,17 +169,7 @@ class NvidiaNimProvider(OpenAIChatProvider):
         )
 
 
-def _nim_error_bodies(error: Exception) -> tuple[Mapping[str, Any], ...]:
-    body = getattr(error, "body", None)
-    if not isinstance(body, Mapping):
-        return ()
-    nested = body.get("error")
-    if isinstance(nested, Mapping):
-        return body, nested
-    return (body,)
-
-
-def _is_context_window_exhaustion(body: Mapping[str, Any]) -> bool:
+def _is_context_window_exhaustion(body: Mapping[object, object]) -> bool:
     message = body.get("message")
     return (
         body.get("param") == "max_tokens"
@@ -187,7 +178,7 @@ def _is_context_window_exhaustion(body: Mapping[str, Any]) -> bool:
     )
 
 
-def _is_degraded_function(body: Mapping[str, Any]) -> bool:
+def _is_degraded_function(body: Mapping[object, object]) -> bool:
     detail = body.get("detail")
     if not isinstance(detail, str):
         return False
