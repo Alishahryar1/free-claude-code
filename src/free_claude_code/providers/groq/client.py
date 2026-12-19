@@ -136,7 +136,8 @@ class GroqChatBehavior(OpenAIChatBehavior):
         accepted = self._model_reasoning_vocabularies.get(model)
         if accepted is None:
             return body
-        return _rewrite_reasoning_effort(body, accepted) or body
+        rewritten = _rewrite_reasoning_effort(body, accepted)
+        return rewritten if rewritten is not None and len(rewritten) > 0 else body
 
     @override
     def reasoning_disable_rejected(self, error: Exception) -> bool:

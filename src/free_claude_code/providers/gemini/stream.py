@@ -279,23 +279,21 @@ class GeminiStream:
             raise conversion_failure(f"Gemini generation failed with {self._reason}")
         events: list[str] = []
         if any(part.get("thoughtSignature") for part in self._parts):
+            defaults = {
+                name: self._tool_defaults[name]
+                for part in self._parts
+                if isinstance(
+                    name := json_object(part.get("functionCall", {})).get("name"),
+                    str,
+                )
+                and name in self._tool_defaults
+                and bool(self._tool_defaults[name])
+            }
             carrier = (encode_gemini_replay if self._output is None else encode_replay)(
                 ReplayRecord(
                     self._origin,
                     {"role": "model", "parts": self._parts},
-                    tool_defaults={
-                        name: self._tool_defaults[name]
-                        for part in self._parts
-                        if isinstance(
-                            name := json_object(part.get("functionCall", {})).get(
-                                "name"
-                            ),
-                            str,
-                        )
-                        and name in self._tool_defaults
-                        and bool(self._tool_defaults[name])
-                    }
-                    or None,
+                    tool_defaults=defaults if len(defaults) > 0 else None,
                     continuation=ContinuationReplay(self._continuation_context)
                     if self._continuation_context is not None
                     else None,

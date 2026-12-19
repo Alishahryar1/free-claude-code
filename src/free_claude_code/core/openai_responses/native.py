@@ -1,6 +1,5 @@
 """Native OpenAI Responses request and event handling."""
 
-import uuid
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import cast
@@ -11,7 +10,7 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 
 from .errors import openai_error_from_failure
 from .events import canonical_position, format_response_sse_event
-from .ids import tool_item_id_for_kind
+from .ids import new_response_id, tool_item_id_for_kind
 from .models import OpenAIResponsesRequest
 from .reasoning import responses_reasoning_config, responses_reasoning_policy
 
@@ -129,23 +128,15 @@ class NativeResponsesRelay:
             raise ValueError(
                 f"Cannot synthesize failure after {self._terminal_type!r}."
             )
-        response = (
+        response: JsonObject = (
             deepcopy(self._response)
             if self._response is not None
-            else cast(
-                JsonObject,
-                {
-                    "id": self._response_id
-                    if self._response_id not in (None, "")
-                    else f"resp_{uuid.uuid4().hex}",
-                    "object": "response",
-                    "output": [],
-                },
-            )
+            else {"object": "response", "output": []}
         )
-        response["id"] = (
-            self._response_id or response.get("id") or (f"resp_{uuid.uuid4().hex}")
-        )
+        if self._response_id is not None:
+            response["id"] = self._response_id
+        elif not bool(response.get("id")):
+            response["id"] = new_response_id()
         response["model"] = self._public_model
         response["status"] = "failed"
         response["error"] = cast(JsonValue, openai_error_from_failure(failure))

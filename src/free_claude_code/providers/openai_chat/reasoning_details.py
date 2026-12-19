@@ -78,8 +78,8 @@ class StructuredReasoningStream:
         if self._group is None and (
             (output_reasoning and native_reasoning not in (None, ""))
             or any(
-                (output_reasoning and _reasoning_detail_text(detail))
-                or _reasoning_detail_opaque(detail)
+                (output_reasoning and _reasoning_detail_text(detail) is not None)
+                or len(_reasoning_detail_opaque(detail)) > 0
                 for detail in details
             )
         ):

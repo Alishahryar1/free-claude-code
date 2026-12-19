@@ -96,7 +96,9 @@ def build_responses_provider_request(
                 "name": tool_names.encode(tool.name),
                 "description": tool.description,
                 "parameters": translate_tool_schema_patterns(
-                    tool.input_schema or {"type": "object", "properties": {}}
+                    tool.input_schema
+                    if tool.input_schema is not None and len(tool.input_schema) > 0
+                    else {"type": "object", "properties": {}}
                 ),
                 "strict": False,
             }

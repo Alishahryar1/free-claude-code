@@ -170,8 +170,8 @@ class SourceRecoveryState:
             # Stream pieces are not complete replay records, so nothing is decoded.
             if any(
                 value.get("type") == "redacted_thinking"
-                or value.get("signature")
-                or value.get("extra_content")
+                or bool(value.get("signature"))
+                or bool(value.get("extra_content"))
                 for value in (block if isinstance(block, dict) else {}, delta)
             ):
                 self.unsafe_reason = "signed_thinking"
@@ -255,7 +255,7 @@ class SourceRecoveryState:
         if completed:
             self._pending_reasoning.discard(identity)
         if any(
-            part.get("annotations")
+            bool(part.get("annotations"))
             or part.get("type")
             not in ("output_text", "refusal", "reasoning_text", "summary_text")
             for field in ("content", "summary")
@@ -309,11 +309,9 @@ def _structured_output(
         return (
             config.get("responseMimeType") == "application/json"
             or text.get("mimeType") == "APPLICATION_JSON"
-            or bool(
-                config.get("responseSchema")
-                or config.get("responseJsonSchema")
-                or text.get("schema")
-            )
+            or bool(config.get("responseSchema"))
+            or bool(config.get("responseJsonSchema"))
+            or bool(text.get("schema"))
         )
     if protocol == "chat":
         extra = json_object_or_empty(body.get("extra_body"))

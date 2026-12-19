@@ -172,7 +172,11 @@ class ContinuationOverlap:
 
     def _identity(self, data: DecimalJsonObject, item: DecimalJsonObject) -> int | str:
         index = json_index(data.get("output_index", 0))
-        identity = item.get("id") or data.get("item_id") or self._ids.get(index, index)
+        identity = item.get("id")
+        if not bool(identity):
+            identity = data.get("item_id")
+        if not bool(identity):
+            identity = self._ids.get(index, index)
         if self._pending and isinstance(identity, str) and "output_index" in data:
             self._ids[index] = identity
         if isinstance(identity, (str, int)):

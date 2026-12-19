@@ -114,7 +114,9 @@ class ChatRequest(BaseModel):
                         image.get("url"), str
                     ):
                         raise ValueError("image_url requires a URL")
-            calls = message.get("tool_calls") or []
+            calls: JsonValue = message.get("tool_calls")
+            if not bool(calls):
+                calls = []
             if not isinstance(calls, list):
                 raise ValueError("tool_calls must be an array")
             for call in calls:
@@ -136,7 +138,9 @@ class ChatRequest(BaseModel):
                     )
                 ):
                     raise ValueError("Tool calls require a name and string arguments")
-            details = message.get("reasoning_details") or []
+            details: JsonValue = message.get("reasoning_details")
+            if not bool(details):
+                details = []
             if not isinstance(details, list) or any(
                 not isinstance(detail, dict) for detail in details
             ):
@@ -559,8 +563,10 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
         validate_message_fields(message)
         role = json_text(message["role"])
         if role == "tool":
-            output = message.get("content") or ""
-            if isinstance(output, list):
+            output = message.get("content")
+            if not bool(output):
+                output = ""
+            elif isinstance(output, list):
                 output = _responses_content(output, role="tool")
             items.append(
                 {

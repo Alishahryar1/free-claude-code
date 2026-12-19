@@ -66,11 +66,11 @@ class ResponsesToolCallBuffer:
         item = data.get("item")
         item = item if isinstance(item, dict) else {}
         index = data.get("output_index")
-        item_id = (
-            item.get("id")
-            or data.get("item_id")
-            or (self._indices.get(index) if isinstance(index, int) else None)
-        )
+        item_id = item.get("id")
+        if not bool(item_id):
+            item_id = data.get("item_id")
+        if not bool(item_id):
+            item_id = self._indices.get(index) if isinstance(index, int) else None
         if (
             isinstance(item_id, str)
             and (item_id in self._items or item_id in self._fingerprints)

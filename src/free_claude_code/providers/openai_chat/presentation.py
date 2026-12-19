@@ -427,9 +427,10 @@ class NativeChatStreamPresenter(_ChatPresentation):
 
     def prepare_completion(self, *, pad_empty: bool) -> Iterator[str]:
         provider_input = usage_int(self._usage_info, "prompt_tokens")
+        completion = usage_int(self._usage_info, "completion_tokens")
         self._completion = ChatCompletionSummary(
             self._finish_reason,
-            usage_int(self._usage_info, "completion_tokens") or 0,
+            completion if completion is not None else 0,
             provider_input if provider_input is not None else self._output.input_tokens,
             provider_input,
         )

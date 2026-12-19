@@ -15,7 +15,7 @@ from aiohttp.web import AppRunner, TCPSite
 from free_claude_code.application.connected_accounts import (
     ConnectedAccountLoginMode,
 )
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.providers.openai_codex import auth as openai_auth
 from free_claude_code.providers.openai_codex import login as openai_login
 from free_claude_code.providers.openai_codex.auth import (
@@ -389,12 +389,22 @@ async def test_auth_manager_rejects_invalid_credential_schema_without_crashing(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {
+            "email": "device@example.com",
+            "https://api.openai.com/profile": {"email": "other@example.com"},
+        },
+        {"https://api.openai.com/profile": {"email": "device@example.com"}},
+    ],
+)
 async def test_device_login_persists_account_and_reports_only_safe_state(
-    tmp_path: Path,
+    tmp_path: Path, claims: JsonObject
 ) -> None:
     id_token = _jwt(
         {
-            "email": "device@example.com",
+            **claims,
             "https://api.openai.com/auth": {
                 "chatgpt_account_id": "account_device",
             },

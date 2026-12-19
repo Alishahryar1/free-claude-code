@@ -7,18 +7,13 @@ from typing import Any, Literal, cast
 from .anthropic.content import streamed_tool_arguments
 from .anthropic.conversion import AnthropicToOpenAIConverter, ReasoningReplayMode
 from .anthropic.models import Message, MessagesRequest
-from .anthropic.native import NativeMessagesOptions
 from .chat_completions.request import (
     ChatRequest,
     chat_messages_body,
     chat_responses_body,
 )
 from .gemini.models import Content, GeminiRequest
-from .gemini.request import (
-    build_gemini_chat_request,
-    build_gemini_messages_request,
-    build_gemini_responses_request,
-)
+from .gemini.request import build_gemini_history
 from .history_replay import HistoryPath
 from .json_types import (
     DecimalJsonValue,
@@ -108,7 +103,6 @@ class ContinuationRequest:
         items = [deepcopy(dict(item)) for item in seed.items]
         raw_model: object = body.get("model", "continuation")
         model = str(raw_model)
-        options = NativeMessagesOptions(model, int(body.get("max_tokens") or 1))
         if seed.wire_api == "chat":
             if self.protocol == "chat":
                 return items
@@ -224,15 +218,7 @@ class ContinuationRequest:
         request = GeminiRequest.model_validate(
             {"model": model, "contents": [{"role": "model", "parts": items}]}
         )
-        if self.protocol == "chat":
-            prepared = build_gemini_chat_request(request)
-        elif self.protocol == "messages":
-            prepared = build_gemini_messages_request(request, options)
-        else:
-            prepared = build_gemini_responses_request(request, ReasoningPolicy())
-        return json_array(
-            prepared.body["input" if self.protocol == "responses" else "messages"]
-        )
+        return build_gemini_history(request, self.protocol)
 
     def sent_context(
         self,

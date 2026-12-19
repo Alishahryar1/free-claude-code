@@ -92,7 +92,7 @@ class MistralChatBehavior(OpenAIChatBehavior):
         """Retry once without Mistral reasoning fields when a model rejects them."""
         detail = extract_upstream_error_detail(error)
         if not is_mistral_reasoning_rejection(error) or "reasoning_effort" not in (
-            detail.body_text or detail.exception_text or ""
+            detail.rejection_text
         ):
             return None
         retry_body = clone_body_without_mistral_reasoning(body)

@@ -67,9 +67,7 @@ def _rejects_api_error(*statuses: int) -> Callable[[int, JsonValue], bool]:
         return (
             status in statuses
             and isinstance(payload, Mapping)
-            and bool(
-                payload.get("error") or payload.get("message") or payload.get("detail")
-            )
+            and any(payload.get(field) for field in ("error", "message", "detail"))
         )
 
     return rejects

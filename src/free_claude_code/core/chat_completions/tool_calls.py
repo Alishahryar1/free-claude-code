@@ -252,10 +252,10 @@ class ChatToolCallBuffer:
             if choice_index in self._finished:
                 raise chat_failure("Chat choice changed after completion")
             delta = dict(chat_delta(choice))
-            calls: JsonValue = delta.pop("tool_calls", None) or []
+            calls: JsonValue = delta.pop("tool_calls", None)
             if bool(delta.get("refusal")):
                 self._refused_choices.add(choice_index)
-            if choice_index in self._refused_choices:
+            if choice_index in self._refused_choices or not bool(calls):
                 calls = []
             finish = choice.get("finish_reason")
             ordinary = {**choice, "delta": delta, "finish_reason": None}

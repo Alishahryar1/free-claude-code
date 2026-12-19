@@ -364,7 +364,7 @@ class OpenAIChatTransport:
         if reasoning != DEFAULT_REASONING_POLICY:
             self._behavior.profile.apply_reasoning_to_body(body, reasoning)
         validate_history(body)
-        options = body.get("stream_options") or {}
+        options = body.get("stream_options")
         return self._run_stream(
             body,
             call,

@@ -12,6 +12,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.core.json_types import is_wire_mapping
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningCapability
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -156,7 +157,9 @@ def parse_open_code_catalog(
             if is_wire_mapping(limit)
             else None
         )
-        effective_package = model_package or provider_package or _DEFAULT_PACKAGE
+        effective_package = text_or(
+            model_package, text_or(provider_package, _DEFAULT_PACKAGE)
+        )
         route = OpenCodeModelRoute(
             selector_id=selector_id,
             upstream_model_id=upstream_model_id,

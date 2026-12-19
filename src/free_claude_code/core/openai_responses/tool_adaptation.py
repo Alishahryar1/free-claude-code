@@ -10,6 +10,7 @@ from typing import Never, cast
 import simplejson
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 
 from .errors import ResponsesConversionError
 from .ids import tool_item_id_for_kind
@@ -633,7 +634,7 @@ class ResponsesToolAdapter:
                 response["tools"] = self.restore_tools(response["tools"])
         if "tool_choice" in response:
             response["tool_choice"] = (
-                self.original.tool_choice or "auto"
+                self.original.effective_tool_choice
                 if use_original
                 else self.restore_choice(response["tool_choice"])
             )
@@ -745,7 +746,7 @@ def _definition_identity(
     return ResponsesToolIdentity(
         kind=kind,
         name=_name(source),
-        namespace=namespace or _namespace(source) or _namespace(value),
+        namespace=text_or(namespace, text_or(_namespace(source), _namespace(value))),
     )
 
 
@@ -762,7 +763,7 @@ def _namespace(value: Mapping[str, JsonValue]) -> str | None:
 
 
 def _scope(value: Mapping[str, JsonValue]) -> str | None:
-    return optional_str(value.get("call_id")) or optional_str(value.get("id"))
+    return text_or(optional_str(value.get("call_id")), optional_str(value.get("id")))
 
 
 def _canonical_number(value: str) -> int | Decimal:

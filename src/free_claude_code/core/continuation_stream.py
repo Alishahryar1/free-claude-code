@@ -221,7 +221,7 @@ class ContinuationStream:
                 and not self.handoff
                 and not self.made_progress
                 and not any(
-                    part.get("text") or part.get("functionCall")
+                    bool(part.get("text")) or bool(part.get("functionCall"))
                     for part in gemini_parts(data)
                 )
             ):
@@ -280,7 +280,7 @@ class ContinuationStream:
         return any(
             is_client_call(item)
             or any(
-                part.get("text") or part.get("refusal")
+                bool(part.get("text")) or bool(part.get("refusal"))
                 for field in ("content", "summary")
                 for part in json_objects_or_empty(item.get(field))
             )

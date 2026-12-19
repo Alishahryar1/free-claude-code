@@ -15,7 +15,7 @@ from ..history_replay import (
     protected_reasoning,
     readable_reasoning,
 )
-from ..json_types import JsonObject, JsonValue
+from ..json_types import JsonObject, JsonValue, json_array
 from ..openai_chat import (
     ChatToolResultImages,
     close_chat_tool_result_turns,
@@ -426,6 +426,14 @@ def _controls(
             if schema is not None
             else format_
         )
+
+
+def build_gemini_history(
+    request: GeminiRequest, destination: Destination
+) -> list[JsonValue]:
+    """Convert the delivered prefix without inventing new generation options."""
+    body = _build(request, destination).body
+    return json_array(body["input" if destination == "responses" else "messages"])
 
 
 def build_gemini_chat_request(request: GeminiRequest) -> GeminiPreparedRequest:

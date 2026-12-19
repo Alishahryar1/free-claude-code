@@ -181,6 +181,14 @@ async def test_access_token_provider_coalesces_concurrent_refreshes() -> None:
 
 
 @pytest.mark.asyncio
+async def test_unexpired_empty_token_is_refreshed() -> None:
+    credentials = FakeCredentials(token="", expired=False)
+    provider = _token_provider(credentials)
+    assert await provider() == "refreshed-token"
+    assert credentials.refresh_count == 1
+
+
+@pytest.mark.asyncio
 async def test_access_token_refresh_uses_the_vertex_proxy() -> None:
     credentials = FakeCredentials()
     token_provider = GoogleAccessTokenProvider(

@@ -58,6 +58,11 @@ class UpstreamErrorDetail:
     category_hint: str | None = None
     body_truncated: bool = False
 
+    @property
+    def rejection_text(self) -> str:
+        """Prefer the upstream response body when checking a rejected parameter."""
+        return text_or(self.body_text, text_or(self.exception_text, ""))
+
     def is_invalid_request(self, *, code: object = None) -> bool:
         """Recognize HTTP validation failures and explicit streamed equivalents."""
         if self.status_code is not None:

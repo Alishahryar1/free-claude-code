@@ -755,7 +755,11 @@ def build_base_request_body(
     body: JsonObject = {"model": request_data.model, "messages": messages}
 
     max_tokens = request_data.max_tokens
-    set_if_not_none(body, "max_tokens", max_tokens or default_max_tokens)
+    set_if_not_none(
+        body,
+        "max_tokens",
+        max_tokens if max_tokens not in (None, 0) else default_max_tokens,
+    )
     set_if_not_none(body, "temperature", request_data.temperature)
     set_if_not_none(body, "top_p", request_data.top_p)
 

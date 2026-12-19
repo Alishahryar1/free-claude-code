@@ -107,7 +107,7 @@ class ResponsesProviderStream:
             complete = event_type == "response.refusal.done"
             return self._refusal_text(
                 _string(data.get("item_id")),
-                _integer(data.get("content_index")) or 0,
+                _part_index(data.get("content_index")),
                 _string(data.get("refusal" if complete else "delta")),
                 complete=complete,
             )
@@ -146,7 +146,7 @@ class ResponsesProviderStream:
             _string(data.get("item_id")), _ReasoningState()
         )
         field_name = "summary" if summary else "content"
-        key = (field_name, _integer(data.get(field_name + "_index")) or 0)
+        key = (field_name, _part_index(data.get(field_name + "_index")))
         events = self._ensure_reasoning_started(state, completed=False)
         state.parts[key] = state.parts.get(key, "") + delta
         assert state.block_index is not None
@@ -432,7 +432,9 @@ def responses_stream_failure_from_event(
     if not isinstance(error, dict):
         error = data if event_type == "error" else {}
     message = error.get("message")
-    code = error.get("code") or error.get("type")
+    code = error.get("code")
+    if not bool(code):
+        code = error.get("type")
     return ResponsesStreamFailure(
         message
         if isinstance(message, str) and message != ""
@@ -446,6 +448,11 @@ def responses_stream_failure_from_event(
 
 def _string(value: object) -> str:
     return value if isinstance(value, str) else ""
+
+
+def _part_index(value: object) -> int:
+    index = _integer(value)
+    return index if index is not None else 0
 
 
 def _integer(value: object) -> int | None:

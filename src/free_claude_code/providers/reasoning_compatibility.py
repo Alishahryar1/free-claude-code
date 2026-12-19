@@ -54,7 +54,7 @@ def prepare_messages_reasoning(
     limit = request.max_tokens
     if normal_allowance:
         limit = (
-            max(limit or 0, normal_max_tokens)
+            max(limit if limit is not None else 0, normal_max_tokens)
             if normal_max_tokens is not None
             else None
         )
@@ -144,7 +144,7 @@ def _disable_rejected(error: Exception, field: tuple[str, ...]) -> bool:
     detail = extract_upstream_error_detail(error)
     if not detail.is_invalid_request(code=getattr(error, "code", None)):
         return False
-    text = detail.body_text or detail.exception_text or ""
+    text = detail.rejection_text
     try:
         payload = load_json_value(text)
     except ValueError:

@@ -28,6 +28,11 @@ class OpenAIResponsesRequest(BaseModel):
     store: bool | None = None
 
     @property
+    def effective_tool_choice(self) -> JsonValue:
+        """Echo the implicit automatic choice when constructing a public response."""
+        return self.tool_choice if bool(self.tool_choice) else "auto"
+
+    @property
     def listed_tools(self) -> Sequence[JsonObject]:
         """Read the tool list without changing omission or null on the wire."""
         return self.tools if self.tools is not None else ()

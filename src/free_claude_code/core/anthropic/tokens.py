@@ -29,7 +29,9 @@ def _image_tokens(block: object) -> int:
     """
     source = get_block_attr(block, "source")
     if is_wire_dict(source):
-        data = source.get("data") or source.get("base64") or ""
+        data = source.get("data")
+        if not bool(data):
+            data = source.get("base64")
         if isinstance(data, str) and data != "":
             return estimate_image_tokens(len(data))
     return estimate_image_tokens()
@@ -61,7 +63,7 @@ def get_token_count(
             total_tokens += estimate_text_tokens(msg.content)
         elif isinstance(msg.content, list):
             for block in msg.content:
-                b_type = get_block_attr(block, "type") or None
+                b_type = get_block_attr(block, "type")
 
                 if b_type == "text":
                     text = get_block_attr(block, "text", "")

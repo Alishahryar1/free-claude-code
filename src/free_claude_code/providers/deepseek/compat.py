@@ -83,7 +83,10 @@ def finalize_deepseek_chat_body(body: JsonObject, reasoning: ReasoningPolicy) ->
                 message.get("role") == "assistant"
                 and message.get("reasoning_content") is None
             ):
-                message["reasoning_content"] = message.get("reasoning") or ""
+                reasoning_text = message.get("reasoning")
+                message["reasoning_content"] = (
+                    reasoning_text if bool(reasoning_text) else ""
+                )
 
     _downgrade_chat_forced_tool_choice(body)
     _apply_deepseek_chat_extras(body, reasoning)

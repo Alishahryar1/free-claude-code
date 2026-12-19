@@ -8,6 +8,7 @@ from .chat_completions.response import chat_delta
 from .json_types import (
     json_index,
     json_object,
+    json_object_or_empty,
     json_objects,
     json_objects_or_empty,
     optional_string,
@@ -67,8 +68,9 @@ def call_references(frames: Iterable[str]) -> tuple[CompletedCall, ...]:
             for choice in json_objects(data.get("choices", [])):
                 delta = chat_delta(choice)
                 for call in json_objects_or_empty(delta.get("tool_calls")):
-                    function = json_object(
-                        call.get("function") or call.get("custom") or {}
+                    target = call.get("function")
+                    function = json_object_or_empty(
+                        target if bool(target) else call.get("custom")
                     )
                     if bool(function.get("name")):
                         result.append(

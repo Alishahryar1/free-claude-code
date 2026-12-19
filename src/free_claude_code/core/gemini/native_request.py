@@ -98,7 +98,11 @@ def _append(contents: list[JsonObject], role: str, parts: list[JsonObject]) -> N
 
 
 def _reasoning(item: Mapping[str, JsonValue]) -> list[JsonObject]:
-    carrier = item.get("encrypted_content") or item.get("signature") or item.get("data")
+    carrier = item.get("encrypted_content")
+    if not bool(carrier):
+        carrier = item.get("signature")
+    if not bool(carrier):
+        carrier = item.get("data")
     if bool(carrier):
         if not is_replay(carrier):
             # Foreign provider native state is never a Google thought signature.

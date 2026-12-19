@@ -142,7 +142,7 @@ class AnthropicToResponsesStream:
             "model": self._public_model,
             "output": cast(JsonValue, self._ledger.output()),
             "tools": self._request.tools if self._request.tools is not None else [],
-            "tool_choice": self._request.tool_choice or "auto",
+            "tool_choice": self._request.effective_tool_choice,
             "parallel_tool_calls": self._request.parallel_tool_calls
             if self._request.parallel_tool_calls is not None
             else True,

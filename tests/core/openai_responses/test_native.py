@@ -404,3 +404,19 @@ def test_native_relay_synthesizes_one_failed_terminal_with_public_identity() -> 
         "code": None,
     }
     assert relay.terminal_type == "response.failed"
+
+
+def test_native_failure_before_first_event_assigns_one_response_id() -> None:
+    relay = NativeResponsesRelay(public_model="gateway-model")
+    payload = relay.failure_payload(
+        ExecutionFailure(
+            kind=FailureKind.UPSTREAM,
+            status_code=502,
+            message="No events",
+            retryable=True,
+        )
+    )
+    response = object_payload(payload["response"])
+    assert relay.response_id is not None and relay.response_id.startswith("resp_")
+    assert response["id"] == relay.response_id
+    assert response["output"] == []

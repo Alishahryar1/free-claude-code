@@ -232,7 +232,7 @@ class DeliveredResponse:
             }
         parts = gemini_parts(data)
         if count_progress and any(
-            part.get("text") or part.get("functionCall") for part in parts
+            bool(part.get("text")) or bool(part.get("functionCall")) for part in parts
         ):
             self.progress += 1
         for part in parts:

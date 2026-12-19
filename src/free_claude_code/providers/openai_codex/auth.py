@@ -72,16 +72,14 @@ class _Credentials:
     ) -> _Credentials:
         access_claims = _optional_jwt_claims(access_token)
         id_claims = _jwt_claims(id_token)
-        auth_claims = _mapping_claim(
-            access_claims, "https://api.openai.com/auth"
-        ) or _mapping_claim(id_claims, "https://api.openai.com/auth")
+        auth_claims = _mapping_claim(access_claims, "https://api.openai.com/auth")
+        if len(auth_claims) == 0:
+            auth_claims = _mapping_claim(id_claims, "https://api.openai.com/auth")
         account_id = _string_claim(auth_claims, "chatgpt_account_id")
         if account_id in (None, ""):
             raise OpenAILoginError(
                 "OpenAI sign-in did not return a ChatGPT account identifier."
             )
-        profile = _mapping_claim(id_claims, "https://api.openai.com/profile")
-        email = _string_claim(id_claims, "email") or _string_claim(profile, "email")
         expires_at = _integer_claim(access_claims, "exp")
         if expires_at is None:
             expires_at = int(time.time()) + 8 * 24 * 60 * 60
@@ -90,7 +88,7 @@ class _Credentials:
             refresh_token=refresh_token,
             id_token=id_token,
             account_id=account_id,
-            email=email,
+            email=_email_claim(id_claims),
             expires_at=expires_at,
             fedramp=auth_claims.get("chatgpt_account_is_fedramp") is True,
         )
@@ -110,14 +108,12 @@ class _Credentials:
         if not isinstance(expires_at, int) or isinstance(expires_at, bool):
             raise ValueError("credential document is missing expires_at")
         id_claims = _jwt_claims(values["id_token"])
-        profile = _mapping_claim(id_claims, "https://api.openai.com/profile")
-        email = _string_claim(id_claims, "email") or _string_claim(profile, "email")
         return cls(
             access_token=values["access_token"],
             refresh_token=values["refresh_token"],
             id_token=values["id_token"],
             account_id=values["account_id"],
-            email=email if isinstance(email, str) else None,
+            email=_email_claim(id_claims),
             expires_at=expires_at,
             fedramp=payload.get("fedramp") is True,
         )
@@ -588,27 +584,28 @@ def _credentials_from_token_response(
 ) -> _Credentials:
     if not isinstance(payload, dict):
         raise OpenAILoginError("OpenAI returned an invalid token response.")
-    access_token = payload.get("access_token")
-    refresh_token = payload.get("refresh_token")
-    id_token = payload.get("id_token")
-    if previous is not None:
-        access_token = access_token or previous.access_token
-        refresh_token = refresh_token or previous.refresh_token
-        id_token = id_token or previous.id_token
-    if not (
-        isinstance(access_token, str)
-        and access_token != ""
-        and isinstance(refresh_token, str)
-        and refresh_token != ""
-        and isinstance(id_token, str)
-        and id_token != ""
-    ):
-        raise OpenAILoginError("OpenAI token response is missing credentials.")
     return _Credentials.from_tokens(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        id_token=id_token,
+        access_token=_required_token(
+            payload.get("access_token"),
+            previous.access_token if previous is not None else None,
+        ),
+        refresh_token=_required_token(
+            payload.get("refresh_token"),
+            previous.refresh_token if previous is not None else None,
+        ),
+        id_token=_required_token(
+            payload.get("id_token"), previous.id_token if previous is not None else None
+        ),
     )
+
+
+def _required_token(value: JsonValue, previous: str | None) -> str:
+    """Refresh responses may omit tokens that have not changed."""
+    if previous is not None and not bool(value):
+        return previous
+    if not isinstance(value, str) or value == "":
+        raise OpenAILoginError("OpenAI token response is missing credentials.")
+    return value
 
 
 def _jwt_claims(token: str) -> JsonObject:
@@ -638,6 +635,15 @@ def _mapping_claim(payload: JsonObject, key: str) -> JsonObject:
 def _string_claim(payload: JsonObject, key: str) -> str | None:
     value = payload.get(key)
     return value if isinstance(value, str) and value != "" else None
+
+
+def _email_claim(claims: JsonObject) -> str | None:
+    email = _string_claim(claims, "email")
+    if email is not None:
+        return email
+    return _string_claim(
+        _mapping_claim(claims, "https://api.openai.com/profile"), "email"
+    )
 
 
 def _integer_claim(payload: JsonObject, key: str) -> int | None:

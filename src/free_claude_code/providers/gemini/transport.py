@@ -213,9 +213,9 @@ class _GeminiAttempt(TransportAttempt):
                 if not isinstance(declaration, dict):
                     continue
                 name = str(declaration["name"])
-                parameters = declaration.get("parametersJsonSchema") or declaration.get(
-                    "parameters"
-                )
+                parameters = declaration.get("parametersJsonSchema")
+                if not bool(parameters):
+                    parameters = declaration.get("parameters")
                 properties = (
                     parameters.get("properties")
                     if isinstance(parameters, dict)

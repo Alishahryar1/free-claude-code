@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from free_claude_code.core.json_types import DecimalJsonValue, JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 
 from .errors import ResponsesConversionError
 from .tools import optional_str, required_str
@@ -128,10 +129,12 @@ def _merge_tool_groups(groups: list[list[JsonObject]]) -> list[JsonObject]:
                 definition["type"] = kind
                 _ = definition.pop("defer_loading", None)
                 name = required_str(definition.get("name"), "tool.name")
-                ns = (
-                    namespace
-                    or optional_str(definition.get("namespace"))
-                    or optional_str(child.get("namespace"))
+                ns = text_or(
+                    namespace,
+                    text_or(
+                        optional_str(definition.get("namespace")),
+                        optional_str(child.get("namespace")),
+                    ),
                 )
                 if ns is not None:
                     definition["namespace"] = ns

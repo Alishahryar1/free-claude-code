@@ -295,8 +295,10 @@ def history_retry_body(
                         json_array(result["messages"])[json_index(path[1])]
                     )
                     if context != "":
-                        content = assistant.get("content") or ""
-                        if not isinstance(content, str):
+                        content = assistant.get("content")
+                        if not bool(content):
+                            content = ""
+                        elif not isinstance(content, str):
                             raise TypeError("Expected text in Chat reasoning history")
                         assistant["content"] = content + "\n\n" + context
                     if not bool(parent) and replay is None:
@@ -390,7 +392,11 @@ def _rejected_record(
     error: Mapping[str, JsonValue],
     candidates: list[tuple[tuple[str | int, ...], Mapping[str, JsonValue]]],
 ) -> tuple[tuple[str | int, ...], Mapping[str, JsonValue]] | None:
-    location = str(error.get("param") or error.get("loc") or error.get("message") or "")
+    location = ""
+    for field in ("param", "loc", "message"):
+        if bool(value := error.get(field)):
+            location = str(value)
+            break
     match = re.search(
         r"(?:input|messages)(?:\[\d+\]|\.\d+)(?:(?:\.content|\.reasoning_details)(?:\[\d+\]|\.\d+))?",
         location,

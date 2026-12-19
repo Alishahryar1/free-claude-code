@@ -182,7 +182,9 @@ def _continuation_replay(value: JsonValue) -> ContinuationReplay:
         if [item.role for item in contents] not in (["user"], ["model", "user"]) or any(
             len(item.parts) == 0
             or any(
-                part.text is None or part.thought_signature or part.function_call
+                part.text is None
+                or part.thought_signature is not None
+                or part.function_call is not None
                 for part in item.parts
             )
             for item in contents
@@ -1340,7 +1342,8 @@ def _prepare_gemini_history(
             len(continuation_context) == 0
             and include
             and not any(
-                part.get("thought") or part.get("thoughtSignature") for part in kept
+                bool(part.get("thought")) or bool(part.get("thoughtSignature"))
+                for part in kept
             )
         ):
             kept.append({"text": "", "thought": True})

@@ -583,7 +583,10 @@ def _present(
     frames: list[str] = []
     for kind, value in group:
         output = presenter.feed(kind, value)
-        frames.extend((output,) if isinstance(output, str) else output or ())
+        if isinstance(output, str):
+            frames.append(output)
+        elif output is not None:
+            frames.extend(output)
     if len(frames) == 0:
         return None
     return completed_output(
