@@ -31,7 +31,9 @@ def test_chat_http_dispatch_preserves_controls_credentials_and_public_model(
 ) -> None:
     sent = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         sent.append((decode_object(request.content), dict(request.headers)))
         module = httpx if wire == "anthropic_messages" else httpx2
         return module.Response(

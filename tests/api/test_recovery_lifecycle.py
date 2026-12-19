@@ -12,7 +12,7 @@ import pytest
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.delivered_response import DeliveredResponse
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import DecimalJsonObject, JsonObject
 from tests.api.test_delivered_stream_recovery import (
     assert_completed,
     public_text,
@@ -95,7 +95,7 @@ async def test_partial_closure_with_delayed_source_frames(
 async def test_reasoning_before_continuation_text_keeps_overlap_filter(
     wire: WireProtocol, candidate: str, expected: str
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("chat", "Hello ", complete=False)
         reasoning = text_events("chat", "", complete=False)[0]
@@ -112,7 +112,7 @@ async def test_reasoning_before_continuation_text_keeps_overlap_filter(
     assert "Continue the greeting." in raw
 
 
-def refusal_events(*, mixed: bool = False):
+def refusal_events(*, mixed: bool = False) -> list[JsonObject]:
     events = text_events("responses", "lo world." if mixed else "")
     part = {"type": "refusal", "refusal": "I cannot continue that request."}
     position = 1 if mixed else 0
@@ -252,7 +252,7 @@ async def test_handoff_snapshot_matches_published_closures(
     if limited:
         original = DeliveredResponse.closing_events
 
-        def cap_during_boundary(self: DeliveredResponse):
+        def cap_during_boundary(self: DeliveredResponse) -> list[DecimalJsonObject]:
             events = original(self)
             if self.snapshot().has_calls:
                 monkeypatch.setattr(
@@ -263,7 +263,7 @@ async def test_handoff_snapshot_matches_published_closures(
 
         monkeypatch.setattr(DeliveredResponse, "closing_events", cap_during_boundary)
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if continued and len(bodies) == 1:
             return 200, text_events("responses", "Before. ", complete=False)
         events = deepcopy(tool_events("responses", '{"path":"kept"}')[:-1])

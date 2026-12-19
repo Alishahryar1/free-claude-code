@@ -112,7 +112,7 @@ async def test_client_protocol_headers_reach_upstream(streaming: bool) -> None:
 
 @pytest.mark.asyncio
 async def test_context_window_stop_reaches_the_client_as_a_stop() -> None:
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return _stream(
             messages_sse(*messages_events(stop="model_context_window_exceeded"))
         )
@@ -140,7 +140,7 @@ async def test_error_event_failure_carries_upstream_evidence(
         "error": {"type": "invalid_request_error", "message": "native evidence"},
     }
 
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return _stream(messages_sse(messages_events()[0], error))
 
     p = provider(callback)

@@ -32,7 +32,7 @@ async def test_fcc_effort_uses_shared_budget_on_every_ingress(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return _sse([{"text": "answer"}])
 
@@ -96,7 +96,7 @@ async def test_discovery_capability_drives_classifier_allowance(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(
                 200,

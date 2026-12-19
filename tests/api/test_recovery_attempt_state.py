@@ -9,7 +9,7 @@ import pytest
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from tests.api.test_delivered_stream_recovery import (
     assert_completed,
     public_text,
@@ -30,7 +30,7 @@ from tests.wire_payload import array_payload, decode_object, object_array
 async def test_empty_continuation_fails_without_compatibility_padding(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         return 200, text_events(
             protocol,
             "Hello" if len(bodies) == 1 else "",
@@ -130,7 +130,7 @@ async def test_readable_reasoning_continuation_succeeds_without_padding(
     assert len(bodies) == 2
 
 
-def rejected_history_error(protocol: str, body: JsonObject):
+def rejected_history_error(protocol: str, body: JsonObject) -> JsonObject:
     if protocol == "responses":
         index = next(
             i
@@ -165,7 +165,7 @@ def rejected_history_error(protocol: str, body: JsonObject):
 async def test_history_correction_survives_another_interruption(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 200, events_for(protocol)
         if len(bodies) > 2 and "opaque-original" in json.dumps(bodies[-1]):
@@ -220,7 +220,7 @@ async def test_removed_history_row_stays_removed_after_another_interruption() ->
         {"role": "user", "content": "greet"},
     ]
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) > 1 and "opaque-original" in json.dumps(bodies[-1]):
             return 400, rejected_history_error("responses", bodies[-1])
         return 200, text_events(

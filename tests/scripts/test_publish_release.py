@@ -22,7 +22,7 @@ def test_one_increment(kind: str, expected: str) -> None:
 
 
 @pytest.fixture(scope="session")
-def releases_template(tmp_path_factory: pytest.TempPathFactory):
+def releases_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tmp_path = tmp_path_factory.mktemp("publish-release-template")
     git(tmp_path, "init", "--template=", "-b", "main")
     write(tmp_path, "src/file.py", "base")
@@ -35,7 +35,9 @@ def releases_template(tmp_path_factory: pytest.TempPathFactory):
 
 
 @pytest.fixture
-def releases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, releases_template: Path):
+def releases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, releases_template: Path
+) -> tuple[Path, FakeRemote]:
     shutil.copytree(releases_template, tmp_path, dirs_exist_ok=True)
     monkeypatch.chdir(tmp_path)
     state = FakeRemote(tmp_path)
@@ -59,7 +61,7 @@ class Release(TypedDict):
 
 
 class FakeRemote:
-    def __init__(self, repo: Path):
+    def __init__(self, repo: Path) -> None:
         self.repo = repo
         self.releases: dict[str, Release] = {
             "v1.2.3": {
@@ -70,15 +72,15 @@ class FakeRemote:
                 "assets": [],
             }
         }
-        self.files = {}
-        self.calls = []
+        self.files: dict[tuple[str, str], bytes] = {}
+        self.calls: list[list[str]] = []
         self.fail: str | None = None
         self.builds = 0
-        self.native_builds = []
-        self.uploaded = {}
+        self.native_builds: list[str] = []
+        self.uploaded: dict[str, bytes] = {}
         self.real_command = publishing.command
 
-    def command(self, args: list[str], *, cwd: Path | None = None):
+    def command(self, args: list[str], *, cwd: Path | None = None) -> str:
         if "--repo" in args:
             args = args[: args.index("--repo")]
         self.calls.append(args)
@@ -176,13 +178,13 @@ class FakeRemote:
             raise AssertionError(args)
         return ""
 
-    def advance(self, title: str = "patch: Change", path: str = "src/file.py"):
+    def advance(self, title: str = "patch: Change", path: str = "src/file.py") -> str:
         write(self.repo, path, title)
         head = commit(self.repo, title)
         git(self.repo, "update-ref", "refs/remotes/origin/main", head)
         return head
 
-    def publisher(self):
+    def publisher(self) -> publishing.Publisher:
         return publishing.Publisher("owner/repo")
 
 
@@ -239,7 +241,7 @@ def test_stale_release_list_does_not_block_staging(
             remote.publisher().publish(head)
     listed = json.dumps([list(remote.releases.values())])
 
-    def stale_listing(args: list[str], *, cwd: Path | None = None):
+    def stale_listing(args: list[str], *, cwd: Path | None = None) -> str:
         if args[:2] == ["gh", "api"] and any(
             arg.endswith("/releases?per_page=100") for arg in args
         ):

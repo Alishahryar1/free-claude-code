@@ -68,7 +68,7 @@ async def test_retention_failure_does_not_claim_a_partial_final_snapshot(
         "free_claude_code.core.delivered_response.RECOVERY_RETENTION_BYTES", 1200
     )
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         text = "First " if continuing and len(bodies) == 1 else "x" * 2000
         return 200, text_events(protocol, text, complete=False)
 
@@ -118,7 +118,7 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
         "message": "Provider rejected the request.",
     }
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "First ", complete=False)
         events = text_events("responses", "x" * 2000)
@@ -169,7 +169,7 @@ async def test_production_cap_during_closures_does_not_count_as_new_output(
     # The production holdback releases this prefix by size before the disconnect.
     prefix = "A" * 400_000
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         return 200, text_events(
             "responses",
             prefix if len(bodies) == 1 else candidate,
@@ -270,7 +270,7 @@ async def test_annotated_part_blocks_continuation_before_its_item_snapshot(
 ) -> None:
     annotated_attempt = 2 if continuing else 1
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if continuing and len(bodies) == 1:
             return 200, text_events("responses", "First ", complete=False)
         if len(bodies) != annotated_attempt:

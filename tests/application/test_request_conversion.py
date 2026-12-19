@@ -53,7 +53,7 @@ def _stream(
 async def test_executor_converts_chat_request_once(wire: str) -> None:
     generation_calls = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         generation_calls.append(request)
         return _success()
 

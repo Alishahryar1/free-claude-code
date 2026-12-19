@@ -36,7 +36,7 @@ from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import object_payload
 
 
-def encode(protocol: str, events: Sequence[Mapping[str, JsonValue]]):
+def encode(protocol: str, events: Sequence[Mapping[str, JsonValue]]) -> bytes:
     return "".join(
         (f"event: {event['type']}\n" if protocol == "messages" else "")
         + f"data: {json.dumps(event)}\n\n"
@@ -148,7 +148,7 @@ async def test_cutoff_continues_already_released_text(
         first = GatedBody(prefix + suffix, b"")
         first.release.set()
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, GatedBody | list[JsonObject]]:
         if len(bodies) == 1:
             return 200, first
         assert first.close_count == 1

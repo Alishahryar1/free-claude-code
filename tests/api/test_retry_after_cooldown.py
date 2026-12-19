@@ -101,7 +101,9 @@ async def test_continuation_cooldown_uses_terminal_event(
     calls = []
     response_type = httpx.Response if protocol == "messages" else httpx2.Response
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         calls.append(request)
         if len(calls) == 1:
             events = text_events(protocol, "Hello", complete=False)

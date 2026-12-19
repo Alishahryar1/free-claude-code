@@ -351,7 +351,7 @@ async def test_generated_alias_with_arguments_waits_for_remaining_name_and_sourc
 ) -> None:
     original = "synthetic.invalid/name:" + "long_" * 20
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         alias = string_payload(
             object_payload(object_array(bodies[-1]["tools"])[0]["function"])["name"]
         )

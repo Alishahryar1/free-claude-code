@@ -91,7 +91,7 @@ async def test_budget_counts_readable_projection_but_not_opaque_carriers(
 ) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
             return metadata_response(1024)
         sent.append(decode_object(request.content))
@@ -138,7 +138,7 @@ async def test_correction_revalidates_the_exact_prepared_body(wire: str) -> None
     sent: list[JsonObject] = []
     inspected: list[JsonObject] = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
             return metadata_response()
         sent.append(decode_object(request.content))
@@ -184,7 +184,7 @@ async def test_local_rejection_abandons_probe_without_upstream_rejection(
     inference = 0
     checks = 0
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         nonlocal inference
         if request.method == "GET":
             return metadata_response()
@@ -236,7 +236,7 @@ async def test_internal_continuation_is_rechecked_before_another_inference() -> 
     inference = 0
     checked = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         nonlocal inference
         if request.method == "GET":
             return metadata_response(1024)
@@ -289,7 +289,7 @@ async def test_direct_and_tool_result_images_are_counted_once(
 
     monkeypatch.setattr(tokens, "estimate_image_tokens", image_cost)
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
             return metadata_response(200)
         sent.append(request)

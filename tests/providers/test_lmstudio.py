@@ -522,7 +522,7 @@ async def test_cancelling_primary_context_validation_closes_lookup(
     body = GatedBody()
     requests = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         return (
             httpx2.Response(200, stream=body)
@@ -768,7 +768,7 @@ async def test_metadata_http_policy_preserves_the_generation_client(
 ) -> None:
     requests = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if request.url.path.endswith("/api/v0/models"):
             return httpx2.Response(
@@ -820,7 +820,7 @@ async def test_metadata_failure_is_cached_without_retry_and_allows_generation(
 ) -> None:
     requests = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if not request.url.path.endswith("/api/v0/models"):
             return completion_response()
@@ -863,7 +863,7 @@ async def test_context_cache_expires_from_lookup_completion(
     now = 0.0
     calls = 0
 
-    def handler(request: object):
+    def handler(request: object) -> httpx2.Response:
         nonlocal now, calls
         calls += 1
         now += 10.0
@@ -923,7 +923,7 @@ async def test_cancelled_context_lookup_does_not_poison_other_requests(
     body = GatedBody()
     calls = 0
 
-    def handler(request: object):
+    def handler(request: object) -> httpx2.Response:
         nonlocal calls
         calls += 1
         return (
@@ -996,7 +996,7 @@ async def test_closing_validated_stream_closes_upstream_and_releases_admission(
     )
     generations = 0
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         nonlocal generations
         if request.url.path.endswith("/api/v0/models"):
             return metadata_response()
@@ -1039,7 +1039,7 @@ async def test_closing_validated_stream_closes_upstream_and_releases_admission(
 async def test_context_rejection_before_first_event_allows_fallback(wire: str) -> None:
     requests = []
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         return metadata_response(1)
 
@@ -1069,7 +1069,7 @@ async def test_context_rejection_before_first_event_allows_fallback(wire: str) -
 
 @pytest.mark.asyncio
 async def test_context_cache_belongs_to_each_provider_instance() -> None:
-    def callback(request: object):
+    def callback(request: object) -> httpx2.Response:
         return metadata_response(4096)
 
     def callback_2(request: object):

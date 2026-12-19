@@ -217,7 +217,7 @@ async def test_stopped_messages_cannot_close_another_executions_recovery(
             async for chunk in super().__aiter__():
                 yield chunk
 
-    def callback(_: object):
+    def callback(_: object) -> tuple[int, ConcurrentWire]:
         return (200, ConcurrentWire(messages_sse({"type": "message_stop"})))
 
     async with _messages_path(route, callback) as (source, _bodies, _wires, admission):

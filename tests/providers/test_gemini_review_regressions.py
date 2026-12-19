@@ -191,7 +191,7 @@ async def test_google_signature_cache_does_not_cross_credentials() -> None:
 async def test_lmstudio_counts_projected_replay_and_images(kind: str) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET":
             return metadata_response(100 if kind == "image" else 1024)
         sent.append(decode_object(request.content))

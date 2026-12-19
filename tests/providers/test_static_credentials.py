@@ -97,7 +97,9 @@ async def test_authentication_rejection_is_sent_once(
 ) -> None:
     generations = 0
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         nonlocal generations
         if request.method == "POST":
             generations += 1

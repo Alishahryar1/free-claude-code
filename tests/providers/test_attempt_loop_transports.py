@@ -12,6 +12,7 @@ import httpx
 import pytest
 from loguru import logger
 
+from free_claude_code.core.json_types import JsonValue
 from tests.provider_calls import provider_call
 from tests.wire_payload import object_payload
 
@@ -136,7 +137,7 @@ async def test_successful_request_lifecycle_traces(
 async def test_gemini_successful_request_lifecycle_traces(
     traces: list[JsonObject],
 ) -> None:
-    def callback(_request: object):
+    def callback(_request: object) -> httpx.Response:
         return gemini_sse([{"text": "ok"}])
 
     await _drain_gemini(_gemini(callback, max_attempts=2))
@@ -249,7 +250,7 @@ OFF_FIELD = {"chat": "reasoning", "messages": "thinking", "responses": "reasonin
 async def test_continuation_still_drops_a_rejected_reasoning_control(
     protocol: str,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 200, text_events(protocol, "Hello ", complete=False)
         if len(bodies) == 2:
@@ -270,7 +271,7 @@ async def test_continuation_still_drops_a_rejected_reasoning_control(
 async def test_gemini_continuation_drops_a_rejected_reasoning_control() -> None:
     bodies: list[dict[str, Any]] = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) == 1:
             partial = {

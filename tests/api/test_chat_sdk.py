@@ -46,7 +46,9 @@ READ: ChatCompletionToolParam = {
 def chat_client(protocol: str, *turns: Sequence[JsonObject]):
     sent: list[JsonObject] = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         events = turns[len(sent)]
         sent.append(decode_object(request.content))
         if protocol == "chat":

@@ -136,7 +136,7 @@ class ResponseBody(httpx2.AsyncByteStream):
             raise self.close_error
 
 
-def _chat_chunk(text: bool | int | str, *, finish_reason: str | None = None):
+def _chat_chunk(text: bool | int | str, *, finish_reason: str | None = None) -> bytes:
     return responses_sse(
         {
             "id": "chat_test",
@@ -150,7 +150,7 @@ def _chat_chunk(text: bool | int | str, *, finish_reason: str | None = None):
     ).encode()
 
 
-def _chunks(kind: str, text: str):
+def _chunks(kind: str, text: str) -> tuple[bytes, bytes]:
     if kind == "responses":
         return responses_sse(text_delta(text)).encode(), responses_sse(
             completed_event()
@@ -330,7 +330,7 @@ async def test_sdk_body_lifetime(
     if termination == "complete":
         body.read_release.set()
 
-    def handler(request: httpx2.Request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/health"):
             return httpx2.Response(200, json={"ok": True})
         return _response(body)
@@ -380,7 +380,7 @@ async def test_sdk_body_lifetime(
 async def test_cancelled_normalizer_construction_cleanup_releases_admission() -> None:
     body = ResponseBody(block_close=True)
 
-    def callback(request: object):
+    def callback(request: object) -> httpx2.Response:
         return _response(body)
 
     async with _harness("chat", callback) as (
@@ -425,7 +425,7 @@ async def test_cancelled_retry_cleanup_releases_recovery_ownership(
     healthy_body.read_release.set()
     bodies = iter((failed_body, healthy_body))
 
-    def callback(request: object):
+    def callback(request: object) -> httpx2.Response:
         return _response(next(bodies))
 
     async with _harness("chat", callback) as (
@@ -520,7 +520,7 @@ class _RejectingNormalizedStream:
     def __aiter__(self) -> Self:
         return self
 
-    async def __anext__(self):
+    async def __anext__(self) -> ChatCompletionChunk:
         chunk = await anext(self.source)
         if chunk.choices and chunk.choices[0].delta.content == "reject normalization":
             raise RetryableProviderProtocolError("invalid normalized chunk")
@@ -538,7 +538,7 @@ async def test_normalization_failure_closes_response_before_retry(
     body = ResponseBody(_chat_chunk("reject normalization"))
     requests = 0
 
-    def handler(request: object):
+    def handler(request: object) -> httpx2.Response:
         nonlocal requests
         requests += 1
         if requests == 1:
@@ -555,7 +555,7 @@ async def test_normalization_failure_closes_response_before_retry(
 
         def side_effect_2(
             stream: OpenAIStreamAdapter[ChatCompletionChunk], body: object
-        ):
+        ) -> _RejectingNormalizedStream:
             return _RejectingNormalizedStream(stream)
 
         with patch.object(
@@ -586,7 +586,7 @@ async def test_rejected_first_stopped_chunk_returns_error_and_releases_admission
     body = ResponseBody(_chat_chunk("reject normalization", finish_reason="length"))
     requests = 0
 
-    def handler(request: object):
+    def handler(request: object) -> httpx2.Response:
         nonlocal requests
         requests += 1
         if requests == 1:
@@ -605,7 +605,7 @@ async def test_rejected_first_stopped_chunk_returns_error_and_releases_admission
 
         def side_effect_2(
             stream: OpenAIStreamAdapter[ChatCompletionChunk], body: object
-        ):
+        ) -> _RejectingNormalizedStream:
             return _RejectingNormalizedStream(stream)
 
         with patch.object(
@@ -642,7 +642,7 @@ async def test_sdk_observer_runs_before_normalization_without_owning_cleanup(
     body = ResponseBody(_chat_chunk(text, finish_reason="stop"))
     seen: list[ChatCompletionChunk] = []
 
-    def callback(_: object):
+    def callback(_: object) -> httpx2.Response:
         return _response(body)
 
     async with _harness("nim", callback) as (_, client, admission):
@@ -674,7 +674,7 @@ async def test_chunk_transform_runs_before_observer_and_returns_same_event() -> 
     body = ResponseBody(_chat_chunk(0, finish_reason="stop"))
     seen = []
 
-    def transform(chunk: ChatCompletionChunk):
+    def transform(chunk: ChatCompletionChunk) -> ChatCompletionChunk:
         choice = chunk.choices[0]
         return chunk.model_copy(
             update={
@@ -688,7 +688,7 @@ async def test_chunk_transform_runs_before_observer_and_returns_same_event() -> 
             }
         )
 
-    def callback(_: object):
+    def callback(_: object) -> httpx2.Response:
         return _response(body)
 
     async with _harness("chat", callback) as (_, client, _):
@@ -719,7 +719,7 @@ async def test_chunk_transform_failure_releases_response_without_retry(
     body = ResponseBody(_chat_chunk(True))
     requests = 0
 
-    def handler(_):
+    def handler(_) -> httpx2.Response:
         nonlocal requests
         requests += 1
         return _response(body)
@@ -746,7 +746,7 @@ async def test_normalizer_construction_failure_closes_response_before_retry() ->
     bodies[1].read_release.set()
     remaining = iter(bodies)
 
-    def handler(request: object):
+    def handler(request: object) -> httpx2.Response:
         body = next(remaining)
         if body is bodies[1]:
             assert bodies[0].close_count == 1

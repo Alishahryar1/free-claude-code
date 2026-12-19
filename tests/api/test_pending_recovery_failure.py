@@ -56,7 +56,9 @@ async def test_continuation_timeout_retains_delivered_output(
         async def aclose(self) -> None:
             closed.append(True)
 
-    def reply(bodies: list[JsonObject]):
+    def reply(
+        bodies: list[JsonObject],
+    ) -> tuple[int, TimedOutStream | list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events(protocol, "Hello ", complete=False)
         return 200, TimedOutStream()

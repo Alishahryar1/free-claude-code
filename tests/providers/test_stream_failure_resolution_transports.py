@@ -103,7 +103,7 @@ async def test_continuation_failure_before_first_event_reaches_admission(
 ) -> None:
     module = httpx if protocol == "messages" else httpx2
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject] | _TimedOut]:
         if len(bodies) == 1:
             return 200, text_events(protocol, "Hello ", complete=False)
         if len(bodies) == 2:
@@ -134,7 +134,7 @@ async def test_continuation_failure_before_first_event_reaches_admission(
 async def test_messages_stop_rejected_before_acceptance_accepts_the_attempt(
     traces: list[JsonObject],
 ) -> None:
-    def reply(bodies: object):
+    def reply(bodies: object) -> tuple[int, list[JsonObject]]:
         return 200, [
             {
                 "type": "message_delta",
@@ -159,7 +159,7 @@ async def test_gemini_stop_rejected_before_acceptance_accepts_the_attempt(
 ) -> None:
     calls = 0
 
-    def reply(request: object):
+    def reply(request: object) -> httpx.Response:
         nonlocal calls
         calls += 1
         return _gemini_payloads(
@@ -199,7 +199,7 @@ async def test_gemini_inband_authentication_failure_refreshes_once(
 ) -> None:
     keys: list[str] = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         keys.append(request.headers["x-goog-api-key"])
         if len(keys) == 1:
             return _gemini_payloads({"error": {"code": 401, "message": "expired"}})
@@ -271,7 +271,7 @@ async def test_exhausted_undelivered_stream_traces(
 ) -> None:
     module = httpx if protocol == "messages" else httpx2
 
-    def reply(bodies: object):
+    def reply(bodies: object) -> tuple[int, _TimedOut]:
         return 200, _TimedOut(module)
 
     async with history_harness(protocol, reply, max_attempts=2) as (send, bodies, _):

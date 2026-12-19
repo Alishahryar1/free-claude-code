@@ -86,7 +86,9 @@ def test_skip_validator_signature_on_a_tool_call_reaches_inference(wire: str) ->
     placeholder = base64.b64encode(b"skip_thought_signature_validator").decode()
     sent = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         sent.append(request.content.decode())
         response = httpx.Response if wire == "anthropic_messages" else httpx2.Response
         return response(
@@ -163,7 +165,9 @@ def test_full_http_to_upstream_matrix_keeps_route_controls_and_credentials(
 ) -> None:
     sent = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         sent.append((decode_object(request.content), dict(request.headers)))
         response = httpx.Response if wire == "anthropic_messages" else httpx2.Response
         return response(
@@ -347,7 +351,7 @@ def test_gemini_http_fallback_keeps_one_response_across_egresses(
 def test_public_fallback_omits_hidden_unsigned_history(streaming: bool) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         sent.append(body)
         if body["model"] == "first":

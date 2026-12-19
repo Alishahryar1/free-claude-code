@@ -35,7 +35,7 @@ def test_native_root_route_and_fallback_precedence(
 ) -> None:
     sent = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         body = decode_object(request.content)
         sent.append((request.url.path, body))
         if fallback is not None and "/primary:" in request.url.path:

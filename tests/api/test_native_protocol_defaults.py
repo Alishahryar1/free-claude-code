@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
@@ -38,7 +39,7 @@ def test_signed_no_argument_call_can_be_echoed(
 ) -> None:
     sent = []
 
-    def reply(request: Request):
+    def reply(request: Request) -> httpx.Response:
         sent.append(decode_object(request.content))
         return _sse([native_part] if len(sent) == 1 else [{"text": "done"}])
 

@@ -113,7 +113,7 @@ async def test_native_gemini_classifier_preserves_reasoning_preparation(
 ) -> None:
     bodies = []
 
-    def reply(request: native_httpx.Request):
+    def reply(request: native_httpx.Request) -> native_httpx.Response:
         body = decode_object(request.content)
         bodies.append(body)
         config = body["generationConfig"]

@@ -102,7 +102,7 @@ async def test_completion_proof_survives_replay_hold_until_later_text() -> None:
 async def test_continuation_preserves_call_completed_by_terminal_snapshot(
     preceding_text: bool, snapshot_only: bool
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         tool = deepcopy(tool_events("responses", '{"path":"file"}'))
@@ -162,7 +162,7 @@ async def test_body_correction_depends_on_current_attempt_publication(
 ) -> None:
     visible = activity == "text"
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         if len(bodies) == 2:
@@ -297,7 +297,7 @@ async def test_public_transform_failure_preserves_returned_packets_and_emits_err
 async def test_terminal_only_text_uses_the_same_overlap_and_progress_rule(
     text: str,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = text_events("responses", text)
@@ -329,7 +329,7 @@ async def test_terminal_only_text_uses_the_same_overlap_and_progress_rule(
 async def test_final_only_native_state_is_checked_before_continuation_publication(
     kind: str,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = text_events("responses", "")
@@ -356,7 +356,7 @@ async def test_final_only_native_state_is_checked_before_continuation_publicatio
 
 @pytest.mark.asyncio
 async def test_filtered_snapshot_does_not_change_overlap_target_identity() -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         text = text_events("responses", "Hello world.")
@@ -437,7 +437,7 @@ async def test_shared_correction_guard_uses_public_attempt_effects(
 
     monkeypatch.setattr(RequestCorrector, "correct", correction)
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events(protocol, "Hello ", complete=False)
         if len(bodies) == 2:

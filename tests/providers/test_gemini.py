@@ -182,7 +182,7 @@ async def test_all_ingresses_use_native_gemini_and_replay_signed_parts(
             [{"text": "a later thought", "thought": True}, {"text": "a later answer"}]
         )
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/v1beta/models/test-model:streamGenerateContent"
         assert request.url.params["alt"] == "sse"
         assert request.headers["x-goog-api-key"] == "test-key"
@@ -261,7 +261,7 @@ async def test_native_signed_tool_round_trip_keeps_original_parts_and_ids(
     ]
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return _sse(parts if len(bodies) == 1 else [{"text": "complete"}])
 
@@ -359,7 +359,7 @@ async def test_prefer_off_uses_normal_allowance_without_unavailable_disable_cont
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return _sse([{"text": "verdict"}])
 
@@ -548,7 +548,7 @@ async def test_native_reasoning_uses_one_computation_control(
 ) -> None:
     bodies: list[dict[str, Any]] = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return _sse([{"text": "answer"}])
 
@@ -663,7 +663,7 @@ async def test_native_inband_error_preserves_retry_semantics_without_history_pro
 async def test_native_history_modes_share_attempt_budget_and_restore_source() -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) < 3:
             return httpx.Response(
