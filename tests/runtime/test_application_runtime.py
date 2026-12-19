@@ -18,9 +18,9 @@ from free_claude_code.config.admin.persistence import PreparedAdminUpdate
 from free_claude_code.config.api_keys import normalize_api_keys
 from free_claude_code.messaging.command_context import StopOutcome
 from free_claude_code.messaging.platforms.ports import (
-    MessagingPlatformComponents,
     MessagingStartupNotice,
 )
+from free_claude_code.messaging.workflow import MessagingWorkflow
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.credential_validation import (
     CredentialCheck,
@@ -34,8 +34,11 @@ from tests.runtime.application_support import (
     TrackingFactory,
     TrackingMessagingRuntime,
     TrackingTranscriber,
+    messaging_application,
+    messaging_startup,
     prepared_update,
     runtime_settings,
+    start_messaging,
 )
 from tests.runtime.catalog_support import CatalogProvider
 
@@ -177,11 +180,8 @@ async def test_provider_check_never_returns_unrecognized_credentials(
 
 @pytest.mark.asyncio
 async def test_stop_all_maps_messaging_outcome_to_application_count() -> None:
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
-    runtime = ApplicationRuntime(
-        manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
-    )
-    workflow = MagicMock()
+    runtime = messaging_application()
+    workflow = MagicMock(spec=MessagingWorkflow)
     workflow.stop_all_tasks = AsyncMock(
         return_value=StopOutcome(
             cancelled_count=3,
@@ -189,14 +189,14 @@ async def test_stop_all_maps_messaging_outcome_to_application_count() -> None:
             fallback_required=False,
         )
     )
-    runtime._messaging._messaging_workflow = workflow
+    await start_messaging(runtime, TrackingMessagingRuntime([]), workflow)
 
     result = await runtime.stop_all()
 
     assert result is not None
     assert result.cancelled_count == 3
     workflow.stop_all_tasks.assert_awaited_once()
-    await manager.close()
+    assert await runtime.close()
 
 
 @pytest.mark.asyncio
@@ -456,18 +456,11 @@ async def test_cancelled_credential_check_never_commits(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_close_drains_messaging_before_transcriber_and_is_idempotent() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
     transcriber = TrackingTranscriber(events)
-    runtime = ApplicationRuntime(
-        manager,
-        configuration=AsyncMock(spec=ConfigurationService),
-        transcriber=transcriber,
-    )
-    runtime._messaging._messaging_runtime = TrackingMessagingRuntime(events)
-    workflow = MagicMock()
+    runtime = messaging_application(transcriber)
+    workflow = MagicMock(spec=MessagingWorkflow)
     workflow.close = AsyncMock(side_effect=lambda: events.append("workflow.close"))
-    runtime._messaging._messaging_workflow = workflow
-    runtime._messaging._cli_manager = MagicMock()
+    await start_messaging(runtime, TrackingMessagingRuntime(events), workflow)
 
     assert runtime.is_closed is False
     assert await runtime.close() is True
@@ -480,23 +473,17 @@ async def test_close_drains_messaging_before_transcriber_and_is_idempotent() -> 
         "transcriber.close",
     ]
     assert transcriber.close_calls == 1
-    assert runtime._messaging._transcriber is None
-    assert runtime._messaging._messaging_runtime is None
-    assert runtime._messaging._messaging_workflow is None
     assert runtime.is_closed
 
 
 @pytest.mark.asyncio
 async def test_close_retains_transcriber_ownership_when_close_fails() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
     transcriber = FailingTranscriber(events)
-    runtime = ApplicationRuntime(
-        manager,
-        configuration=AsyncMock(spec=ConfigurationService),
-        transcriber=transcriber,
+    runtime = messaging_application(transcriber)
+    await start_messaging(
+        runtime, TrackingMessagingRuntime(events), MagicMock(spec=MessagingWorkflow)
     )
-    runtime._messaging._messaging_runtime = TrackingMessagingRuntime(events)
 
     assert await runtime.close() is False
 
@@ -506,29 +493,25 @@ async def test_close_retains_transcriber_ownership_when_close_fails() -> None:
         "transcriber.close",
     ]
     assert transcriber.close_calls == 1
-    assert runtime._messaging._transcriber is transcriber
-    assert runtime.is_closed is False
-    await manager.close()
+    assert not runtime.is_closed
+    assert not await runtime.close()
+    assert transcriber.close_calls == 2
+    assert events.count("messaging.close") == 1
+    await runtime.provider_manager.close()
 
 
 @pytest.mark.asyncio
 async def test_close_retries_runtime_before_closing_later_resources() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
     transcriber = TrackingTranscriber(events)
-    runtime = ApplicationRuntime(
-        manager,
-        configuration=AsyncMock(spec=ConfigurationService),
-        transcriber=transcriber,
-    )
+    runtime = messaging_application(transcriber)
     messaging = TrackingMessagingRuntime(events, fail_close_once=True)
-    runtime._messaging._messaging_runtime = messaging
+    await start_messaging(runtime, messaging, MagicMock(spec=MessagingWorkflow))
 
     assert await runtime.close() is False
 
     assert events == ["messaging.quiesce", "messaging.close"]
-    assert runtime._messaging._messaging_runtime is messaging
-    assert runtime._messaging._transcriber is transcriber
+    assert transcriber.close_calls == 0
     assert runtime.is_closed is False
 
     assert await runtime.close() is True
@@ -540,8 +523,7 @@ async def test_close_retries_runtime_before_closing_later_resources() -> None:
         "messaging.close",
         "transcriber.close",
     ]
-    assert runtime._messaging._messaging_runtime is None
-    assert runtime._messaging._transcriber is None
+    assert transcriber.close_calls == 1
     assert runtime.is_closed
 
 
@@ -570,7 +552,8 @@ async def test_close_retries_connected_account_without_reclosing_providers() -> 
     )
 
     assert await runtime.close() is False
-    assert manager._closed is True
+    with pytest.raises(ApplicationUnavailableError):
+        _ = await manager.acquire()
     assert factory.runtimes[0].cleanup_calls == 1
 
     assert await runtime.close() is True
@@ -622,12 +605,9 @@ async def test_connected_account_status_reports_cached_model_count() -> None:
 @pytest.mark.asyncio
 async def test_close_retries_workflow_close_before_closing_delivery() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
-    runtime = ApplicationRuntime(
-        manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
-    )
+    runtime = messaging_application()
     messaging = TrackingMessagingRuntime(events)
-    workflow = MagicMock()
+    workflow = MagicMock(spec=MessagingWorkflow)
     close_calls = 0
 
     async def close_workflow() -> None:
@@ -638,14 +618,11 @@ async def test_close_retries_workflow_close_before_closing_delivery() -> None:
         events.append("workflow.close")
 
     workflow.close = AsyncMock(side_effect=close_workflow)
-    runtime._messaging._messaging_runtime = messaging
-    runtime._messaging._messaging_workflow = workflow
+    await start_messaging(runtime, messaging, workflow)
 
     assert await runtime.close() is False
 
     assert events == ["messaging.quiesce"]
-    assert runtime._messaging._messaging_runtime is messaging
-    assert runtime._messaging._messaging_workflow is workflow
     assert runtime.is_closed is False
 
     assert await runtime.close() is True
@@ -662,21 +639,15 @@ async def test_close_retries_workflow_close_before_closing_delivery() -> None:
 @pytest.mark.asyncio
 async def test_close_does_not_drain_workflow_until_ingress_is_quiescent() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
-    runtime = ApplicationRuntime(
-        manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
-    )
+    runtime = messaging_application()
     messaging = TrackingMessagingRuntime(events, fail_quiesce_once=True)
-    workflow = MagicMock()
+    workflow = MagicMock(spec=MessagingWorkflow)
     workflow.close = AsyncMock(side_effect=lambda: events.append("workflow.close"))
-    runtime._messaging._messaging_runtime = messaging
-    runtime._messaging._messaging_workflow = workflow
+    await start_messaging(runtime, messaging, workflow)
 
     assert await runtime.close() is False
 
     workflow.close.assert_not_awaited()
-    assert runtime._messaging._messaging_runtime is messaging
-    assert runtime._messaging._messaging_workflow is workflow
 
     assert await runtime.close() is True
 
@@ -690,61 +661,16 @@ async def test_close_does_not_drain_workflow_until_ingress_is_quiescent() -> Non
 
 
 @pytest.mark.asyncio
-async def test_close_retries_failed_persistence_before_closing_delivery() -> None:
-    events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
-    runtime = ApplicationRuntime(
-        manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
-    )
-    messaging = TrackingMessagingRuntime(events)
-    workflow = MagicMock()
-    close_calls = 0
-
-    async def close_workflow() -> None:
-        nonlocal close_calls
-        close_calls += 1
-        if close_calls == 1:
-            raise RuntimeError("flush failed")
-        events.append("workflow.close")
-
-    workflow.close = AsyncMock(side_effect=close_workflow)
-    runtime._messaging._messaging_runtime = messaging
-    runtime._messaging._messaging_workflow = workflow
-
-    await runtime.close()
-
-    assert runtime._messaging._messaging_workflow is workflow
-    assert runtime._messaging._messaging_runtime is messaging
-    assert "messaging.close" not in events
-
-    await runtime.close()
-
-    assert events == [
-        "messaging.quiesce",
-        "messaging.quiesce",
-        "workflow.close",
-        "messaging.close",
-    ]
-    assert runtime.is_closed is True
-
-
-@pytest.mark.asyncio
 async def test_cancelled_transcriber_close_retains_ownership() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
     transcriber = CancelledTranscriber(events)
-    runtime = ApplicationRuntime(
-        manager,
-        configuration=AsyncMock(spec=ConfigurationService),
-        transcriber=transcriber,
-    )
-
-    with pytest.raises(asyncio.CancelledError):
-        await runtime._messaging.close_transcriber()
-
-    assert transcriber.close_calls == 1
-    assert runtime._messaging._transcriber is transcriber
-    await manager.close()
+    runtime = messaging_application(transcriber)
+    for attempt in (1, 2):
+        with pytest.raises(asyncio.CancelledError):
+            await runtime.close()
+        assert transcriber.close_calls == attempt
+        assert not runtime.is_closed
+    await runtime.provider_manager.close()
 
 
 @pytest.mark.asyncio
@@ -762,12 +688,10 @@ async def test_cancelled_application_close_remains_retryable() -> None:
         await runtime.close()
 
     assert runtime.is_closed is False
-    assert runtime._messaging._transcriber is transcriber
 
     await runtime.close()
 
     assert transcriber.close_calls == 2
-    assert runtime._messaging._transcriber is None
     assert runtime.is_closed
 
 
@@ -799,29 +723,23 @@ async def test_startup_failure_closes_owned_transcriber() -> None:
 @pytest.mark.asyncio
 async def test_startup_cancellation_cleans_partial_messaging_and_reraises() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
     transcriber = TrackingTranscriber(events)
-    runtime = ApplicationRuntime(
-        manager,
-        configuration=AsyncMock(spec=ConfigurationService),
-        transcriber=transcriber,
-    )
+    runtime = messaging_application(transcriber)
     messaging = TrackingMessagingRuntime(events)
+    workflow = MagicMock(spec=MessagingWorkflow)
     entered = asyncio.Event()
 
-    async def start_messaging() -> None:
-        runtime._messaging._messaging_runtime = messaging
+    async def restore() -> None:
         entered.set()
         await asyncio.Event().wait()
 
-    with patch.object(
-        runtime._messaging,
-        "_start_messaging_if_configured",
-        side_effect=start_messaging,
-    ):
-        await runtime.start()
-        await entered.wait()
-        assert await runtime.close()
+    workflow.restore = AsyncMock(side_effect=restore)
+    workflow.close = AsyncMock()
+    with patch("free_claude_code.cli.managed.ManagedClaudeSessionManager"):
+        async with messaging_startup(runtime, messaging, workflow):
+            await asyncio.wait_for(entered.wait(), 5)
+            assert await runtime.close()
+    workflow.close.assert_awaited_once()
 
     assert events == [
         "messaging.quiesce",
@@ -829,57 +747,22 @@ async def test_startup_cancellation_cleans_partial_messaging_and_reraises() -> N
         "transcriber.close",
     ]
     assert runtime.is_closed is True
-    assert runtime._messaging._messaging_runtime is None
-    assert runtime._messaging._transcriber is None
 
 
 @pytest.mark.asyncio
 async def test_public_start_retries_transient_partial_messaging_cleanup() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(
-        runtime_settings("nvidia_nim/model").model_copy(
-            update={"messaging_platform": "telegram"}
-        )
-    )
-    runtime = ApplicationRuntime(
-        manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
-    )
+    runtime = messaging_application()
     messaging = TrackingMessagingRuntime(events, fail_quiesce_once=True)
-    workflow = MagicMock()
-    workflow.close = AsyncMock(side_effect=lambda: events.append("workflow.close"))
-    cli_manager = MagicMock()
-    components = MessagingPlatformComponents(
-        name="tracking",
-        runtime=messaging,
-        outbound=MagicMock(),
-    )
+    workflow = MagicMock(spec=MessagingWorkflow)
     startup_failure = RuntimeError("partial messaging startup failed")
-
-    async def fail_after_publication(
-        published: MessagingPlatformComponents,
-    ) -> None:
-        assert published is components
-        runtime._messaging._messaging_runtime = messaging
-        runtime._messaging._messaging_workflow = workflow
-        runtime._messaging._cli_manager = cli_manager
-        raise startup_failure
-
-    with (
-        patch.object(manager, "start_model_list_refresh"),
-        patch(
-            "free_claude_code.runtime.messaging_service.messaging_platform_factory.create_messaging_components",
-            return_value=components,
-        ),
-        patch.object(
-            runtime._messaging,
-            "_start_messaging_workflow",
-            side_effect=fail_after_publication,
-        ),
-    ):
-        await runtime.start()
-        with pytest.raises(RuntimeError, match="cleanup incomplete") as raised:
-            await asyncio.gather(*runtime._messaging._startup_tasks)
-        assert runtime._messaging._messaging_state == "failed"
+    workflow.restore = AsyncMock(side_effect=startup_failure)
+    workflow.close = AsyncMock(side_effect=lambda: events.append("workflow.close"))
+    with patch("free_claude_code.cli.managed.ManagedClaudeSessionManager"):
+        async with messaging_startup(runtime, messaging, workflow) as service:
+            with pytest.raises(RuntimeError, match="cleanup incomplete") as raised:
+                await asyncio.gather(*service._startup_tasks)
+            assert service.snapshot()["state"] == "failed"
         assert await runtime.close() is True
 
     assert raised.value.__cause__ is startup_failure
@@ -890,9 +773,7 @@ async def test_public_start_retries_transient_partial_messaging_cleanup() -> Non
         "messaging.close",
     ]
     workflow.close.assert_awaited_once()
-    assert runtime._messaging._messaging_runtime is None
-    assert runtime._messaging._messaging_workflow is None
-    assert runtime._messaging._cli_manager is None
+    assert await runtime.stop_all() is None
     assert runtime.is_closed is True
 
 
@@ -901,64 +782,28 @@ async def test_public_start_retains_persistently_unclean_partial_messaging_graph
     None
 ):
     events: list[str] = []
-    manager = ProviderRuntimeManager(
-        runtime_settings("nvidia_nim/model").model_copy(
-            update={"messaging_platform": "telegram"}
-        )
-    )
     transcriber = TrackingTranscriber(events)
-    runtime = ApplicationRuntime(
-        manager,
-        configuration=AsyncMock(spec=ConfigurationService),
-        transcriber=transcriber,
-    )
+    runtime = messaging_application(transcriber)
     messaging = PersistentlyFailingMessagingRuntime(events)
-    workflow = MagicMock()
-    workflow.close = AsyncMock(side_effect=lambda: events.append("workflow.close"))
-    cli_manager = MagicMock()
-    components = MessagingPlatformComponents(
-        name="tracking",
-        runtime=messaging,
-        outbound=MagicMock(),
-    )
+    workflow = MagicMock(spec=MessagingWorkflow)
     startup_failure = RuntimeError("partial messaging startup failed")
-
-    async def fail_after_publication(
-        published: MessagingPlatformComponents,
-    ) -> None:
-        assert published is components
-        runtime._messaging._messaging_runtime = messaging
-        runtime._messaging._messaging_workflow = workflow
-        runtime._messaging._cli_manager = cli_manager
-        raise startup_failure
-
-    with (
-        patch.object(manager, "start_model_list_refresh"),
-        patch(
-            "free_claude_code.runtime.messaging_service.messaging_platform_factory.create_messaging_components",
-            return_value=components,
-        ),
-        patch.object(
-            runtime._messaging,
-            "_start_messaging_workflow",
-            side_effect=fail_after_publication,
-        ),
-    ):
-        await runtime.start()
-        with pytest.raises(RuntimeError, match="cleanup incomplete") as raised:
-            await asyncio.gather(*runtime._messaging._startup_tasks)
-        assert runtime._messaging._messaging_state == "failed"
-        assert await runtime.close() is False
+    workflow.restore = AsyncMock(side_effect=startup_failure)
+    workflow.close = AsyncMock(side_effect=lambda: events.append("workflow.close"))
+    with patch("free_claude_code.cli.managed.ManagedClaudeSessionManager"):
+        async with messaging_startup(runtime, messaging, workflow) as service:
+            with pytest.raises(RuntimeError, match="cleanup incomplete") as raised:
+                await asyncio.gather(*service._startup_tasks)
+            assert service.snapshot()["state"] == "failed"
+        with patch.object(
+            runtime.provider_manager, "close", wraps=runtime.provider_manager.close
+        ) as close_providers:
+            assert not await runtime.close()
+            close_providers.assert_not_called()
 
     assert raised.value.__cause__ is startup_failure
     assert events == ["messaging.quiesce", "messaging.quiesce"]
     workflow.close.assert_not_awaited()
     assert transcriber.close_calls == 0
-    assert runtime._messaging._messaging_runtime is messaging
-    assert runtime._messaging._messaging_workflow is workflow
-    assert runtime._messaging._cli_manager is cli_manager
-    assert runtime._messaging._transcriber is transcriber
-    assert runtime._provider_manager_closed is False
     assert runtime.is_closed is False
 
     messaging.fail_quiesce = False
@@ -977,76 +822,39 @@ async def test_public_start_retains_persistently_unclean_partial_messaging_graph
 
 @pytest.mark.asyncio
 async def test_messaging_start_failure_is_nonfatal_after_complete_cleanup() -> None:
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
-    runtime = ApplicationRuntime(
-        manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
-    )
-
-    with (
-        patch(
-            "free_claude_code.runtime.messaging_service.messaging_platform_factory.create_messaging_components",
-            side_effect=RuntimeError("messaging unavailable"),
-        ),
-        patch.object(
-            runtime._messaging, "close_delivery", AsyncMock(return_value=True)
-        ),
-    ):
-        await runtime._messaging._start_messaging_if_configured()
-
-    await manager.close()
-
-
-@pytest.mark.asyncio
-async def test_messaging_start_failure_fails_closed_when_cleanup_is_incomplete() -> (
-    None
-):
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
-    runtime = ApplicationRuntime(
-        manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
-    )
-
-    with (
-        patch(
-            "free_claude_code.runtime.messaging_service.messaging_platform_factory.create_messaging_components",
-            side_effect=RuntimeError("messaging unavailable"),
-        ),
-        patch.object(
-            runtime._messaging, "close_delivery", AsyncMock(return_value=False)
-        ),
-        pytest.raises(RuntimeError, match="cleanup incomplete") as exc_info,
-    ):
-        await runtime._messaging._start_messaging_if_configured()
-
-    assert isinstance(exc_info.value.__cause__, RuntimeError)
-    await manager.close()
+    runtime = messaging_application()
+    workflow = MagicMock(spec=MessagingWorkflow)
+    workflow.restore = AsyncMock(side_effect=RuntimeError("messaging unavailable"))
+    workflow.close = AsyncMock()
+    events: list[str] = []
+    with patch("free_claude_code.cli.managed.ManagedClaudeSessionManager"):
+        async with messaging_startup(
+            runtime, TrackingMessagingRuntime(events), workflow
+        ) as service:
+            await asyncio.gather(*service._startup_tasks)
+            assert service.snapshot()["state"] == "failed"
+            workflow.close.assert_awaited_once()
+    assert events == ["messaging.quiesce", "messaging.close"]
+    assert await runtime.close()
 
 
 @pytest.mark.asyncio
 async def test_composition_records_runtime_before_workspace_setup() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
-    runtime = ApplicationRuntime(
-        manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
-    )
+    runtime = messaging_application()
     messaging = TrackingMessagingRuntime(events)
-    components = MessagingPlatformComponents(
-        name="tracking",
-        runtime=messaging,
-        outbound=MagicMock(),
-    )
-
-    with (
-        patch(
-            "free_claude_code.runtime.messaging_service.os.makedirs",
-            side_effect=OSError("workspace failed"),
-        ),
-        pytest.raises(OSError, match="workspace failed"),
-    ):
-        await runtime._messaging._start_messaging_workflow(components)
-
-    assert runtime._messaging._messaging_runtime is messaging
-
-    await runtime.close()
+    workflow = MagicMock(spec=MessagingWorkflow)
+    workflow.restore = AsyncMock()
+    with patch(
+        "free_claude_code.runtime.messaging_service.os.makedirs",
+        side_effect=OSError("workspace failed"),
+    ) as makedirs:
+        async with messaging_startup(runtime, messaging, workflow) as service:
+            await service.wait_background_tasks()
+            makedirs.assert_called_once()
+            assert service.snapshot()["state"] == "failed"
+            workflow.restore.assert_not_awaited()
+    assert await runtime.close()
 
     assert events == ["messaging.quiesce", "messaging.close"]
     assert runtime.is_closed is True
@@ -1055,22 +863,13 @@ async def test_composition_records_runtime_before_workspace_setup() -> None:
 @pytest.mark.asyncio
 async def test_composition_publishes_startup_notice_after_runtime_and_repair() -> None:
     events: list[str] = []
-    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
-    runtime = ApplicationRuntime(
-        manager, configuration=AsyncMock(spec=ConfigurationService), transcriber=None
-    )
+    runtime = messaging_application()
     messaging = TrackingMessagingRuntime(events)
     notice = MessagingStartupNotice(
         chat_id="chat",
         transport_label="test transport",
     )
-    components = MessagingPlatformComponents(
-        name="tracking",
-        runtime=messaging,
-        outbound=MagicMock(),
-        startup_notice=notice,
-    )
-    workflow = MagicMock()
+    workflow = MagicMock(spec=MessagingWorkflow)
     workflow.handle_message = AsyncMock()
     workflow.restore = AsyncMock(side_effect=lambda: events.append("workflow.restore"))
     workflow.repair_restored_statuses = AsyncMock(
@@ -1082,21 +881,14 @@ async def test_composition_publishes_startup_notice_after_runtime_and_repair() -
 
     workflow.publish_startup_notice = AsyncMock(side_effect=side_effect_2)
     workflow.close = AsyncMock()
-    cli_manager = MagicMock()
-
-    with (
-        patch(
-            "free_claude_code.cli.managed.ManagedClaudeSessionManager",
-            return_value=cli_manager,
-        ) as manager_constructor,
-        patch.object(runtime._messaging, "_messaging_store", AsyncMock()),
-        patch(
-            "free_claude_code.messaging.workflow.MessagingWorkflow",
-            return_value=workflow,
-        ),
-    ):
-        runtime.http_started()
-        await runtime._messaging._start_messaging_workflow(components)
+    with patch(
+        "free_claude_code.cli.managed.ManagedClaudeSessionManager"
+    ) as manager_constructor:
+        async with messaging_startup(
+            runtime, messaging, workflow, notice=notice
+        ) as service:
+            await service.wait_background_tasks()
+            assert service.snapshot()["state"] == "ready"
 
     assert events == [
         "workflow.restore",

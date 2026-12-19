@@ -570,9 +570,7 @@ async def test_startup_partial_import_preserves_links_scopes_and_code(
 ) -> None:
     from free_claude_code.application.code_sessions.models import CodeSession
     from free_claude_code.config.settings import Settings
-    from free_claude_code.runtime.application import ApplicationRuntime
-    from free_claude_code.runtime.configuration import ConfigurationService
-    from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+    from free_claude_code.runtime.messaging_service import MessagingService
 
     code = SQLiteCodeStore(storage.database)
     await code.start()
@@ -611,28 +609,33 @@ async def test_startup_partial_import_preserves_links_scopes_and_code(
             }
         )
     )
-    manager = ProviderRuntimeManager(
-        Settings().model_copy(
-            update={
-                "messaging_platform": platform,
-                "max_message_log_entries_per_chat": 2,
-            }
-        )
+    settings = Settings().model_copy(
+        update={"messaging_platform": platform, "max_message_log_entries_per_chat": 2}
     )
-    runtime = ApplicationRuntime(
-        manager,
-        configuration=AsyncMock(spec=ConfigurationService),
-        transcriber=None,
+    messaging = MessagingService(
+        settings=lambda: settings,
         database=storage.database,
+        http_ready=asyncio.Event(),
+        is_draining=lambda: False,
+        transcriber=None,
+        transcriber_factory=None,
     )
     try:
-        with patch(
-            "free_claude_code.runtime.messaging_service.messaging_state_dir_path",
-            return_value=str(tmp_path),
+        with (
+            patch(
+                "free_claude_code.runtime.messaging_service.messaging_state_dir_path",
+                return_value=str(tmp_path),
+            ),
+            patch(
+                "free_claude_code.runtime.messaging_service.messaging_platform_factory.create_messaging_components",
+                return_value=None,
+            ),
         ):
-            await runtime._messaging._initialize_messaging_storage()
-        assert runtime._messaging._messaging_storage_error is None
-        assert runtime._messaging._messaging_warning not in (None, "")
+            messaging.start()
+            await messaging.wait_background_tasks()
+        snapshot = messaging.snapshot()
+        assert snapshot["state"] == "disabled"
+        assert snapshot["warning"] not in (None, "")
         assert (await storage.load_conversation_snapshot()).trees == {
             valid.identity: valid,
             inactive.identity: inactive,
@@ -654,7 +657,6 @@ async def test_startup_partial_import_preserves_links_scopes_and_code(
             == []
         )
     finally:
-        await manager.close()
         await code.close()
 
 

@@ -1,14 +1,26 @@
 """Application runtime collaborators and prepared configuration changes."""
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import override
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from free_claude_code.config.admin.persistence import PreparedAdminUpdate
 from free_claude_code.config.loader import ManagedConfigSnapshot, settings_from_env
 from free_claude_code.config.settings import Settings
-from free_claude_code.messaging.platforms.ports import InboundMessageHandler
+from free_claude_code.messaging.platforms.ports import (
+    InboundMessageHandler,
+    MessagingPlatformComponents,
+    MessagingStartupNotice,
+)
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.runtime import ProviderRuntime
+from free_claude_code.runtime.application import ApplicationRuntime
+from free_claude_code.runtime.configuration import ConfigurationService
+from free_claude_code.runtime.messaging_service import MessagingService
+from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from free_claude_code.runtime.sqlite_database import SQLiteDatabase
 
 
 class TrackingRuntime(ProviderRuntime):
@@ -116,3 +128,76 @@ def prepared_update(
         path=tmp_path / ".env",
         expected=ManagedConfigSnapshot(settings, {}, {}, {}, tmp_path / ".env"),
     )
+
+
+def messaging_manager() -> ProviderRuntimeManager:
+    settings = runtime_settings("nvidia_nim/model").model_copy(
+        update={"messaging_platform": "telegram"}
+    )
+    return ProviderRuntimeManager(settings)
+
+
+def messaging_application(
+    transcriber: TrackingTranscriber | None = None,
+) -> ApplicationRuntime:
+    return ApplicationRuntime(
+        messaging_manager(),
+        configuration=AsyncMock(spec=ConfigurationService),
+        transcriber=transcriber,
+        database=MagicMock(spec_set=SQLiteDatabase),
+    )
+
+
+@asynccontextmanager
+async def messaging_startup(
+    runtime: ApplicationRuntime,
+    messaging: TrackingMessagingRuntime,
+    workflow: MagicMock,
+    *,
+    notice: MessagingStartupNotice | None = None,
+) -> AsyncGenerator[MessagingService]:
+    """Run the application's actual background startup with local platform and storage doubles."""
+    components = MessagingPlatformComponents(
+        name="tracking", runtime=messaging, outbound=MagicMock(), startup_notice=notice
+    )
+    with (
+        patch.object(runtime.provider_manager, "start_model_list_refresh"),
+        patch.object(runtime.integrations, "start"),
+        patch("free_claude_code.runtime.application.remove_retired_chat_history"),
+        patch(
+            "free_claude_code.runtime.messaging_import.import_legacy", return_value=None
+        ),
+        patch(
+            "free_claude_code.runtime.messaging_sqlite.SQLiteMessagingStore",
+            autospec=True,
+        ),
+        patch(
+            "free_claude_code.runtime.messaging_service.messaging_platform_factory.create_messaging_components",
+            return_value=components,
+        ),
+        patch(
+            "free_claude_code.messaging.workflow.MessagingWorkflow",
+            return_value=workflow,
+        ),
+        patch.object(
+            MessagingService, "start", autospec=True, side_effect=MessagingService.start
+        ) as start,
+    ):
+        await runtime.start()
+        runtime.http_started()
+        start.assert_called_once()
+        service: MessagingService = start.call_args.args[0]
+        yield service
+
+
+async def start_messaging(
+    runtime: ApplicationRuntime,
+    messaging: TrackingMessagingRuntime,
+    workflow: MagicMock,
+) -> None:
+    with patch("free_claude_code.cli.managed.ManagedClaudeSessionManager"):
+        async with messaging_startup(runtime, messaging, workflow) as service:
+            await service.wait_background_tasks()
+            assert service.snapshot()["state"] == "ready"
+    assert messaging.events == ["messaging.start"]
+    messaging.events.clear()

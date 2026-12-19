@@ -5,6 +5,7 @@ import pytest
 
 from free_claude_code.application.code_sessions import CodeService
 from free_claude_code.application.errors import ApplicationUnavailableError
+from free_claude_code.messaging.workflow import MessagingWorkflow
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
@@ -14,6 +15,7 @@ from tests.runtime.application_support import (
     TrackingMessagingRuntime,
     TrackingTranscriber,
     runtime_settings,
+    start_messaging,
 )
 
 
@@ -85,7 +87,10 @@ async def test_failed_messaging_drain_retains_shared_dependencies_until_retry() 
     events = []
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
-        runtime_settings("nvidia_nim/model"), runtime_factory=factory
+        runtime_settings("nvidia_nim/model").model_copy(
+            update={"messaging_platform": "telegram"}
+        ),
+        runtime_factory=factory,
     )
     code = MagicMock(spec_set=CodeService)
     database = MagicMock(spec_set=SQLiteDatabase)
@@ -99,8 +104,10 @@ async def test_failed_messaging_drain_retains_shared_dependencies_until_retry() 
         database=database,
         code_service=code,
     )
-    runtime._messaging._messaging_runtime = TrackingMessagingRuntime(
-        events, fail_quiesce_once=True
+    await start_messaging(
+        runtime,
+        TrackingMessagingRuntime(events, fail_quiesce_once=True),
+        MagicMock(spec=MessagingWorkflow),
     )
     try:
         assert not await runtime.close()
