@@ -1,10 +1,10 @@
 """Anthropic error types and envelopes."""
 
 from collections.abc import Mapping
-from typing import Any
 
 from free_claude_code.core.diagnostics import redact_sensitive_error_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import JsonObject
 
 _ANTHROPIC_ERROR_STATUS_CODES = {
     "invalid_request_error": 400,
@@ -58,16 +58,16 @@ def anthropic_error_payload(
     message: str,
     request_id: str | None = None,
     error_code: str | None = None,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Return one Anthropic-compatible JSON error envelope."""
-    error: dict[str, Any] = {
+    error: JsonObject = {
         "type": error_type,
         "message": redact_sensitive_error_text(message),
     }
-    if error_code:
+    if error_code not in (None, ""):
         error["details"] = {"error_code": error_code}
-    payload: dict[str, Any] = {"type": "error", "error": error}
-    if request_id:
+    payload: JsonObject = {"type": "error", "error": error}
+    if request_id not in (None, ""):
         payload["request_id"] = request_id
     return payload
 
@@ -76,7 +76,7 @@ def anthropic_failure_payload(
     failure: ExecutionFailure,
     *,
     request_id: str | None = None,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Serialize a canonical execution failure as an Anthropic JSON error."""
     return anthropic_error_payload(
         error_type=anthropic_error_type_for_failure(failure),
@@ -119,7 +119,7 @@ def anthropic_failure_from_error(error: Mapping[str, object]) -> ExecutionFailur
         kind,
         status,
         redact_sensitive_error_text(message)
-        if isinstance(message, str) and message
+        if isinstance(message, str) and message != ""
         else "Messages upstream returned an error.",
         status == 429 or status >= 500,
     )

@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import is_wire_mapping
 
 type ProviderFailureOverride = Callable[[Exception], ExecutionFailure | None]
 """A provider hook that maps its own raw failures before generic classification."""
@@ -49,9 +50,9 @@ def reports_context_window_incomplete(
     if event_type != "response.incomplete":
         return False
     response = payload.get("response")
-    if not isinstance(response, Mapping):
+    if not is_wire_mapping(response):
         return False
     details = response.get("incomplete_details")
-    return isinstance(details, Mapping) and is_context_window_finish_reason(
+    return is_wire_mapping(details) and is_context_window_finish_reason(
         details.get("reason")
     )

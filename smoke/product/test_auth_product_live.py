@@ -16,7 +16,7 @@ def test_api_bearer_auth_contract_e2e(
     home = tmp_path / "home"
     env_file = home / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=1\n"
         "PROXY_AUTH_ENABLED=true\n"
         f'ANTHROPIC_AUTH_TOKEN="{token}"\n',

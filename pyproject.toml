@@ -102,7 +102,10 @@ dev = [
     "pytest>=9.1.1,<9.2",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
-    "pyrefly==1.5.0",
+    "pyrefly==1.6.0.dev5",
+    # Type-check the desktop adapter on Linux with the same dependencies.
+    "pystray>=0.19.5; sys_platform == 'linux'",
+    "Pillow>=13.0.0; sys_platform == 'linux'",
     "ruff>=0.17.5",
     "pytest-xdist>=3.8.0",
     "pytest-playwright>=0.10.0",
@@ -172,7 +175,10 @@ markers = [
 ]
 
 [tool.pyrefly]
-preset = "strict"
+preset = "all"
+baseline = "pyrefly_baseline.json"
+baseline-matching-mode = "column-ordered"
+baseline-format = "minimal"
 min-severity = "warn"
 enabled-ignores = []
 python-version = "3.14"
@@ -185,14 +191,4 @@ ignore-missing-imports = [
     "transformers.**",
     "librosa",
     "librosa.**",
-    "pystray",
-    "pystray.**",
-    "PIL",
-    "PIL.**",
 ]
-
-[tool.pyrefly.errors]
-explicit-any-use = "error"
-no-any-return = "error"
-unknown-return-type = "error"
-unknown-attribute-type = "error"

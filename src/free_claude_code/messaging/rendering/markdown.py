@@ -18,9 +18,9 @@ class _ListFrame(TypedDict):
 _LINK_URL_SPECIAL = frozenset("\\)")
 _STRONG_MARKERS = frozenset({"strong_open", "strong_close"})
 
-_MD = MarkdownIt("commonmark", {"html": False, "breaks": False})
-_MD.enable("strikethrough")
-_MD.enable("table")
+_MD = MarkdownIt("commonmark", {"html": False, "breaks": False}).enable(
+    ["strikethrough", "table"]
+)
 
 
 def _escape_chars(text: str, chars: frozenset[str]) -> str:
@@ -39,7 +39,7 @@ def _render_inline_table_plain(children: list[Token]) -> str:
             out.append(tok.content)
         elif tok.type in {"softbreak", "hardbreak"}:
             out.append(" ")
-        elif tok.type == "image" and tok.content:
+        elif tok.type == "image" and tok.content != "":
             out.append(tok.content)
     return "".join(out)
 
@@ -74,7 +74,7 @@ class MarkdownDialect:
     def format_status(self, emoji: str, label: str, suffix: str | None = None) -> str:
         """Format a status line: emoji, bold label and optional suffix."""
         base = f"{emoji} {self.bold(label)}"
-        if suffix:
+        if suffix not in (None, ""):
             return f"{base} {self.escape(suffix)}"
         return base
 
@@ -116,21 +116,21 @@ class MarkdownDialect:
                 # Telegram rejects unescaped reserved characters anywhere in it.
                 src = _attr(tok, "src")
                 url = self.escape(src) if self.escape_urls else src
-                alt = tok.content or ""
-                if alt:
+                alt = tok.content
+                if alt != "":
                     out.append(
                         f"{self.escape(alt)} {self.escape('(')}{url}{self.escape(')')}"
                     )
                 else:
                     out.append(url)
             else:
-                out.append(self.escape(tok.content or ""))
+                out.append(self.escape(tok.content))
             i += 1
         return "".join(out)
 
     def render(self, text: str) -> str:
         """Render common Markdown into this dialect."""
-        if not text:
+        if text == "":
             return ""
 
         text = normalize_gfm_tables(text)
@@ -164,8 +164,8 @@ class MarkdownDialect:
             elif t == "bullet_list_open":
                 list_stack.append({"type": "bullet", "index": 1})
             elif t == "bullet_list_close":
-                if list_stack:
-                    list_stack.pop()
+                if len(list_stack) > 0:
+                    _ = list_stack.pop()
                 out.append("\n")
             elif t == "ordered_list_open":
                 start = 1
@@ -177,11 +177,11 @@ class MarkdownDialect:
                         start = 1
                 list_stack.append({"type": "ordered", "index": start})
             elif t == "ordered_list_close":
-                if list_stack:
-                    list_stack.pop()
+                if len(list_stack) > 0:
+                    _ = list_stack.pop()
                 out.append("\n")
             elif t == "list_item_open":
-                if list_stack:
+                if len(list_stack) > 0:
                     top = list_stack[-1]
                     if top["type"] == "bullet":
                         pending_prefix = f"{self.escape('-')} "
@@ -196,7 +196,7 @@ class MarkdownDialect:
                 blockquote_level = max(0, blockquote_level - 1)
                 out.append("\n")
             elif t == "table_open":
-                if pending_prefix:
+                if pending_prefix not in (None, ""):
                     out.append(apply_blockquote(pending_prefix.rstrip()))
                     out.append("\n")
                     pending_prefix = None
@@ -227,9 +227,9 @@ class MarkdownDialect:
                         in_cell = True
                         cell_parts = []
                     elif tt == "inline" and in_cell:
-                        cell_parts.append(
-                            _render_inline_table_plain(tokens[j].children or [])
-                        )
+                        children = tokens[j].children
+                        if children is not None:
+                            cell_parts.append(_render_inline_table_plain(children))
                     elif tt in {"th_close", "td_close"} and in_cell:
                         cell = " ".join(cell_parts).strip()
                         current_row.append(cell)
@@ -243,7 +243,7 @@ class MarkdownDialect:
                         break
                     j += 1
 
-                if rows:
+                if len(rows) > 0:
                     col_count = max((len(r) for r in rows), default=0)
                     norm_rows: list[list[str]] = []
                     for r in rows:
@@ -288,7 +288,7 @@ class MarkdownDialect:
                 out.append(f"```\n{code}\n```")
                 out.append("\n")
             elif t == "inline":
-                children = tok.children or []
+                children = tok.children if tok.children is not None else []
                 if in_heading:
                     # Nested bold would close the heading's own bold early.
                     inner = self._render_inline(
@@ -297,13 +297,13 @@ class MarkdownDialect:
                     rendered = f"{self.strong}{inner}{self.strong}"
                 else:
                     rendered = self._render_inline(children)
-                if pending_prefix:
+                if pending_prefix not in (None, ""):
                     rendered = pending_prefix + rendered
                     pending_prefix = None
                 rendered = apply_blockquote(rendered)
                 out.append(rendered)
             else:
-                if tok.content:
+                if tok.content != "":
                     out.append(self.escape(tok.content))
             i += 1
 

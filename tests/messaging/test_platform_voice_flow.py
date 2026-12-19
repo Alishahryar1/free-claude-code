@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -14,10 +14,13 @@ from free_claude_code.messaging.platforms.voice_flow import (
     audio_suffix_from_metadata,
     is_audio_metadata,
 )
+from free_claude_code.messaging.trees import QueueDecision
 from free_claude_code.messaging.trees.runtime import MessageTree
 from free_claude_code.messaging.voice import PendingVoiceClaim, Transcriber
 from free_claude_code.messaging.workflow import MessagingWorkflow
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 from tests.fixture_types import IncomingMessageFactory
+from tests.messaging.doubles import MockCliManager, MockMessagingStore, MockPlatform
 
 VOICE_SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
@@ -61,7 +64,7 @@ def _request(
     message_id: str = "voice",
 ) -> VoiceNoteRequest:
     async def default_download_to(path: Path) -> None:
-        path.write_bytes(b"voice")
+        _ = path.write_bytes(b"voice")
 
     return VoiceNoteRequest(
         platform="telegram",
@@ -75,8 +78,8 @@ def _request(
         status_parse_mode="MarkdownV2",
         message_thread_id="thread",
         reply_to_message_id="reply",
-        download_to=download_to or default_download_to,
-        reply_text=reply_text or AsyncMock(),
+        download_to=download_to if download_to is not None else default_download_to,
+        reply_text=reply_text if reply_text is not None else AsyncMock(),
     )
 
 
@@ -90,7 +93,7 @@ async def test_voice_flow_success_builds_incoming_message() -> None:
 
     async def download_to(path: Path) -> None:
         downloaded_paths.append(path)
-        path.write_bytes(b"voice")
+        _ = path.write_bytes(b"voice")
 
     handled = await flow.handle(
         _request(download_to=download_to),
@@ -121,7 +124,7 @@ async def test_voice_flow_success_builds_incoming_message() -> None:
     assert incoming.status_message_id == "status"
     transcriber.run.assert_awaited_once()
     assert transcriber.paths == downloaded_paths
-    assert downloaded_paths and not downloaded_paths[0].exists()
+    assert len(downloaded_paths) > 0 and not downloaded_paths[0].exists()
 
 
 @pytest.mark.asyncio
@@ -198,7 +201,7 @@ async def test_voice_flow_cancel_during_status_delivery_prevents_transcription()
     handler = AsyncMock()
     queue_delete = AsyncMock()
 
-    async def send_status(*_args, **_kwargs) -> str:
+    async def send_status(*_args: object, **_kwargs: object) -> str:
         status_send_started.set()
         await release_status_send.wait()
         return "status"
@@ -225,9 +228,7 @@ async def test_voice_flow_cancel_during_status_delivery_prevents_transcription()
     finally:
         release_status_send.set()
         if not handle_task.done():
-            handle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await handle_task
+            await cancel_and_assert_cancelled(handle_task)
 
     transcriber.run.assert_not_awaited()
     handler.assert_not_awaited()
@@ -244,7 +245,7 @@ async def test_voice_flow_cancel_during_status_delivery_suppresses_late_failure(
     reply_text = AsyncMock()
     handler = AsyncMock()
 
-    async def fail_status_send(*_args, **_kwargs) -> str:
+    async def fail_status_send(*_args: object, **_kwargs: object) -> str:
         status_send_started.set()
         await release_status_send.wait()
         raise RuntimeError("late status failure")
@@ -267,9 +268,7 @@ async def test_voice_flow_cancel_during_status_delivery_suppresses_late_failure(
     finally:
         release_status_send.set()
         if not handle_task.done():
-            handle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await handle_task
+            await cancel_and_assert_cancelled(handle_task)
 
     transcriber.run.assert_not_awaited()
     handler.assert_not_awaited()
@@ -311,9 +310,7 @@ async def test_voice_flow_cancel_during_transcription_suppresses_late_failure() 
     finally:
         release_transcription.set()
         if not handle_task.done():
-            handle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await handle_task
+            await cancel_and_assert_cancelled(handle_task)
 
     handler.assert_not_awaited()
     reply_text.assert_not_awaited()
@@ -322,9 +319,9 @@ async def test_voice_flow_cancel_during_transcription_suppresses_late_failure() 
 
 @pytest.mark.asyncio
 async def test_reply_stop_status_survives_late_transcription_success(
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     flow, transcriber = _flow()
@@ -386,7 +383,7 @@ async def test_voice_flow_cancel_during_handoff_stops_and_drains_handler() -> No
     release_handler = asyncio.Event()
     queue_delete = AsyncMock()
 
-    async def handler(_incoming) -> None:
+    async def handler(_incoming: IncomingMessage) -> None:
         handler_started.set()
         try:
             await asyncio.Event().wait()
@@ -420,9 +417,7 @@ async def test_voice_flow_cancel_during_handoff_stops_and_drains_handler() -> No
     finally:
         release_handler.set()
         if not handle_task.done():
-            handle_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await handle_task
+            await cancel_and_assert_cancelled(handle_task)
 
     queue_delete.assert_not_awaited()
 
@@ -433,7 +428,7 @@ async def test_voice_flow_cancel_during_handoff_suppresses_late_handler_error() 
     handler_started = asyncio.Event()
     reply_text = AsyncMock()
 
-    async def handler(_incoming) -> None:
+    async def handler(_incoming: IncomingMessage) -> None:
         handler_started.set()
         try:
             await asyncio.Event().wait()
@@ -460,9 +455,9 @@ async def test_voice_flow_cancel_during_handoff_suppresses_late_handler_error() 
 async def test_reply_command_cancels_voice_at_tree_admission_commit(
     command: str,
     monkeypatch: pytest.MonkeyPatch,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     flow, _transcriber = _flow()
@@ -477,7 +472,7 @@ async def test_reply_command_cancels_voice_at_tree_admission_commit(
     release_admission = asyncio.Event()
     original_enqueue_or_claim = MessageTree.enqueue_or_claim
 
-    async def mutate_then_block(tree: MessageTree, node_id: str):
+    async def mutate_then_block(tree: MessageTree, node_id: str) -> QueueDecision:
         decision = await original_enqueue_or_claim(tree, node_id)
         if node_id == "voice":
             admission_mutated.set()
@@ -531,9 +526,9 @@ async def test_reply_command_cancels_voice_at_tree_admission_commit(
 @pytest.mark.parametrize("command", ["/stop", "/clear"])
 async def test_global_command_rejects_transcription_that_finishes_late(
     command: str,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     flow, transcriber = _flow()
@@ -585,9 +580,9 @@ async def test_global_command_rejects_transcription_that_finishes_late(
 @pytest.mark.parametrize("command", ["/stop", "/clear"])
 async def test_transcribed_global_command_does_not_cancel_its_own_handoff(
     command: str,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     flow, transcriber = _flow()
     transcriber.run.return_value = command
@@ -624,7 +619,7 @@ async def test_voice_flow_caller_cancellation_drains_handoff_child() -> None:
     release_handler = asyncio.Event()
     queue_delete = AsyncMock()
 
-    async def handler(_incoming) -> None:
+    async def handler(_incoming: IncomingMessage) -> None:
         handler_started.set()
         try:
             await asyncio.Event().wait()
@@ -642,7 +637,7 @@ async def test_voice_flow_caller_cancellation_drains_handoff_child() -> None:
         )
     )
     await asyncio.wait_for(handler_started.wait(), timeout=1)
-    handle_task.cancel()
+    cancel_pending(handle_task)
     await asyncio.wait_for(handler_cancelled.wait(), timeout=1)
 
     assert not handle_task.done()
@@ -685,7 +680,7 @@ async def test_voice_flow_task_cancellation_waits_then_cleans_pending_state() ->
     )
 
     await started.wait()
-    handle_task.cancel()
+    cancel_pending(handle_task)
     await cancellation_received.wait()
 
     assert not handle_task.done()
@@ -735,9 +730,9 @@ async def test_voice_flow_repeated_cancellation_cannot_interrupt_cleanup(
     )
 
     await asyncio.wait_for(transcription_started.wait(), timeout=1)
-    handle_task.cancel("first cancellation")
+    cancel_pending(handle_task, "first cancellation")
     await asyncio.wait_for(cleanup_started.wait(), timeout=1)
-    handle_task.cancel("second cancellation")
+    cancel_pending(handle_task, "second cancellation")
     await asyncio.sleep(0)
 
     assert not handle_task.done()
@@ -755,7 +750,7 @@ async def test_voice_flow_fatal_status_failure_releases_claim() -> None:
     flow, transcriber = _flow()
     queue_delete = AsyncMock()
 
-    async def fatal_status(*_args, **_kwargs) -> str:
+    async def fatal_status(*_args: object, **_kwargs: object) -> str:
         raise FatalVoiceError
 
     with pytest.raises(FatalVoiceError):
@@ -865,7 +860,7 @@ async def test_voice_flow_handler_failure_cleans_pending_without_deleting_status
     reply_text = AsyncMock()
     queue_delete = AsyncMock()
 
-    async def failing_handler(_incoming) -> None:
+    async def failing_handler(_incoming: IncomingMessage) -> None:
         raise RuntimeError("handler failed")
 
     handled = await flow.handle(
@@ -894,7 +889,7 @@ async def test_voice_flow_rejects_oversized_audio_before_transcription(
     queue_delete = AsyncMock()
 
     async def download(path: Path) -> None:
-        path.write_bytes(b"four")
+        _ = path.write_bytes(b"four")
 
     handled = await flow.handle(
         _request(download_to=download, reply_text=reply_text),

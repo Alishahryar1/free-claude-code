@@ -2,15 +2,16 @@
 
 import os
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
+from smoke.installers.support import write_executable
 from smoke.installers.test_installers import (
     CODING_AGENTS,
     InstallerHarness,
     PosixHarness,
     PowerShellHarness,
-    _write_executable,
 )
 from smoke.installers.test_installers import posix_harness as posix_harness
 from smoke.installers.test_installers import powershell_harness as powershell_harness
@@ -18,18 +19,18 @@ from smoke.installers.test_installers import powershell_harness as powershell_ha
 if os.name == "nt":
 
     @pytest.fixture
-    def agy_harness(powershell_harness: PowerShellHarness):
+    def agy_harness(powershell_harness: PowerShellHarness) -> PowerShellHarness:
         return powershell_harness
 else:
 
     @pytest.fixture
-    def agy_harness(posix_harness: PosixHarness):
+    def agy_harness(posix_harness: PosixHarness) -> PosixHarness:
         return posix_harness
 
 
-def _installed(harness: InstallerHarness, version: str):
+def _installed(harness: InstallerHarness, version: str) -> Path:
     version_file = harness.root / "agy-version.txt"
-    version_file.write_text(version)
+    _ = version_file.write_text(version)
     harness.env["FAKE_AGY_VERSION_FILE"] = str(version_file)
     if os.name == "nt":
         command = harness.bin_dir / "agy.cmd"
@@ -57,11 +58,11 @@ elif [ "$1" = --version ]; then
     printf '\n'
 fi
 """
-    _write_executable(command, content)
+    write_executable(command, content)
     return command
 
 
-def _ensure(harness: InstallerHarness, *, fail_step: str = ""):
+def _ensure(harness: InstallerHarness, *, fail_step: str = "") -> CompletedProcess[str]:
     if isinstance(harness, PowerShellHarness):
         return harness.run_functions(
             "Add-KnownBinDirectories\nEnsure-Agy", fail_step=fail_step
@@ -73,8 +74,8 @@ def _ensure(harness: InstallerHarness, *, fail_step: str = ""):
 @pytest.mark.parametrize("version", ["1.5.9", "2.0.0", "1.5.8"])
 def test_agy_keeps_supported_versions_and_updates_older_ones(
     agy_harness: InstallerHarness, version: str
-):
-    _installed(agy_harness, version)
+) -> None:
+    _ = _installed(agy_harness, version)
     result = _ensure(agy_harness)
     assert result.returncode == 0, result.stdout + result.stderr
     assert ("agy:update" in agy_harness.calls()) == (version == "1.5.8")
@@ -84,14 +85,16 @@ def test_agy_keeps_supported_versions_and_updates_older_ones(
 @pytest.mark.parametrize("version", ["unrecognized", "1.4", "1.5.9-beta.1"])
 def test_agy_invalid_version_stops_before_other_installation(
     agy_harness: InstallerHarness, version: str
-):
-    _installed(agy_harness, version)
+) -> None:
+    _ = _installed(agy_harness, version)
     result = _ensure(agy_harness)
     assert result.returncode != 0
     assert not any(call.startswith("download:") for call in agy_harness.calls())
 
 
-def test_agy_missing_binary_uses_official_installer(agy_harness: InstallerHarness):
+def test_agy_missing_binary_uses_official_installer(
+    agy_harness: InstallerHarness,
+) -> None:
     result = _ensure(agy_harness)
     assert result.returncode == 0, result.stdout + result.stderr
     suffix = "ps1" if os.name == "nt" else "sh"
@@ -106,20 +109,22 @@ def test_agy_missing_binary_uses_official_installer(agy_harness: InstallerHarnes
 @pytest.mark.parametrize("failure", ["agy-download", "agy-install", "agy-verify"])
 def test_agy_installation_failure_is_not_reported_as_success(
     agy_harness: InstallerHarness, failure: str
-):
+) -> None:
     result = _ensure(agy_harness, fail_step=failure)
     assert result.returncode != 0
     assert "Verified Antigravity" not in result.stdout
 
 
-def test_agy_update_failure_stops(agy_harness: InstallerHarness):
-    _installed(agy_harness, "1.5.8")
+def test_agy_update_failure_stops(agy_harness: InstallerHarness) -> None:
+    _ = _installed(agy_harness, "1.5.8")
     result = _ensure(agy_harness, fail_step="agy-update")
     assert result.returncode != 0 and "agy:update" in agy_harness.calls()
 
 
-def test_agy_running_process_prevents_replacement(agy_harness: InstallerHarness):
-    _installed(agy_harness, "1.5.8")
+def test_agy_running_process_prevents_replacement(
+    agy_harness: InstallerHarness,
+) -> None:
+    _ = _installed(agy_harness, "1.5.8")
     agy_harness.env["FCC_RUNNING_COMMAND"] = "agy"
     agy_harness.env["FCC_RUNNING_PHASE"] = "early"
     result = _ensure(agy_harness)
@@ -128,7 +133,7 @@ def test_agy_running_process_prevents_replacement(agy_harness: InstallerHarness)
     assert "agy:update" not in agy_harness.calls()
 
 
-def test_agy_dry_run_makes_no_native_changes(agy_harness: InstallerHarness):
+def test_agy_dry_run_makes_no_native_changes(agy_harness: InstallerHarness) -> None:
     command = _installed(agy_harness, "1.5.8")
     before = command.read_bytes()
     result = (
@@ -137,17 +142,17 @@ def test_agy_dry_run_makes_no_native_changes(agy_harness: InstallerHarness):
         else agy_harness.run_functions("dry_run=1\nensure_agy")
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert not agy_harness.calls()
+    assert agy_harness.calls() == []
     assert command.read_bytes() == before
 
 
 def test_agy_windows_default_install_directory_is_discovered(
     powershell_harness: PowerShellHarness,
-):
+) -> None:
     source = _installed(powershell_harness, "1.5.9")
     target = Path(powershell_harness.env["LOCALAPPDATA"]) / "agy/bin/agy.cmd"
     target.parent.mkdir(parents=True)
-    source.replace(target)
+    _ = source.replace(target)
     result = _ensure(powershell_harness)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "agy:update" not in powershell_harness.calls()
@@ -157,7 +162,7 @@ def test_agy_windows_default_install_directory_is_discovered(
 @pytest.mark.parametrize("selected", [False, True])
 def test_agy_selection_preserves_native_settings_and_verifies_fcc(
     agy_harness: InstallerHarness, selected: bool
-):
+) -> None:
     windows = os.name == "nt"
     if selected:
         (agy_harness.bin_dir / ("opencode.cmd" if windows else "opencode")).unlink()
@@ -165,7 +170,7 @@ def test_agy_selection_preserves_native_settings_and_verifies_fcc(
     settings = home / ".gemini/antigravity-cli/settings.json"
     settings.parent.mkdir(parents=True)
     original = '{"modelProvider":"","model":"personal"}\n'
-    settings.write_text(original)
+    _ = settings.write_text(original)
     answers = [
         "y" if selected and command == "agy" else "n"
         for command in CODING_AGENTS

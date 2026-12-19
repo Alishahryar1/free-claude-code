@@ -6,6 +6,8 @@ from loguru import logger
 from telegram import Update
 from telegram.ext import ContextTypes
 
+from free_claude_code.core.text import text_or
+
 from ..models import IncomingMessage
 from ..rendering.markdown import TELEGRAM_MARKDOWN_V2
 from .voice_flow import VoiceNoteRequest, audio_suffix_from_metadata
@@ -24,10 +26,10 @@ def telegram_text_message_from_update(
 ) -> IncomingMessage | None:
     """Normalize a Telegram text update into an incoming message."""
     if (
-        not update.message
-        or not update.message.text
-        or not update.effective_user
-        or not update.effective_chat
+        update.message is None
+        or update.message.text in (None, "")
+        or update.effective_user is None
+        or update.effective_chat is None
     ):
         return None
 
@@ -40,14 +42,16 @@ def telegram_text_message_from_update(
     message = update.message
     message_id = str(message.message_id)
     reply_to = (
-        str(message.reply_to_message.message_id) if message.reply_to_message else None
+        str(message.reply_to_message.message_id)
+        if message.reply_to_message is not None
+        else None
     )
     thread_id = (
         str(message.message_thread_id)
         if getattr(message, "message_thread_id", None) is not None
         else None
     )
-    raw_text = message.text or ""
+    raw_text = text_or(message.text, "")
     if log_raw_messaging_content:
         text_preview = raw_text[:80]
         if len(raw_text) > 80:
@@ -112,7 +116,9 @@ def telegram_voice_request_from_update(
         else None
     )
     reply_to = (
-        str(message.reply_to_message.message_id) if message.reply_to_message else None
+        str(message.reply_to_message.message_id)
+        if message.reply_to_message is not None
+        else None
     )
 
     async def _download_to(tmp_path: Path) -> None:
@@ -128,7 +134,7 @@ def telegram_voice_request_from_update(
         user_id=user_id,
         message_id=message_id,
         raw_event=update,
-        content_type=voice.mime_type or "audio/ogg",
+        content_type=text_or(voice.mime_type, "audio/ogg"),
         temp_suffix=audio_suffix_from_metadata(content_type=voice.mime_type),
         status_text=TELEGRAM_MARKDOWN_V2.format_status(
             "⏳", "Transcribing voice note..."

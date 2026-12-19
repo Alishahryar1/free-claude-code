@@ -1,15 +1,16 @@
 """Client-protocol presenters for the shared Chat Completions transport."""
 
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import Any, override
+from typing import override
 
 from loguru import logger
 from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
 
 from free_claude_code.core.anthropic import ContentType, ThinkTagParser
 from free_claude_code.core.anthropic.streaming import map_stop_reason
-from free_claude_code.core.chat_completions.response import NativeChatRelay
+from free_claude_code.core.chat_completions.response import NativeChatRelay, chat_delta
 from free_claude_code.core.chat_completions.tool_calls import (
     ChatSourceOutput,
     ChatToolCallBuffer,
@@ -22,6 +23,7 @@ from free_claude_code.core.json_types import (
     JsonObject,
     json_object,
     json_objects,
+    json_objects_or_empty,
     json_text,
     normalize_empty_array_field,
 )
@@ -31,6 +33,7 @@ from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
     is_context_window_finish_reason,
 )
+from free_claude_code.providers.openai_stream import chunk_choices
 from free_claude_code.providers.stream_recovery import TruncatedProviderStreamError
 
 from .native_output import NativeChatStreamOutput
@@ -66,45 +69,15 @@ class ChatCompletionSummary:
     provider_input_tokens: int | None
 
 
-class ChatStreamPresenter:
-    """Own one discardable OpenAI-chat replay epoch."""
+class _ChatPresentation(ABC):
+    """State shared by native and translated Chat attempts."""
 
-    def __init__(
-        self,
-        *,
-        output: ChatStreamOutput,
-        profile: OpenAIChatProfile,
-        provider_name: str,
-        output_reasoning: bool,
-        tool_names: OpenAIToolNameCodec,
-        reserved_tool_ids: frozenset[str],
-        record_extra_content: Callable[[str, dict[str, Any]], None],
-        extra_reasoning_events: _ExtraReasoningEvents,
-        tool_argument_aliases: dict[str, dict[str, str]],
-    ) -> None:
+    def __init__(self, output: ChatStreamOutput, *, native: bool) -> None:
         self._output = output
-        self._profile = profile
-        self._provider_name = provider_name
-        self._output_reasoning = output_reasoning
-        self._tool_names = tool_names
-        self._tool_buffer = ChatToolCallBuffer()
-        self._reserved_tool_ids = set(reserved_tool_ids)
-        self._record_extra_content = record_extra_content
-        self._extra_reasoning_events = extra_reasoning_events
-        self._think_parser = ThinkTagParser()
-        self._structured_reasoning = StructuredReasoningStream(
-            structured_details=profile.structured_reasoning_details
-        )
-        self._output.reasoning_replay = self._structured_reasoning
+        self._tool_buffer = ChatToolCallBuffer(native=native)
         self._finish_reason: str | None = None
-        self._refused = False
-        self._raw_stop_seen = False
         self._usage_info: object = None
-        self._tool_argument_aliases = tool_argument_aliases
-        self._started = False
-        self._upstream_finished = False
         self._completion: ChatCompletionSummary | None = None
-        self._completed = False
 
     @property
     def output(self) -> ChatStreamOutput:
@@ -120,6 +93,51 @@ class ChatStreamPresenter:
             raise RuntimeError("stream completion has not been prepared")
         return self._completion
 
+    def abandon(self) -> Iterator[StreamOutput]:
+        yield from self._present(self._tool_buffer.abandon())
+
+    @abstractmethod
+    def _present(
+        self, items: Iterable[ChatSourceOutput | CompletedChatBatch]
+    ) -> Iterator[StreamOutput]: ...
+
+
+class ChatStreamPresenter(_ChatPresentation):
+    """Own one discardable OpenAI-chat replay epoch."""
+
+    def __init__(
+        self,
+        *,
+        output: ChatStreamOutput,
+        profile: OpenAIChatProfile,
+        provider_name: str,
+        output_reasoning: bool,
+        tool_names: OpenAIToolNameCodec,
+        reserved_tool_ids: frozenset[str],
+        record_extra_content: Callable[[str, JsonObject], None],
+        extra_reasoning_events: _ExtraReasoningEvents,
+        tool_argument_aliases: dict[str, dict[str, str]],
+    ) -> None:
+        super().__init__(output, native=False)
+        self._profile = profile
+        self._provider_name = provider_name
+        self._output_reasoning = output_reasoning
+        self._tool_names = tool_names
+        self._reserved_tool_ids = set(reserved_tool_ids)
+        self._record_extra_content = record_extra_content
+        self._extra_reasoning_events = extra_reasoning_events
+        self._think_parser = ThinkTagParser()
+        self._structured_reasoning = StructuredReasoningStream(
+            structured_details=profile.structured_reasoning_details
+        )
+        self._output.reasoning_replay = self._structured_reasoning
+        self._refused = False
+        self._raw_stop_seen = False
+        self._tool_argument_aliases = tool_argument_aliases
+        self._started = False
+        self._upstream_finished = False
+        self._completed = False
+
     @property
     def generated_output(self) -> bool:
         return self._output.committed_output
@@ -129,7 +147,8 @@ class ChatStreamPresenter:
         return self._raw_stop_seen or self._finish_reason is not None
 
     def observe_upstream_chunk(self, chunk: ChatCompletionChunk) -> None:
-        if chunk.choices and chunk.choices[0].finish_reason is not None:
+        choices = chunk_choices(chunk)
+        if len(choices) > 0 and choices[0].finish_reason is not None:
             self._raw_stop_seen = True
 
     def start_events(self) -> Iterator[str]:
@@ -142,14 +161,13 @@ class ChatStreamPresenter:
         if not self._started or self._upstream_finished:
             raise RuntimeError("stream presenter is not accepting chunks")
 
-        if chunk.choices and chunk.choices[0].finish_reason is not None:
-            self._finish_reason = chunk.choices[0].finish_reason
+        choices = chunk_choices(chunk)
+        if len(choices) > 0 and choices[0].finish_reason is not None:
+            self._finish_reason = choices[0].finish_reason
         payload: JsonObject = chunk.model_dump(mode="json", exclude_unset=True)
         yield from self._present(self._tool_buffer.feed(payload))
 
-    def abandon(self) -> Iterator[StreamOutput]:
-        yield from self._present(self._tool_buffer.abandon())
-
+    @override
     def _present(
         self, items: Iterable[ChatSourceOutput | CompletedChatBatch]
     ) -> Iterator[StreamOutput]:
@@ -186,7 +204,7 @@ class ChatStreamPresenter:
                     )
                 raw_extra = call.body.get("extra_content")
                 extra = raw_extra if isinstance(raw_extra, dict) else None
-                if extra:
+                if extra is not None and len(extra) > 0:
                     self._record_extra_content(tool_id, extra)
                 frames = [
                     *self._output.close_content_blocks(),
@@ -204,7 +222,7 @@ class ChatStreamPresenter:
             else:
                 assert isinstance(item, dict)
                 frames = tuple(self._feed_frame(item))
-                if frames:
+                if len(frames) > 0:
                     yield StreamOutput(frames)
 
     def _feed_frame(self, chunk: JsonObject) -> Iterator[str]:
@@ -213,7 +231,7 @@ class ChatStreamPresenter:
         if chunk_usage is not None:
             self._usage_info = chunk_usage
 
-        choices = json_objects(chunk.get("choices") or [])
+        choices = json_objects_or_empty(chunk.get("choices"))
         choice = next(choices, None)
         if choice is None:
             return
@@ -226,7 +244,7 @@ class ChatStreamPresenter:
             return
         delta = json_object(raw_delta)
 
-        if choice.get("finish_reason"):
+        if bool(choice.get("finish_reason")):
             logger.debug(
                 "{} finish_reason: {}",
                 self._provider_name,
@@ -245,11 +263,11 @@ class ChatStreamPresenter:
         yield from self._extra_reasoning_events(delta, self._output)
 
         refusal = delta.get("refusal")
-        if isinstance(self._output, AnthropicChatStreamOutput) and refusal:
+        if isinstance(self._output, AnthropicChatStreamOutput) and bool(refusal):
             self._refused = True
             yield from _iter_visible_text_events(self._output, json_text(refusal))
         content = delta.get("content")
-        if content:
+        if bool(content):
             for part in self._think_parser.feed(json_text(content)):
                 if part.type == ContentType.THINKING:
                     if not self._output_reasoning:
@@ -273,7 +291,7 @@ class ChatStreamPresenter:
         if is_context_window_finish_reason(self._finish_reason):
             raise context_window_exceeded_provider_failure()
         remaining = self._think_parser.flush()
-        if remaining:
+        if remaining is not None:
             if remaining.type == ContentType.THINKING:
                 if self._output_reasoning:
                     yield from self._output.ensure_reasoning_block(
@@ -298,8 +316,8 @@ class ChatStreamPresenter:
             not has_content_blocks
             or (
                 not has_emitted_tool
-                and not self._output.accumulated_text.strip()
-                and self._output.accumulated_reasoning.strip()
+                and self._output.accumulated_text.strip() == ""
+                and self._output.accumulated_reasoning.strip() != ""
             )
         ):
             yield from self._output.ensure_text_block()
@@ -353,37 +371,28 @@ def native_chunk_payload(chunk: ChatCompletionChunk) -> JsonObject:
     return payload
 
 
-class NativeChatStreamPresenter(ChatStreamPresenter):
-    """Use the existing attempt owner without translating native Chat chunks."""
+class NativeChatStreamPresenter(_ChatPresentation):
+    """Relay native Chat chunks without building translation state."""
 
-    def __init__(self, *, choices: int, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        assert isinstance(self._output, NativeChatStreamOutput)
-        self._output.reasoning_replay = None
-        self._relay = NativeChatRelay(self._output.chat.model, choices=choices)
-        self._tool_buffer = ChatToolCallBuffer(native=True)
+    def __init__(self, *, output: NativeChatStreamOutput, choices: int) -> None:
+        super().__init__(output, native=True)
+        self._relay = NativeChatRelay(output.chat.model, choices=choices)
         self._generated = False
 
     @property
-    @override
     def generated_output(self) -> bool:
         return self._generated
 
     @property
-    @override
     def normal_stop_seen(self) -> bool:
         return self._relay.normal_stop_seen
 
-    @override
     def observe_upstream_chunk(self, chunk: ChatCompletionChunk) -> None:
         pass
 
-    @override
     def start_events(self) -> Iterator[str]:
-        self._started = True
         return iter(())
 
-    @override
     def feed(self, chunk: ChatCompletionChunk) -> Iterator[StreamOutput]:
         payload = native_chunk_payload(chunk)
         if chunk.usage is not None:
@@ -392,7 +401,7 @@ class NativeChatStreamPresenter(ChatStreamPresenter):
             finish_reason = choice.get("finish_reason")
             if isinstance(finish_reason, str):
                 self._finish_reason = finish_reason
-            delta = json_object(choice.get("delta") or {})
+            delta = chat_delta(choice)
             self._generated |= any(
                 value for key, value in delta.items() if key != "role"
             )
@@ -409,26 +418,23 @@ class NativeChatStreamPresenter(ChatStreamPresenter):
                 assert isinstance(item, dict)
                 yield StreamOutput((self._relay.feed(item),))
 
-    @override
     def finish_upstream(self) -> Iterator[str]:
         if not self._relay.normal_stop_seen:
             raise TruncatedProviderStreamError(
                 "Native Chat stream ended before all choices completed"
             )
-        self._upstream_finished = True
         return iter(())
 
-    @override
     def prepare_completion(self, *, pad_empty: bool) -> Iterator[str]:
         provider_input = usage_int(self._usage_info, "prompt_tokens")
+        completion = usage_int(self._usage_info, "completion_tokens")
         self._completion = ChatCompletionSummary(
             self._finish_reason,
-            usage_int(self._usage_info, "completion_tokens") or 0,
+            completion if completion is not None else 0,
             provider_input if provider_input is not None else self._output.input_tokens,
             provider_input,
         )
         return iter(())
 
-    @override
     def terminal_events(self, *, usage: ChatStreamUsage) -> Iterator[str]:
         yield from self._relay.finish()

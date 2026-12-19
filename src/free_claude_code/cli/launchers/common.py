@@ -25,6 +25,7 @@ from free_claude_code.cli.process_registry import (
 from free_claude_code.config import paths
 from free_claude_code.config.paths import server_startup_lock_path
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
+from free_claude_code.core.text import text_or
 
 PROXY_PREFLIGHT_PATH = "/health"
 PROXY_PREFLIGHT_TIMEOUT_SECONDS = 1.5
@@ -79,9 +80,13 @@ def _probe_proxy(proxy_root_url: str, *, deadline: float) -> ProxyProbe:
             if remaining <= 0:
                 return ProxyProbe(ProxyState.STARTING, str(reason))
             address = urlsplit(url)
+            port = address.port
             try:
                 with socket.create_connection(
-                    (address.hostname or "127.0.0.1", address.port or 80),
+                    (
+                        text_or(address.hostname, "127.0.0.1"),
+                        port if port not in (None, 0) else 80,
+                    ),
                     timeout=min(PROXY_PREFLIGHT_TIMEOUT_SECONDS, remaining),
                 ):
                     pass
@@ -160,12 +165,12 @@ def _startup_diagnostics(detail: str, path: Path | None) -> str:
         return f"{detail}\nStartup output was not captured for this attempt."
     try:
         with path.open("rb") as output:
-            output.seek(0, os.SEEK_END)
-            output.seek(max(0, output.tell() - 2048))
+            size = output.seek(0, os.SEEK_END)
+            _ = output.seek(max(0, size - 2048))
             tail = output.read().decode("utf-8", errors="replace").strip()
     except OSError as exc:
         return f"{detail}\nCould not read startup output: {exc}"
-    return f"{detail}\nStartup log: {path}" + (f"\n{tail}" if tail else "")
+    return f"{detail}\nStartup log: {path}" + (f"\n{tail}" if tail != "" else "")
 
 
 def _desktop_owner_running() -> bool:
@@ -205,11 +210,11 @@ def _stop_owned_process(process: subprocess.Popen[bytes]) -> None:
         return
     try:
         process.terminate()
-        process.wait(timeout=2)
+        _ = process.wait(timeout=2)
     except subprocess.TimeoutExpired:
         try:
             process.kill()
-            process.wait(timeout=2)
+            _ = process.wait(timeout=2)
         except OSError, subprocess.TimeoutExpired:
             pass
     except OSError:
@@ -389,7 +394,7 @@ def run_client_process(
     process: subprocess.Popen[bytes] | None = None
     try:
         process = subprocess.Popen(command, env=dict(env))
-        if process.pid:
+        if process.pid != 0:
             register_pid(process.pid)
         return_code = process.wait()
     except FileNotFoundError:
@@ -400,12 +405,12 @@ def run_client_process(
         print(install_hint, file=sys.stderr)
         raise SystemExit(127) from None
     except KeyboardInterrupt:
-        if process is not None and process.pid:
+        if process is not None and process.pid != 0:
             kill_pid_tree_best_effort(process.pid)
-            process.wait()
+            _ = process.wait()
         raise
     finally:
-        if process is not None and process.pid:
+        if process is not None and process.pid != 0:
             unregister_pid(process.pid)
 
     raise SystemExit(return_code)

@@ -44,7 +44,7 @@ class ExecutionFailure(Exception):
 def find_execution_failure(exc: BaseException) -> ExecutionFailure | None:
     """Return the first canonical failure in an exception or nested group."""
     pending = [exc]
-    while pending:
+    while len(pending) > 0:
         current = pending.pop()
         if isinstance(current, ExecutionFailure):
             return current

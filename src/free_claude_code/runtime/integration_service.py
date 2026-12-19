@@ -108,7 +108,7 @@ class IntegrationService:
     def cancel_background_tasks(self) -> None:
         for update in self._updates().values():
             if update.task is not None and not update.task.done():
-                update.task.cancel()
+                _ = update.task.cancel()
 
     async def wait_background_tasks(self) -> None:
         tasks = tuple(
@@ -256,7 +256,7 @@ class IntegrationService:
                         )
                     },
                 )
-                if not current["connected"]:
+                if current["connected"] is not True:
                     return {"changed": False}
             while True:
                 snapshot = self.provider_manager.catalog_snapshot()
@@ -338,7 +338,7 @@ class IntegrationService:
                         vscode_chat_integration.config_path()
                     ),
                 )
-                if not status["connected"]:
+                if status["connected"] is not True:
                     return {"changed": False}
             while True:
                 snapshot = (
@@ -655,8 +655,8 @@ class IntegrationService:
                     "changed": claude_integration.refresh_connected(path, url, token)
                 }
             if action == "connect":
-                claude_integration.configure(path, url, token)
-                claude_onboarding.complete(claude_onboarding.state_path())
+                _ = claude_integration.configure(path, url, token)
+                _ = claude_onboarding.complete(claude_onboarding.state_path())
             result = claude_integration.configure(
                 path,
                 url,
@@ -731,7 +731,7 @@ class IntegrationService:
                         )
                     },
                 )
-                if not existing["connected"]:
+                if existing["connected"] is not True:
                     return {"changed": False}
             while True:
                 catalog_version = (

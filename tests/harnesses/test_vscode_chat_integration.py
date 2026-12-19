@@ -3,6 +3,7 @@ import os
 import stat
 from dataclasses import replace
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -22,8 +23,8 @@ def test_connect_refresh_disconnect_preserves_other_groups_and_options(
 ) -> None:
     path = tmp_path / "chatLanguageModels.json"
     other = {"name": "Other", "vendor": "customendpoint", "apiKey": "other"}
-    path.write_text(json.dumps([other]))
-    assert not vscode.status(path)["connected"]
+    _ = path.write_text(json.dumps([other]))
+    assert vscode.status(path)["connected"] is False
     assert vscode.configure(path, URL, "secret", (MODEL,))
     data = load_json_value(path.read_text())
     assert array_payload(data)[0] == other
@@ -33,7 +34,7 @@ def test_connect_refresh_disconnect_preserves_other_groups_and_options(
     object_payload(array_payload(data)[1]).update(
         name="My FCC", settings={"keep": True}, url="old", apiKey="old"
     )
-    path.write_text(json.dumps(data))
+    _ = path.write_text(json.dumps(data))
     assert vscode.configure(path, URL, "new", (MODEL,), only_existing=True)
     saved = load_json_value(path.read_text())
     assert object_array(saved)[1]["settings"] == {"keep": True}
@@ -69,41 +70,41 @@ def test_missing_file_read_refresh_disconnect_never_creates_it(tmp_path: Path) -
 )
 def test_invalid_document_is_never_overwritten(tmp_path: Path, source: str) -> None:
     path = tmp_path / "models.json"
-    path.write_text(source)
+    _ = path.write_text(source)
     for operation in (
         lambda: vscode.status(path),
         lambda: vscode.disconnect(path),
         lambda: vscode.configure(path, URL, "secret", (MODEL,)),
     ):
         with pytest.raises(ValueError):
-            operation()
+            _ = operation()
         assert path.read_text() == source
 
 
 def test_conflict_does_not_claim_an_unmarked_group(tmp_path: Path) -> None:
     path = tmp_path / "models.json"
     source = '[{"name":"Free Claude Code","vendor":"customendpoint"}]'
-    path.write_text(source)
+    _ = path.write_text(source)
     with pytest.raises(ValueError):
-        vscode.configure(path, URL, "secret", (MODEL,))
+        _ = vscode.configure(path, URL, "secret", (MODEL,))
     assert path.read_text() == source
-    assert not vscode.status(path)["connected"]
+    assert vscode.status(path)["connected"] is False
 
 
 def test_duplicate_markers_fail_but_disconnect_recovers_name_collision(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "models.json"
-    vscode.configure(path, URL, "secret", (MODEL,))
+    assert vscode.configure(path, URL, "secret", (MODEL,)) is True
     owned = array_payload(load_json_value(path.read_text()))[0]
-    path.write_text(json.dumps([owned, owned]))
+    _ = path.write_text(json.dumps([owned, owned]))
     with pytest.raises(ValueError):
         vscode.disconnect(path)
     other = {"vendor": "customendpoint", "name": object_payload(owned)["name"]}
-    path.write_text(json.dumps([owned, other]))
+    _ = path.write_text(json.dumps([owned, other]))
     with pytest.raises(ValueError):
-        vscode.configure(path, URL, "secret", (MODEL,))
-    assert vscode.status(path)["connected"]
+        _ = vscode.configure(path, URL, "secret", (MODEL,))
+    assert vscode.status(path)["connected"] is True
     vscode.disconnect(path)
     assert load_json_value(path.read_text()) == [other]
 
@@ -139,9 +140,9 @@ def test_token_allocation_and_capabilities(
 
 def test_comment_input_and_order_are_preserved_semantically(tmp_path: Path) -> None:
     path = tmp_path / "models.json"
-    path.write_text('[/* comment */ {"vendor":"other", "name":"Other",},]')
+    _ = path.write_text('[/* comment */ {"vendor":"other", "name":"Other",},]')
     second = replace(MODEL, wire_slug="custom/z", display_name="Custom Z")
-    vscode.configure(path, URL, "secret", (MODEL, second))
+    assert vscode.configure(path, URL, "secret", (MODEL, second)) is True
     assert [
         m["id"]
         for m in object_array(
@@ -176,13 +177,16 @@ def test_refresh_preserves_native_preferences_and_replaces_generated_capabilitie
 ) -> None:
     path = tmp_path / "models.json"
     removed = replace(MODEL, wire_slug="nim/removed")
-    vscode.configure(path, URL, "old", (MODEL, removed))
+    assert vscode.configure(path, URL, "old", (MODEL, removed)) is True
     data = load_json_value(path.read_text())
     preferences = {MODEL.wire_slug: {"reasoningEffort": "high"}}
     object_array(data)[0]["settings"] = preferences
     object_array(object_array(data)[0]["models"])[0]["maxOutputTokens"] = 777
-    path.write_text(json.dumps(data))
-    vscode.configure(path, URL, "new", (replace(MODEL, supports_reasoning=False),))
+    _ = path.write_text(json.dumps(data))
+    assert (
+        vscode.configure(path, URL, "new", (replace(MODEL, supports_reasoning=False),))
+        is True
+    )
     saved = array_payload(load_json_value(path.read_text()))[0]
     assert object_payload(saved)["settings"] == preferences
     assert [m["id"] for m in object_array(object_payload(saved)["models"])] == [
@@ -201,9 +205,9 @@ def test_connect_and_unchanged_refresh_make_existing_file_private(
     tmp_path: Path, already_connected: bool
 ) -> None:
     path = tmp_path / "models.json"
-    path.write_text("[]")
+    _ = path.write_text("[]")
     if already_connected:
-        vscode.configure(path, URL, "secret", (MODEL,))
+        assert vscode.configure(path, URL, "secret", (MODEL,)) is True
     path.chmod(0o644)
     before = path.stat().st_mtime_ns
     assert vscode.configure(path, URL, "secret", (MODEL,)) is not already_connected
@@ -235,7 +239,7 @@ def test_native_config_paths(
 
     monkeypatch.setattr(claude_integration.sys, "platform", platform)
     monkeypatch.setattr(claude_integration.Path, "home", lambda: tmp_path)
-    if env:
+    if env not in (None, ""):
         monkeypatch.setenv(env, str(tmp_path))
     assert native_config_path() == tmp_path / tail
 
@@ -305,13 +309,13 @@ def test_unchanged_permission_repair_failure_is_not_reported_as_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "models.json"
-    vscode.configure(path, URL, "secret", (MODEL,))
+    assert vscode.configure(path, URL, "secret", (MODEL,)) is True
     before = path.read_bytes()
 
-    def fail(_path):
+    def fail(_path: Path) -> Never:
         raise PermissionError("permission repair failed")
 
     monkeypatch.setattr(vscode, "ensure_private_permissions", fail)
     with pytest.raises(PermissionError, match="permission repair"):
-        vscode.configure(path, URL, "secret", (MODEL,))
+        _ = vscode.configure(path, URL, "secret", (MODEL,))
     assert path.read_bytes() == before

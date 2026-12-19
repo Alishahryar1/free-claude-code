@@ -15,7 +15,12 @@ from tests.api.test_four_protocol_matrix import (
     matrix_app,
     response_value,
 )
-from tests.wire_payload import decode_object, object_array
+from tests.wire_payload import (
+    decode_object,
+    gemini_content,
+    object_array,
+    response_text,
+)
 
 PAIRS = [(source, "chat") for source in ("chat", "messages", "responses", "gemini")] + [
     ("gemini", wire) for wire in ("messages", "responses", "gemini")
@@ -40,7 +45,9 @@ def test_truncated_text_continues_without_duplicate_output(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         bodies.append(decode_object(request.content))
         text = "The answer is " if len(bodies) == 1 else "The answer is forty-two."
         events = (
@@ -66,26 +73,16 @@ def test_truncated_text_continues_without_duplicate_output(
         path, body = ingress_request(wire, True)
         response = client.post(path, json=body)
         value = response_value(response, wire, True)
-        assert not value.get("error"), response.text
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert not bool(value.get("error")), response.text
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 2
     assert "The answer is " in json.dumps(bodies[1])
     if wire == "chat":
-        actual = value["choices"][0]["message"]["content"]
         assert response.text.count("data: [DONE]") == 1
-    elif wire == "messages":
-        actual = "".join(block.get("text", "") for block in value["content"])
-    elif wire == "responses":
-        actual = "".join(
-            part.get("text", "")
-            for item in value["output"]
-            for part in item.get("content", [])
-        )
-    else:
-        actual = "".join(
-            part.get("text", "") for part in value["candidates"][0]["content"]["parts"]
-        )
-    assert actual == "The answer is forty-two."
+    if wire == "gemini":
+        parts = object_array(gemini_content(value)["parts"])
+        assert all(part.get("thought") in (None, False) for part in parts)
+    assert response_text(value, wire) == "The answer is forty-two."
 
 
 @pytest.mark.parametrize(
@@ -101,7 +98,7 @@ def test_malformed_responses_history_is_rejected_before_native_gemini(
 ) -> None:
     calls = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(500)
 
@@ -111,7 +108,7 @@ def test_malformed_responses_history_is_rejected_before_native_gemini(
             "/v1/responses", json={"model": "public", "input": [item], "stream": True}
         )
     assert response.status_code == 400, response.text
-    assert not calls
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -166,14 +163,14 @@ def test_unsupported_native_gemini_controls_fail_before_inference(
 ) -> None:
     calls = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(500)
 
     with TestClient(matrix_app("gemini", native_reply=reply)) as client:
         response = client.post(path, json=body)
     assert response.status_code == 400, response.text
-    assert not calls
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -188,7 +185,7 @@ def test_native_gemini_structured_output_never_continues_partial_json(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         events = native_text(
             '{"x":' if len(bodies) == 1 else '{"y":1}', len(bodies) > 1

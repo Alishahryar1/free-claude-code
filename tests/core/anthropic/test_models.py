@@ -27,9 +27,17 @@ def test_messages_request_parses_without_model_mapping_side_effects() -> None:
     assert request.stream is False
 
 
+@pytest.mark.parametrize("fields", [{}, {"tools": None}, {"tools": []}])
+def test_reading_listed_tools_preserves_wire_presence(fields: JsonObject) -> None:
+    body: JsonObject = {"model": "m", "messages": [], **fields}
+    request = MessagesRequest.model_validate(body)
+    assert list(request.listed_tools) == []
+    assert request.model_dump(exclude_unset=True) == body
+
+
 def test_messages_request_rejects_null_stream() -> None:
     with pytest.raises(ValidationError):
-        MessagesRequest.model_validate(
+        _ = MessagesRequest.model_validate(
             {
                 "model": "claude-3-opus",
                 "max_tokens": 100,
@@ -48,7 +56,7 @@ def test_system_role_messages_are_rejected(
     messages.insert(position, {"role": "system", "content": "message system"})
 
     with pytest.raises(ValidationError):
-        model.model_validate(
+        _ = model.model_validate(
             {"model": "claude-3-opus", "max_tokens": 100, "messages": messages}
         )
 
@@ -292,4 +300,4 @@ def test_openai_conversion_rejects_unknown_top_level_anthropic_extensions() -> N
     )
 
     with pytest.raises(OpenAIConversionError, match="client_extension"):
-        build_base_request_body(request)
+        _ = build_base_request_body(request)

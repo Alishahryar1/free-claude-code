@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
+
 from ..models import IncomingMessage
 from ..rendering.markdown import DISCORD_MARKDOWN
 from .voice_flow import (
@@ -19,9 +21,9 @@ if TYPE_CHECKING:
 
 def parse_allowed_channels(raw: str | None) -> set[str]:
     """Parse comma-separated Discord channel IDs."""
-    if not raw or not raw.strip():
+    if raw in (None, "") or raw.strip() == "":
         return set()
-    return {s.strip() for s in raw.split(",") if s.strip()}
+    return {s.strip() for s in raw.split(",") if s.strip() != ""}
 
 
 def get_audio_attachment(message: Message) -> Attachment | None:
@@ -42,10 +44,11 @@ def discord_text_message_from_event(
     message_id = str(message.id)
     reply_to = (
         str(message.reference.message_id)
-        if message.reference and message.reference.message_id
+        if message.reference is not None
+        and message.reference.message_id not in (None, 0)
         else None
     )
-    raw_content = message.content or ""
+    raw_content = text_or(message.content, "")
     if log_raw_messaging_content:
         text_preview = raw_content[:80]
         if len(raw_content) > 80:
@@ -87,7 +90,8 @@ def discord_voice_request_from_event(
     message_id = str(message.id)
     reply_to = (
         str(message.reference.message_id)
-        if message.reference and message.reference.message_id
+        if message.reference is not None
+        and message.reference.message_id not in (None, 0)
         else None
     )
 
@@ -103,7 +107,7 @@ def discord_voice_request_from_event(
         user_id=str(message.author.id),
         message_id=message_id,
         raw_event=message,
-        content_type=attachment.content_type or "audio/ogg",
+        content_type=text_or(attachment.content_type, "audio/ogg"),
         temp_suffix=audio_suffix_from_metadata(
             filename=attachment.filename,
             content_type=attachment.content_type,

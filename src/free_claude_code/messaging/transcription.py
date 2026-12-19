@@ -6,6 +6,8 @@ from typing import Protocol, TypedDict
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
+
 _MODEL_MAP: dict[str, str] = {
     "tiny": "openai/whisper-tiny",
     "base": "openai/whisper-base",
@@ -79,12 +81,12 @@ class TranscriptionService:
         pipe = self._get_pipeline()
         audio = _load_audio(file_path)
         result = pipe(audio, generate_kwargs={"language": "en", "task": "transcribe"})
-        text = result.get("text", "") or ""
+        text = result.get("text", "")
         if isinstance(text, list):
-            text = " ".join(text) if text else ""
+            text = " ".join(text)
         result_text = text.strip()
         logger.debug("Local transcription: {} chars", len(result_text))
-        return result_text or "(no speech detected)"
+        return text_or(result_text, "(no speech detected)")
 
     def _get_pipeline(self) -> _TranscriptionPipeline:
         if self._pipeline is not None:
@@ -134,7 +136,7 @@ async def _wait_for_thread_exit(worker: asyncio.Task[str]) -> None:
         except asyncio.CancelledError:
             continue
     if not worker.cancelled():
-        worker.exception()
+        _ = worker.exception()
 
 
 def _load_audio(file_path: Path) -> _AudioInput:

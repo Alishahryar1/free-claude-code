@@ -59,7 +59,9 @@ def create_openai_chat_provider(
         admission=admission,
         history_cache=history_cache,
         default_headers=(
-            {"User-Agent": profile.user_agent} if profile.user_agent else None
+            {"User-Agent": profile.user_agent}
+            if profile.user_agent not in (None, "")
+            else None
         ),
     )
 

@@ -1,7 +1,7 @@
 import asyncio
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -21,8 +21,8 @@ from free_claude_code.runtime.retired_chat import remove_retired_chat_history
 
 
 @pytest.fixture(autouse=True)
-def _offline_discovery(monkeypatch: pytest.MonkeyPatch):
-    def replace_start_model_list_refresh(_: object):
+def _offline_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    def replace_start_model_list_refresh(_: object) -> None:
         return None
 
     monkeypatch.setattr(
@@ -33,7 +33,7 @@ def _offline_discovery(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture
-def cleanup_logs():
+def cleanup_logs() -> Iterator[list[str]]:
     messages = []
     sink = logger.add(lambda message: messages.append(str(message)))
     try:
@@ -42,7 +42,7 @@ def cleanup_logs():
         logger.remove(sink)
 
 
-def _runtime():
+def _runtime() -> ApplicationRuntime:
     store = ManagedConfigStore()
     store.initialize()
     manager = ProviderRuntimeManager(
@@ -56,8 +56,9 @@ def _runtime():
     )
 
 
-async def _start_and_close(runtime: ApplicationRuntime | None = None):
-    runtime = runtime or _runtime()
+async def _start_and_close(runtime: ApplicationRuntime | None = None) -> None:
+    if runtime is None:
+        runtime = _runtime()
     try:
         await runtime.start()
         await asyncio.gather(*runtime._startup_tasks)
@@ -65,7 +66,7 @@ async def _start_and_close(runtime: ApplicationRuntime | None = None):
         assert await runtime.close()
 
 
-def _history():
+def _history() -> tuple[Path, list[Path]]:
     directory = paths.config_dir_path() / "chat"
     directory.mkdir(parents=True)
     database = directory / "chat.db"
@@ -78,12 +79,14 @@ def _history():
             "chat_generation_segments",
             "chat_compactions",
         ):
-            connection.execute(f"CREATE TABLE {name} (saved TEXT)")
-            connection.execute(f"INSERT INTO {name} VALUES (?)", ("old private data",))
+            connection.execute(f"CREATE TABLE {name} (saved TEXT)").close()
+            connection.execute(
+                f"INSERT INTO {name} VALUES (?)", ("old private data",)
+            ).close()
     owned = [database]
     for suffix in ("-wal", "-shm", "-journal"):
         sidecar = directory / f"chat.db{suffix}"
-        sidecar.write_bytes(b"old private sidecar")
+        _ = sidecar.write_bytes(b"old private sidecar")
         owned.append(sidecar)
     return directory, owned
 
@@ -104,14 +107,14 @@ async def test_startup_removes_retired_history_and_preserves_other_files() -> No
     ):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"keep this file")
+        _ = path.write_bytes(b"keep this file")
         preserved[path] = path.read_bytes()
     await _start_and_close(runtime)
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
     assert {path: path.read_bytes() for path in preserved} == preserved
     assert (directory / "chat.lock").is_file()
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -129,7 +132,7 @@ def test_startup_removes_history_on_uvloop() -> None:
     )
     assert new_event_loop is not None
     asyncio.run(_start_and_close(), loop_factory=new_event_loop)
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -149,7 +152,7 @@ async def test_busy_history_is_left_intact_and_removed_on_next_startup(
     finally:
         lock.release()
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -159,10 +162,10 @@ async def test_partial_deletion_releases_lock_and_retries(
     directory, owned = _history()
     unlink = Path.unlink
 
-    def denied_sidecar(path: Path, missing_ok: bool = False):
+    def denied_sidecar(path: Path, missing_ok: bool = False) -> None:
         if path == owned[1]:
             raise PermissionError("file in use")
-        return unlink(path, missing_ok=missing_ok)
+        unlink(path, missing_ok=missing_ok)
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", denied_sidecar)
@@ -179,7 +182,7 @@ async def test_partial_deletion_releases_lock_and_retries(
     finally:
         probe.release()
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -193,7 +196,7 @@ async def test_inaccessible_history_does_not_block_startup(
         operation
     ]
 
-    def inaccessible(path: Path, *args: object, **kwargs: object):
+    def inaccessible(path: Path, *args: object, **kwargs: object) -> object:
         if path == denied:
             raise PermissionError("access denied")
         return original(path, *args, **kwargs)
@@ -204,7 +207,7 @@ async def test_inaccessible_history_does_not_block_startup(
     assert all(path.exists() for path in owned)
     assert any("cleanup deferred" in entry for entry in cleanup_logs)
     await _start_and_close()
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
 
 
 @pytest.mark.asyncio
@@ -216,7 +219,7 @@ async def test_redirected_directory_is_left_untouched(
     outside = tmp_path / "outside"
     outside.mkdir()
     database = outside / "chat.db"
-    database.write_bytes(b"not owned by FCC")
+    _ = database.write_bytes(b"not owned by FCC")
     try:
         (root / "chat").symlink_to(outside, target_is_directory=True)
     except OSError as exc:
@@ -243,7 +246,7 @@ def test_disappearing_files_are_safe_and_deletion_holds_the_lock(
     unlink = Path.unlink
     removed = []
 
-    def disappearing(path: Path, missing_ok: bool = False):
+    def disappearing(path: Path, missing_ok: bool = False) -> None:
         if path in owned:
             probe = InterprocessFileLock(directory / "chat.lock")
             try:
@@ -252,7 +255,7 @@ def test_disappearing_files_are_safe_and_deletion_holds_the_lock(
                 probe.release()
             removed.append(path)
             unlink(path)
-        return unlink(path, missing_ok=missing_ok)
+        unlink(path, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", disappearing)
     remove_retired_chat_history()
@@ -264,13 +267,13 @@ def test_concurrent_cleanups_leave_no_history() -> None:
     directory, owned = _history()
     ready = threading.Barrier(4)
 
-    def cleanup(_):
-        ready.wait(timeout=5)
+    def cleanup(_: int) -> None:
+        _ = ready.wait(timeout=5)
         remove_retired_chat_history()
 
     with ThreadPoolExecutor(max_workers=4) as workers:
-        list(workers.map(cleanup, range(4)))
-    assert not [path for path in owned if path.exists()]
+        _ = list(workers.map(cleanup, range(4)))
+    assert [path for path in owned if path.exists()] == []
     assert list(directory.iterdir()) == [directory / "chat.lock"]
 
 
@@ -283,11 +286,11 @@ async def test_startup_cancellation_waits_for_cleanup_and_lock_release(
     entered, release = threading.Event(), threading.Event()
     unlink = Path.unlink
 
-    def held_unlink(path: Path, missing_ok: bool = False):
+    def held_unlink(path: Path, missing_ok: bool = False) -> None:
         if path == owned[0]:
             entered.set()
             assert release.wait(5), "cleanup worker was not released"
-        return unlink(path, missing_ok=missing_ok)
+        unlink(path, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", held_unlink)
     await runtime.start()
@@ -302,12 +305,14 @@ async def test_startup_cancellation_waits_for_cleanup_and_lock_release(
         assert not probe.acquire()
     finally:
         release.set()
-        await asyncio.gather(*([shutdown] if shutdown else []), return_exceptions=True)
+        await asyncio.gather(
+            *([shutdown] if shutdown is not None else []), return_exceptions=True
+        )
         probe.release()
         await runtime.close()
     assert shutdown is not None and shutdown.result() is True
     assert runtime.is_closed
-    assert not [path for path in owned if path.exists()]
+    assert [path for path in owned if path.exists()] == []
     try:
         assert probe.acquire()
     finally:

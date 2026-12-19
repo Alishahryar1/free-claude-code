@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from free_claude_code.messaging.transcription import TranscriptionService
+from tests.assertions import cancel_pending
 
 
 def _service(*, api_key: str = "") -> TranscriptionService:
@@ -51,19 +52,17 @@ def _fake_optional_modules(
     )
 
     model = MagicMock()
-    model.to.return_value = model
-    model_loader = MagicMock()
-    model_loader.from_pretrained.return_value = model
+    model.to = MagicMock(return_value=model)
+    load_model = MagicMock(return_value=model)
     processor = SimpleNamespace(tokenizer=object(), feature_extractor=object())
-    processor_loader = MagicMock()
-    processor_loader.from_pretrained.return_value = processor
+    load_processor = MagicMock(return_value=processor)
 
     transformers = _Transformers(
-        AutoModelForSpeechSeq2Seq=model_loader,
-        AutoProcessor=processor_loader,
+        AutoModelForSpeechSeq2Seq=MagicMock(from_pretrained=load_model),
+        AutoProcessor=MagicMock(from_pretrained=load_processor),
         pipeline=MagicMock(return_value=pipeline),
     )
-    return torch, transformers, model_loader, processor_loader
+    return torch, transformers, load_model, load_processor
 
 
 @pytest.mark.asyncio
@@ -71,11 +70,9 @@ async def test_transcription_service_transcribes_and_reuses_its_pipeline(
     tmp_path: Path,
 ) -> None:
     audio_path = tmp_path / "voice.ogg"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     pipeline = MagicMock(return_value={"text": " Hello world "})
-    torch, transformers, model_loader, processor_loader = _fake_optional_modules(
-        pipeline
-    )
+    torch, transformers, load_model, load_processor = _fake_optional_modules(pipeline)
     fake_audio = {"array": [0.0], "sampling_rate": 16000}
     service = _service(api_key="hf-provider-key")
 
@@ -96,14 +93,14 @@ async def test_transcription_service_transcribes_and_reuses_its_pipeline(
     assert second == "Hello world"
     assert transformers.pipeline.call_count == 1
     assert pipeline.call_count == 2
-    model_loader.from_pretrained.assert_called_once_with(
+    load_model.assert_called_once_with(
         "openai/whisper-base",
         dtype=torch.float32,
         low_cpu_mem_usage=True,
         attn_implementation="sdpa",
         token="hf-provider-key",
     )
-    processor_loader.from_pretrained.assert_called_once_with(
+    load_processor.assert_called_once_with(
         "openai/whisper-base",
         token="hf-provider-key",
     )
@@ -114,7 +111,7 @@ async def test_separate_services_do_not_share_pipeline_instances(
     tmp_path: Path,
 ) -> None:
     audio_path = tmp_path / "voice.wav"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     pipeline = MagicMock(return_value={"text": "ok"})
     torch, transformers, _model_loader, _processor_loader = _fake_optional_modules(
         pipeline
@@ -144,7 +141,7 @@ async def test_transcription_service_serializes_concurrent_inference(
 ) -> None:
     service = _service()
     audio_path = tmp_path / "voice.wav"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     state_lock = threading.Lock()
     active = 0
     max_active = 0
@@ -176,7 +173,7 @@ async def test_transcription_service_close_releases_pipeline_and_is_terminal(
 ) -> None:
     service = _service()
     audio_path = tmp_path / "voice.wav"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     pipeline = MagicMock(return_value={"text": "ok"})
 
     with (
@@ -203,7 +200,7 @@ async def test_cancelled_transcription_keeps_ownership_until_thread_exits(
 ) -> None:
     service = _service(api_key="hf-secret")
     audio_path = tmp_path / "voice.wav"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     started = threading.Event()
     release = threading.Event()
     pipeline = MagicMock()
@@ -220,7 +217,7 @@ async def test_cancelled_transcription_keeps_ownership_until_thread_exits(
         transcribe_task = asyncio.create_task(service.transcribe(audio_path))
         try:
             assert await asyncio.to_thread(started.wait, 2)
-            transcribe_task.cancel()
+            cancel_pending(transcribe_task)
             await asyncio.sleep(0)
             close_task = asyncio.create_task(service.close())
             await asyncio.sleep(0)
@@ -249,7 +246,7 @@ async def test_transcription_service_returns_no_speech_placeholder(
 ) -> None:
     service = _service()
     audio_path = tmp_path / "voice.ogg"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
     pipeline = MagicMock(return_value={"text": []})
 
     with (
@@ -266,7 +263,7 @@ async def test_transcription_service_returns_no_speech_placeholder(
 
 def test_transcription_service_rejects_non_local_device() -> None:
     with pytest.raises(ValueError, match="must be 'cpu' or 'cuda'"):
-        TranscriptionService(model="base", device="nvidia_nim")
+        _ = TranscriptionService(model="base", device="nvidia_nim")
 
 
 @pytest.mark.asyncio
@@ -275,7 +272,7 @@ async def test_transcription_service_reports_missing_local_extra(
 ) -> None:
     service = _service()
     audio_path = tmp_path / "voice.ogg"
-    audio_path.write_bytes(b"voice")
+    _ = audio_path.write_bytes(b"voice")
 
     with (
         patch.dict("sys.modules", {"torch": None}),
