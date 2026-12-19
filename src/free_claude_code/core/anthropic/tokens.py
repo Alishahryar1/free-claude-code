@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 
 from loguru import logger
 
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, is_wire_list
 from free_claude_code.core.token_estimation import (
     estimate_image_tokens,
     estimate_text_tokens,
@@ -83,7 +83,7 @@ def get_token_count(
                     tool_use_id = get_block_attr(block, "tool_use_id", "")
                     if isinstance(content, str):
                         total_tokens += estimate_text_tokens(content)
-                    elif isinstance(content, list):
+                    elif is_wire_list(content):
                         # Images returned by a tool (Read on an image, MCP screenshots)
                         # are priced like top-level images; serializing them would
                         # count their base64 payload as text.

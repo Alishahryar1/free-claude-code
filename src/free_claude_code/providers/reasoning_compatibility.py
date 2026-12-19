@@ -11,6 +11,8 @@ from free_claude_code.core.diagnostics import extract_upstream_error_detail
 from free_claude_code.core.json_types import (
     JsonObject,
     JsonValue,
+    is_wire_list,
+    is_wire_mapping,
     json_object,
     load_json_value,
 )
@@ -89,7 +91,7 @@ class ReasoningCorrection:
                 if (
                     not isinstance(target, Mapping)
                     or key not in target
-                    or not isinstance(sent, Mapping)
+                    or not is_wire_mapping(sent)
                     or key not in sent
                 ):
                     break
@@ -155,8 +157,8 @@ def reasoning_control_rejected(payload: object, field: tuple[str, ...]) -> bool:
     )
 
 
-def _error_records(payload: object) -> Iterator[Mapping[str, object]]:
-    if isinstance(payload, Mapping):
+def _error_records(payload: object) -> Iterator[Mapping[object, object]]:
+    if is_wire_mapping(payload):
         if any(
             isinstance(payload.get(key), str) for key in ("message", "msg", "detail")
         ):
@@ -164,13 +166,13 @@ def _error_records(payload: object) -> Iterator[Mapping[str, object]]:
         for key in ("error", "errors", "detail"):
             if key in payload:
                 yield from _error_records(payload[key])
-    elif isinstance(payload, list):
+    elif is_wire_list(payload):
         for item in payload:
             yield from _error_records(item)
 
 
 def _record_rejects_control(
-    record: Mapping[str, object], field: tuple[str, ...]
+    record: Mapping[object, object], field: tuple[str, ...]
 ) -> bool:
     message = next(
         (

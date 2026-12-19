@@ -1,8 +1,9 @@
 """Kilo.ai model-catalog interpretation."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.core.json_types import sdk_field
 from free_claude_code.providers.model_listing import (
     extract_tool_capable_model_infos,
     model_list_items,
@@ -27,19 +28,19 @@ def extract_kilo_model_infos(
 
 
 def _produces_images(item: object) -> bool:
-    architecture = _field(item, "architecture")
-    modalities = _string_values(_field(architecture, "output_modalities"))
+    architecture = sdk_field(item, "architecture")
+    modalities = _string_values(sdk_field(architecture, "output_modalities"))
     return modalities is not None and "image" in modalities
 
 
 def _requires_responses_api(item: object) -> bool:
-    opencode = _field(item, "opencode")
-    provider = _field(opencode, "ai_sdk_provider")
+    opencode = sdk_field(item, "opencode")
+    provider = sdk_field(opencode, "ai_sdk_provider")
     return isinstance(provider, str) and provider.casefold() == "openai"
 
 
 def _model_id(item: object) -> str | None:
-    value = _field(item, "id")
+    value = sdk_field(item, "id")
     return value if isinstance(value, str) and value.strip() else None
 
 
@@ -47,13 +48,3 @@ def _string_values(value: object) -> set[str] | None:
     if not isinstance(value, Sequence) or isinstance(value, str | bytes | bytearray):
         return None
     return {item.casefold() for item in value if isinstance(item, str)}
-
-
-def _field(item: object, name: str) -> object:
-    if isinstance(item, Mapping):
-        return item.get(name)
-    value: object = getattr(item, name, None)
-    if value is not None:
-        return value
-    extra: object = getattr(item, "model_extra", None)
-    return extra.get(name) if isinstance(extra, Mapping) else None

@@ -1,11 +1,10 @@
 """Resolve client reasoning input and FCC configuration exactly once."""
 
-from collections.abc import Mapping
-
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.core.anthropic.models import MessagesRequest, ThinkingConfig
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
+from free_claude_code.core.json_types import is_wire_mapping
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     responses_reasoning_policy,
@@ -180,7 +179,7 @@ def _thinking_control(
 
 
 def _output_effort(value: object) -> tuple[ReasoningEffort | None, bool]:
-    if not isinstance(value, Mapping):
+    if not is_wire_mapping(value):
         return None, False
     raw = value.get("effort")
     if not isinstance(raw, str):

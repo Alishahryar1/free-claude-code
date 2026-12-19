@@ -2,7 +2,7 @@
 
 import json
 import sys
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Sequence
 from copy import deepcopy
 from typing import TypeGuard
 
@@ -16,6 +16,7 @@ from openai.types.chat.chat_completion_chunk import (
 from free_claude_code.core.json_types import (
     JsonObject,
     JsonValue,
+    is_wire_mapping,
     load_json_value,
     wire_field,
 )
@@ -231,7 +232,7 @@ def _extract_native_reasoning(delta: object) -> str | None:
 def _contains_reasoning_rejection(value: object) -> bool:
     if value is None:
         return False
-    if isinstance(value, Mapping):
+    if is_wire_mapping(value):
         for key, item in value.items():
             key_text = str(key).lower()
             if key_text in _REASONING_FIELD_NAMES:

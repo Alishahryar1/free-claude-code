@@ -3,6 +3,8 @@
 import json
 from collections.abc import Mapping
 
+from free_claude_code.core.json_types import is_wire_list
+
 from ..json_types import JsonObject
 from .models import MessagesRequest
 
@@ -45,7 +47,7 @@ def serialize_tool_result_content(content: object) -> str:
         return content
     if isinstance(content, dict):
         return json.dumps(content, ensure_ascii=False)
-    if isinstance(content, list):
+    if is_wire_list(content):
         parts: list[str] = []
         for item in content:
             if isinstance(item, dict) and item.get("type") == "text":
@@ -66,7 +68,7 @@ def is_noop_context_management(
     if set(context_management) != {"edits"}:
         return False
     edits = context_management["edits"]
-    return isinstance(edits, list) and all(
+    return is_wire_list(edits) and all(
         isinstance(edit, dict)
         and edit
         == {

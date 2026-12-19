@@ -4,7 +4,11 @@ import json
 
 import openai
 
-from free_claude_code.core.json_types import JsonObject, is_wire_mapping, wire_field
+from free_claude_code.core.json_types import (
+    JsonObject,
+    sdk_field,
+    wire_field,
+)
 
 _USAGE_OPTION_KEYS = ("stream_options", "include_usage")
 _USAGE_REJECTION_WORDS = (
@@ -58,25 +62,15 @@ def is_stream_usage_rejection(error: Exception) -> bool:
     return any(word in text for word in _USAGE_REJECTION_WORDS)
 
 
-def _usage_field(usage: object, name: str) -> object:
-    if is_wire_mapping(usage):
-        return usage.get(name)
-    value = getattr(usage, name, None)
-    if value is not None:
-        return value
-    extra = getattr(usage, "model_extra", None)
-    return extra.get(name) if is_wire_mapping(extra) else None
-
-
 def usage_int(usage_info: object, key: str) -> int | None:
     """Extract an integer usage field from OpenAI SDK objects or plain dicts."""
-    value = _usage_field(usage_info, key)
+    value = sdk_field(usage_info, key)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def nested_usage_int(usage_info: object, parent: str, key: str) -> int | None:
     """Extract one nested integer from SDK usage objects or plain mappings."""
-    value = wire_field(_usage_field(usage_info, parent), key)
+    value = wire_field(sdk_field(usage_info, parent), key)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 

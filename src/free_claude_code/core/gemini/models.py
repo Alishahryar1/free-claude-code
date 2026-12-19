@@ -1,10 +1,11 @@
 """The supported GenerateContent contract, independent of any client harness."""
 
-from collections.abc import Mapping
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
+
+from free_claude_code.core.json_types import is_wire_mapping
 
 from ..anthropic.image_sources import portable_anthropic_image_url
 from ..json_types import JsonObject
@@ -23,7 +24,7 @@ class GeminiModel(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def protocol_fields(cls, value: object) -> object:
-        if not isinstance(value, Mapping):
+        if not is_wire_mapping(value):
             return value
         for name, field in cls.model_fields.items():
             alias = field.alias or name

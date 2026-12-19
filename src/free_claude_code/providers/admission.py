@@ -4,7 +4,7 @@ import asyncio
 import random
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Generator, Mapping
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
@@ -17,6 +17,7 @@ from loguru import logger
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.diagnostics import reported_http_status
+from free_claude_code.core.json_types import is_wire_mapping
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     current_stream_delivery,
@@ -1189,4 +1190,4 @@ class ProviderAdmissionController:
 def _retry_after_header(error: Exception) -> object:
     response = getattr(error, "response", None)
     headers: object = getattr(response, "headers", None)
-    return headers.get("retry-after") if isinstance(headers, Mapping) else None
+    return headers.get("retry-after") if is_wire_mapping(headers) else None

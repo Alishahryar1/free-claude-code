@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonValue, is_wire_mapping
 from free_claude_code.core.reasoning import (
     ReasoningControl,
     ReasoningEffort,
@@ -33,7 +33,7 @@ def combine_reasoning(existing: str | None, addition: str | None) -> str | None:
 def responses_reasoning_policy(value: object) -> ReasoningPolicy:
     """Parse the supported reasoning intent from a Responses request field."""
 
-    if not isinstance(value, Mapping):
+    if not is_wire_mapping(value):
         return ReasoningPolicy.provider_default()
     raw_effort = value.get("effort")
     if not isinstance(raw_effort, str):

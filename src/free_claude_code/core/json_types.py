@@ -83,3 +83,14 @@ def wire_field(item: object, name: str) -> object:
     if is_wire_mapping(item):
         return item.get(name)
     return getattr(item, name, None)
+
+
+def sdk_field(item: object, name: str) -> object:
+    """Read SDK fields that may live in the model's provider-specific extras."""
+    if is_wire_mapping(item):
+        return item.get(name)
+    value = getattr(item, name, None)
+    if value is not None:
+        return value
+    extra = getattr(item, "model_extra", None)
+    return extra.get(name) if is_wire_mapping(extra) else None

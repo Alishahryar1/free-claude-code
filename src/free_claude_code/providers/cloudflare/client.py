@@ -1,7 +1,7 @@
 """Cloudflare Workers AI provider using OpenAI-compatible chat completions."""
 
 import math
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import replace
 from typing import override
 from urllib.parse import quote
@@ -14,7 +14,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import CLOUDFLARE_AI_REST_ROOT
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.chat_completions.response import chat_failure
-from free_claude_code.core.json_types import JsonValue, wire_field
+from free_claude_code.core.json_types import JsonValue, is_wire_mapping, wire_field
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -190,7 +190,7 @@ def _cloudflare_reasoning(delta: object) -> str | None:
         return reasoning
 
     model_extra = wire_field(delta, "model_extra")
-    if isinstance(model_extra, Mapping):
+    if is_wire_mapping(model_extra):
         reasoning = model_extra.get("reasoning")
         if isinstance(reasoning, str) and reasoning:
             return reasoning

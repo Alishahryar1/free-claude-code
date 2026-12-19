@@ -7,7 +7,7 @@ from urllib.request import Request
 
 from free_claude_code.application.model_catalog import CatalogModel, ModelCatalog
 from free_claude_code.cli.local_http import open_local_request
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonValue, is_wire_list
 from free_claude_code.core.model_capabilities import ModelInputModality
 
 CATALOG_TIMEOUT_SECONDS = 35.0
@@ -117,7 +117,7 @@ def _optional_positive_int(value: object) -> int | None:
 
 
 def _input_modalities(value: object) -> frozenset[ModelInputModality] | None:
-    if not isinstance(value, list) or not value:
+    if not is_wire_list(value) or not value:
         return None
     try:
         modalities = frozenset(ModelInputModality(item) for item in value)

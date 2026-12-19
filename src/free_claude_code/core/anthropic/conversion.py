@@ -20,6 +20,7 @@ from free_claude_code.core.history_replay import (
 from free_claude_code.core.json_types import (
     JsonObject,
     JsonValue,
+    is_wire_list,
     json_objects,
     json_text,
 )
@@ -222,7 +223,7 @@ def _openai_system_text(
     """Return OpenAI-compatible system text without silently dropping blocks."""
     if isinstance(content, str):
         return content
-    if not isinstance(content, list):
+    if not is_wire_list(content):
         raise OpenAIConversionError(
             f"OpenAI chat conversion requires {context} content to be text."
         )
@@ -508,7 +509,7 @@ class AnthropicToOpenAIConverter:
                 getattr(msg, "reasoning_content", None)
             )
 
-            if role == "user" and isinstance(content, list):
+            if role == "user" and is_wire_list(content):
                 ledger.add_user_blocks(content)
                 continue
 
@@ -538,7 +539,7 @@ class AnthropicToOpenAIConverter:
         reasoning_replay: ReasoningReplayMode,
         structured_reasoning_details: bool = False,
     ) -> list[_TranscriptSegment]:
-        if role == "assistant" and isinstance(content, list):
+        if role == "assistant" and is_wire_list(content):
             try:
                 validate_hosted_tool_history(
                     [
@@ -578,7 +579,7 @@ class AnthropicToOpenAIConverter:
                     )
                 )
             ]
-        if role == "user" and isinstance(content, list):
+        if role == "user" and is_wire_list(content):
             return [
                 _PlainSegment(AnthropicToOpenAIConverter._convert_user_message(content))
             ]
@@ -587,7 +588,7 @@ class AnthropicToOpenAIConverter:
             if role == "assistant" and reasoning_content is not None:
                 _set_replayed_reasoning(converted, reasoning_content, reasoning_replay)
             return [_PlainSegment([converted])]
-        if isinstance(content, list):
+        if is_wire_list(content):
             return []
         return [_PlainSegment([{"role": role, "content": str(content)}])]
 

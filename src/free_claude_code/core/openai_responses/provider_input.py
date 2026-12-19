@@ -2,7 +2,7 @@
 
 import json
 
-from free_claude_code.core.anthropic.content import get_block_attr, get_block_type
+from free_claude_code.core.anthropic.content import get_block_attr
 from free_claude_code.core.anthropic.conversion import (
     resolve_anthropic_tool_choice,
     unrepresentable_client_tool_constraints,
@@ -11,7 +11,11 @@ from free_claude_code.core.anthropic.image_sources import (
     AnthropicImageSourceError,
     portable_anthropic_image_url,
 )
-from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.anthropic.models import (
+    ContentBlockImage,
+    MessageContentBlock,
+    MessagesRequest,
+)
 from free_claude_code.core.anthropic.request_serialization import (
     is_noop_context_management,
     serialize_tool_result_content,
@@ -169,23 +173,22 @@ def _system_text(request: MessagesRequest) -> list[str]:
 
 
 def _assistant_items(
-    content: object,
+    content: str | list[MessageContentBlock],
     *,
     reasoning_content: str | None,
     tool_names: OpenAIToolNameCodec,
 ) -> list[JsonObject]:
-    blocks = (
-        [{"type": "text", "text": content}] if isinstance(content, str) else content
-    )
-    if not isinstance(blocks, list):
-        raise ResponsesConversionError(
-            "Assistant content must be text or content blocks."
-        )
+    text_parts: list[JsonObject] = []
+    if isinstance(content, str):
+        text_parts.append({"type": "output_text", "text": content})
+        blocks: list[MessageContentBlock] = []
+    else:
+        blocks = content
     try:
         validate_hosted_tool_history(
             [
                 {
-                    "type": get_block_type(block),
+                    "type": block.type,
                     "id": get_block_attr(block, "id", None),
                     "tool_use_id": get_block_attr(block, "tool_use_id", None),
                 }
@@ -195,7 +198,6 @@ def _assistant_items(
     except HistoryReplayError as error:
         raise ResponsesConversionError(str(error)) from error
     items: list[JsonObject] = []
-    text_parts: list[JsonObject] = []
 
     def flush_text() -> None:
         if text_parts:
@@ -203,7 +205,7 @@ def _assistant_items(
             text_parts.clear()
 
     if reasoning_content is not None and not any(
-        get_block_type(block) == "thinking" for block in blocks
+        block.type == "thinking" for block in blocks
     ):
         items.append(
             {
@@ -214,18 +216,15 @@ def _assistant_items(
             }
         )
     for block in blocks:
-        kind = get_block_type(block)
-        if kind == "text":
-            text_parts.append(
-                {"type": "output_text", "text": str(get_block_attr(block, "text", ""))}
-            )
+        if block.type == "text":
+            text_parts.append({"type": "output_text", "text": block.text})
             continue
         flush_text()
         carrier = (
-            get_block_attr(block, "signature", None)
-            if kind == "thinking"
-            else get_block_attr(block, "data", None)
-            if kind == "redacted_thinking"
+            block.signature
+            if block.type == "thinking"
+            else block.data
+            if block.type == "redacted_thinking"
             else None
         )
         if (record := unprotected_replay(carrier)) is not None:
@@ -241,67 +240,61 @@ def _assistant_items(
                 }
             )
             continue
-        if kind == "thinking":
-            signature = get_block_attr(block, "signature", None)
+        if block.type == "thinking":
+            signature = block.signature
             item: JsonObject = {
                 "id": new_reasoning_item_id(),
                 "type": "reasoning",
                 "summary": [],
             }
-            if isinstance(signature, str) and signature:
+            if signature is not None and signature != "":
                 item["encrypted_content"] = signature
                 if not is_replay(signature):
                     items.append(item)
-                    thinking = str(get_block_attr(block, "thinking", ""))
-                    if thinking:
+                    thinking = block.thinking
+                    if thinking != "":
                         items.append(
                             _assistant_message(
                                 [{"type": "output_text", "text": thinking}]
                             )
                         )
                     continue
-            if not signature or (
-                not is_replay(signature) or not has_readable_replay(signature)
-            ):
+            if signature in (None, "") or not has_readable_replay(signature):
                 item["content"] = [
                     {
                         "type": "reasoning_text",
-                        "text": str(get_block_attr(block, "thinking", "")),
+                        "text": block.thinking,
                     }
                 ]
             items.append(item)
-        elif kind == "redacted_thinking":
+        elif block.type == "redacted_thinking":
             items.append(
                 {
                     "id": new_reasoning_item_id(),
                     "type": "reasoning",
                     "summary": [],
-                    "encrypted_content": str(get_block_attr(block, "data", "")),
+                    "encrypted_content": block.data,
                 }
             )
-        elif kind == "tool_use":
+        elif block.type == "tool_use":
             items.append(
                 {
                     "type": "function_call",
-                    "call_id": str(get_block_attr(block, "id", "")),
-                    "name": tool_names.encode(str(get_block_attr(block, "name", ""))),
+                    "call_id": block.id,
+                    "name": tool_names.encode(block.name),
                     "arguments": json.dumps(
-                        get_block_attr(block, "input", {}),
+                        block.input,
                         ensure_ascii=False,
                         separators=(",", ":"),
                     ),
                 }
             )
-        elif kind in {
+        elif block.type in {
             "server_tool_use",
             "web_search_tool_result",
             "web_fetch_tool_result",
         }:
-            native = (
-                block
-                if isinstance(block, dict)
-                else block.model_dump(mode="json", exclude_none=True)
-            )
+            native = block.model_dump(mode="json", exclude_none=True)
             items.append(
                 _assistant_message(
                     [{"type": "output_text", "text": tool_history_context(native)}]
@@ -309,17 +302,15 @@ def _assistant_items(
             )
         else:
             raise ResponsesConversionError(
-                f"OpenAI Responses cannot represent assistant content block {kind!r}."
+                f"OpenAI Responses cannot represent assistant content block {block.type!r}."
             )
     flush_text()
     return items
 
 
-def _user_items(content: object) -> list[JsonObject]:
+def _user_items(content: str | list[MessageContentBlock]) -> list[JsonObject]:
     if isinstance(content, str):
         return [_user_message([{"type": "input_text", "text": content}])]
-    if not isinstance(content, list):
-        raise ResponsesConversionError("User content must be text or content blocks.")
 
     items: list[JsonObject] = []
     message_parts: list[JsonObject] = []
@@ -330,19 +321,18 @@ def _user_items(content: object) -> list[JsonObject]:
             message_parts.clear()
 
     for block in content:
-        block_type = get_block_type(block)
-        if block_type == "text":
+        if block.type == "text":
             message_parts.append(
                 {
                     "type": "input_text",
-                    "text": str(get_block_attr(block, "text", "")),
+                    "text": block.text,
                 }
             )
-        elif block_type == "image":
+        elif block.type == "image":
             message_parts.append(_image_part(block))
-        elif block_type == "tool_result":
+        elif block.type == "tool_result":
             flush_message()
-            tool_content = get_block_attr(block, "content")
+            tool_content = block.content
             try:
                 decomposed = decompose_tool_result_content(tool_content)
             except AnthropicImageSourceError as exc:
@@ -362,25 +352,25 @@ def _user_items(content: object) -> list[JsonObject]:
             items.append(
                 {
                     "type": "function_call_output",
-                    "call_id": str(get_block_attr(block, "tool_use_id", "")),
+                    "call_id": block.tool_use_id,
                     "output": output,
                 }
             )
-        elif block_type == "document":
+        elif block.type == "document":
             raise ResponsesConversionError(
                 "OpenAI Responses provider does not support Anthropic document blocks."
             )
         else:
             raise ResponsesConversionError(
-                f"OpenAI Responses cannot represent user content block {block_type!r}."
+                f"OpenAI Responses cannot represent user content block {block.type!r}."
             )
     flush_message()
     return items
 
 
-def _image_part(block: object) -> JsonObject:
+def _image_part(block: ContentBlockImage) -> JsonObject:
     try:
-        url = portable_anthropic_image_url(get_block_attr(block, "source", {}))
+        url = portable_anthropic_image_url(block.source)
     except AnthropicImageSourceError as exc:
         raise ResponsesConversionError(str(exc)) from exc
     return {"type": "input_image", "image_url": url}

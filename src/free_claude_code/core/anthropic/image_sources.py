@@ -3,7 +3,8 @@
 import base64
 import binascii
 import re
-from collections.abc import Mapping
+
+from free_claude_code.core.json_types import wire_field
 
 _SUPPORTED_MEDIA_TYPES = frozenset(
     {"image/jpeg", "image/png", "image/gif", "image/webp"}
@@ -19,17 +20,11 @@ class AnthropicImageSourceError(ValueError):
     """Raised when an Anthropic image source cannot cross protocol boundaries."""
 
 
-def _source_field(source: object, name: str) -> object:
-    if isinstance(source, Mapping):
-        return source.get(name)
-    return getattr(source, name, None)
-
-
 def portable_anthropic_image_url(source: object) -> str:
     """Return a portable URL for one Anthropic image source."""
-    source_type = _source_field(source, "type")
+    source_type = wire_field(source, "type")
     if source_type == "url":
-        url = _source_field(source, "url")
+        url = wire_field(source, "url")
         if not isinstance(url, str) or not url.strip():
             raise AnthropicImageSourceError("Image URL must be a non-empty string")
         return url
@@ -40,7 +35,7 @@ def portable_anthropic_image_url(source: object) -> str:
             f"Image source type {label!r} cannot cross this protocol boundary"
         )
 
-    media_type_value = _source_field(source, "media_type")
+    media_type_value = wire_field(source, "media_type")
     if not isinstance(media_type_value, str):
         raise AnthropicImageSourceError("Image media type must be a string")
     media_type = media_type_value.lower()
@@ -49,7 +44,7 @@ def portable_anthropic_image_url(source: object) -> str:
             f"Unsupported image media type {media_type_value!r}"
         )
 
-    data = _source_field(source, "data")
+    data = wire_field(source, "data")
     if not isinstance(data, str) or not data.strip():
         raise AnthropicImageSourceError("Base64 image data must be non-empty")
 

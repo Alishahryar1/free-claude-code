@@ -2,6 +2,8 @@
 
 import json
 
+from free_claude_code.core.json_types import is_wire_list
+
 
 def get_block_attr(block: object, attr: str, default: object = None) -> object:
     """Get an attribute from a Pydantic model, lightweight object, or dict."""
@@ -22,7 +24,7 @@ def extract_text_from_content(content: object) -> str:
     """Extract concatenated text from message content."""
     if isinstance(content, str):
         return content
-    if isinstance(content, list):
+    if is_wire_list(content):
         parts: list[str] = []
         for block in content:
             text = get_block_attr(block, "text", "")

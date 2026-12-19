@@ -142,18 +142,18 @@ def parse_open_code_catalog(
         raw_modalities = model.get("modalities")
         input_modalities = (
             optional_input_modalities(raw_modalities.get("input"))
-            if isinstance(raw_modalities, Mapping)
+            if is_wire_mapping(raw_modalities)
             else None
         )
         limit = model.get("limit")
         context_window_tokens = (
             optional_positive_int(limit.get("context"))
-            if isinstance(limit, Mapping)
+            if is_wire_mapping(limit)
             else None
         )
         max_output_tokens = (
             optional_positive_int(limit.get("output"))
-            if isinstance(limit, Mapping)
+            if is_wire_mapping(limit)
             else None
         )
         effective_package = model_package or provider_package or _DEFAULT_PACKAGE

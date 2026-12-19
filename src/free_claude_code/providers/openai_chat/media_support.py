@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import openai
 
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue, is_wire_mapping
 from free_claude_code.providers.request_correction import Proposal, Rejection
 
 _MEDIA_KINDS = {
@@ -130,7 +130,7 @@ class TextOnlyModelLearned:
 
 
 def _media_kind(part: object) -> str | None:
-    if not isinstance(part, Mapping):
+    if not is_wire_mapping(part):
         return None
     kind = part.get("type")
     return _MEDIA_KINDS.get(kind) if isinstance(kind, str) else None
@@ -144,6 +144,6 @@ def _error_texts(error: Exception) -> tuple[str, ...]:
         value = pending.pop()
         if isinstance(value, str):
             texts.append(value)
-        elif isinstance(value, Mapping):
+        elif is_wire_mapping(value):
             pending.extend(value.get(field) for field in ("message", "detail", "error"))
     return tuple(text.lower() for text in texts)
