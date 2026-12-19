@@ -18,24 +18,32 @@ from free_claude_code.harnesses import (
 from free_claude_code.harnesses import (
     vscode_chat_integration as vscode,
 )
+from free_claude_code.harnesses.config_file import read_json
 from tests.fixture_parameters import fixture_parameter
 
-type NativeReader = tuple[Callable[[Path], JsonObject | list[JsonObject] | None], bool]
+type NativeConfig = tuple[Path, Callable[[], JsonObject], bool]
 
 
 @pytest.fixture(params=["claude", "vscode", "desktop", "jetbrains"])
-def native_reader(request: pytest.FixtureRequest) -> NativeReader:
-    def callback(path: Path) -> list[JsonObject]:
-        return vscode._read(path)[0]
-
-    readers = {
-        "claude": claude._read_object,
-        "vscode": callback,
-        "desktop": desktop._read,
-        "jetbrains": jetbrains._read,
-    }
-    harness: str = fixture_parameter(request, str)
-    return readers[harness], harness == "vscode"
+def native_config(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> NativeConfig:
+    harness = fixture_parameter(request, str)
+    url = "http://127.0.0.1:8000"
+    if harness == "desktop":
+        monkeypatch.setattr(desktop, "check_unmanaged", lambda: None)
+        return (
+            tmp_path / "claude_desktop_config.json",
+            lambda: desktop.configure(
+                tmp_path, url, "token", disconnect_path=tmp_path / "disconnect"
+            ),
+            False,
+        )
+    path = tmp_path / "native.json"
+    if harness == "vscode":
+        return path, lambda: vscode.status(path), True
+    configure = claude.configure if harness == "claude" else jetbrains.configure
+    return path, lambda: configure(path, url, "token"), False
 
 
 def source_for(source: str, array: bool) -> str:
@@ -43,31 +51,28 @@ def source_for(source: str, array: bool) -> str:
 
 
 def test_standard_json_does_not_use_json5(
-    native_reader: NativeReader,
-    tmp_path: Path,
+    native_config: NativeConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    read, array = native_reader
+    path, status, array = native_config
     document = {"nested": {"value": 1}, "models": [{"id": str(i)} for i in range(999)]}
     expected = [document] if array else document
-    path = tmp_path / "native.json"
     _ = path.write_text("\ufeff" + json.dumps(expected), encoding="utf-8")
 
     def slow_decoder(*args: object, **kwargs: object) -> Never:
         raise AssertionError("Standard JSON must not enter the JSON5 parser")
 
     monkeypatch.setattr("json5.loads", slow_decoder)
-    assert read(path) == expected
+    assert status()["connected"] is False
+    assert read_json(path) == expected
 
 
-def test_json5_native_syntax_still_works(
-    native_reader: NativeReader, tmp_path: Path
-) -> None:
-    read, array = native_reader
-    path = tmp_path / "native.json"
+def test_json5_native_syntax_still_works(native_config: NativeConfig) -> None:
+    path, status, array = native_config
     _ = path.write_text(source_for("{/* comment */ nested: {'value': 1,},}", array))
     expected = {"nested": {"value": 1}}
-    assert read(path) == ([expected] if array else expected)
+    assert status()["connected"] is False
+    assert read_json(path) == ([expected] if array else expected)
 
 
 @pytest.mark.parametrize(
@@ -85,12 +90,10 @@ def test_json5_native_syntax_still_works(
     ],
 )
 def test_invalid_native_values_remain_errors(
-    native_reader: NativeReader,
-    tmp_path: Path,
+    native_config: NativeConfig,
     source: str,
 ) -> None:
-    read, array = native_reader
-    path = tmp_path / "native.json"
+    path, status, array = native_config
     _ = path.write_text(source_for(source, array))
     with pytest.raises(ValueError):
-        _ = read(path)
+        _ = status()

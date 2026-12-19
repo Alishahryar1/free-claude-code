@@ -12,7 +12,7 @@ from free_claude_code.core.text import text_or
 from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
 from free_claude_code.harnesses.config_file import (
     atomic_write_text,
-    decode_json,
+    read_json,
     xdg_config_home,
 )
 
@@ -34,13 +34,12 @@ def settings_path() -> Path:
 
 def _read_object(path: Path) -> JsonObject:
     try:
-        source = path.read_text(encoding="utf-8-sig")
+        document = read_json(path)
     except FileNotFoundError:
         return {}
-    document = decode_json(source)
     if not isinstance(document, dict):
         raise ValueError("Settings must be an object")
-    return cast(JsonObject, document)
+    return document
 
 
 def _read(path: Path, names: set[str]) -> tuple[JsonObject, list[JsonObject]]:

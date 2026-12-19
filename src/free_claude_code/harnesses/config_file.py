@@ -29,8 +29,9 @@ def _reject_constant(value: str) -> JsonValue:
     raise ValueError("Nonfinite configuration value")
 
 
-def decode_json(source: str) -> JsonValue:
+def read_json(path: Path) -> JsonValue:
     """Decode native JSON/JSON5 without duplicate or nonfinite values."""
+    source = path.read_text(encoding="utf-8-sig")
     try:
         document: JsonValue = json.loads(
             source, object_pairs_hook=_unique_object, parse_constant=_reject_constant

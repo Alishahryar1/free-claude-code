@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from free_claude_code.harnesses.claude import CLAUDE_BINARY_NAME, build_claude_proxy_env
-from free_claude_code.harnesses.config_file import decode_json
+from free_claude_code.harnesses.config_file import read_json
 from free_claude_code.harnesses.launch import PreparedLaunch
 from free_claude_code.harnesses.resources import LaunchResources
 
@@ -43,7 +43,7 @@ def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
         )
     ):
         try:
-            document = decode_json(path.read_text(encoding="utf-8-sig"))
+            document = read_json(path)
         except OSError, ValueError:
             continue  # Claude ignores a missing or invalid settings file too.
         env = document.get("env") if isinstance(document, dict) else None

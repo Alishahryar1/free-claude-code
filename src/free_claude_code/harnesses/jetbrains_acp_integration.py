@@ -7,12 +7,11 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import cast
 
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.text import text_or
 from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
-from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
+from free_claude_code.harnesses.config_file import atomic_write_text, read_json
 
 _NAME = "Claude Code (FCC)"
 _MARKER = "FCC_JETBRAINS_ACP"
@@ -59,19 +58,18 @@ def system_root() -> Path:
     return parent / "JetBrains"
 
 
-def _object(value: object) -> JsonObject:
+def _object(value: JsonValue) -> JsonObject:
     if not isinstance(value, dict):
         raise ValueError("Expected a JSON object")
-    return cast(JsonObject, value)
+    return value
 
 
 def _read(path: Path) -> JsonObject:
     try:
-        source = path.read_text(encoding="utf-8-sig")
+        document = read_json(path)
     except FileNotFoundError:
         return {}
-    value = _object(decode_json(source))
-    return value
+    return _object(document)
 
 
 def _entry(document: JsonObject) -> tuple[JsonObject, JsonObject | None]:

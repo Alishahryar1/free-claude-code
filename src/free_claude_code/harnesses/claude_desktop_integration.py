@@ -17,7 +17,7 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.text import text_or
 from free_claude_code.harnesses.config_file import (
     atomic_write_text,
-    decode_json,
+    read_json,
     xdg_config_home,
 )
 
@@ -116,12 +116,12 @@ def check_unmanaged() -> None:
 
 def _read(path: Path) -> JsonObject | None:
     try:
-        value = decode_json(path.read_text(encoding="utf-8-sig"))
+        value = read_json(path)
     except FileNotFoundError:
         return None
     if not isinstance(value, dict):
         raise ValueError("Desktop settings must be objects")
-    return cast(JsonObject, value)
+    return value
 
 
 def _write(path: Path, value: JsonObject) -> bool:
