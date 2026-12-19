@@ -1,31 +1,41 @@
 """Admission protections survive replacement of their provider clients."""
 
 import asyncio
+import json
 from unittest.mock import AsyncMock
 
 import httpx
+import httpx2
 import pytest
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.history_replay import HistoryMode
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.admission import ProviderOperationKind
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
-from free_claude_code.providers.anthropic import AnthropicProvider
-from free_claude_code.providers.custom import CustomProvider
+from free_claude_code.providers.base import BaseProvider
+from free_claude_code.providers.history_negotiation import HistoryKey, HistoryModeCache
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.runtime.provider_manager import (
     ProviderGenerationLease,
     ProviderRuntimeManager,
 )
 from tests.assertions import cancel_pending
+from tests.provider_calls import provider_call
 from tests.providers.admission_support import (
     capture_bindings,
     capture_timers,
     http_status_error,
     open_generation_attempt,
 )
+from tests.providers.history_support import events_for, saved_reply
+from tests.providers.http_support import mock_provider_http
+from tests.providers.messages_support import messages_sse
+from tests.providers.test_readable_history_negotiation import readable_history
 from tests.runtime.test_provider_manager import RuntimeFactory
 
 
@@ -320,108 +330,109 @@ async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succ
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("offline_nim")
-async def test_history_cache_survives_settings_and_key_replacement_but_clears_on_close() -> (
-    None
-):
-    from free_claude_code.core.history_replay import HistoryMode, ReplayOrigin
-    from free_claude_code.providers.history_negotiation import HistoryNegotiation
-
-    settings = settings_from_env(
-        {"NVIDIA_NIM_API_KEY": "first-key", "PROVIDER_RATE_LIMIT": 1000000}
-    )
-    manager = ProviderRuntimeManager(settings)
-    old_lease = await manager.acquire()
-    new_lease = None
-    cache = manager._history_cache
-    origin = ReplayOrigin(
-        "NVIDIA_NIM", "chat", "https://provider.test/v1", "first-account", "model"
-    )
-    body = {
-        "model": "model",
-        "messages": [
-            {"role": "assistant", "content": "Answer", "reasoning_content": "Old"},
-            {"role": "user", "content": "Next"},
-        ],
-    }
-    state = HistoryNegotiation(cache, origin)
-    _ = state.prepare(body, origin)
-    assert state.rejected() is not None
-    _ = state.prepare(body, origin)
-    state.accepted()
-    try:
-        old = await resolve_nim(old_lease)
-        assert old._chat._history_cache is cache
-        replacement = settings_from_env(
-            {"NVIDIA_NIM_API_KEY": "second-key", "PROVIDER_RATE_LIMIT": 1000000}
-        )
-        await manager.replace(replacement, commit=AsyncMock())
-        new_lease = await manager.acquire()
-        new = await resolve_nim(new_lease)
-        assert old is not new
-        assert new._chat._history_cache is cache
-        assert (
-            HistoryNegotiation(new._chat._history_cache, origin).mode
-            is HistoryMode.CURRENT
-        )
-    finally:
-        await old_lease.release()
-        if new_lease is not None:
-            await new_lease.release()
-        await manager.close()
-    assert HistoryNegotiation(cache, origin).mode is HistoryMode.ALL
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "kind", ["anthropic", "openai_chat", "openai_responses", "anthropic_messages"]
+    ("kind", "protocol"),
+    [
+        ("nvidia_nim", "chat"),
+        ("anthropic", "messages"),
+        ("openai_chat", "chat"),
+        ("openai_responses", "responses"),
+        ("anthropic_messages", "messages"),
+    ],
 )
-async def test_exceptional_factories_retain_history_cache_across_replacement(
+@pytest.mark.parametrize("accepted", [HistoryMode.CURRENT, HistoryMode.NONE])
+async def test_history_mode_survives_key_replacement_but_clears_on_close(
+    accepted: HistoryMode,
     kind: str,
+    protocol: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from free_claude_code.core.history_replay import HistoryMode
     from tests.config.test_custom_providers import definition
 
-    custom = definition(
-        api_format=kind if kind != "anthropic" else "openai_chat", api_key="first"
+    def configure(key: str) -> Settings:
+        if kind == "anthropic":
+            return settings_from_env(
+                {"ANTHROPIC_API_KEY": key, "PROVIDER_RATE_LIMIT": 100}
+            )
+        if kind == "nvidia_nim":
+            return settings_from_env(
+                {"NVIDIA_NIM_API_KEY": key, "PROVIDER_RATE_LIMIT": 100}
+            )
+        return settings_from_env(
+            {
+                "FCC_CUSTOM_PROVIDERS": (definition(api_format=kind, api_key=key),),
+                "PROVIDER_RATE_LIMIT": 100,
+            }
+        )
+
+    settings = configure("first-key")
+    provider_id = (
+        kind
+        if kind in {"nvidia_nim", "anthropic"}
+        else settings.custom_providers[0].provider_id
     )
-    settings = settings_from_env(
-        {
-            "ANTHROPIC_API_KEY": "first",
-            "FCC_CUSTOM_PROVIDERS": () if kind == "anthropic" else (custom,),
-        }
-    )
-    provider_id = "anthropic" if kind == "anthropic" else custom.provider_id
+    thoughts: list[list[str]] = []
+
+    def respond(
+        request: httpx.Request | httpx2.Request,
+    ) -> tuple[int, JsonObject | bytes]:
+        if request.method == "GET":
+            return 200, {"id": "model", "data": []}
+        sent = [text for text in ("Old", "New") if text.encode() in request.content]
+        thoughts.append(sent)
+        if "Old" in sent or (accepted is HistoryMode.NONE and "New" in sent):
+            return 400, {
+                "error": {"type": "invalid_request_error", "message": "Rejected"}
+            }
+        events = events_for(protocol)
+        if protocol == "chat":
+            return 200, "".join(
+                f"data: {json.dumps(event)}\n\n" for event in events
+            ).encode()
+        return 200, messages_sse(*events)
+
+    updates: list[tuple[HistoryModeCache, HistoryKey]] = []
+    update = HistoryModeCache.update
+
+    def remember(
+        cache: HistoryModeCache,
+        key: HistoryKey,
+        revision: int,
+        mode: HistoryMode | None,
+    ) -> int | None:
+        updates.append((cache, key))
+        return update(cache, key, revision, mode)
+
+    async def send(provider: BaseProvider) -> None:
+        request = MessagesRequest.model_validate(
+            {"model": "model", "messages": readable_history()}
+        )
+        await saved_reply(
+            provider.stream_messages(request, provider_call("model")), "messages"
+        )
+
+    monkeypatch.setattr(HistoryModeCache, "update", remember)
+    mock_provider_http(monkeypatch, respond)
     manager = ProviderRuntimeManager(settings)
     old_lease = await manager.acquire()
     new_lease = None
-    cache = manager._history_cache
-    key = (provider_id, "https://provider.test", "messages", "model")
-    assert cache.update(key, 0, HistoryMode.NONE) is not None
     try:
-        provider_type = AnthropicProvider if kind == "anthropic" else CustomProvider
-        monkeypatch.setattr(
-            provider_type, "list_model_infos", AsyncMock(return_value=frozenset())
-        )
         old = await old_lease.resolve_provider(provider_id)
-        assert old._history_cache is cache
-        replacement = settings_from_env(
-            {
-                "ANTHROPIC_API_KEY": "second",
-                "FCC_CUSTOM_PROVIDERS": ()
-                if kind == "anthropic"
-                else (definition(api_format=kind, api_key="second"),),
-            }
-        )
-        if kind != "anthropic":
-            assert replacement.custom_providers[0].api_keys != custom.api_keys
-        await manager.replace(replacement, commit=AsyncMock())
+        await send(old)
+        expected = [["Old", "New"], ["New"]]
+        if accepted is HistoryMode.NONE:
+            expected.append([])
+        assert thoughts == expected
+        ((cache, key),) = updates
+        assert cache.read(key).mode is accepted
+
+        await manager.replace(configure("second-key"), commit=AsyncMock())
         new_lease = await manager.acquire()
         new = await new_lease.resolve_provider(provider_id)
         assert new is not old
-        assert new._history_cache is cache
-        assert new._history_cache.read(key).mode is HistoryMode.NONE
+        await send(new)
+        assert thoughts == [*expected, expected[-1]]
+        assert updates == [(cache, key), (cache, key)]
     finally:
         await old_lease.release()
         if new_lease is not None:

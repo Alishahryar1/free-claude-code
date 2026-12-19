@@ -1,16 +1,13 @@
 """Numbered fallback credentials reach actual HTTP requests across transports."""
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
 from hashlib import sha256
 from pathlib import Path
-from typing import Unpack
 
 import httpx
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from typing_extensions import TypedDict
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.config.loader import settings_from_env
@@ -21,23 +18,12 @@ from free_claude_code.providers.admission_capacity import ProviderCapacityLimite
 from tests.api.support import create_test_app
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.fixture_parameters import fixture_parameter
+from tests.providers.http_support import mock_provider_http
 from tests.providers.messages_support import messages_sse
 from tests.wire_payload import decode_object
 
 KEYS = ["synthetic-first", "synthetic-second", "synthetic-third"]
 CUSTOM_ID = "custom_" + "d" * 32
-
-
-class _NativeClientOptions(TypedDict, total=False, closed=True):
-    timeout: httpx.Timeout
-    follow_redirects: bool
-    event_hooks: Mapping[str, list[Callable[[httpx.Request], Awaitable[None]]]]
-
-
-class _SDKClientOptions(TypedDict, total=False, closed=True):
-    timeout: httpx2.Timeout | float | None
-    follow_redirects: bool
-    limits: httpx2.Limits
 
 
 @pytest.fixture(params=[403, 429], ids=["permission-rejection", "rate-limit"])
@@ -112,47 +98,7 @@ def upstream(
         )
         return 200, raw
 
-    def response[T: (httpx.Response, httpx2.Response)](
-        request: httpx.Request | httpx2.Request, response_type: type[T]
-    ) -> T:
-        status, value = payload(request)
-        if isinstance(value, dict):
-            return response_type(status, json=value)
-        return response_type(
-            status, headers={"content-type": "text/event-stream"}, content=value
-        )
-
-    native_transport = httpx.MockTransport(
-        lambda request: response(request, httpx.Response)
-    )
-    sdk_transport = httpx2.MockTransport(
-        lambda request: response(request, httpx2.Response)
-    )
-
-    native_init = httpx.AsyncClient.__init__
-    sdk_init = httpx2.AsyncClient.__init__
-
-    # Inject the mocks before the clients can load TLS settings or mount proxies.
-    def init_native_client(
-        client: httpx.AsyncClient,
-        *,
-        transport: httpx.AsyncBaseTransport | None = None,
-        proxy: str | httpx.URL | httpx.Proxy | None = None,
-        **options: Unpack[_NativeClientOptions],
-    ) -> None:
-        native_init(client, transport=native_transport, **options)
-
-    def init_sdk_client(
-        client: httpx2.AsyncClient,
-        *,
-        transport: httpx2.AsyncBaseTransport | None = None,
-        proxy: str | httpx2.URL | httpx2.Proxy | None = None,
-        **options: Unpack[_SDKClientOptions],
-    ) -> None:
-        sdk_init(client, transport=sdk_transport, **options)
-
-    monkeypatch.setattr(httpx.AsyncClient, "__init__", init_native_client)
-    monkeypatch.setattr(httpx2.AsyncClient, "__init__", init_sdk_client)
+    mock_provider_http(monkeypatch, payload)
     return calls, lookups, failure_status
 
 
