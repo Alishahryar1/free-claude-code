@@ -22,12 +22,12 @@ class SearchResultParser(HTMLParser):
         if tag != "a":
             return
         href = dict(attrs).get("href")
-        if not href or "uddg=" not in href:
+        if href in (None, "") or "uddg=" not in href:
             return
         parsed = urlparse(href)
         query = parse_qs(parsed.query)
         uddg = query.get("uddg", [""])[0]
-        if not uddg:
+        if uddg == "":
             return
         self._href = uddg
         self._title_parts = []
@@ -42,7 +42,7 @@ class SearchResultParser(HTMLParser):
         if tag != "a" or self._href is None:
             return
         title = " ".join("".join(self._title_parts).split())
-        if title and not any(result.url == self._href for result in self.results):
+        if title != "" and not any(result.url == self._href for result in self.results):
             self.results.append(WebSearchResult(title=title, url=self._href))
         self._href = None
         self._title_parts = []
@@ -80,7 +80,7 @@ class HTMLTextParser(HTMLParser):
     @override
     def handle_data(self, data: str) -> None:
         text = " ".join(data.split())
-        if not text:
+        if text == "":
             return
         if self._in_title:
             # An SVG <title> is an icon tooltip, not the document title.
@@ -105,7 +105,7 @@ class MetaCharsetParser(HTMLParser):
         if tag != "meta" or self.charset is not None:
             return
         values = {name: value or "" for name, value in attrs}
-        if values.get("charset", "").strip():
+        if values.get("charset", "").strip() != "":
             self.charset = values["charset"].strip()
         elif values.get("http-equiv", "").strip().lower() == "content-type":
             match = _CONTENT_CHARSET.search(values.get("content", ""))

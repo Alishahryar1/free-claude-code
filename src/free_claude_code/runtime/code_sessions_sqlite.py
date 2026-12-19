@@ -164,7 +164,7 @@ def _item_page(
 ) -> CodeItemPage:
     parameters: list[object] = [session_id]
     query = "SELECT i.*, r.ordinal AS run_ordinal FROM code_items i JOIN code_runs r ON (r.session_id, r.id) = (i.session_id, i.run_id) WHERE i.session_id = ?"
-    if before:
+    if before is not None:
         query += " AND (r.ordinal, i.sequence) < (?, ?)"
         parameters.extend(before)
     query += " ORDER BY r.ordinal DESC, i.sequence DESC"
@@ -176,7 +176,9 @@ def _item_page(
     items = tuple(_record(CodeItem, row) for row in reversed(selected))
     runs = _by_ids(connection, CodeRun, session_id, [item.run_id for item in items])
     last = (
-        selected[-1] if selected and limit is not None and len(rows) > limit else None
+        selected[-1]
+        if len(selected) > 0 and limit is not None and len(rows) > limit
+        else None
     )
     return CodeItemPage(
         items,
@@ -487,15 +489,15 @@ class SQLiteCodeStore:
         def operation(connection: sqlite3.Connection) -> CodePage:
             clauses: list[str] = []
             parameters: list[str | int] = []
-            if query.strip():
+            if query.strip() != "":
                 clauses.append(
                     "(instr(title_search, ?) > 0 OR instr(cwd_search, ?) > 0)"
                 )
                 parameters.extend([query.strip().casefold()] * 2)
-            if cursor:
+            if cursor is not None:
                 clauses.append("(updated_at, id) < (?, ?)")
                 parameters.extend(cursor)
-            where = " WHERE " + " AND ".join(clauses) if clauses else ""
+            where = " WHERE " + " AND ".join(clauses) if len(clauses) > 0 else ""
             rows = query_rows(
                 connection,
                 "SELECT * FROM code_sessions"
@@ -504,7 +506,7 @@ class SQLiteCodeStore:
                 (*parameters, limit + 1),
             ).fetchall()
             sessions = tuple(_record(CodeSession, row) for row in rows[:limit])
-            last = sessions[-1] if sessions and len(rows) > limit else None
+            last = sessions[-1] if len(sessions) > 0 and len(rows) > limit else None
             return CodePage(
                 sessions, (last.updated_at, last.id) if last is not None else None
             )
@@ -594,7 +596,7 @@ class SQLiteCodeStore:
             boundary = before
             if active and run is not None:
                 start = (run.ordinal, 0)
-                boundary = min(before, start) if before else start
+                boundary = min(before, start) if before is not None else start
             page = _item_page(connection, session_id, boundary, 50)
             active_prompts = _active_prompts(connection, session_id)
             extras = _by_ids(

@@ -115,7 +115,7 @@ class DeliveredResponse:
         if not isinstance(kind, str):
             self.unsafe_reason = "unknown_event"
             return
-        if kind in {"message_start", "response.created"} and not self.header:
+        if kind in {"message_start", "response.created"} and len(self.header) == 0:
             self.header = deepcopy(
                 json_object(data.get("message", data.get("response", {})))
             )
@@ -143,7 +143,7 @@ class DeliveredResponse:
             ):
                 text += "".join(text for text, _ in readable_reasoning(record.native))
         if count_progress and (
-            text
+            text != ""
             or self._new_snapshot_text(data)
             or json_object(data.get("part", {})).get("refusal")
             or (kind == "response.refusal.done" and data.get("refusal"))
@@ -167,7 +167,7 @@ class DeliveredResponse:
     ) -> None:
         if "error" in data:
             return
-        if not self.header:
+        if len(self.header) == 0:
             self.header = {
                 key: deepcopy(data[key])
                 for key in ("id", "model", "created", "object")
@@ -220,7 +220,7 @@ class DeliveredResponse:
     def _gemini(
         self, data: Mapping[str, DecimalJsonValue], *, count_progress: bool
     ) -> None:
-        if not self.header:
+        if len(self.header) == 0:
             self.header = {
                 key: data[key] for key in ("responseId", "modelVersion") if key in data
             }
@@ -340,7 +340,7 @@ class DeliveredResponse:
                 "thinking_delta": "thinking",
                 "input_json_delta": "partial_json",
             }.get(json_text(delta.get("type", "")))
-            if field:
+            if field not in (None, ""):
                 block[field] = json_text(block.get(field, "")) + json_text(
                     delta.get(field, "")
                 )
@@ -349,7 +349,7 @@ class DeliveredResponse:
                     delta.get("signature", "")
                 )
                 if (
-                    block["signature"]
+                    block["signature"] != ""
                     and unprotected_replay(block["signature"]) is None
                 ):
                     self.unsafe_reason = "opaque_delta"
@@ -579,7 +579,7 @@ class DeliveredResponse:
 
     @property
     def can_handoff(self) -> bool:
-        if self._text_constraint or self.unsafe_reason not in {
+        if self._text_constraint not in (None, "") or self.unsafe_reason not in {
             None,
             "opaque_reasoning",
             "opaque_delta",

@@ -85,7 +85,7 @@ from free_claude_code.providers.openai_client import (
     OpenAIRequestClient,
     snapshot_headers,
 )
-from free_claude_code.providers.openai_stream import OpenAIStreamAdapter
+from free_claude_code.providers.openai_stream import OpenAIStreamAdapter, chunk_choices
 from free_claude_code.providers.reasoning_compatibility import (
     ReasoningCorrection,
     prepare_messages_reasoning,
@@ -147,7 +147,7 @@ def _sdk_create_body(create_body: JsonObject) -> JsonObject:
     sent: JsonObject = {
         key: value for key, value in create_body.items() if key in sdk_fields
     }
-    if extras:
+    if len(extras) > 0:
         sent["extra_body"] = {**extras, **json_object(sent.get("extra_body", {}))}
     return sent
 
@@ -268,7 +268,7 @@ class OpenAIChatTransport:
             req_tag,
             type(error).__name__,
             http_status,
-            ",".join(cause_types) if cause_types else None,
+            ",".join(cause_types) if len(cause_types) > 0 else None,
         )
 
     def _build_request_body(
@@ -357,7 +357,7 @@ class OpenAIChatTransport:
         sdk_fields = CompletionCreateParamsStreaming.__annotations__
         body = {key: value for key, value in raw.items() if key in sdk_fields}
         extensions = {key: value for key, value in raw.items() if key not in sdk_fields}
-        if extensions:
+        if len(extensions) > 0:
             body["extra_body"] = extensions
         # Explicit routing overrides have priority. Otherwise native controls stay
         # exactly as supplied, including vendor extensions and explicit nulls.
@@ -514,7 +514,7 @@ class OpenAIChatTransport:
         """Run one Chat request through the shared attempt loop."""
         native_chat = native_choices is not None
         tag = self._provider_name
-        req_tag = f" request_id={call.request_id}" if call.request_id else ""
+        req_tag = f" request_id={call.request_id}" if call.request_id != "" else ""
         aliases = self._behavior.tool_argument_aliases(body)
         output_reasoning = call.reasoning.output_enabled
 
@@ -749,17 +749,17 @@ class _ChatAttempt(TransportAttempt):
             if not scope.attempt.accepted:
                 await scope.attempt.accept()
             for event in presenter.start_events():
-                if event:
+                if event != "":
                     yield StreamOutput((event,))
             for output in presenter.feed(chunk):
                 yield output
         for event in presenter.finish_upstream():
-            if event:
+            if event != "":
                 yield StreamOutput((event,))
         for event in presenter.prepare_completion(
             pad_empty=not self.context.continuing and presenter.output.pad_empty
         ):
-            if event:
+            if event != "":
                 yield StreamOutput((event,))
         completion = presenter.completion
         if completion.provider_input_tokens is not None:
@@ -798,7 +798,7 @@ class _ChatAttempt(TransportAttempt):
             anthropic_fields=behavior.anthropic_usage_fields(presenter.usage_info),
         )
         for event in presenter.terminal_events(usage=usage):
-            if event:
+            if event != "":
                 yield StreamOutput((event,))
 
     @override
@@ -828,7 +828,8 @@ class _ChatAttempt(TransportAttempt):
         }
 
     def _observe(self, chunk: ChatCompletionChunk) -> None:
-        if chunk.choices or chunk.usage is not None:
+        upstream_choices = chunk_choices(chunk)
+        if len(upstream_choices) > 0 or chunk.usage is not None:
             self.context.history.accepted()
         self._presenter.observe_upstream_chunk(chunk)
         source = self.context.source
@@ -841,8 +842,7 @@ class _ChatAttempt(TransportAttempt):
             )
             return
         choices: list[JsonObject] = []
-        # The SDK can leave choices unset on a usage-only trailer.
-        for choice in chunk.choices or ():
+        for choice in upstream_choices:
             # The SDK can keep a provider's empty stop delta as a raw value.
             delta: object = choice.delta
             metadata: JsonObject = {}

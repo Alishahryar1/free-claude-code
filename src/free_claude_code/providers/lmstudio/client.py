@@ -136,7 +136,7 @@ class LMStudioProvider(OpenAIChatProvider):
                 ]
                 # ponytail: single-model setups in practice; with several loaded
                 # models the most generous ceiling still makes a valid backstop.
-                value = max(loaded) if loaded else None
+                value = max(loaded) if len(loaded) > 0 else None
             except Exception as error:  # unavailable metadata permits generation
                 logger.debug(
                     "LMSTUDIO context validation unavailable: {}", type(error).__name__

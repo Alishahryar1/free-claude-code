@@ -29,7 +29,7 @@ class ThinkingSegment(Segment):
         self._parts: list[str] = []
 
     def append(self, text: str) -> None:
-        if text:
+        if text != "":
             self._parts.append(text)
 
     @property
@@ -51,7 +51,7 @@ class TextSegment(Segment):
         self._parts: list[str] = []
 
     def append(self, text: str) -> None:
-        if text:
+        if text != "":
             self._parts.append(text)
 
     @property
@@ -114,7 +114,9 @@ class ToolResultSegment(Segment):
             raw = "..." + raw[-(ctx.tool_output_tail_max - 3) :]
         inner = ctx.escape_code(raw)
         label = "Tool error:" if self.is_error else "Tool result:"
-        maybe_name = f" {ctx.code_inline(self.name)}" if self.name else ""
+        maybe_name = (
+            f" {ctx.code_inline(self.name)}" if self.name not in (None, "") else ""
+        )
         return f"📤 {ctx.bold(label)}{maybe_name}\n```\n{inner}\n```"
 
 
@@ -149,11 +151,13 @@ class SubagentSegment(Segment):
                 rendered = self.current_tool.render(ctx)
             except Exception:
                 rendered = ""
-            if rendered:
+            if rendered != "":
                 lines.append(rendered)
 
         tools_used = sorted(self.tools_used)
-        tools_set_raw = "{{{}}}".format(", ".join(tools_used)) if tools_used else "{}"
+        tools_set_raw = (
+            "{{{}}}".format(", ".join(tools_used)) if len(tools_used) > 0 else "{}"
+        )
         lines.append(
             f"{inner_prefix}{ctx.bold('Tools used:')} {ctx.code_inline(tools_set_raw)}"
         )

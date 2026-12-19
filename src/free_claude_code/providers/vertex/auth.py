@@ -31,7 +31,7 @@ def _usable_token(credentials: Credentials | None) -> str | None:
     if credentials is None or not credentials.valid:
         return None
     token: object = credentials.token
-    return token if isinstance(token, str) and token else None
+    return token if isinstance(token, str) and token != "" else None
 
 
 class GoogleAccessTokenProvider:
@@ -64,7 +64,7 @@ class GoogleAccessTokenProvider:
                 if not credentials.valid or not credentials.token:
                     await asyncio.to_thread(self._refresh, credentials)
                 token = credentials.token
-                if not isinstance(token, str) or not token:
+                if not isinstance(token, str) or token == "":
                     raise RefreshError("Google credentials returned no access token.")
                 return token
             except ExecutionFailure:
@@ -74,7 +74,7 @@ class GoogleAccessTokenProvider:
 
     def _refresh(self, credentials: Credentials) -> None:
         with requests.Session() as session:
-            if self._proxy:
+            if self._proxy not in (None, ""):
                 session.proxies.update({"http": self._proxy, "https": self._proxy})
             credentials.refresh(Request(session=session))
 

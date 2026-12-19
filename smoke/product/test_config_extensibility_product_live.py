@@ -194,9 +194,12 @@ def test_provider_runtime_config_e2e() -> None:
     settings = settings_from_env(env)
     for descriptor in PROVIDER_CATALOG.values():
         config = build_provider_config(descriptor, settings)
-        assert config.base_url
-        if descriptor.credential_env is not None or descriptor.static_credential:
-            assert config.api_key
+        assert config.base_url != ""
+        if (
+            descriptor.credential_env is not None
+            or descriptor.static_credential not in (None, "")
+        ):
+            assert config.api_key not in (None, "")
         else:
             assert config.api_key is None
 

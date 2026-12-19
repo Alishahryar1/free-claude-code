@@ -194,12 +194,12 @@ class SessionState:
 
     @staticmethod
     def validate_settings_fields(changes: JsonObject) -> None:
-        if not changes or changes.keys() - {
+        if len(changes) == 0 or not {
             "title",
             "model",
             "reasoning_effort",
             "mode",
-        }:
+        }.issuperset(changes):
             raise CodeValidationError(
                 "Choose a title, model, effort or mode to update."
             )
@@ -209,10 +209,10 @@ class SessionState:
         updates: dict[str, object] = dict(changes)
         if "title" in changes:
             title = changes["title"]
-            if not isinstance(title, str) or not title.strip() or len(title) > 200:
+            if not isinstance(title, str) or title.strip() == "" or len(title) > 200:
                 raise CodeValidationError("Enter a title of at most 200 characters.")
             updates.update(title=title.strip(), auto_title=False)
-        if changes.keys() & {"model", "reasoning_effort", "mode"} and (
+        if not {"model", "reasoning_effort", "mode"}.isdisjoint(changes) and (
             self.busy or self.pending
         ):
             raise CodeConflictError(
@@ -227,7 +227,7 @@ class SessionState:
         self, updates: dict[str, object], catalog: CodeCatalog | None
     ) -> CodeSession:
         updates = dict(updates)
-        if updates.keys() & {"model", "reasoning_effort"}:
+        if not {"model", "reasoning_effort"}.isdisjoint(updates):
             assert catalog is not None
             model = updates.get("model", self._session.model)
             entry = next((entry for entry in catalog.models if entry.id == model), None)
@@ -388,7 +388,7 @@ class SessionState:
             identities = {
                 item.client_id
                 for item in turn.items
-                if item.kind == "user" and item.client_id
+                if item.kind == "user" and item.client_id not in (None, "")
             }
             candidates = [
                 run
@@ -401,7 +401,7 @@ class SessionState:
                 raise CodeUnavailableError(
                     "Codex history contains conflicting turn identities. Saved history was retained."
                 )
-            if candidates:
+            if len(candidates) > 0:
                 run = candidates[0]
                 if (
                     not run.submission_started
@@ -420,7 +420,7 @@ class SessionState:
             and run.native_turn_id is None
             and run.id not in {value.id for value in mapped.values()}
         ]
-        if unmatched:
+        if len(unmatched) > 0:
             if len(unmatched) != 1 or len(pending) != 1:
                 raise CodeUnavailableError(
                     "Codex history could not be matched to its saved turns. No input was resent."

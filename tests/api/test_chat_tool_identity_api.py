@@ -389,7 +389,7 @@ async def test_public_identity_failure_respects_delivery_stop_and_budget(
     fragment_index: int | None,
 ) -> None:
     first = ambiguous_events(stop, fragment_index=fragment_index)
-    if prefix:
+    if prefix not in (None, ""):
         first.insert(
             0,
             chat_chunk(

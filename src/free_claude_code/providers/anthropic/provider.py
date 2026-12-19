@@ -86,7 +86,7 @@ def _apply_native_reasoning(
     for key in ("type", "enabled", "budget_tokens", "display"):
         thinking.pop(key, None)
     thinking.update(options.thinking or {})
-    if thinking:
+    if len(thinking) > 0:
         body["thinking"] = thinking
     else:
         body.pop("thinking", None)
@@ -94,7 +94,7 @@ def _apply_native_reasoning(
     output.pop("effort", None)
     if options.output_effort is not None:
         output["effort"] = options.output_effort
-    if output:
+    if len(output) > 0:
         body["output_config"] = output
     else:
         body.pop("output_config", None)

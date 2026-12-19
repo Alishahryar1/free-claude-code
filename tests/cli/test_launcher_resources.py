@@ -28,7 +28,7 @@ def test_private_files_live_until_child_exit(
         paths.extend(
             path for path in launcher_temp_dir_path().rglob("*") if path.is_file()
         )
-        assert paths
+        assert len(paths) > 0
         if os.name != "nt":
             assert all(path.stat().st_mode & 0o777 == 0o600 for path in paths)
             assert all(path.parent.stat().st_mode & 0o777 == 0o700 for path in paths)
@@ -115,7 +115,7 @@ def test_interrupt_kills_and_waits_for_registered_child_before_cleanup(
 
     def kill(pid: int) -> None:
         assert pid == 12345
-        assert list(launcher_temp_dir_path().glob("*/model-catalog.json"))
+        assert len(list(launcher_temp_dir_path().glob("*/model-catalog.json"))) > 0
         events.append("kill")
 
     def side_effect_2(pid: object) -> None:

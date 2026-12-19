@@ -34,7 +34,7 @@ def _configure(
         "antigravity-settings.json", antigravity.session_settings(catalog)
     )
     command = [ctx.binary_path, "--settings", str(path)]
-    if args and not args[0].startswith("-"):
+    if len(args) > 0 and not args[0].startswith("-"):
         # Global settings precede native subcommands; model is session-only.
         command.extend(args)
     else:

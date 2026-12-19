@@ -22,7 +22,7 @@ from tests.wire_payload import (
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch) -> ManagedConfigStore:
     for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.credential_env:
+        if descriptor.credential_env not in (None, ""):
             monkeypatch.delenv(descriptor.credential_env, raising=False)
     config = ManagedConfigStore()
     config.initialize()

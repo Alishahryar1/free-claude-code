@@ -40,7 +40,7 @@ async def collect(stream: AsyncIterator[StreamOutput]) -> DecimalJsonObject:
     accumulator = ChatResponseAccumulator()
     chunks = [frame async for chunk in stream for frame in chunk.frames]
     for event in parse_sse_text("".join(chunks)):
-        if event.data:
+        if len(event.data) > 0:
             accumulator.feed(event.data)
     assert chunks[-1] == "data: [DONE]\n\n"
     accumulator.finish()
@@ -207,7 +207,7 @@ async def test_completed_chat_tool_arguments_remain_opaque(
         )
         result = await collect(_stream_chat(transport, request, ReasoningPolicy()))
     # A Messages zero-argument call streams one empty delta after input {}.
-    expected = "{}" if protocol == "messages" and not arguments else arguments
+    expected = "{}" if protocol == "messages" and arguments == "" else arguments
     call = object_array(chat_message(result)["tool_calls"])[0]
     assert object_payload(call["function"])["arguments"] == expected
 
@@ -441,4 +441,4 @@ async def test_fragmented_tool_name_starts_with_complete_name(wire: str) -> None
             "".join([frame async for chunk in stream for frame in chunk.frames])
         )
     names = [name for event in output for name in _tool_names(event)]
-    assert names and set(names) == {"Read"}
+    assert len(names) > 0 and set(names) == {"Read"}

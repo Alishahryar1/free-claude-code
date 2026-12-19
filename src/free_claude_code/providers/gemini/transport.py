@@ -176,7 +176,7 @@ class _GeminiAttempt(TransportAttempt):
             raise InvalidRequestError(str(error)) from error
         model = str(self.sent_body["model"]).removeprefix("models/")
         headers = {"Accept": "text/event-stream", **snapshot.headers}
-        if snapshot.api_key:
+        if snapshot.api_key not in (None, ""):
             headers["x-goog-api-key"] = snapshot.api_key
         self._request = self._client.build_request(
             "POST",
@@ -253,7 +253,7 @@ class _GeminiAttempt(TransportAttempt):
                 history.accepted()
                 if not scope.attempt.accepted:
                     await scope.attempt.accept()
-                if output:
+                if len(output) > 0:
                     yield completed_output(output, translated_chat=translated_chat)
         finally:
             await maybe_await_aclose(upstream)

@@ -115,7 +115,7 @@ def test_desktop_admin_routes_reject_other_origins(
     client: TestClient, action: str
 ) -> None:
     response = client.request(
-        "POST" if action else "GET",
+        "POST" if action != "" else "GET",
         ROOT + action,
         headers={"Origin": "https://evil.test"},
     )

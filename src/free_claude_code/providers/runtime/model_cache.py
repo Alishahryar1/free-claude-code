@@ -24,7 +24,7 @@ class ProviderModelCache:
         if provider_id not in self._available_provider_ids:
             return
         clean_infos = {
-            info.model_id: info for info in model_infos if info.model_id.strip()
+            info.model_id: info for info in model_infos if info.model_id.strip() != ""
         }
         self._model_infos_by_provider[provider_id] = clean_infos
 

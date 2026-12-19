@@ -147,7 +147,7 @@ def _validate(
                         )
     if protocol == "chat":
         terminal = chat_done and bool(choices) and all(choices.values())
-    if not terminal or decoder.finish_frames():
+    if not terminal or len(decoder.finish_frames()) > 0:
         raise _failure("Provider response ended without a complete protocol terminal")
 
 

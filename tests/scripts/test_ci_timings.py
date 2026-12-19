@@ -139,7 +139,7 @@ def test_cold_start_is_a_valid_frozen_empty_bundle(
     timing.prepare(run, tmp_path, github)
     manifest, restored = timing.read_bundle(tmp_path)
     assert manifest["source_artifact_id"] is None
-    assert all(not values for values in restored.values())
+    assert all(len(values) == 0 for values in restored.values())
 
 
 def test_rerun_reuses_original_input_even_when_cold(

@@ -21,7 +21,7 @@ class MessageNodeQueue:
         return True
 
     def pop(self) -> str | None:
-        if not self._deque:
+        if len(self._deque) == 0:
             return None
         item = self._deque.popleft()
         self._set.discard(item)

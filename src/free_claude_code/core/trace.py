@@ -162,7 +162,11 @@ async def traced_async_stream[T: str | _FramedOutput](
                 len(frame.encode("utf-8", errors="replace"))
                 for frame in ((chunk,) if isinstance(chunk, str) else chunk.frames)
             )
-            if chunk_event and chunk_interval > 0 and count % chunk_interval == 0:
+            if (
+                chunk_event not in (None, "")
+                and chunk_interval > 0
+                and count % chunk_interval == 0
+            ):
                 trace_event(
                     stage=stage,
                     event=chunk_event,

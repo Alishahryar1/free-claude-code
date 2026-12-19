@@ -280,7 +280,7 @@ def _error_candidates(error: Exception) -> tuple[_ErrorCandidate, ...]:
         response_text = getattr(response, "text", None)
     except Exception:
         response_text = None
-    if isinstance(response_text, str) and response_text.strip():
+    if isinstance(response_text, str) and response_text.strip() != "":
         return _payload_error_candidates(response_text)
 
     try:
@@ -305,7 +305,7 @@ def _deduplicate_candidates(
     positions: dict[str, int] = {}
     for candidate in candidates:
         text = candidate.text.strip()
-        if not text:
+        if text == "":
             continue
         normalized = _ErrorCandidate(text, candidate.field_context)
         position = positions.get(text)

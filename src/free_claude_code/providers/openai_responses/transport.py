@@ -306,7 +306,7 @@ class OpenAIResponsesTransport:
         reasoning: ReasoningPolicy,
     ) -> tuple[JsonObject, ResponsesToolAdapter]:
         validate_history(request.model_dump(mode="json"))
-        if not request.model.strip():
+        if request.model.strip() == "":
             raise InvalidRequestError("Responses request model must not be empty.")
         if request.input is None or request.input == "" or request.input == []:
             raise InvalidRequestError("Responses request input must not be empty.")
@@ -506,7 +506,7 @@ class _ResponsesAttempt(TransportAttempt):
                 await scope.attempt.accept()
             if not started:
                 started = True
-                if self._start_events:
+                if len(self._start_events) > 0:
                     yield StreamOutput(self._start_events)
             payload = cast(JsonObject, upstream_event.to_dict(mode="json"))
             if isinstance(response := payload.get("response"), dict):
@@ -589,7 +589,7 @@ def _present(
     frames = tuple(
         event for kind, value in group for event in presenter.feed(kind, value)
     )
-    if not frames:
+    if len(frames) == 0:
         return None
     return completed_output(
         frames, translated_chat=isinstance(presenter, ChatResponsesStream)

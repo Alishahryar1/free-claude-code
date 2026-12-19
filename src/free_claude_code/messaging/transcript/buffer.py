@@ -144,7 +144,7 @@ class TranscriptBuffer:
 
         tool_id = _event_tool_id(event, "id")
         name = str(event.get("name", "") or "tool")
-        if tool_id:
+        if tool_id != "":
             self._tool_name_by_id[tool_id] = name
 
         if name == "Task":
@@ -160,7 +160,7 @@ class TranscriptBuffer:
     def _append_complete_tool_use(self, event: Mapping[str, object]) -> None:
         tool_id = _event_tool_id(event, "id")
         name = str(event.get("name", "") or "tool")
-        if tool_id:
+        if tool_id != "":
             self._tool_name_by_id[tool_id] = name
 
         if name == "Task":

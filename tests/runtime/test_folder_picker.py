@@ -57,12 +57,14 @@ async def _retained_handle_probe(directory: str, cancel: bool) -> None:
     request = asyncio.create_task(picker.pick_folder(None))
     try:
         async with asyncio.timeout(5):
-            while not ready.exists() or not ready.read_text():
+            while not ready.exists() or ready.read_text() == "":
                 await asyncio.sleep(0.01)
         if cancel:
             request.cancel()
         done, _ = await asyncio.wait({request}, timeout=1)
-        assert done, "Picker is waiting for output handles retained by a descendant"
+        assert len(done) > 0, (
+            "Picker is waiting for output handles retained by a descendant"
+        )
         if cancel:
             with pytest.raises(asyncio.CancelledError):
                 await request
@@ -159,17 +161,17 @@ async def _exec_identity_probe(directory: str, after_exec: bool) -> None:
         request = asyncio.create_task(picker.pick_folder(None))
         try:
             async with asyncio.timeout(5):
-                while not helper_ready.exists() or not helper_ready.read_text():
+                while not helper_ready.exists() or helper_ready.read_text() == "":
                     await asyncio.sleep(0.01)
                 if after_exec:
                     proceed.touch()
-                    while not exec_ready.exists() or not exec_ready.read_text():
+                    while not exec_ready.exists() or exec_ready.read_text() == "":
                         await asyncio.sleep(0.01)
                     assert int(exec_ready.read_text()) == child.process.pid
                 assert int(helper_ready.read_text()) == child.process.pid
             request.cancel()
             done, _ = await asyncio.wait({request}, timeout=1)
-            assert done, "Picker cancellation did not reap its owned process"
+            assert len(done) > 0, "Picker cancellation did not reap its owned process"
             with pytest.raises(asyncio.CancelledError):
                 await request
             assert child.process.returncode is not None

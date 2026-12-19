@@ -855,7 +855,7 @@ async def test_cancelled_shutdown_reuses_the_same_owned_cleanup_task() -> None:
         await cancel_and_assert_cancelled(close_task)
 
         assert manager._closed is False
-        assert manager._retired
+        assert len(manager._retired) > 0
 
         retry_task = asyncio.create_task(manager.close())
         await asyncio.sleep(0)

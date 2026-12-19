@@ -98,7 +98,7 @@ class TreeQueueProcessor:
             claim_runner.close()
             if self._tasks.get(key) is slot:
                 del self._tasks[key]
-            if not self._tasks:
+            if len(self._tasks) == 0:
                 self._idle.set()
             raise
         slot.task = task
@@ -227,7 +227,7 @@ class TreeQueueProcessor:
             key = self._key(slot.claim)
             if self._tasks.get(key) is slot:
                 del self._tasks[key]
-            if not self._tasks:
+            if len(self._tasks) == 0:
                 self._idle.set()
 
     def cancel(
@@ -275,7 +275,7 @@ class TreeQueueProcessor:
     async def wait_idle(self) -> None:
         """Wait for every task and hand completion failures to the caller once."""
         await self._idle.wait()
-        if not self._completion_failures:
+        if len(self._completion_failures) == 0:
             return
         failures = self._completion_failures
         self._completion_failures = []

@@ -45,7 +45,7 @@ def clone_without_stream_usage(body: JsonObject) -> JsonObject | None:
     retry_body = dict(body)
     retry_stream_options = dict(stream_options)
     del retry_stream_options["include_usage"]
-    if retry_stream_options:
+    if len(retry_stream_options) > 0:
         retry_body["stream_options"] = retry_stream_options
     else:
         del retry_body["stream_options"]
@@ -94,6 +94,6 @@ def _error_text(error: Exception) -> str:
     response: object = getattr(error, "response", None)
     if response is not None:
         text: object = getattr(response, "text", None)
-        if isinstance(text, str) and text:
+        if isinstance(text, str) and text != "":
             parts.append(text)
     return " ".join(parts).lower()

@@ -32,7 +32,7 @@ def runtime_settings() -> tuple[dict[str, str], str]:
         )
     version = platform.python_version()
     requirement = metadata("free-claude-code")["Requires-Python"]
-    if not requirement or version not in SpecifierSet(requirement):
+    if requirement == "" or version not in SpecifierSet(requirement):
         raise ValueError(
             "The installed Python version does not match Free Claude Code."
         )

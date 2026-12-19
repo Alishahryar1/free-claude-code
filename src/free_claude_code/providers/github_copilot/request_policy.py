@@ -74,9 +74,17 @@ def non_messages_reasoning(
         if isinstance(request, ChatRequest)
         else None
         if isinstance(request, GeminiRequest)
-        else (request.output_config.get("effort") if request.output_config else None)
+        else (
+            request.output_config.get("effort")
+            if (request.output_config is not None and len(request.output_config) > 0)
+            else None
+        )
         if isinstance(request, MessagesRequest)
-        else (request.reasoning.get("effort") if request.reasoning else None)
+        else (
+            request.reasoning.get("effort")
+            if (request.reasoning is not None and len(request.reasoning) > 0)
+            else None
+        )
     )
     if raw_effort is not None and (
         not isinstance(raw_effort, str)

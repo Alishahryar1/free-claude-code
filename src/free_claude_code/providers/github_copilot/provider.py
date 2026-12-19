@@ -130,7 +130,7 @@ class GitHubCopilotProvider(BaseProvider):
             raise ExecutionFailure(
                 FailureKind.UNAVAILABLE, 503, "Copilot provider is closing.", False
             )
-        if not model.strip() or model.strip().casefold() == "auto":
+        if model.strip() == "" or model.strip().casefold() == "auto":
             raise InvalidRequestError(
                 "Choose a concrete model from the connected Copilot account."
             )
@@ -338,7 +338,7 @@ class GitHubCopilotProvider(BaseProvider):
             return_exceptions=True,
         )
         failures = [result for result in results if isinstance(result, Exception)]
-        if failures:
+        if len(failures) > 0:
             raise ExceptionGroup("Copilot HTTP cleanup failed", failures)
         self._chats.clear()
         self._closed = True

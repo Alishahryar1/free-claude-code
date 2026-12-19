@@ -100,5 +100,5 @@ def test_process_registry_kill_pid_tree_windows_uses_taskkill(
 
     pr.kill_pid_tree_best_effort(12345)
 
-    assert calls
+    assert len(calls) > 0
     assert calls[0][0][0] == ["taskkill", "/PID", "12345", "/T", "/F"]

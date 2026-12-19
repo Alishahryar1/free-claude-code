@@ -95,13 +95,13 @@ class BrowserAuthorization:
             ) -> web.Response:
                 if request.query.get("state") != state:
                     return web.Response(status=400, text="State mismatch")
-                if error := request.query.get("error"):
+                if (error := request.query.get("error")) not in (None, ""):
                     description = request.query.get("error_description", error)
                     if not result.done():
                         result.set_exception(OpenAILoginError(description))
                     return _callback_page("Sign-in failed", description, status=400)
                 code = request.query.get("code")
-                if not code:
+                if code in (None, ""):
                     return web.Response(status=400, text="Missing authorization code")
                 if not result.done():
                     result.set_result(

@@ -116,7 +116,9 @@ class GeminiProvider(BaseProvider):
                 response = await self._http.get(
                     f"{self._snapshot.base_url}/models",
                     headers={"x-goog-api-key": self._snapshot.api_key or ""},
-                    params={"pageToken": page_token} if page_token else {},
+                    params={"pageToken": page_token}
+                    if page_token not in (None, "")
+                    else {},
                 )
                 response.raise_for_status()
                 payload: DecimalJsonValue = response.json(parse_float=Decimal)

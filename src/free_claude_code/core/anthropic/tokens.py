@@ -42,7 +42,7 @@ def get_token_count(
     """Estimate token count for a request."""
     total_tokens = 0
 
-    if system:
+    if system is not None and len(system) > 0:
         if isinstance(system, str):
             total_tokens += estimate_text_tokens(system)
         else:
@@ -90,7 +90,7 @@ def get_token_count(
                         images = [p for p in content if get_block_type(p) == "image"]
                         others = [p for p in content if get_block_type(p) != "image"]
                         total_tokens += sum(_image_tokens(image) for image in images)
-                        if others or not images:
+                        if len(others) > 0 or len(images) == 0:
                             total_tokens += estimate_text_tokens(json.dumps(others))
                     else:
                         total_tokens += estimate_text_tokens(json.dumps(content))
@@ -123,7 +123,7 @@ def get_token_count(
                     except TypeError, ValueError:
                         total_tokens += estimate_text_tokens(str(block))
 
-    if tools:
+    if tools is not None and len(tools) > 0:
         for tool in tools:
             tool_str = (
                 json.dumps(tool)
@@ -135,7 +135,7 @@ def get_token_count(
             total_tokens += estimate_text_tokens(tool_str)
 
     total_tokens += len(messages) * 4
-    if tools:
+    if tools is not None and len(tools) > 0:
         total_tokens += len(tools) * 5
 
     return max(1, total_tokens)

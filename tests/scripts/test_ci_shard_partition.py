@@ -145,7 +145,7 @@ def test_recorded_timings_partition_once_and_only_store_fresh_measurements(
         path.write_text(json.dumps(frozen))
         args = [*split_args(3, group), "--durations-path", str(path)]
         members = collect(suite, *args)
-        assert members
+        assert len(members) > 0
         selected.extend(members)
         result = run_pytest(
             suite,
@@ -160,7 +160,7 @@ def test_recorded_timings_partition_once_and_only_store_fresh_measurements(
         assert result.returncode == 0, result.stdout + result.stderr
         fresh = decode_object(path.read_text())
         assert set(fresh) == set(members)
-        assert not measured.keys() & fresh.keys()
+        assert measured.keys().isdisjoint(fresh)
         for node_id, elapsed in fresh.items():
             assert isinstance(elapsed, (int, float))
             measured[node_id] = elapsed

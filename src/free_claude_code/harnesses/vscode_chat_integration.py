@@ -73,11 +73,11 @@ def _read(path: Path) -> tuple[list[JsonObject], JsonObject | None]:
     owned = [g for g in groups if g.get(_MARKER) == "vscode"]
     if len(owned) > 1:
         raise ValueError("Duplicate FCC model groups")
-    group = owned[0] if owned else None
+    group = owned[0] if len(owned) > 0 else None
     if group is not None and (
         group.get("vendor") != "customendpoint"
         or not isinstance(group.get("name"), str)
-        or not group["name"]
+        or group["name"] == ""
     ):
         raise ValueError("Invalid FCC model group")
     return groups, group
@@ -102,7 +102,7 @@ def configure(
     groups, group = _read(path)
     if group is None and only_existing:
         return False
-    if not auth_token.strip():
+    if auth_token.strip() == "":
         raise ValueError("FCC's managed token is required")
     name = group["name"] if group is not None else _NAME
     if any(

@@ -41,7 +41,7 @@ def restore_web_search_history(
             continue
         blocks = list(json_objects(blocks))
         search_ids = [json_text(block["id"]) for block in blocks if _is_search(block)]
-        if not search_ids:
+        if len(search_ids) == 0:
             yield message
             continue
         result_blocks = [block for block in blocks if _is_search_result(block)]

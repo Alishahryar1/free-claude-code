@@ -42,6 +42,6 @@ def classify_managed_claude_stderr(
 
 def _stderr_lines(stderr_text: str) -> tuple[str, ...]:
     stripped = stderr_text.strip()
-    if not stripped:
+    if stripped == "":
         return ()
-    return tuple(line.strip() for line in stripped.splitlines() if line.strip())
+    return tuple(line.strip() for line in stripped.splitlines() if line.strip() != "")

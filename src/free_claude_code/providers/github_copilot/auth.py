@@ -137,7 +137,7 @@ class CopilotAuthManager:
             ConnectedAccountState.CONNECTING
             if connecting
             else ConnectedAccountState.ERROR
-            if self._last_error
+            if self._last_error not in (None, "")
             else ConnectedAccountState.CONNECTED
             if self.is_connected()
             else ConnectedAccountState.DISCONNECTED
@@ -456,9 +456,9 @@ class CopilotAuthManager:
             host, login = identity.get("host"), identity.get("login")
             if (
                 not isinstance(host, str)
-                or not host
+                or host == ""
                 or not isinstance(login, str)
-                or not login
+                or login == ""
             ):
                 raise ValueError("Invalid Copilot identity")
             self._identity = CopilotIdentity(host, login)

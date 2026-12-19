@@ -68,7 +68,7 @@ class _PendingReasoning:
 
     @property
     def empty(self) -> bool:
-        return not self.items
+        return len(self.items) == 0
 
     def take(self) -> list[Mapping[str, JsonValue]]:
         items = self.items
@@ -174,7 +174,7 @@ class _ResponsesChatInputBuilder:
         role = required_str(item.get("role", "user"), "input.role")
         if role in {"developer", "system"}:
             text = _content_text(item.get("content"))
-            if text:
+            if text != "":
                 self.system_parts.append(text)
             return
         if role not in {"user", "assistant"}:
@@ -188,7 +188,7 @@ class _ResponsesChatInputBuilder:
         message: JsonObject = {"role": role, "content": content}
         if role == "assistant":
             self._apply_pending_reasoning(message)
-        if not content and len(message) == 2:
+        if len(content) == 0 and len(message) == 2:
             return
         self.messages.append(message)
 
@@ -269,7 +269,7 @@ class _ResponsesChatInputBuilder:
         )
 
     def _last_tool_call_message(self) -> JsonObject | None:
-        if not self.messages:
+        if len(self.messages) == 0:
             return None
         message = self.messages[-1]
         if message.get("role") != "assistant" or not isinstance(
@@ -281,7 +281,7 @@ class _ResponsesChatInputBuilder:
     def _flush_reasoning(self) -> None:
         if self._pending_reasoning.empty:
             return
-        if self.messages and self.messages[-1].get("role") == "assistant":
+        if len(self.messages) > 0 and self.messages[-1].get("role") == "assistant":
             self._apply_pending_reasoning(self.messages[-1])
             return
         message: JsonObject = {"role": "assistant", "content": ""}
@@ -290,7 +290,7 @@ class _ResponsesChatInputBuilder:
             self.messages.append(message)
 
     def _flush_rich_outputs(self) -> None:
-        if not self._pending_rich_output_parts:
+        if len(self._pending_rich_output_parts) == 0:
             return
         self.messages.append(
             ChatToolResultImages(
@@ -305,13 +305,13 @@ class _ResponsesChatInputBuilder:
         for item in self._pending_reasoning.take():
             encrypted = encrypted_reasoning_from_item(item)
             unsigned = unprotected_replay(encrypted)
-            if unsigned is not None or not encrypted:
+            if unsigned is not None or encrypted in (None, ""):
                 for text, _ in readable_reasoning(
                     unsigned.native if unsigned is not None else item
                 ):
                     _apply_reasoning_text(message, text, self._reasoning_replay)
                 continue
-            if encrypted and has_readable_replay(encrypted):
+            if encrypted != "" and has_readable_replay(encrypted):
                 details.extend(reasoning_detail(encrypted))
                 continue
             readable = readable_reasoning(item)
@@ -350,15 +350,15 @@ class _ResponsesChatInputBuilder:
                     continue
                 if self._structured_reasoning_details:
                     details.append({"type": "reasoning.summary", "summary": text})
-                elif encrypted:
+                elif encrypted != "":
                     contexts.append(text)
-            if encrypted and not signed:
+            if encrypted != "" and not signed:
                 details.extend(reasoning_detail(encrypted))
-        if contexts:
+        if len(contexts) > 0:
             message["content"] = "\n\n".join(
                 [*contexts, str(message.get("content") or "")]
             ).rstrip()
-        if details:
+        if len(details) > 0:
             existing = message.setdefault("reasoning_details", [])
             if isinstance(existing, list):
                 existing.extend(details)
@@ -384,7 +384,7 @@ def build_responses_chat_request(
         reasoning_replay=reasoning_replay,
         structured_reasoning_details=structured_reasoning_details,
     )
-    if request.instructions:
+    if request.instructions not in (None, ""):
         builder.system_parts.append(request.instructions)
     original_items = _input_items(adapter.original.input)
     for source_index, item in zip(
@@ -399,13 +399,13 @@ def build_responses_chat_request(
         )
     system_parts, raw_messages = builder.finish()
     messages = close_chat_tool_result_turns(raw_messages)
-    if not messages:
+    if len(messages) == 0:
         raise ResponsesConversionError(
             "Responses request must contain usable input for Chat Completions"
         )
 
     body: JsonObject = {"model": request.model, "messages": messages}
-    if system_parts:
+    if len(system_parts) > 0:
         messages.insert(
             0,
             {"role": "system", "content": "\n\n".join(system_parts)},
@@ -413,14 +413,14 @@ def build_responses_chat_request(
 
     tools, available_tool_names = _chat_tools(request.tools)
     names = builder.called_tool_names
-    if request.tool_choice != "none" and tools:
+    if request.tool_choice != "none" and len(tools) > 0:
         names = names | available_tool_names
         body["tools"] = tools
         choice = _chat_tool_choice(request.tool_choice, available_tool_names)
         if choice is not None:
             body["tool_choice"] = choice
 
-    if request.parallel_tool_calls is not None and tools:
+    if request.parallel_tool_calls is not None and len(tools) > 0:
         body["parallel_tool_calls"] = request.parallel_tool_calls
     if request.max_output_tokens is not None:
         body["max_tokens"] = request.max_output_tokens
@@ -481,7 +481,7 @@ def _message_content(value: JsonValue, *, allow_images: bool) -> str | list[Json
         if allow_images and part_type == "input_image":
             parts.append(_image_part(part, context="input_image"))
 
-    if not parts:
+    if len(parts) == 0:
         return ""
     if all(part.get("type") == "text" for part in parts):
         return "\n\n".join(str(part.get("text", "")) for part in parts)
@@ -505,11 +505,11 @@ def _text_from_part(part: Mapping[str, JsonValue]) -> str:
 
 def _image_part(part: Mapping[str, JsonValue], *, context: str) -> JsonObject:
     source = part.get("image_url")
-    if isinstance(source, str) and source:
+    if isinstance(source, str) and source != "":
         image_url: JsonObject = {"url": source}
     elif isinstance(source, Mapping):
         url = source.get("url")
-        if not isinstance(url, str) or not url:
+        if not isinstance(url, str) or url == "":
             raise ResponsesConversionError(
                 f"{context}.image_url requires a non-empty URL"
             )
@@ -621,7 +621,7 @@ def _chat_function_tool(tool: Mapping[str, JsonValue]) -> tuple[JsonObject, str]
         "name": name,
         "parameters": dict(parameters),
     }
-    if description := optional_str(tool.get("description")):
+    if (description := optional_str(tool.get("description"))) not in (None, ""):
         function["description"] = description
     strict = tool.get("strict")
     if isinstance(strict, bool):
@@ -632,7 +632,7 @@ def _chat_function_tool(tool: Mapping[str, JsonValue]) -> tuple[JsonObject, str]
 def _chat_tool_choice(
     value: JsonValue, available_names: frozenset[str]
 ) -> str | JsonObject | None:
-    if not available_names:
+    if len(available_names) == 0:
         return None
     if value is None or value == "auto":
         return "auto"
@@ -648,7 +648,7 @@ def _chat_tool_choice(
     if choice_type != "function":
         return None
     name = optional_str(value.get("name"))
-    if not name:
+    if name in (None, ""):
         return None
     if name not in available_names:
         return None

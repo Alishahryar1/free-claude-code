@@ -19,7 +19,7 @@ def _is_loopback_host(host: str | None) -> bool:
 
 
 def _origin_is_local(origin: str | None) -> bool:
-    if not origin:
+    if origin in (None, ""):
         return True
     try:
         parsed = urlsplit(origin)
@@ -30,15 +30,15 @@ def _origin_is_local(origin: str | None) -> bool:
         parsed.scheme in {"http", "https"}
         and parsed.username is None
         and parsed.password is None
-        and not parsed.path
-        and not parsed.query
-        and not parsed.fragment
+        and parsed.path == ""
+        and parsed.query == ""
+        and parsed.fragment == ""
         and _is_loopback_host(parsed.hostname)
     )
 
 
 def _authority_is_local(authority: str | None) -> bool:
-    if not authority:
+    if authority in (None, ""):
         return False
     try:
         parsed = urlsplit(f"//{authority}")
@@ -48,9 +48,9 @@ def _authority_is_local(authority: str | None) -> bool:
     return (
         parsed.username is None
         and parsed.password is None
-        and not parsed.path
-        and not parsed.query
-        and not parsed.fragment
+        and parsed.path == ""
+        and parsed.query == ""
+        and parsed.fragment == ""
         and _is_loopback_host(parsed.hostname)
     )
 

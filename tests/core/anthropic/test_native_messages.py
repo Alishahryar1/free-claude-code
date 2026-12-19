@@ -109,10 +109,12 @@ def test_native_body_preserves_blocks_and_system_in_order() -> None:
     assert prepared.body["messages"] == [
         message.model_dump(exclude_none=True) for message in request.messages
     ]
-    assert (
-        not {"betas", "extra_body", "original_model", "resolved_provider_model"}
-        & prepared.body.keys()
-    )
+    assert {
+        "betas",
+        "extra_body",
+        "original_model",
+        "resolved_provider_model",
+    }.isdisjoint(prepared.body)
     assert request.model_dump() == before
 
 

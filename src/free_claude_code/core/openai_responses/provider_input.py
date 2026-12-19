@@ -67,7 +67,7 @@ def build_responses_provider_request(
         else:
             input_items.extend(_user_items(message.content))
 
-    if not input_items:
+    if len(input_items) == 0:
         raise ResponsesConversionError(
             "OpenAI Responses conversion requires at least one user or assistant item."
         )
@@ -79,7 +79,7 @@ def build_responses_provider_request(
         "store": False,
         "include": ["reasoning.encrypted_content"],
     }
-    if instructions:
+    if len(instructions) > 0:
         body["instructions"] = "\n\n".join(instructions)
     if request.max_tokens is not None:
         body["max_output_tokens"] = request.max_tokens
@@ -89,7 +89,7 @@ def build_responses_provider_request(
         body["top_p"] = request.top_p
     if request.metadata is not None:
         body["metadata"] = request.metadata
-    if request.tools:
+    if request.tools is not None and len(request.tools) > 0:
         body["tools"] = [
             {
                 "type": "function",
@@ -107,13 +107,13 @@ def build_responses_provider_request(
         body["tool_choice"] = _tool_choice(tool_choice, tool_names=tool_names)
         if tool_choice.get("disable_parallel_tool_use") is True:
             body["parallel_tool_calls"] = False
-    if reasoning_config := responses_reasoning_config(reasoning):
+    if len(reasoning_config := responses_reasoning_config(reasoning)) > 0:
         body["reasoning"] = reasoning_config
     return body
 
 
 def _validate_supported_request(request: MessagesRequest) -> None:
-    if request.model_extra:
+    if request.model_extra is not None and len(request.model_extra) > 0:
         raise ResponsesConversionError(
             "OpenAI Responses does not support these request fields: "
             f"{sorted(request.model_extra)}."
@@ -126,31 +126,31 @@ def _validate_supported_request(request: MessagesRequest) -> None:
             and (tool.type != "custom" or tool.input_schema is None)
         }
     )
-    if provider_tool_types:
+    if len(provider_tool_types) > 0:
         raise ResponsesConversionError(
             "OpenAI Responses cannot represent provider-managed tool types: "
             f"{provider_tool_types}."
         )
     for tool in request.tools or ():
         if tool.type == "custom" and (
-            constraints := unrepresentable_client_tool_constraints(tool)
+            len(constraints := unrepresentable_client_tool_constraints(tool)) > 0
         ):
             raise ResponsesConversionError(
                 f"OpenAI Responses cannot enforce {constraints} for tool {tool.name!r}."
             )
     unsupported: list[str] = []
-    if request.stop_sequences:
+    if request.stop_sequences is not None and len(request.stop_sequences) > 0:
         unsupported.append("stop_sequences")
     if request.top_k is not None:
         unsupported.append("top_k")
     if not is_noop_context_management(request.context_management):
         unsupported.append("context_management")
     unsupported.extend(_unsupported_output_config_paths(request.output_config))
-    if request.mcp_servers:
+    if request.mcp_servers is not None and len(request.mcp_servers) > 0:
         unsupported.append("mcp_servers")
-    if request.extra_body:
+    if request.extra_body is not None and len(request.extra_body) > 0:
         unsupported.append("extra_body")
-    if unsupported:
+    if len(unsupported) > 0:
         raise ResponsesConversionError(
             "OpenAI Responses cannot represent these fields without data loss: "
             f"{unsupported}."
@@ -160,7 +160,7 @@ def _validate_supported_request(request: MessagesRequest) -> None:
 def _unsupported_output_config_paths(
     output_config: Mapping[str, object] | None,
 ) -> list[str]:
-    if not output_config:
+    if output_config is None or len(output_config) == 0:
         return []
     return [f"output_config.{key}" for key in sorted(output_config) if key != "effort"]
 
@@ -169,8 +169,8 @@ def _system_text(request: MessagesRequest) -> list[str]:
     if request.system is None:
         return []
     if isinstance(request.system, str):
-        return [request.system] if request.system else []
-    return [part.text for part in request.system if part.text]
+        return [request.system] if request.system != "" else []
+    return [part.text for part in request.system if part.text != ""]
 
 
 def _assistant_items(
@@ -201,7 +201,7 @@ def _assistant_items(
     items: list[JsonObject] = []
 
     def flush_text() -> None:
-        if text_parts:
+        if len(text_parts) > 0:
             items.append(_assistant_message(list(text_parts)))
             text_parts.clear()
 
@@ -317,7 +317,7 @@ def _user_items(content: str | list[MessageContentBlock]) -> list[JsonObject]:
     message_parts: list[JsonObject] = []
 
     def flush_message() -> None:
-        if message_parts:
+        if len(message_parts) > 0:
             items.append(_user_message(list(message_parts)))
             message_parts.clear()
 
@@ -397,7 +397,7 @@ def _tool_choice(
         return "required"
     if choice_type == "tool":
         name = choice.get("name")
-        if not isinstance(name, str) or not name:
+        if not isinstance(name, str) or name == "":
             raise ResponsesConversionError("Forced tool choice requires a tool name.")
         return {"type": "function", "name": tool_names.encode(name)}
     raise ResponsesConversionError(f"Unsupported tool_choice type {choice_type!r}.")

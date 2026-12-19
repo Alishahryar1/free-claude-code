@@ -19,9 +19,9 @@ if TYPE_CHECKING:
 
 def parse_allowed_channels(raw: str | None) -> set[str]:
     """Parse comma-separated Discord channel IDs."""
-    if not raw or not raw.strip():
+    if raw in (None, "") or raw.strip() == "":
         return set()
-    return {s.strip() for s in raw.split(",") if s.strip()}
+    return {s.strip() for s in raw.split(",") if s.strip() != ""}
 
 
 def get_audio_attachment(message: Message) -> Attachment | None:

@@ -293,7 +293,7 @@ class PendingVoiceRegistry:
     async def _drain(
         tasks: tuple[asyncio.Task[None], ...],
     ) -> asyncio.CancelledError | None:
-        if not tasks:
+        if len(tasks) == 0:
             return None
         drain_task = asyncio.create_task(
             PendingVoiceRegistry._consume_results(tasks),

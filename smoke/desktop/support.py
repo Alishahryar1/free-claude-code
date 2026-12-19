@@ -108,7 +108,7 @@ def launched(
     for key, value in (env | {"FCC_MACOS_PROBE_OUTPUT": str(output)}).items():
         command.extend(["--env", f"{key}={value}"])
     command.extend(["--stderr", str(output.with_suffix(".stderr.log")), str(app)])
-    if args:
+    if len(args) > 0:
         command.extend(["--args", *args])
     with subprocess.Popen(
         command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
@@ -127,7 +127,7 @@ def launched(
                     if (
                         isinstance(pid, int)
                         and executable == report.get("process_executable")
-                        and executable
+                        and executable not in (None, "")
                         and Path(executable).is_relative_to(Path(env["HOME"]).parent)
                     ):
                         owned.add(pid)

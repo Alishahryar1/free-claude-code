@@ -216,7 +216,7 @@ async def test_argument_aliases_survive_request_corrections(
     def responder(
         bodies: list[JsonObject],
     ) -> tuple[int, JsonObject | list[JsonObject]]:
-        if len(bodies) == 1 and correction:
+        if len(bodies) == 1 and correction not in (None, ""):
             return 400, {"message": f"Unsupported field: {correction}"}
         return 200, _alias_events()
 
@@ -253,7 +253,7 @@ async def test_argument_aliases_survive_request_corrections(
             "type": "py",
         }
         assert call["call_id"] == "call_grep"
-    assert len(bodies) == (2 if correction else 1)
+    assert len(bodies) == (2 if correction not in (None, "") else 1)
     assert all(NIM_TOOL_ARGUMENT_ALIASES_KEY not in body for body in bodies)
     if correction == "reasoning_content":
         assert "reasoning_content" not in object_array(bodies[-1]["messages"])[0]

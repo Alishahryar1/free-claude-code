@@ -91,7 +91,7 @@ class ResponsesToolAdapter:
             if index not in self._search_history.omitted_items
         ]
         self.input_source_indices = tuple(index for index, _ in retained_input)
-        if self._search_history.omitted_items and not retained_input:
+        if len(self._search_history.omitted_items) > 0 and len(retained_input) == 0:
             raise ResponsesConversionError(
                 "Responses request must contain usable input."
             )
@@ -129,7 +129,7 @@ class ResponsesToolAdapter:
                         )
         if client_search:
             self._search_name = search_function_name(self._wire_names.values())
-        if self.request.tools:
+        if self.request.tools is not None and len(self.request.tools) > 0:
             self.request.tools = cast(list[JsonObject], self._tools(self.request.tools))
         if isinstance(self.request.input, list):
             self.request.input = [
@@ -260,7 +260,7 @@ class ResponsesToolAdapter:
                     "strict": False,
                 }
                 tool.pop("format", None)
-                if description := custom_tool_description(source):
+                if (description := custom_tool_description(source)) not in (None, ""):
                     tool["description"] = description
         if self._policy.flatten_namespaces:
             tool.pop("namespace", None)
@@ -411,7 +411,7 @@ class ResponsesToolAdapter:
             if wire_name == name
             and (namespace is None or identity.namespace == namespace)
         }
-        if not candidates and self._policy.flatten_namespaces:
+        if len(candidates) == 0 and self._policy.flatten_namespaces:
             candidates = {
                 identity
                 for identity in self._declared
@@ -443,7 +443,7 @@ class ResponsesToolAdapter:
                             parse_float=_canonical_number,
                             parse_constant=_reject_json_constant,
                         )
-                        if isinstance(arguments, str) and arguments
+                        if isinstance(arguments, str) and arguments != ""
                         else None
                     )
                 except ValueError as exc:
@@ -542,9 +542,9 @@ class ResponsesToolAdapter:
                     else:
                         edits = [edit for edit in edits if edit.namespace == namespace]
                     scoped = [edit for edit in edits if edit.scope == scope]
-                    if scoped:
+                    if len(scoped) > 0:
                         edits = scoped
-                    if edits:
+                    if len(edits) > 0:
                         incoming = tool
                         edit = max(
                             edits,
@@ -637,7 +637,7 @@ class ResponsesToolAdapter:
         if (
             self._policy.client_tool_search
             or self._policy.flatten_namespaces
-            or self._edits
+            or len(self._edits) > 0
             or any(identity.kind == "custom" for identity in self._identities.values())
         ):
             return ResponsesToolEventAdapter(self)

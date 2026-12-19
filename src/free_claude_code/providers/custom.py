@@ -337,7 +337,7 @@ class CustomProvider(BaseProvider):
         )
 
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
-        if self._definition.model_ids:
+        if len(self._definition.model_ids) > 0:
             return model_infos_from_ids(self._definition.model_ids)
         if self._sdk is not None:
             binding = OpenAIRequestClient(self._openai_transport)
@@ -354,7 +354,7 @@ class CustomProvider(BaseProvider):
                 await binding.aclose()
         assert self._http is not None
         headers = {"anthropic-version": "2023-06-01"}
-        if self._config.api_key:
+        if self._config.api_key not in (None, ""):
             headers["x-api-key"] = self._config.api_key
         records = await list_messages_models(
             self._http, self._admission, base_url=self._config.base_url, headers=headers

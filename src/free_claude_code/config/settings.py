@@ -35,7 +35,7 @@ from .reasoning import ReasoningPreference
 
 
 def _empty_to_none(value: object) -> object:
-    if isinstance(value, str) and not value.strip():
+    if isinstance(value, str) and value.strip() == "":
         return None
     return value
 
@@ -52,13 +52,13 @@ OptionalNonEmptyString = Annotated[
 
 def _validate_model_ref(value: str) -> str:
     provider, separator, model = value.partition("/")
-    if not separator or not provider:
+    if separator == "" or provider == "":
         raise ValueError(
             "Model must be prefixed with provider type. "
             f"Valid providers: {', '.join(SUPPORTED_PROVIDER_IDS)}. "
             "Format: provider_type/model/name"
         )
-    if not model:
+    if model == "":
         raise ValueError("Model reference must include a non-empty model suffix.")
     return value
 
@@ -163,18 +163,27 @@ class Settings(BaseModel):
         keys_by_env: dict[str, ApiKeyList] = {}
         for provider_id, descriptor in PROVIDER_CATALOG.items():
             provider = providers[provider_id]
-            if provider.base_url and not descriptor.base_url_env:
+            if provider.base_url not in (None, "") and descriptor.base_url_env in (
+                None,
+                "",
+            ):
                 raise ValueError(f"{provider_id} has a fixed base URL")
-            if key := descriptor.credential_env:
+            if (key := descriptor.credential_env) not in (None, ""):
                 if keys_by_env.setdefault(key, provider.api_keys) != provider.api_keys:
                     raise ValueError(
                         f"Providers sharing {key} must use the same ordered keys"
                     )
-            elif provider.api_keys:
+            elif len(provider.api_keys) > 0:
                 raise ValueError(f"{provider_id} has no API key list")
-            if provider.proxy and not descriptor.proxy_env:
+            if provider.proxy not in (None, "") and descriptor.proxy_env in (None, ""):
                 raise ValueError(f"{provider_id} has no configurable proxy")
-            if provider.options.keys() - {option.name for option in descriptor.options}:
+            if (
+                len(
+                    provider.options.keys()
+                    - {option.name for option in descriptor.options}
+                )
+                > 0
+            ):
                 raise ValueError(f"Unknown option for {provider_id}")
             for option in descriptor.options:
                 if option.default is not None and option.name not in provider.options:
@@ -209,7 +218,13 @@ class Settings(BaseModel):
             "model_fallbacks",
         ):
             value: str | tuple[ModelFallback, ...] | None = getattr(self, field)
-            refs = value if isinstance(value, tuple) else (value,) if value else ()
+            refs = (
+                value
+                if isinstance(value, tuple)
+                else (value,)
+                if value not in (None, "")
+                else ()
+            )
             for ref in refs:
                 model_ref = ref.model if isinstance(ref, ModelFallback) else ref
                 provider_id = model_ref.partition("/")[0]
@@ -222,7 +237,10 @@ class Settings(BaseModel):
                     descriptor = PROVIDER_CATALOG.get(provider_id)
                     if definition is not None:
                         keys = definition.api_keys
-                    elif descriptor is not None and descriptor.credential_env:
+                    elif descriptor is not None and descriptor.credential_env not in (
+                        None,
+                        "",
+                    ):
                         keys = self.providers[provider_id].api_keys
                     else:
                         raise ValueError(
@@ -485,8 +503,8 @@ class Settings(BaseModel):
     @field_validator("web_fetch_allowed_schemes")
     @classmethod
     def validate_web_fetch_allowed_schemes(cls, v: str) -> str:
-        schemes = [part.strip().lower() for part in v.split(",") if part.strip()]
-        if not schemes:
+        schemes = [part.strip().lower() for part in v.split(",") if part.strip() != ""]
+        if len(schemes) == 0:
             raise ValueError("web_fetch_allowed_schemes must list at least one scheme")
         for scheme in schemes:
             if not scheme.isascii() or not scheme.isalpha():
@@ -523,7 +541,7 @@ class Settings(BaseModel):
         if (
             self.voice_note_enabled
             and self.whisper_device == "nvidia_nim"
-            and not self.providers["nvidia_nim"].api_keys
+            and len(self.providers["nvidia_nim"].api_keys) == 0
         ):
             raise ValueError(
                 "NVIDIA_NIM_API_KEY is required when WHISPER_DEVICE is 'nvidia_nim'. "

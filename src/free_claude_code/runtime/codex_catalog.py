@@ -32,7 +32,7 @@ class CodexModelCatalogPublisher:
     ) -> None:
         catalog = build_codex_model_catalog(read_model_catalog(runtime).models)
         models = catalog.get("models")
-        if not isinstance(models, list) or not models:
+        if not isinstance(models, list) or len(models) == 0:
             raise ValueError("Codex model catalog contains no routable models.")
         write_codex_model_catalog(catalog_path, catalog)
 

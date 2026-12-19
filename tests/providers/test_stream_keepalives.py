@@ -59,7 +59,7 @@ class Heartbeats(httpx.AsyncByteStream, httpx2.AsyncByteStream):
 
     @override
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        if self.prefix:
+        if self.prefix != b"":
             yield self.prefix
         while True:
             await asyncio.sleep(0.005)

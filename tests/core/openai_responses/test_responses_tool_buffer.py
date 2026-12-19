@@ -216,7 +216,7 @@ def test_server_tools_are_not_gated_as_client_calls(tool: JsonObject) -> None:
         "output_index": 0,
         "item": {"id": "server", "status": "in_progress", **tool},
     }
-    assert buffer.feed("response.output_item.added", object_payload(payload))
+    assert len(buffer.feed("response.output_item.added", object_payload(payload))) > 0
 
 
 @pytest.mark.parametrize(

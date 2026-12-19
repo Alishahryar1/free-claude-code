@@ -402,7 +402,7 @@ async def test_provider_uses_subscription_headers_and_visible_model_catalog() ->
     assert response_request.headers["chatgpt-account-id"] == "account_1"
     assert response_request.headers["originator"] == "codex_cli_rs"
     assert response_request.headers["accept"] == "text/event-stream"
-    assert response_request.headers["session_id"]
+    assert response_request.headers["session_id"] != ""
     payload = decode_object(response_request.content)
     assert payload["model"] == "gpt-test"
     assert payload["store"] is False

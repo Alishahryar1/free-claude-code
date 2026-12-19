@@ -340,7 +340,7 @@ async def test_fetch_charset_and_content_type_handling(
         yield body
 
     def raise_for_unread_encoding() -> str:
-        if charset:
+        if charset not in (None, ""):
             return charset
         raise RuntimeError("Cannot compute fallback encoding of a not yet read body")
 

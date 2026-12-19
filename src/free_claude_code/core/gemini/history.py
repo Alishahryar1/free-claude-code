@@ -93,6 +93,6 @@ def normalized_history(request: GeminiRequest) -> tuple[GeminiTurn, ...]:
         turns.append(
             GeminiTurn(original.model_copy(update={"parts": parts}), tuple(replay))
         )
-    if pending:
+    if len(pending) > 0:
         raise GeminiConversionError("Gemini history has unresolved function calls")
     return tuple(turns)

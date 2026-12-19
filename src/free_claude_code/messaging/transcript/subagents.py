@@ -23,7 +23,7 @@ class SubagentState:
         return bool(self._stack)
 
     def current_segment(self) -> SubagentSegment | None:
-        return self._segments[-1] if self._segments else None
+        return self._segments[-1] if len(self._segments) > 0 else None
 
     def push(self, tool_id: str, segment: SubagentSegment) -> None:
         marker = (tool_id or "").strip() or f"__task_{len(self._stack) + 1}"
@@ -40,12 +40,12 @@ class SubagentState:
     def close_for_tool_result(self, tool_id: str, *, tool_name: str | None) -> bool:
         tool_id = (tool_id or "").strip()
         popped = self._pop(tool_id)
-        top = self._stack[-1] if self._stack else ""
+        top = self._stack[-1] if len(self._stack) > 0 else ""
         looks_like_task_id = "task" in tool_id.lower()
 
         if (
             not popped
-            and tool_id
+            and tool_id != ""
             and top.startswith("__task_")
             and tool_name in (None, "Task")
             and looks_like_task_id
@@ -55,10 +55,10 @@ class SubagentState:
 
     def _pop(self, tool_id: str) -> bool:
         tool_id = (tool_id or "").strip()
-        if not self._stack:
+        if len(self._stack) == 0:
             return False
 
-        if tool_id:
+        if tool_id != "":
             if _ids_roughly_match(self._stack[-1], tool_id):
                 self._pop_to_depth(len(self._stack) - 1, tool_id, "LIFO")
                 return True
@@ -77,7 +77,7 @@ class SubagentState:
     def _pop_to_depth(self, idx: int, requested_id: str, reason: str) -> None:
         while len(self._stack) > idx:
             popped = self._stack.pop()
-            if self._segments:
+            if len(self._segments) > 0:
                 self._segments.pop()
             if self._debug:
                 logger.debug(
@@ -93,13 +93,13 @@ def task_heading_from_input(input_value: object) -> str:
     if is_wire_dict(input_value):
         for key in ("description", "subagent_type", "type"):
             value = str(input_value.get(key, "") or "").strip()
-            if value:
+            if value != "":
                 return value
     return "Subagent"
 
 
 def _ids_roughly_match(stack_id: str, result_id: str) -> bool:
-    if not stack_id or not result_id:
+    if stack_id == "" or result_id == "":
         return False
     return (
         stack_id == result_id

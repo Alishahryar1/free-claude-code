@@ -181,7 +181,7 @@ def test_configure_logging_writes_json_to_file(tmp_path: Path) -> None:
     loguru_logger.complete()
 
     content = Path(log_file).read_text(encoding="utf-8")
-    lines = [line for line in content.strip().split("\n") if line]
+    lines = [line for line in content.strip().split("\n") if line != ""]
     assert len(lines) >= 1
 
     # Each line should be valid JSON

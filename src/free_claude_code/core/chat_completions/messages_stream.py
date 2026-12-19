@@ -62,13 +62,13 @@ class ChatMessagesStream:
                     )
                 return (
                     self._output.text(json_text(content["text"]))
-                    if json_text(content["text"])
+                    if json_text(content["text"]) != ""
                     else []
                 )
             if (
                 kind == "thinking"
                 and self._include_thoughts
-                and json_text(content["thinking"])
+                and json_text(content["thinking"]) != ""
             ):
                 return self._output.thought(
                     json_text(content["thinking"]), source=f"rs_{data['index']}"

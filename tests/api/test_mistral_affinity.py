@@ -160,7 +160,9 @@ async def test_nonstream_recovery_keeps_affinity(session_id: str | None) -> None
                 "max_tokens": 32768,
                 "messages": [{"role": "user", "content": "long answer"}],
             },
-            headers={"x-opencode-session": session_id} if session_id else {},
+            headers={"x-opencode-session": session_id}
+            if session_id not in (None, "")
+            else {},
         )
         assert response.status_code == 200
         assert len(requests) == 2

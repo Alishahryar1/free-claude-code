@@ -48,7 +48,7 @@ pytestmark = [
 
 def _environment(tmp_path: Path, model: str) -> tuple[dict[str, str], set[str]]:
     binary = shutil.which("codex")
-    if not binary:
+    if binary in (None, ""):
         pytest.skip("missing_env: Codex is not installed")
     version = run_captured_text([binary, "--version"], timeout=10, check=True)
     print(version.stdout.strip())
@@ -295,7 +295,7 @@ async def _exercise(
         path = f"/admin/api/code/sessions/{session_id or uuid.uuid4()}"
         prepared = (
             await client.get(path)
-            if session_id
+            if session_id not in (None, "")
             else await client.post(
                 "/admin/api/code/sessions",
                 json={"session_id": path.rsplit("/", 1)[1], "cwd": str(workspace)},
@@ -304,7 +304,7 @@ async def _exercise(
         prepared.raise_for_status()
         session = (
             response_object(prepared)["session"]
-            if session_id
+            if session_id not in (None, "")
             else response_payload(prepared)
         )
         queue = asyncio.Queue()
@@ -394,7 +394,7 @@ async def _exercise(
                         and object_payload(item)["kind"] == "auto_review"
                     ]
                     if mode == "auto_review":
-                        assert reviews and all(
+                        assert len(reviews) > 0 and all(
                             object_payload(item)["complete"]
                             and object_payload(item)["title"] == "Auto-review: Approved"
                             for item in reviews
@@ -621,7 +621,7 @@ def test_codex_child_review_local_e2e(
                         "SELECT raw FROM code_items WHERE session_id = ? AND kind = 'subagent_auto_review'",
                         (session_id,),
                     ).fetchall()
-                    assert rows and all(
+                    assert len(rows) > 0 and all(
                         decode_object(row[0])["threadId"] != root for row in rows
                     )
             assert "error" not in state, state.get("error")
@@ -637,7 +637,7 @@ def test_codex_modes_free_provider_e2e(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
     model = os.getenv("FCC_SMOKE_CODEX_FREE_MODEL")
-    if not model:
+    if model in (None, ""):
         pytest.skip(
             "missing_env: select FCC_SMOKE_CODEX_FREE_MODEL to run free live inference"
         )
@@ -658,9 +658,9 @@ def test_codex_modes_free_provider_e2e(
         for key in ("prompt", "completion")
     ), "Selected model is not free"
     descriptor = PROVIDER_CATALOG[provider]
-    assert descriptor.credential_env
+    assert descriptor.credential_env not in (None, "")
     key = first_api_key(smoke_config.settings.providers[provider].api_keys)
-    if not key:
+    if key in (None, ""):
         pytest.skip("missing_env: OpenRouter key is unavailable")
     env, unset = _environment(tmp_path, model)
     env[descriptor.credential_env] = key

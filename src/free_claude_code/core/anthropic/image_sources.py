@@ -25,7 +25,7 @@ def portable_anthropic_image_url(source: object) -> str:
     source_type = wire_field(source, "type")
     if source_type == "url":
         url = wire_field(source, "url")
-        if not isinstance(url, str) or not url.strip():
+        if not isinstance(url, str) or url.strip() == "":
             raise AnthropicImageSourceError("Image URL must be a non-empty string")
         return url
 
@@ -45,7 +45,7 @@ def portable_anthropic_image_url(source: object) -> str:
         )
 
     data = wire_field(source, "data")
-    if not isinstance(data, str) or not data.strip():
+    if not isinstance(data, str) or data.strip() == "":
         raise AnthropicImageSourceError("Base64 image data must be non-empty")
 
     raw_data = data.strip()

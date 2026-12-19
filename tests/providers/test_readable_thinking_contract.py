@@ -161,7 +161,7 @@ def test_standalone_google_signature_uses_protected_recovery_rule() -> None:
         ]
     }
     source.observe("chat", payload)
-    assert source.unsafe_reason
+    assert source.unsafe_reason not in (None, "")
     assert source.can_handoff
     with pytest.raises(ExecutionFailure, match="native state"):
         SourceRecoveryState(Mock()).observe("chat", payload, continuing=True)

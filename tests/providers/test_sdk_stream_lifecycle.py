@@ -121,7 +121,7 @@ class ResponseBody(httpx2.AsyncByteStream):
 
     @override
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        if self.prefix:
+        if self.prefix != b"":
             yield self.prefix
         self.read_started.set()
         await self.read_release.wait()
@@ -512,7 +512,10 @@ class _RejectingNormalizedStream:
 
     async def __anext__(self) -> ChatCompletionChunk:
         chunk = await anext(self.source)
-        if chunk.choices and chunk.choices[0].delta.content == "reject normalization":
+        if (
+            len(chunk.choices) > 0
+            and chunk.choices[0].delta.content == "reject normalization"
+        ):
             raise RetryableProviderProtocolError("invalid normalized chunk")
         return chunk
 

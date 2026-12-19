@@ -82,7 +82,7 @@ def decode_bundle(signature: str) -> ReplayBundle | None:
             or re.fullmatch(r"[0-9a-fA-F]{64}", digest) is None
         ):
             raise ValueError("Invalid thought echo digest")
-        if not isinstance(value["response_id"], str) or not value["response_id"]:
+        if not isinstance(value["response_id"], str) or value["response_id"] == "":
             raise ValueError("Missing response identity")
         if not isinstance(value["records"], list) or not isinstance(
             value["calls"], list
@@ -118,7 +118,7 @@ def decode_bundle(signature: str) -> ReplayBundle | None:
                     raise ValueError("Invalid protected echo range")
                 echo.append((record_index, start, end))
                 previous_end = end
-            if echo and digest is None:
+            if len(echo) > 0 and digest is None:
                 raise ValueError("Missing protected echo digest")
         calls = tuple(_call_record(item) for item in value["calls"])
         if len({call.call_id for call in calls}) != len(calls):
@@ -184,7 +184,7 @@ def apply_call_replay(
     applicable = {
         record.call_id: record for record in records if origin.accepts(record.origin)
     }
-    if not applicable:
+    if len(applicable) == 0:
         return body
     result = deepcopy(body)
     messages = result.get("messages")

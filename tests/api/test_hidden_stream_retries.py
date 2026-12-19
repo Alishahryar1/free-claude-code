@@ -257,7 +257,7 @@ class _FaultingNormalizedStream:
     async def __anext__(self) -> ChatCompletionChunk:
         while True:
             chunk = await anext(self.source)
-            if chunk.choices:
+            if len(chunk.choices) > 0:
                 choice = chunk.choices[0]
                 if self.suppress_terminal and choice.finish_reason is not None:
                     continue
@@ -713,7 +713,7 @@ async def test_normal_chat_finish_survives_later_parser_failure(
         self: ChatStreamPresenter, chunk: ChatCompletionChunk
     ) -> Iterator[StreamOutput]:
         yield from feed(self, chunk)
-        if chunk.choices and chunk.choices[0].finish_reason is not None:
+        if len(chunk.choices) > 0 and chunk.choices[0].finish_reason is not None:
             raise RetryableProviderProtocolError("terminal parsing failed")
 
     monkeypatch.setattr(ChatStreamPresenter, "feed", rejected_terminal)

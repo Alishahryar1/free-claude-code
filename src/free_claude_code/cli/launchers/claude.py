@@ -48,7 +48,7 @@ def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
         env = document.get("env") if isinstance(document, dict) else None
         if isinstance(env, dict):
             keys = [key for key in env if _routes_requests(key)]
-            if keys:
+            if len(keys) > 0:
                 found.append(f"{path}: {', '.join(keys)}")
     return found
 
@@ -56,7 +56,7 @@ def _bypassing_settings(base_env: Mapping[str, str]) -> list[str]:
 def _configure(
     ctx: LaunchContext, args: list[str], _files: LaunchResources
 ) -> PreparedLaunch:
-    if found := _bypassing_settings(ctx.base_env):
+    if len(found := _bypassing_settings(ctx.base_env)) > 0:
         raise LaunchError(
             "Claude Code settings would send requests past Free Claude Code. "
             'Remove these keys from the "env" block, then run fcc-claude again:\n  '

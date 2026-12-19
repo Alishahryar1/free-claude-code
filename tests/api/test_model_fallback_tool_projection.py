@@ -43,10 +43,10 @@ def interrupted_search(
     terminal: str = "failed",
 ) -> list[JsonObject]:
     events = text_events("responses", text, complete=False)
-    if not text:
+    if text == "":
         events = events[:1]
     response = deepcopy(object_payload(text_events("responses", text)[-1]["response"]))
-    if not text:
+    if text == "":
         response.update(output=[])
     call = {
         "type": "function_call",

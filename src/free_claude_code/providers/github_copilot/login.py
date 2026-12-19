@@ -32,7 +32,11 @@ def parse_challenge(text: str) -> DeviceChallenge | None:
         return None
     url, code = match.groups()
     parsed = urlsplit(url)
-    if not parsed.hostname or parsed.username or parsed.password:
+    if (
+        parsed.hostname in (None, "")
+        or parsed.username not in (None, "")
+        or parsed.password not in (None, "")
+    ):
         return None
     return DeviceChallenge(url, code.upper())
 
@@ -58,7 +62,7 @@ async def device_login(on_challenge: Callable[[DeviceChallenge], None]) -> None:
     async def read_output(stream: asyncio.StreamReader) -> None:
         buffer = ""
         previous: DeviceChallenge | None = None
-        while chunk := await stream.read(1024):
+        while (chunk := await stream.read(1024)) != b"":
             buffer = (buffer + chunk.decode("utf-8", errors="replace"))[-4096:]
             challenge = parse_challenge(buffer)
             if challenge is not None and challenge != previous:
@@ -77,7 +81,7 @@ async def device_login(on_challenge: Callable[[DeviceChallenge], None]) -> None:
         await asyncio.gather(*readers, return_exceptions=True)
 
         async def discard(stream: asyncio.StreamReader) -> None:
-            while await stream.read(65536):
+            while await stream.read(65536) != b"":
                 pass
 
         draining = [

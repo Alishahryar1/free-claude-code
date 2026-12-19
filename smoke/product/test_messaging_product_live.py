@@ -30,8 +30,8 @@ async def test_messaging_fake_full_flow_e2e(
     )
     assert node is not None
     assert node.state == MessageState.COMPLETED
-    assert driver.platform.sent
-    assert driver.platform.edits
+    assert len(driver.platform.sent) > 0
+    assert len(driver.platform.edits) > 0
     edit_text = "\n".join(edit["text"] for edit in driver.platform.edits)
     assert "Fake platform answer" in edit_text
     assert "Read" in edit_text
@@ -281,7 +281,7 @@ async def test_messaging_active_stop_uses_status_only_e2e(
         for edit in driver.platform.edits
         if edit["message_id"] == status_id and "Stopped" in edit["text"]
     ]
-    assert stopped_edits
+    assert len(stopped_edits) > 0
     assert "partial answer" in stopped_edits[-1]["text"]
 
 
@@ -426,9 +426,14 @@ async def test_restart_restore_and_session_persistence_e2e(
     root = await first.send("persist me", message_id="root_1")
 
     saved_before = await first.session_store.load_conversation_snapshot()
-    assert saved_before.trees
-    assert await first.session_store.get_tracked_message_ids_for_chat(
-        "telegram", "chat_1"
+    assert len(saved_before.trees) > 0
+    assert (
+        len(
+            await first.session_store.get_tracked_message_ids_for_chat(
+                "telegram", "chat_1"
+            )
+        )
+        > 0
     )
     await first.close()
 
@@ -436,7 +441,7 @@ async def test_restart_restore_and_session_persistence_e2e(
     restored.platform.continue_message_sequence_after(first.platform)
     await restored.workflow.restore()
     saved = await restored.session_store.load_conversation_snapshot()
-    assert saved.trees
+    assert len(saved.trees) > 0
     identity = TreeIdentity(scope=root.scope, root_id=root.message_id)
     assert saved.get_tree(identity) is not None
 

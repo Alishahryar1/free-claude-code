@@ -161,7 +161,11 @@ class WebToolService:
         references = {ref.call_id: ref for ref in call_references(chunks)}
         if stop_reason in ("refusal", "max_tokens", "stop_sequence", "pause_turn"):
             # Tool arguments from a discarded candidate can be incomplete.
-            output = _without_tool_candidates(chunks) if references else iter(packets)
+            output = (
+                _without_tool_candidates(chunks)
+                if len(references) > 0
+                else iter(packets)
+            )
             for packet in output:
                 yield packet
             return
@@ -177,7 +181,7 @@ class WebToolService:
             for block in message_content
             if isinstance(block, dict) and block.get("type") == "tool_use"
         ]
-        if tool_calls and stop_reason != "tool_use":
+        if len(tool_calls) > 0 and stop_reason != "tool_use":
             raise _protocol_failure(
                 "Upstream model returned tool candidates without a tool-use stop.",
                 request_id=request_id,
@@ -211,7 +215,7 @@ class WebToolService:
             else:
                 client_calls[index] = reference
 
-        if not tool_calls and (
+        if len(tool_calls) == 0 and (
             stop_reason == "tool_use"
             or (
                 (plan.request.tool_choice or {}).get("type") == "any"
@@ -222,7 +226,7 @@ class WebToolService:
                 "Upstream model ended the response without a required tool call.",
                 request_id=request_id,
             )
-        if not searches:
+        if len(searches) == 0:
             trace_event(
                 stage="execution",
                 event="free_claude_code.api.web_search.automatic_declined",
@@ -266,7 +270,7 @@ class WebToolService:
             if plan.remaining_uses is None
             else min(len(contexts), plan.remaining_uses)
         )
-        if not client_calls:
+        if len(client_calls) == 0:
             for frame in server_tool_message_start_frames(contexts[0]):
                 yield StreamOutput((frame,))
 
@@ -304,7 +308,7 @@ class WebToolService:
                     yield StreamOutput((frame,))
                 summaries.append(summary)
 
-            if client_calls:
+            if len(client_calls) > 0:
                 if preserve_signed_turn:
                     schedule = {index: (slot,) for slot, index in enumerate(searches)}
                 else:
@@ -350,10 +354,10 @@ class WebToolService:
 
         for frame in server_tool_finish_frames(
             contexts[0],
-            summary=None if client_calls else "\n\n".join(summaries),
+            summary=None if len(client_calls) > 0 else "\n\n".join(summaries),
             index=next_index,
             request_count=executed,
-            stop_reason="tool_use" if client_calls else "end_turn",
+            stop_reason="tool_use" if len(client_calls) > 0 else "end_turn",
         ):
             yield StreamOutput((frame,))
         trace_event(
@@ -430,7 +434,7 @@ class WebToolService:
 
 
 def _search_summary(query: str, results: list[WebSearchResult]) -> str:
-    if not results:
+    if len(results) == 0:
         return f"No web search results found for: {query}"
     lines = [f"Search results for: {query}"]
     for index, result in enumerate(results, start=1):
@@ -491,7 +495,7 @@ def _search_query(arguments: JsonValue, *, request_id: str) -> str:
             request_id=request_id,
         )
     query = arguments.get("query")
-    if not isinstance(query, str) or not query.strip():
+    if not isinstance(query, str) or query.strip() == "":
         raise _protocol_failure(
             "Upstream model returned an empty query for automatic WebSearch.",
             request_id=request_id,
@@ -508,7 +512,7 @@ def _filter_results(
     results: list[WebSearchResult],
     domains: WebSearchDomainFilter,
 ) -> list[WebSearchResult]:
-    if not domains.allowed and not domains.blocked:
+    if len(domains.allowed) == 0 and len(domains.blocked) == 0:
         return results
     return [result for result in results if _hostname_is_allowed(result.url, domains)]
 
@@ -521,7 +525,7 @@ def _hostname_is_allowed(url: str, domains: WebSearchDomainFilter) -> bool:
         normalized = hostname.encode("idna").decode("ascii").lower()
     except UnicodeError:
         return False
-    if domains.allowed and not any(
+    if len(domains.allowed) > 0 and not any(
         _is_hostname_or_subdomain(normalized, domain) for domain in domains.allowed
     ):
         return False
@@ -542,7 +546,7 @@ def _execution_failure_from_stream_error(
     raw_message = error.get("message")
     message = (
         raw_message
-        if isinstance(raw_message, str) and raw_message.strip()
+        if isinstance(raw_message, str) and raw_message.strip() != ""
         else "Provider request failed unexpectedly."
     )
     status = anthropic_status_for_error_type(error_type)
@@ -587,7 +591,9 @@ def _log_web_tool_failure(
 ) -> None:
     exc_type = type(error).__name__
     if isinstance(error, WebFetchEgressViolation):
-        host = _safe_public_host_for_logs(fetch_url) if fetch_url else ""
+        host = (
+            _safe_public_host_for_logs(fetch_url) if fetch_url not in (None, "") else ""
+        )
         logger.warning(
             "web_tool_egress_rejected tool={} exc_type={} host={!r}",
             tool_name,
@@ -595,7 +601,7 @@ def _log_web_tool_failure(
             host,
         )
         return
-    if tool_name == "web_fetch" and fetch_url:
+    if tool_name == "web_fetch" and fetch_url not in (None, ""):
         logger.warning(
             "web_tool_failure tool={} exc_type={} host={!r}",
             tool_name,

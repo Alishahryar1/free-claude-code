@@ -118,13 +118,9 @@ async def test_native_gemini_classifier_preserves_reasoning_preparation(
         body = decode_object(request.content)
         bodies.append(body)
         config = body["generationConfig"]
-        if (
-            object_payload(object_payload(config)["thinkingConfig"]).get(
-                "thinkingBudget"
-            )
-            == 0
-            and rejection
-        ):
+        if object_payload(object_payload(config)["thinkingConfig"]).get(
+            "thinkingBudget"
+        ) == 0 and rejection not in (None, ""):
             error = {
                 "mandatory": {"message": "Thinking cannot be disabled"},
                 "field": {
@@ -169,7 +165,7 @@ async def test_native_gemini_classifier_preserves_reasoning_preparation(
             assert json.loads(bytes(response.body))["content"] == [
                 {"type": "text", "text": "<severity>0</severity>"}
             ]
-            assert len(bodies) == (2 if off and rejection else 1)
+            assert len(bodies) == (2 if off and rejection not in (None, "") else 1)
         config = bodies[0]["generationConfig"]
         assert object_payload(config).get("maxOutputTokens") == limit
         assert (

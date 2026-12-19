@@ -48,7 +48,7 @@ def _apply_nim_messages_request_options(
     """Copy Messages-only fields, then apply the common NIM finalizer."""
     extra_body = deepcopy(request_data.extra_body or {})
     _set_extra(extra_body, "top_k", request_data.top_k, ignore_value=-1)
-    if extra_body:
+    if len(extra_body) > 0:
         body["extra_body"] = extra_body
     apply_nim_request_options(body, reasoning)
 
@@ -84,12 +84,12 @@ def apply_nim_request_options(
     if isinstance(request_template_kwargs, dict):
         for key in ("thinking", "enable_thinking", "reasoning_budget"):
             request_template_kwargs.pop(key, None)
-        if not request_template_kwargs:
+        if len(request_template_kwargs) == 0:
             del extra_body["chat_template_kwargs"]
 
     NIM_REASONING.encode(body, reasoning)
 
-    if extra_body:
+    if len(extra_body) > 0:
         body["extra_body"] = extra_body
     else:
         body.pop("extra_body", None)

@@ -200,7 +200,7 @@ class GeminiResponsesStream:
                 {"text": suffix, **({"thought": True} if thought else {})},
                 source=index if thought else None,
             )
-            if suffix
+            if suffix != ""
             else []
         )
 
@@ -265,7 +265,7 @@ class GeminiResponsesStream:
             raise conversion_failure("Responses changed streamed function arguments")
         parsed = function_arguments(arguments)
         call_id = item.get("call_id")
-        if not isinstance(call_id, str) or not call_id or call_id in self._reserved:
+        if not isinstance(call_id, str) or call_id == "" or call_id in self._reserved:
             call_id = f"call_{uuid4().hex}"
         self._reserved.add(call_id)
         self._calls[index] = deepcopy(item)

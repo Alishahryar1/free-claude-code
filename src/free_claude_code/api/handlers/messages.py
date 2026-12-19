@@ -129,7 +129,7 @@ class MessagesHandler:
         request_id = request_id or new_request_id()
         try:
             require_non_empty_messages(request_data.messages)
-            if not request_data.model.strip():
+            if request_data.model.strip() == "":
                 raise InvalidRequestError("Messages model must not be empty.")
             routed = self._model_router.resolve_messages_request(request_data)
             routed = self._apply_message_routing_policies(routed)
@@ -347,13 +347,13 @@ def _stream_error_fields(error: Mapping[str, object]) -> tuple[str, str]:
     raw_type = error.get("type")
     error_type = (
         raw_type.strip()
-        if isinstance(raw_type, str) and raw_type.strip()
+        if isinstance(raw_type, str) and raw_type.strip() != ""
         else "api_error"
     )
     raw_message = error.get("message")
     message = (
         raw_message.strip()
-        if isinstance(raw_message, str) and raw_message.strip()
+        if isinstance(raw_message, str) and raw_message.strip() != ""
         else "Provider request failed unexpectedly."
     )
     return error_type, message

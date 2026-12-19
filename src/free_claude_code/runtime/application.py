@@ -312,7 +312,7 @@ class ApplicationRuntime:
             rejected = [
                 check for check in checks if check.status == CredentialStatus.REJECTED
             ]
-            if rejected:
+            if len(rejected) > 0:
                 return prepared.validation_response() | {
                     "applied": False,
                     "valid": False,
@@ -350,7 +350,7 @@ class ApplicationRuntime:
     ) -> JsonObject:
         assert prepared.settings is not None
         async with self._config_publication.write():
-            if prepared.pending_fields:
+            if len(prepared.pending_fields) > 0:
                 result = await commit()
             else:
                 result: JsonObject = {}
@@ -412,7 +412,7 @@ class ApplicationRuntime:
 
     async def test_provider(self, provider_id: str) -> JsonObject:
         result = await self.provider_manager.refresh_provider(provider_id)
-        if result.failed_provider_ids:
+        if len(result.failed_provider_ids) > 0:
             return {
                 "provider_id": provider_id,
                 "ok": False,

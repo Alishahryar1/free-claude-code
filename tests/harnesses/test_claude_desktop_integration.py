@@ -113,7 +113,7 @@ def test_platform_config_root(
 ) -> None:
     monkeypatch.setattr(desktop.sys, "platform", platform)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    if variable:
+    if variable not in (None, ""):
         monkeypatch.setenv(variable, str(tmp_path / "local"))
     assert config_root() == tmp_path / suffix
 
@@ -278,7 +278,7 @@ def test_connection_defaults_missing_egress_and_preserves_explicit_policy(
     else:
         assert desktop.refresh_connected(
             tmp_path, URL, TOKEN, disconnect_path=record
-        ) is (not egress)
+        ) is (len(egress) == 0)
 
     assert read(profile(tmp_path))["coworkEgressAllowedHosts"] == egress.get(
         "coworkEgressAllowedHosts", ["*"]

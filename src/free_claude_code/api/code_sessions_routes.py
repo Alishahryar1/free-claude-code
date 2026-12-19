@@ -351,7 +351,7 @@ def _event_payload(data: Mapping[str, JsonValue]) -> JsonObject:
 def _encode_cursor(cursor: tuple[int, str] | tuple[int, int] | None) -> str | None:
     return (
         base64.urlsafe_b64encode(json.dumps(cursor).encode()).decode()
-        if cursor
+        if cursor is not None
         else None
     )
 

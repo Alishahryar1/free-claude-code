@@ -265,7 +265,7 @@ class Harness:
 
     def messages(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
-        status = self.statuses.pop(0) if self.statuses else 200
+        status = self.statuses.pop(0) if len(self.statuses) > 0 else 200
         if status != 200:
             return httpx.Response(
                 status,
@@ -283,7 +283,7 @@ class Harness:
 
     def openai(self, request: httpx2.Request) -> httpx2.Response:
         self.seen.append(request)
-        status = self.statuses.pop(0) if self.statuses else 200
+        status = self.statuses.pop(0) if len(self.statuses) > 0 else 200
         if status != 200:
             return httpx2.Response(
                 status,
@@ -728,7 +728,7 @@ async def test_cancelled_inference_keeps_sdk_lease_until_http_response_closes(
     harness.block_read = harness.block_close = True
     operation = asyncio.create_task(collect(harness.stream(True)))
     try:
-        while not harness.wires:
+        while len(harness.wires) == 0:
             await asyncio.sleep(0)
         wire = harness.wires[0]
         await wire.read_entered.wait()
@@ -815,7 +815,7 @@ async def test_repeated_cancellation_drains_physical_response_before_account_rel
     operation = asyncio.create_task(collect(harness.stream(True)))
     disconnect: asyncio.Task[object] | None = None
     try:
-        while not harness.wires:
+        while len(harness.wires) == 0:
             await asyncio.sleep(0)
         wire = harness.wires[0]
         await wire.read_entered.wait()

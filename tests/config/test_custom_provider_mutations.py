@@ -53,7 +53,9 @@ def mutate(
             None,
         )
         projection = (
-            existing["api_keys"] if existing else {"revision": None, "entries": []}
+            existing["api_keys"]
+            if (existing is not None and len(existing) > 0)
+            else {"revision": None, "entries": []}
         )
         values["api_keys"] = credential_edit(
             object_payload(projection), values.pop("api_key")

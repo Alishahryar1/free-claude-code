@@ -86,9 +86,8 @@ async def test_detail_exposes_child_review_liveness_without_native_source(
     review = array_payload(detail["items"])[-1]
     assert detail.get("active_review_ids") == [object_payload(review)["id"]]
     assert object_payload(review)["kind"] == "subagent_auto_review"
-    assert (
-        not {"raw", "native_turn_id", "native_item_id", "generation"}
-        & object_payload(review).keys()
+    assert {"raw", "native_turn_id", "native_item_id", "generation"}.isdisjoint(
+        object_payload(review)
     )
     await connection.close()
     closed = response_object(await client.get(path))

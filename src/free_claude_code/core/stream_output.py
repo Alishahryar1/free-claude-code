@@ -25,7 +25,7 @@ def completed_output(
     Only source owners may use this constructor. Serialization events are used to
     address the destination call, never to decide whether the source finished it.
     """
-    packet = tuple(frame for frame in frames if frame)
+    packet = tuple(frame for frame in frames if frame != "")
     return StreamOutput(
         packet, call_references(packet), translated_chat=translated_chat
     )

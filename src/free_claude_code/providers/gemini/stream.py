@@ -103,7 +103,7 @@ class GeminiStream:
         candidates = payload.get("candidates", [])
         if not isinstance(candidates, list) or len(candidates) > 1:
             raise conversion_failure("Gemini returned an unexpected candidate count")
-        if self._reason is not None and candidates:
+        if self._reason is not None and len(candidates) > 0:
             raise conversion_failure("Gemini emitted candidates after finishReason")
         events: list[str] = []
         if self._output is not None and not self._started:
@@ -157,7 +157,7 @@ class GeminiStream:
                         "Gemini native state exceeded the replay retention limit"
                     )
                 if (
-                    self._parts
+                    len(self._parts) > 0
                     and set(saved) <= {"text", "thought"}
                     and set(self._parts[-1]) <= {"text", "thought"}
                     and isinstance(saved.get("text"), str)
@@ -173,7 +173,7 @@ class GeminiStream:
                 if self._output is None:
                     continue
                 if part.text is not None:
-                    if not part.text:
+                    if part.text == "":
                         continue
                     if part.thought and self._include_thoughts:
                         events.extend(self._output.ensure_reasoning_block())
@@ -207,7 +207,7 @@ class GeminiStream:
                     self._tool_index += 1
                 elif part.inline_data is not None or part.function_response is not None:
                     raise conversion_failure("Gemini returned unsupported model output")
-        if not candidates and json_object(payload.get("promptFeedback", {})).get(
+        if len(candidates) == 0 and json_object(payload.get("promptFeedback", {})).get(
             "blockReason"
         ):
             raise conversion_failure("Gemini blocked the input prompt")
@@ -236,7 +236,7 @@ class GeminiStream:
                                 )
                             )
                         ]
-                        if not content["parts"]:
+                        if len(content["parts"]) == 0:
                             del candidate["content"]
                     if candidate.get("finishReason"):
                         self._terminal = deepcopy(result)
@@ -255,7 +255,7 @@ class GeminiStream:
                 ):
                     return []
             return [gemini_frame(result)]
-        return [event for event in events if event]
+        return [event for event in events if event != ""]
 
     def finish(self) -> list[str]:
         if self._reason is None:

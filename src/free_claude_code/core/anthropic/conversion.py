@@ -81,7 +81,7 @@ def resolve_anthropic_tool_choice(
     forwarded. Gemini rejects the whole request otherwise, with "Function calling
     config is set without function_declarations".
     """
-    if not tools:
+    if tools is None or len(tools) == 0:
         return None
     if tool_choice is not None:
         return tool_choice
@@ -117,7 +117,7 @@ def _openai_reject_native_only_top_level_fields(
     Unknown extra keys (``__pydantic_extra__``) are still rejected.
     """
     extra = request_data.model_extra
-    if not extra:
+    if extra is None or len(extra) == 0:
         return
     raise OpenAIConversionError(
         "OpenAI chat conversion does not support these top-level request fields: "
@@ -151,7 +151,7 @@ def _tool_call_from_tool_use(block: object) -> JsonObject:
         },
     }
     extra_content = get_block_attr(block, "extra_content", None)
-    if isinstance(extra_content, dict) and extra_content:
+    if isinstance(extra_content, dict) and extra_content != {}:
         tool_call["extra_content"] = deepcopy(extra_content)
     return tool_call
 
@@ -208,7 +208,7 @@ def _openai_system_text(
         raise OpenAIConversionError(
             f"OpenAI chat conversion requires {context} content to be text."
         )
-    if not content:
+    if len(content) == 0:
         return None
 
     text_parts: list[str] = []
@@ -254,7 +254,7 @@ def _openai_chat_tool_result(
             tool_message={
                 "role": "tool",
                 "tool_call_id": tool_id,
-                "content": serialized if serialized else "",
+                "content": serialized if serialized != "" else "",
             }
         )
 
@@ -317,7 +317,7 @@ def _coalesce_openai_user_messages(
     for message in messages:
         if (
             message.get("role") == "user"
-            and result
+            and len(result) > 0
             and result[-1].get("role") == "user"
         ):
             previous = result[-1]
@@ -369,7 +369,7 @@ def _assistant_message(
                 details.extend(reasoning_detail(signature))
                 if has_readable_replay(signature):
                     continue
-            elif isinstance(signature, str) and signature:
+            elif isinstance(signature, str) and signature != "":
                 if structured_reasoning_details:
                     details.append(
                         {
@@ -385,22 +385,22 @@ def _assistant_message(
                 thinking_parts.append(thinking)
         elif block_type == "redacted_thinking":
             data = get_block_attr(block, "data", None)
-            if isinstance(data, str) and data:
+            if isinstance(data, str) and data != "":
                 details.extend(reasoning_detail(data))
         elif block_type in {
             "server_tool_use",
             "web_search_tool_result",
             "web_fetch_tool_result",
         }:
-            value = block
-            if not isinstance(value, dict):
+            value: object = block
+            if not is_wire_dict(block):
                 dump: object = getattr(block, "model_dump", None)
                 if not callable(dump):
                     raise OpenAIConversionError(
                         "Anthropic hosted tool blocks require an object."
                     )
                 value = dump(mode="json", exclude_none=True)
-            if not isinstance(value, dict):
+            if not is_wire_dict(value):
                 raise OpenAIConversionError(
                     "Anthropic hosted tool blocks require an object."
                 )
@@ -744,9 +744,9 @@ def build_base_request_body(
     )
 
     system = request_data.system
-    if system:
+    if system is not None and len(system) > 0:
         system_msg = AnthropicToOpenAIConverter.convert_system_prompt(system)
-        if system_msg:
+        if system_msg is not None and len(system_msg) > 0:
             messages.insert(0, system_msg)
 
     body: JsonObject = {"model": request_data.model, "messages": messages}
@@ -757,14 +757,14 @@ def build_base_request_body(
     set_if_not_none(body, "top_p", request_data.top_p)
 
     stop_sequences = request_data.stop_sequences
-    if stop_sequences:
+    if stop_sequences is not None and len(stop_sequences) > 0:
         body["stop"] = stop_sequences
 
     tools = request_data.tools
-    if tools:
+    if tools is not None and len(tools) > 0:
         body["tools"] = AnthropicToOpenAIConverter.convert_tools(tools)
     tool_choice = resolve_anthropic_tool_choice(tools, request_data.tool_choice)
-    if tool_choice:
+    if tool_choice is not None and len(tool_choice) > 0:
         body["tool_choice"] = AnthropicToOpenAIConverter.convert_tool_choice(
             tool_choice
         )

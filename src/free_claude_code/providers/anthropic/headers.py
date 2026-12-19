@@ -15,7 +15,7 @@ _BETA = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 def api_headers(api_key: str, workspace_id: str | None = None) -> dict[str, str]:
     headers = {"Authorization": f"Bearer {api_key}", "anthropic-version": API_VERSION}
-    if workspace_id:
+    if workspace_id not in (None, ""):
         headers["anthropic-workspace-id"] = workspace_id
     return headers
 
@@ -54,7 +54,7 @@ def native_request(
     values = [
         value.strip()
         for value in incoming.get("anthropic-beta", "").split(",")
-        if value.strip()
+        if value.strip() != ""
     ]
     valid_betas: dict[str, None] = {}
     for beta in [*values, *betas]:
@@ -63,6 +63,6 @@ def native_request(
                 "Messages beta names must be valid header tokens."
             )
         valid_betas[beta] = None
-    if valid_betas:
+    if len(valid_betas) > 0:
         protocol["anthropic-beta"] = ",".join(valid_betas)
     return result, protocol

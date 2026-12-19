@@ -247,7 +247,7 @@ async def test_cancelled_nim_transcription_keeps_key_until_thread_exits(
 
 def test_nim_asr_model_map_entries_are_real_function_ids() -> None:
     for function_id, language_code in _NIM_ASR_MODEL_MAP.values():
-        assert function_id
+        assert function_id != ""
         assert function_id.strip().lower() != "none"
         parts = function_id.split("-")
         assert len(parts) == 5

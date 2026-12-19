@@ -12,7 +12,7 @@ def provider_credential(
     descriptor: ProviderDescriptor, settings: Settings, api_key_number: int = 1
 ) -> str | None:
     """Return the configured credential for a provider descriptor."""
-    if descriptor.credential_env:
+    if descriptor.credential_env not in (None, ""):
         keys = settings.providers[descriptor.provider_id].api_keys
         credential = selected_api_key(keys, api_key_number)
         if api_key_number != 1 and credential is None:
@@ -46,7 +46,7 @@ def has_provider_configuration(
 ) -> bool:
     """Return whether all provider-defining settings are present."""
     envs = descriptor.configuration_envs()
-    if envs:
+    if len(envs) > 0:
         return all(_resolves(descriptor, settings, env) for env in envs)
     return descriptor.static_credential is not None
 
@@ -57,10 +57,10 @@ def require_provider_credential(
     """Raise a user-facing configuration error when a required key is missing."""
     if descriptor.credential_env is None:
         return
-    if credential:
+    if credential not in (None, ""):
         return
     message = f"{descriptor.credential_env} is not set. Add it in the Admin UI."
-    if descriptor.credential_url:
+    if descriptor.credential_url not in (None, ""):
         message = f"{message} Get a key at {descriptor.credential_url}"
     raise ApplicationUnavailableError(message)
 
@@ -73,7 +73,7 @@ def build_provider_config(
     require_provider_credential(descriptor, credential)
     provider = settings.providers[descriptor.provider_id]
     base_url = provider.base_url or descriptor.default_base_url
-    if not base_url:
+    if base_url in (None, ""):
         if descriptor.base_url_env is None:
             raise AssertionError(
                 f"Provider {descriptor.provider_id!r} has no base URL owner."

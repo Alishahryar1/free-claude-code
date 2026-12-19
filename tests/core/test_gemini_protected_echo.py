@@ -224,4 +224,6 @@ def test_signature_only_record_does_not_claim_independent_readable_text() -> Non
     )
     assert bundle is not None
     assert len(bundle.records) == 1
-    assert not bundle.protected_echo and bundle.thought_echo_sha256 is None
+    assert (
+        bundle.protected_echo is None or len(bundle.protected_echo) == 0
+    ) and bundle.thought_echo_sha256 is None

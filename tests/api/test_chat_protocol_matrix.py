@@ -64,7 +64,7 @@ def test_chat_http_dispatch_preserves_controls_credentials_and_public_model(
             headers={"authorization": "Bearer ingress-key"},
         )
         assert response.status_code == 200, response.text
-        assert response.headers["x-request-id"]
+        assert response.headers["x-request-id"] != ""
         if streaming:
             assert response.text.endswith("data: [DONE]\n\n")
             values = [

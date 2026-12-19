@@ -210,7 +210,7 @@ def test_malformed_host_still_produces_a_doctor_report(
     assert object_payload(report["configuration"])["status"] == "available"
     assert object_payload(report["runtime"])["host"] == host
     assert object_payload(report["model_discovery"])["status"] == "unavailable"
-    assert json.dumps(report)
+    assert json.dumps(report) != ""
 
 
 def test_missing_configuration_still_produces_report(
@@ -360,7 +360,7 @@ def test_every_credential_and_private_identifier_is_excluded() -> None:
             descriptor.credential_env,
             *(option.env for option in descriptor.options if option.default is None),
         )
-        if key
+        if key not in (None, "")
     ]
     private_keys = [ENV_KEY_BY_SETTING[name] for name in diagnostics.EXCLUDED_FIELDS]
     values = dict.fromkeys([*private_keys, *private_provider_keys], "private-canary")

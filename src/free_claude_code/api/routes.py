@@ -81,10 +81,12 @@ async def create_gemini_response(
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     model, separator, action = resource.rpartition(":")
-    if not separator or action not in {"generateContent", "streamGenerateContent"}:
+    if separator == "" or action not in {"generateContent", "streamGenerateContent"}:
         raise HTTPException(status_code=404, detail="Unknown Gemini generation method")
-    if not model.strip() or any(
-        not segment or segment in {".", ".."} or any(char.isspace() for char in segment)
+    if model.strip() == "" or any(
+        segment == ""
+        or segment in {".", ".."}
+        or any(char.isspace() for char in segment)
         for segment in model.split("/")
     ):
         raise HTTPException(status_code=400, detail="Invalid model resource")
@@ -186,7 +188,9 @@ async def _create_messages_response(
         )
         model = raw.get("model")
         resolved = (
-            router.resolve(model) if isinstance(model, str) and model.strip() else None
+            router.resolve(model)
+            if isinstance(model, str) and model.strip() != ""
+            else None
         )
         native = resolved is not None and supports_native_messages(
             resolved.primary.provider_id
@@ -340,11 +344,11 @@ async def count_tokens(
     try:
         model_router = ModelRouter(lease.settings)
         model = request_data.get("model")
-        if isinstance(model, str) and not model.strip():
+        if isinstance(model, str) and model.strip() == "":
             raise InvalidRequestError("Messages model must not be empty.")
         resolved = (
             model_router.resolve(model)
-            if isinstance(model, str) and model.strip()
+            if isinstance(model, str) and model.strip() != ""
             else None
         )
         try:

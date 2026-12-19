@@ -690,7 +690,7 @@ def test_raw_provider_failure_maps_to_canonical_failure(
     assert failure.kind is case.kind
     assert failure.status_code == case.status_code
     assert failure.retryable is case.retryable
-    assert failure.message.strip()
+    assert failure.message.strip() != ""
     assert "Request ID: req_classification" in failure.message
     assert "SECRET" not in failure.message
     if case.message is not None:

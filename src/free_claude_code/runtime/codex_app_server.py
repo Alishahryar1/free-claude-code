@@ -178,7 +178,7 @@ class CodexAppServer:
         permission_defaults: JsonObject,
     ) -> str:
         model = self._model_slugs.get(selection.model)
-        if not self.thread_id or model is None:
+        if self.thread_id in (None, "") or model is None:
             raise CodeUnavailableError(
                 "Codex is not prepared for the selected FCC model."
             )
@@ -195,7 +195,7 @@ class CodexAppServer:
             params["effort"] = "none" if off else selection.reasoning_effort
         result = await self.rpc("turn/start", params)
         turn_id = string_value(object_value(result.get("turn")).get("id"))
-        if not turn_id:
+        if turn_id == "":
             raise CodeUnavailableError(
                 "Codex did not return a turn ID; input was not resent."
             )
@@ -264,16 +264,16 @@ class CodexAppServer:
         message = "The Codex process ended."
         discarded_output: asyncio.Task[None] | None = None
         try:
-            while chunk := await self.process.stdout.read(65536):
+            while (chunk := await self.process.stdout.read(65536)) != b"":
                 buffer.extend(chunk)
                 while (position := buffer.find(b"\n")) >= 0:
                     frame = bytes(buffer[:position])
                     del buffer[: position + 1]
-                    if frame.strip():
+                    if frame.strip() != b"":
                         await self._packet(
                             object_value(load_json_value(frame.decode("utf-8")))
                         )
-            if buffer.strip():
+            if len(buffer.strip()) > 0:
                 raise ValueError("Incomplete native JSONL frame")
         except Exception as exc:
             message = f"The Codex connection failed ({type(exc).__name__})."
@@ -300,12 +300,12 @@ class CodexAppServer:
         # Keep draining a failed protocol stream until EOF, so a full pipe
         # cannot block native shutdown or retain its subprocess transport.
         assert self.process.stdout is not None
-        while await self.process.stdout.read(65536):
+        while await self.process.stdout.read(65536) != b"":
             pass
 
     async def _packet(self, packet: JsonObject) -> None:
         method = string_value(packet.get("method"))
-        if not method:
+        if method == "":
             request_id = packet.get("id")
             pending = (
                 self._pending.pop(request_id, None)
@@ -349,7 +349,7 @@ class CodexAppServer:
             result = object_value(packet.get("result"))
             if operation in {"thread/start", "thread/resume"}:
                 identity = string_value(object_value(result.get("thread")).get("id"))
-                if identity:
+                if identity != "":
                     self.thread_id = identity
                     self._owned_threads.add(identity)
             future.set_result(result)
@@ -360,14 +360,18 @@ class CodexAppServer:
             source = object_value(object_value(thread.get("source")).get("subAgent"))
             parent = object_value(source.get("thread_spawn")).get("parent_thread_id")
             child = string_value(thread.get("id"))
-            if child and isinstance(parent, str) and parent in self._owned_threads:
+            if (
+                child != ""
+                and isinstance(parent, str)
+                and parent in self._owned_threads
+            ):
                 self._owned_threads.add(child)
             return
         request_id = packet.get("id")
         if isinstance(request_id, str | int) and not isinstance(request_id, bool):
             try:
                 thread_id = string_value(params.get("threadId")) or self.thread_id
-                if thread_id and thread_id not in self._owned_threads:
+                if thread_id not in (None, "") and thread_id not in self._owned_threads:
                     raise CodeValidationError(
                         "Codex requested input for a conversation outside this Code session."
                     )
@@ -437,7 +441,10 @@ class CodexAppServer:
             if (
                 event.thread_id is not None
                 and event.thread_id != self.thread_id
-                and (review or (event.kind == "notice" and event.message))
+                and (
+                    review
+                    or (event.kind == "notice" and event.message not in (None, ""))
+                )
                 and await self._owns_thread(event.thread_id)
             ):
                 if review and event.item is not None:
@@ -489,7 +496,7 @@ class CodexAppServer:
             parent = string_value(
                 object_value(source.get("thread_spawn")).get("parent_thread_id")
             )
-            if not parent:
+            if parent == "":
                 return False
             thread_id = parent
         self._owned_threads.update(ancestors)
@@ -497,13 +504,13 @@ class CodexAppServer:
 
     async def _read_stderr(self) -> None:
         assert self.process.stderr is not None
-        while chunk := await self.process.stderr.read(8192):
+        while (chunk := await self.process.stderr.read(8192)) != b"":
             self._stderr_tail.extend(chunk)
             del self._stderr_tail[:-16384]
 
     def _redact(self, text: str) -> str:
         for key, value in self._env.items():
-            if value and any(
+            if value != "" and any(
                 part in key.upper()
                 for part in ("TOKEN", "API_KEY", "PASSWORD", "SECRET")
             ):
@@ -755,9 +762,9 @@ def _permission_settings(mode: CodeMode, defaults: JsonObject) -> JsonObject:
     sandbox = object_value(defaults.get("sandbox"))
     if (
         not isinstance(policy, (str, dict))
-        or not policy
-        or not reviewer
-        or (not profile and not sandbox.get("type"))
+        or len(policy) == 0
+        or reviewer == ""
+        or (profile == "" and not sandbox.get("type"))
     ):
         raise CodeUnavailableError(
             "Codex did not return complete native permission settings. Your input was not sent."
@@ -765,7 +772,7 @@ def _permission_settings(mode: CodeMode, defaults: JsonObject) -> JsonObject:
     return {
         "approvalPolicy": policy,
         "approvalsReviewer": reviewer,
-        **({"permissions": profile} if profile else {"sandboxPolicy": sandbox}),
+        **({"permissions": profile} if profile != "" else {"sandboxPolicy": sandbox}),
     }
 
 

@@ -72,8 +72,8 @@ def build_openai_chat_request_body(
         raise InvalidRequestError(str(exc)) from exc
 
     request_extra = request_data.extra_body
-    if isinstance(request_extra, dict) and request_extra:
-        if policy.reject_extra_body_message:
+    if isinstance(request_extra, dict) and len(request_extra) > 0:
+        if policy.reject_extra_body_message not in (None, ""):
             raise InvalidRequestError(policy.reject_extra_body_message)
         if policy.include_extra_body:
             extra_body = deepcopy(request_extra)

@@ -74,7 +74,7 @@ def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FactoryPeer
         )
         path: object = config.get("model_catalog_json")
         assert path is None or isinstance(path, str)
-        peer.catalog = Path(path) if path else None
+        peer.catalog = Path(path) if path not in (None, "") else None
         peer.process = await spawn(
             sys.executable,
             str(Path(__file__).with_name("codex_fake_process.py")),
@@ -314,7 +314,7 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
         processed, _ = await asyncio.wait(
             (observing, dispatcher), timeout=3, return_when=asyncio.FIRST_COMPLETED
         )
-        assert processed, "The close-time warning was never processed"
+        assert len(processed) > 0, "The close-time warning was never processed"
         releases[0].touch()
         await asyncio.wait_for(service.wait_idle(session.id), 3)
         detail = await service.get_detail(session.id)
@@ -383,7 +383,7 @@ async def test_complete_mode_overrides_restore_native_defaults(
             "approvalsReviewer": "user",
             **(
                 {"permissions": "custom"}
-                if profile
+                if (profile is not None and len(profile) > 0)
                 else {"sandboxPolicy": defaults["sandbox"]}
             ),
         },
@@ -670,7 +670,7 @@ async def test_malformed_frame_reports_closed_only_after_process_termination(
         with pytest.raises(CodeUnavailableError):
             await native.rpc(method, {})
         await asyncio.wait_for(closed.wait(), 8)
-        assert returncodes and returncodes[0] is not None
+        assert len(returncodes) > 0 and returncodes[0] is not None
         assert native.process.stdout is not None and native.process.stdout.at_eof()
     finally:
         if native.process.stdout is not None and not native.process.stdout.at_eof():

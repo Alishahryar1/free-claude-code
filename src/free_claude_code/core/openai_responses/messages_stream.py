@@ -92,7 +92,7 @@ class _NativeUsage:
             "output_tokens": output_tokens,
             "total_tokens": input_tokens + output_tokens,
         }
-        if details:
+        if len(details) > 0:
             usage["input_tokens_details"] = details
         if self._thinking_tokens is not None and self._thinking_tokens <= output_tokens:
             usage["output_tokens_details"] = {"reasoning_tokens": self._thinking_tokens}
@@ -244,7 +244,7 @@ class AnthropicToResponsesStream:
                 ),
                 self._events.content_part_added(state.item_id, slot),
             ]
-            if text:
+            if text != "":
                 state.text_parts.append(text)
                 events.append(self._events.output_text_delta(state.item_id, slot, text))
             return events
@@ -259,7 +259,7 @@ class AnthropicToResponsesStream:
                     slot, reasoning_item(state.item_id, "", "in_progress")
                 )
             ]
-            if text:
+            if text != "":
                 state.text_parts.append(text)
                 events.append(
                     self._events.reasoning_text_delta(state.item_id, slot, text)
@@ -338,9 +338,9 @@ class AnthropicToResponsesStream:
         if isinstance(state, ReasoningBlockState):
             field = "signature" if completed.body.get("type") == "thinking" else "data"
             value = completed.body.get(field)
-            if isinstance(value, str) and value:
+            if isinstance(value, str) and value != "":
                 state.encrypted_content = value
-            if completed.body.get("type") == "thinking" and not state.text_parts:
+            if completed.body.get("type") == "thinking" and len(state.text_parts) == 0:
                 state.text_parts.append("")
         elif isinstance(state, ToolBlockState):
             arguments = completed.tool_arguments

@@ -134,7 +134,7 @@ async def test_chat_refusal_is_not_sent_as_ordinary_responses_text() -> None:
     parsed = parse_sse_text("".join(events))
     assert parsed[-1].event == "response.completed"
     assert all(
-        not string_payload(event.data["delta"]).strip()
+        string_payload(event.data["delta"]).strip() == ""
         for event in parsed
         if event.event == "response.output_text.delta"
     )
@@ -230,7 +230,7 @@ async def test_old_raw_thinking_recovers_named_rejections_within_budget(
             assert "content" not in item
         for text in ("Keep first context", "Keep second context", "Keep answer"):
             assert json.dumps(body).count(text) == 1
-        if items:
+        if len(items) > 0:
             return 400, {
                 "code": "invalid_encrypted_content",
                 "param": None,

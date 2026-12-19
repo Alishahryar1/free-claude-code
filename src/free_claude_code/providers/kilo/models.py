@@ -39,7 +39,7 @@ def _requires_responses_api(item: object) -> bool:
 
 def _model_id(item: object) -> str | None:
     value = sdk_field(item, "id")
-    return value if isinstance(value, str) and value.strip() else None
+    return value if isinstance(value, str) and value.strip() != "" else None
 
 
 def _string_values(value: object) -> set[str] | None:

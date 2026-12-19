@@ -117,7 +117,7 @@ def _disconnect(
         if entry["name"] not in values and entry["name"] != HOST_MANAGED
     ]
     if len(retained) != len(entries):
-        if retained:
+        if len(retained) > 0:
             document[_ENV] = retained
         else:
             document.pop(_ENV, None)

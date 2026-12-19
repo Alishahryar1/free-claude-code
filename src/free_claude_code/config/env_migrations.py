@@ -239,7 +239,7 @@ def consolidate_managed_config(
     values.pop(FCC_CONFIG_SCHEMA_ENV, None)
     _materialize_auth_state(values, process, had_legacy_state=base_path is not None)
     for key in tuple(values):
-        if key in known and key != FCC_CONFIG_SCHEMA_ENV and not values[key].strip():
+        if key in known and key != FCC_CONFIG_SCHEMA_ENV and values[key].strip() == "":
             del values[key]
     values[FCC_CONFIG_SCHEMA_ENV] = CONFIG_SCHEMA_VERSION
     normalized = _normalize_credential_lists(
@@ -296,7 +296,7 @@ def _normalize_credential_lists(
 
 def _log_model_repairs(before: Mapping[str, str], after: Mapping[str, str]) -> None:
     changed = sorted(key for key in before if before[key] != after.get(key))
-    if changed:
+    if len(changed) > 0:
         logger.info(
             "Repaired retired model selections in managed config: {}",
             ", ".join(changed),
@@ -352,9 +352,11 @@ def render_managed_config(
     configured = [
         key
         for key in canonical
-        if key != FCC_CONFIG_SCHEMA_ENV and key in known and canonical[key].strip()
+        if key != FCC_CONFIG_SCHEMA_ENV
+        and key in known
+        and canonical[key].strip() != ""
     ]
-    if configured:
+    if len(configured) > 0:
         lines.extend(("", "# Configured settings"))
         for key in sorted(configured):
             value = (
@@ -363,7 +365,7 @@ def render_managed_config(
             lines.append(f"{key}={quote_env_value(value)}")
 
     unknown = [key for key in canonical if key not in known]
-    if unknown:
+    if len(unknown) > 0:
         lines.extend(("", "# Preserved unrecognized settings"))
         lines.extend(
             f"{key}={quote_env_value('********' if mask_secrets else canonical[key])}"
@@ -377,7 +379,7 @@ def quote_env_value(value: str) -> str:
 
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     if (
-        not value
+        value == ""
         or any(char.isspace() for char in value)
         or any(char in value for char in ('"', "#", "=", "$"))
     ):
@@ -401,7 +403,7 @@ def migrate_env_setting_in_text(
         if match is None or match.group("key") != migration.old_key:
             continue
         remainder = line[match.end() :]
-        if migration.value_map:
+        if len(migration.value_map) > 0:
             remainder = _mapped_value(remainder, migration.value_map)
         for old_prefix, new_prefix in migration.value_prefix_map:
             remainder = _mapped_prefix_value(remainder, old_prefix, new_prefix)
@@ -456,7 +458,7 @@ def _materialize_auth_state(
         return
     if ANTHROPIC_AUTH_TOKEN_ENV in values:
         values[PROXY_AUTH_ENABLED_ENV] = (
-            "true" if values[ANTHROPIC_AUTH_TOKEN_ENV].strip() else "false"
+            "true" if values[ANTHROPIC_AUTH_TOKEN_ENV].strip() != "" else "false"
         )
         return
     if had_legacy_state:
@@ -488,7 +490,7 @@ def _mapped_value(value: str, mapping: tuple[tuple[str, str], ...]) -> str:
     replacement = dict(mapping).get(normalized)
     if replacement is None:
         return value
-    suffix = f" #{comment}" if separator else ""
+    suffix = f" #{comment}" if separator != "" else ""
     return f"{replacement}{suffix}{newline}"
 
 

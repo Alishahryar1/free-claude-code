@@ -36,9 +36,11 @@ def post_config(
 ) -> Response:
     values = object_payload(json.get("values", {}))
     credential_keys = {
-        d.credential_env for d in PROVIDER_CATALOG.values() if d.credential_env
+        d.credential_env
+        for d in PROVIDER_CATALOG.values()
+        if d.credential_env not in (None, "")
     }
-    if credential_keys.intersection(values):
+    if not credential_keys.isdisjoint(values):
         config = response_object(client.get("/admin/api/config"))
         fields = {
             object_payload(field)["key"]: field

@@ -134,7 +134,7 @@ class _ImportVisitor(ast.NodeVisitor):
         # A "package.module:Name" literal names a module imported on first use.
         if isinstance(node.value, str):
             module, colon, name = node.value.partition(":")
-            if colon and name.isidentifier() and module in self._modules:
+            if colon != "" and name.isidentifier() and module in self._modules:
                 self._record(module, node.lineno, deferred=True)
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
@@ -765,10 +765,10 @@ def test_anthropic_request_boundaries_use_the_protocol_model() -> None:
                             if argument.annotation is not None
                             else set()
                         )
-                        if argument.annotation is None or annotation_names & {
+                        if argument.annotation is None or not {
                             "Any",
                             "Mapping",
-                        }:
+                        }.isdisjoint(annotation_names):
                             offenders.append(
                                 f"{relative}:{argument.lineno}: "
                                 f"{node.name}({argument.arg}) is not concrete"

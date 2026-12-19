@@ -105,7 +105,7 @@ async def test_queued_writers_leave_workers_available_and_drain_on_close(
             asyncio.create_task(to_thread.run_sync(lambda: "available")),
         ]
         done, pending = await asyncio.wait(readers, timeout=3)
-        assert not pending
+        assert len(pending) == 0
         assert {task.result() for task in done} == {0, "available"}
         closing_task = asyncio.create_task(database.close())
         await asyncio.sleep(0)
@@ -549,7 +549,7 @@ def test_fresh_database_uses_only_destination_and_is_repeatable(tmp_path: Path) 
     initialize_database(target, old)
     initialize_database(target, old)
     assert not old.exists()
-    assert all(not rows for rows in snapshot(target).values())
+    assert all(len(rows) == 0 for rows in snapshot(target).values())
 
 
 def test_two_databases_are_preserved_without_choosing_a_winner(tmp_path: Path) -> None:
@@ -718,7 +718,7 @@ def test_fresh_schema_failure_rolls_back_all_ddl(
         assert connection.execute("PRAGMA user_version").fetchone() == (0,)
         assert connection.execute("SELECT name FROM sqlite_schema").fetchall() == []
     initialize_database(target)
-    assert all(not rows for rows in snapshot(target).values())
+    assert all(len(rows) == 0 for rows in snapshot(target).values())
 
 
 def test_current_schema_does_not_execute_historical_migrations(

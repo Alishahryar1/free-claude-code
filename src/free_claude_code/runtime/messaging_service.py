@@ -219,7 +219,7 @@ class MessagingService:
                 "Messaging storage initialization failed: {}", type(exc).__name__
             )
             return
-        if self._messaging_warning:
+        if self._messaging_warning not in (None, ""):
             logger.warning("{}", self._messaging_warning)
 
     async def _start_messaging_workflow(
@@ -233,11 +233,11 @@ class MessagingService:
         self._messaging_runtime = components.runtime
         workspace = (
             os.path.abspath(settings.allowed_dir)
-            if settings.allowed_dir
+            if settings.allowed_dir not in (None, "")
             else os.getcwd()
         )
         await run_sync_owned(partial(os.makedirs, workspace, exist_ok=True))
-        allowed_dirs = [workspace] if settings.allowed_dir else []
+        allowed_dirs = [workspace] if settings.allowed_dir not in (None, "") else []
 
         self._cli_manager = cli_managed.ManagedClaudeSessionManager(
             workspace_path=workspace,

@@ -342,9 +342,9 @@ async def test_browser_authorization_validates_state_and_returns_pkce_grant(
     assert response.status_code == 200
     assert grant.code == "authorization_code"
     assert grant.redirect_uri == redirect_uri
-    assert grant.code_verifier
+    assert grant.code_verifier != ""
     assert urlparse(redirect_uri).hostname == "localhost"
-    assert callback_hosts and set(callback_hosts) == {"localhost"}
+    assert len(callback_hosts) > 0 and set(callback_hosts) == {"localhost"}
     assert query["code_challenge_method"] == ["S256"]
     assert query["originator"] == ["codex_cli_rs"]
     assert "window.close()" in response.text

@@ -451,9 +451,9 @@ def continuation_seed(text: str = "", thinking: str = "") -> ContinuationSeed:
     from free_claude_code.core.stream_recovery import ContinuationSeed
 
     items: list[JsonObject] = []
-    if thinking:
+    if thinking != "":
         items.append({"type": "thinking", "thinking": thinking})
-    if text:
+    if text != "":
         items.append({"type": "text", "text": text})
     return ContinuationSeed("messages", tuple(items))
 

@@ -51,7 +51,7 @@ class _CloseTrackingIterator:
 def _json_log_rows(log_file: str) -> list[JsonObject]:
     logger.complete()
     text = Path(log_file).read_text(encoding="utf-8").strip()
-    if not text:
+    if text == "":
         return []
     return [json.loads(line) for line in text.split("\n")]
 
@@ -116,7 +116,7 @@ def test_trace_redacts_credential_lists_and_all_catalog_aliases() -> None:
     owners = {
         descriptor.credential_env
         for descriptor in PROVIDER_CATALOG.values()
-        if descriptor.credential_env
+        if descriptor.credential_env not in (None, "")
     }
     values = {
         name: ["trace-first-sentinel", "trace-inactive-sentinel"] for name in owners

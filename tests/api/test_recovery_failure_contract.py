@@ -184,7 +184,7 @@ async def test_production_cap_during_closures_does_not_count_as_new_output(
     events = parse_sse_text(raw)
     assert len(bodies) == 2
     assert public_text(events, "responses") == prefix + candidate
-    if candidate:
+    if candidate != "":
         assert_completed(events, "responses")
     else:
         assert_unavailable_snapshot(events)

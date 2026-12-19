@@ -195,14 +195,14 @@ await withFileLock(process.argv[1], async () => {
 def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
-    executable = os.environ.get("FCC_SMOKE_DSH_DESKTOP_BIN")
-    if not executable and os.name == "nt":
+    executable = os.environ.get("FCC_SMOKE_DSH_DESKTOP_BIN", "")
+    if executable == "" and os.name == "nt":
         executable = str(
             Path(os.environ["LOCALAPPDATA"])
             / "Programs/DeepSeek Harness/DeepSeek Harness.exe"
         )
     if (
-        not executable
+        executable == ""
         or not Path(executable).is_file()
         or (node := shutil.which("node")) is None
     ):

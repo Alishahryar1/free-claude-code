@@ -18,7 +18,7 @@ MACOS_TEMPLATES = {
 
 def require_files(names: set[str], expected: set[str]) -> None:
     missing = expected - names
-    if missing:
+    if len(missing) > 0:
         raise ValueError("Missing release files: " + ", ".join(sorted(missing)))
 
 
@@ -101,7 +101,7 @@ def validate(directory: Path, version: str) -> None:
     )
     for template in MACOS_TEMPLATES:
         data = wheel[template.removeprefix("src/")]
-        if not data or data != source[f"{stem}/{template}"]:
+        if data == b"" or data != source[f"{stem}/{template}"]:
             raise ValueError(
                 f"Native template differs between wheel and sdist: {template}"
             )

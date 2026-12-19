@@ -42,7 +42,7 @@ def merge_custom_provider(
         if provider_id is None:
             raise ValueError("A provider ID is required")
         if mutation.action == "delete":
-            if mutation.values:
+            if len(mutation.values) > 0:
                 raise ValueError("Removal does not accept field edits")
             references = []
             for key in (
@@ -61,7 +61,7 @@ def merge_custom_provider(
                 )
                 if any(ref.strip().startswith(provider_id + "/") for ref in refs):
                     references.append(key)
-            if references:
+            if len(references) > 0:
                 raise ValueError(
                     "Change these Model Config settings before removing the provider: "
                     + ", ".join(references)

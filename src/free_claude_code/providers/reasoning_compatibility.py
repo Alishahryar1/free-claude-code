@@ -100,7 +100,7 @@ class ReasoningCorrection:
             else:
                 if target == sent:
                     present.append(path)
-        if not present or not (
+        if len(present) == 0 or not (
             any(_disable_rejected(error, path) for path in present)
             or (self.provider_rejection is not None and self.provider_rejection(error))
         ):
@@ -189,7 +189,7 @@ def _record_rejects_control(
         parts = [
             match[0] for match in re.finditer(r"[a-z_][a-z_0-9]*", str(param).lower())
         ]
-        while parts and parts[0] in ("body", "request", "extra_body"):
+        while len(parts) > 0 and parts[0] in ("body", "request", "extra_body"):
             del parts[0]
         expected = [part.lower() for part in field if part != "extra_body"]
         matches = parts[: len(expected)] == expected or parts == [field[-1].lower()]

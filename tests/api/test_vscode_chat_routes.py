@@ -80,7 +80,7 @@ def test_local_admin_security(
     client, path, _ = integration
     assert (
         client.request(
-            "GET" if not action else "POST", ROOT + action, headers=headers
+            "GET" if action == "" else "POST", ROOT + action, headers=headers
         ).status_code
         == 403
     )

@@ -253,7 +253,7 @@ class MessagingWorkflow:
             )
             return
 
-        if not message_id:
+        if message_id in (None, ""):
             return
 
         publisher_task = asyncio.current_task()
@@ -631,7 +631,7 @@ class MessagingWorkflow:
         kind: str,
     ) -> bool:
         """Record an outgoing message ID for /clear and report ownership."""
-        if not msg_id:
+        if msg_id in (None, ""):
             return False
         try:
             await self.session_store.record_message_id(

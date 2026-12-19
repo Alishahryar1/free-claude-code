@@ -13,7 +13,7 @@ _CATALOG_DEFAULT_ENV_KEYS = frozenset(
         descriptor.base_url_env,
         *(option.env for option in descriptor.options if option.default is not None),
     )
-    if key
+    if key not in (None, "")
 )
 
 type FieldType = Literal[

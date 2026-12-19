@@ -57,7 +57,7 @@ def parse_model_fallbacks(value: object) -> object:
     if value is None:
         return None
     if isinstance(value, str):
-        if not value.strip():
+        if value.strip() == "":
             return None
         if value.lstrip().startswith("["):
             try:
@@ -112,7 +112,7 @@ def normalize_retired_model_settings(
         fallbacks = decode_model_fallbacks(normalized.get("MODEL_FALLBACKS"))
     except ValueError:
         return normalized  # Settings reports the original validation error.
-    if fallbacks:
+    if fallbacks is not None and len(fallbacks) > 0:
         retained = tuple(
             entry for entry in fallbacks if not is_retired_model_ref(entry.model)
         )
@@ -128,7 +128,7 @@ def normalize_retired_model_settings(
                 seen.add(pair)
                 migrated.append(entry.model_copy(update={"model": model}))
         retained = tuple(migrated)
-        if retained:
+        if len(retained) > 0:
             normalized["MODEL_FALLBACKS"] = encode_model_fallbacks(retained)
         elif preserve_empty_overrides:
             normalized["MODEL_FALLBACKS"] = ""
@@ -170,7 +170,7 @@ def split_provider_model_ref(model_ref: str) -> tuple[str, str]:
     """Split one complete ``provider/model`` reference."""
 
     provider_id, separator, model_id = model_ref.partition("/")
-    if not separator or not provider_id or not model_id:
+    if separator == "" or provider_id == "" or model_id == "":
         raise ValueError("Model reference must contain provider and model names.")
     return provider_id, model_id
 

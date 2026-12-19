@@ -60,7 +60,7 @@ async def stream_model_candidates(
                 except ExecutionFailure as failure:
                     candidate_failure = failure
                     break
-                if not any(chunk.frames) and not chunk.completed_calls:
+                if not any(chunk.frames) and len(chunk.completed_calls) == 0:
                     await asyncio.sleep(0)
                     continue
                 if not candidate_committed:

@@ -45,7 +45,7 @@ def validate_extra_body_does_not_override_canonical_fields(
 ) -> None:
     """Reject extras that would replace FCC-owned chat-completion fields."""
     bad = CANONICAL_OPENAI_CHAT_BODY_KEYS & extra.keys()
-    if bad:
+    if len(bad) > 0:
         raise ValueError(
             f"extra_body must not override canonical request fields: {sorted(bad)}"
         )
@@ -57,7 +57,7 @@ def validate_extra_body_does_not_override_reasoning_fields(
     """Keep provider reasoning translation authoritative over caller extras."""
 
     bad = REASONING_OPENAI_CHAT_BODY_KEYS & extra.keys()
-    if bad:
+    if len(bad) > 0:
         raise ValueError(
             f"extra_body must not override reasoning fields: {sorted(bad)}"
         )

@@ -39,7 +39,7 @@ def test_catalog_local_assignments_are_exact() -> None:
 def test_each_local_provider_has_a_configurable_base_url() -> None:
     for descriptor in PROVIDER_CATALOG.values():
         if descriptor.local:
-            assert descriptor.base_url_env
+            assert descriptor.base_url_env not in (None, "")
 
 
 def test_ollama_cloud_is_remote_and_distinct_from_local_ollama() -> None:

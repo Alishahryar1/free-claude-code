@@ -90,7 +90,7 @@ class DiscordRuntime:
 
         self.bot_token = bot_token
         self.allowed_channel_ids = parse_allowed_channels(allowed_channel_ids)
-        if not self.bot_token:
+        if self.bot_token in (None, ""):
             logger.warning("DISCORD_BOT_TOKEN not set")
 
         discord = _get_discord()
@@ -177,10 +177,10 @@ class DiscordRuntime:
             return
 
         channel_id = str(message.channel.id)
-        if not self.allowed_channel_ids or channel_id not in self.allowed_channel_ids:
+        if channel_id not in self.allowed_channel_ids:
             return
 
-        if not message.content:
+        if message.content in (None, ""):
             audio_att = get_audio_attachment(message)
             if audio_att is not None:
                 await self._handle_voice_note(message, audio_att, channel_id)
@@ -211,7 +211,7 @@ class DiscordRuntime:
 
     async def start(self) -> None:
         """Initialize and connect to Discord."""
-        if not self.bot_token:
+        if self.bot_token in (None, ""):
             raise ValueError("DISCORD_BOT_TOKEN is required")
 
         self._limiter.start()
@@ -233,7 +233,7 @@ class DiscordRuntime:
                 timeout=30.0,
                 return_when=asyncio.FIRST_COMPLETED,
             )
-            if not done:
+            if len(done) == 0:
                 raise RuntimeError("Discord client failed to connect within timeout")
             if self._start_task in done:
                 await self._start_task
@@ -311,7 +311,7 @@ class DiscordRuntime:
 
     async def _drain_inbound_tasks(self) -> None:
         tasks = tuple(self._inbound_tasks)
-        if tasks:
+        if len(tasks) > 0:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     def on_message(self, handler: Callable[[IncomingMessage], Awaitable[None]]) -> None:

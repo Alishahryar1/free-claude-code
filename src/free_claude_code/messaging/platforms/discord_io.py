@@ -132,7 +132,7 @@ class DiscordMessenger:
         # retried send whose response was lost does not post twice.
         nonce = secrets.token_hex(12)
 
-        if reply_to:
+        if reply_to not in (None, ""):
             discord = self._get_discord()
             ref = discord.MessageReference(
                 message_id=int(reply_to),

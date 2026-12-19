@@ -107,7 +107,7 @@ def test_nested_tool_namespace_precedence_during_discovery(
         "namespace": "outer",
         kind: {"name": "run", "namespace": inner},
     }
-    if container:
+    if container not in (None, ""):
         tool = {"type": "namespace", "name": container, "tools": [tool]}
     original = deepcopy(tool)
     resolved = active_client_tools([tool], ClientSearchHistory(frozenset(), {}))

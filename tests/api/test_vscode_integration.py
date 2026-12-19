@@ -127,7 +127,7 @@ def test_invalid_file_returns_safe_uncached_error(
     if target == "state":
         path = path.parent / ".claude.json"
     path.write_text(source)
-    response = client.request("GET" if not action else "POST", ROOT + action)
+    response = client.request("GET" if action == "" else "POST", ROOT + action)
     expected_error = target == "settings" or action == "/connect"
     assert response.status_code == (400 if expected_error else 200)
     assert response.headers["cache-control"] == "no-store"
@@ -148,7 +148,7 @@ def test_local_admin_security_applies(
 ) -> None:
     client, path, _ = integration
     response = client.request(
-        "GET" if not action else "POST", ROOT + action, headers=headers
+        "GET" if action == "" else "POST", ROOT + action, headers=headers
     )
     assert response.status_code == 403
     assert not path.exists()

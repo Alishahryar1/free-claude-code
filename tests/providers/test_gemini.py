@@ -174,7 +174,7 @@ async def test_native_signed_tool_round_trip_keeps_original_parts_and_ids(
             "functionCall": {
                 "name": "lookup",
                 "args": {"x": 7},
-                **({"id": native_id} if native_id else {}),
+                **({"id": native_id} if native_id not in (None, "") else {}),
             },
             "thoughtSignature": "signed-call",
         },

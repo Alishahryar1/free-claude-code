@@ -22,7 +22,7 @@ def test_nvidia_nim_cli_matrix_e2e(smoke_config: SmokeConfig, tmp_path: Path) ->
     claude_bin = require_claude_cli(smoke_config.claude_bin)
 
     provider_models = smoke_config.nvidia_nim_cli_models()
-    if not provider_models:
+    if len(provider_models) == 0:
         pytest.skip("missing_env: no NVIDIA NIM CLI smoke models configured")
 
     outcomes: list[CliMatrixOutcome] = []

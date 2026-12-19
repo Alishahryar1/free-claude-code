@@ -255,7 +255,7 @@ class ModelRouter:
             )
 
         provider_id, separator, provider_model = model_name.partition("/")
-        if not separator:
+        if separator == "":
             return None, None, False
         if provider_id not in self._settings.provider_ids:
             if provider_id.startswith("custom_"):
@@ -263,7 +263,7 @@ class ModelRouter:
                     provider_id, self._settings.provider_ids
                 )
             return None, None, False
-        if not provider_model:
+        if provider_model == "":
             return None, None, False
         return provider_id, provider_model, False
 

@@ -107,7 +107,7 @@ class FakeOpenAIUpstream:
     def _send_chat(self, handler: BaseHTTPRequestHandler) -> None:
         length = int(handler.headers.get("content-length", "0"))
         body = handler.rfile.read(length)
-        request = json.loads(body) if body else {}
+        request = json.loads(body) if body != b"" else {}
         self.chat_requests.append(request)
         handler.send_response(200)
         handler.send_header("Content-Type", "text/event-stream")

@@ -69,7 +69,7 @@ def test_api_connect_failure_retry_disconnect_and_safe_status(
 @pytest.mark.parametrize("action", ["", "/connect", "/disconnect", "/refresh"])
 def test_routes_reject_other_origins(client: TestClient, action: str) -> None:
     response = client.request(
-        "POST" if action else "GET",
+        "POST" if action != "" else "GET",
         ROOT + action,
         headers={"Origin": "https://evil.test"},
     )

@@ -124,7 +124,7 @@ class FunctionCallingConfig(GeminiModel):
 
     @model_validator(mode="after")
     def allowed_mode(self) -> Self:
-        if self.allowed_function_names and self.mode != "ANY":
+        if len(self.allowed_function_names) > 0 and self.mode != "ANY":
             raise ValueError("allowedFunctionNames requires ANY mode")
         return self
 
@@ -240,7 +240,7 @@ class GeminiRequest(GeminiModel):
 
     @model_validator(mode="after")
     def validate_request(self) -> Self:
-        if not self.model.strip():
+        if self.model.strip() == "":
             raise ValueError("Model must not be blank")
         if self.system_instruction is not None and any(
             part.text is None or part.thought or part.thought_signature is not None
@@ -257,7 +257,7 @@ class GeminiRequest(GeminiModel):
         config = self.tool_config.function_calling_config
         if any(name not in names for name in config.allowed_function_names):
             raise ValueError("allowedFunctionNames must name declared functions")
-        if config.mode == "ANY" and not names:
+        if config.mode == "ANY" and len(names) == 0:
             raise ValueError("ANY function calling requires declared functions")
         return self
 

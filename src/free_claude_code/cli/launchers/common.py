@@ -165,7 +165,7 @@ def _startup_diagnostics(detail: str, path: Path | None) -> str:
             tail = output.read().decode("utf-8", errors="replace").strip()
     except OSError as exc:
         return f"{detail}\nCould not read startup output: {exc}"
-    return f"{detail}\nStartup log: {path}" + (f"\n{tail}" if tail else "")
+    return f"{detail}\nStartup log: {path}" + (f"\n{tail}" if tail != "" else "")
 
 
 def _desktop_owner_running() -> bool:

@@ -150,7 +150,7 @@ def test_helper_setup_failure_cannot_be_mistaken_for_cancel(
     monkeypatch.setattr(native.os, "execve", fail)
     assert native.main() == 2
     captured = capsys.readouterr()
-    assert captured.err
+    assert captured.err != ""
     with pytest.raises(RuntimeError):
         native.decode_result(
             captured.out.encode(), captured.err.encode(), 2, platform="linux"

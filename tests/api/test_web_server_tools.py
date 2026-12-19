@@ -2256,7 +2256,7 @@ async def test_streams_web_search_server_tool_result(
         if e.event == "content_block_delta"
         and object_payload(e.data.get("delta", {})).get("type") == "text_delta"
     ]
-    assert text_deltas, "summary must be streamed as text_delta"
+    assert len(text_deltas) > 0, "summary must be streamed as text_delta"
     assert "example.com" in text_content(events)
     cli_text: list[str] = []
     for ev in events:

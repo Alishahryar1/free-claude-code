@@ -140,7 +140,7 @@ def _error_texts(error: Exception) -> tuple[str, ...]:
     texts = [str(error)]
     body = getattr(error, "body", None)
     pending = [body]
-    while pending:
+    while len(pending) > 0:
         value = pending.pop()
         if isinstance(value, str):
             texts.append(value)

@@ -72,7 +72,7 @@ class ResponsesHandler:
             raise InvalidRequestError(
                 "FCC /v1/responses supports streaming only; omit stream or set stream=true."
             )
-        if not request_data.model.strip():
+        if request_data.model.strip() == "":
             raise InvalidRequestError("Responses request model must not be empty.")
         if (
             request_data.input is None

@@ -170,7 +170,7 @@ class CodeService:
             if not self._start_task.done():
                 self._start_task.cancel()
             await asyncio.gather(self._start_task, return_exceptions=True)
-        if self._commands:
+        if len(self._commands) > 0:
             await asyncio.gather(*tuple(self._commands), return_exceptions=True)
         owners = tuple(self._owners.values())
         for owner in owners:
@@ -188,7 +188,7 @@ class CodeService:
                     await self._close_connection(owner)
                     self._notify_storage_failure(owner)
         jobs = [owner.job for owner in owners if owner.job is not None]
-        if jobs:
+        if len(jobs) > 0:
             await asyncio.wait(jobs, timeout=5)
         await asyncio.gather(*(self._close_connection(owner) for owner in owners))
         for owner in owners:
@@ -203,7 +203,7 @@ class CodeService:
                     except Exception as exc:
                         self._mark_storage_failed(owner, "finish_run", exc)
                         self._notify_storage_failure(owner)
-        if self._jobs:
+        if len(self._jobs) > 0:
             await asyncio.gather(*tuple(self._jobs), return_exceptions=True)
         self._events.close()
         await self._store.close()
@@ -326,7 +326,7 @@ class CodeService:
             and (
                 owner.state.busy
                 or owner.state.pending
-                or owner.state.active_review_ids(owner.generation)
+                or len(owner.state.active_review_ids(owner.generation)) > 0
                 or owner.state.session.status != "ready"
             )
         ]
@@ -391,7 +391,7 @@ class CodeService:
             updates = owner.state.settings_updates(changes)
             catalog = (
                 self.catalog()
-                if changes.keys() & {"model", "reasoning_effort"}
+                if not {"model", "reasoning_effort"}.isdisjoint(changes)
                 else None
             )
             session = await self._store.update_settings(
@@ -423,7 +423,7 @@ class CodeService:
         expected_epoch: str,
     ) -> CodeRun:
         _validate_id(operation_id)
-        if not text.strip() or len(text) > 1_000_000:
+        if text.strip() == "" or len(text) > 1_000_000:
             raise CodeValidationError(
                 "Enter a message of at most 1,000,000 characters."
             )
@@ -668,7 +668,7 @@ class CodeService:
             run is None
             or connection is None
             or not run.stop_requested
-            or not run.native_turn_id
+            or run.native_turn_id in (None, "")
             or not owner.state.busy
             or owner.interrupt_for == run.id
         ):
@@ -850,7 +850,7 @@ class CodeService:
                         self._publish_prompt(owner, resolved)
                 elif run is not None and (
                     (event.kind == "error" and matches)
-                    or (event.kind == "notice" and event.message)
+                    or (event.kind == "notice" and event.message not in (None, ""))
                 ):
                     await self._flush_locked(owner)
                     item = owner.state.prepare_notice(event)
@@ -921,7 +921,7 @@ class CodeService:
 
     async def _flush_locked(self, owner: _SessionRuntime) -> None:
         items = owner.state.pending_items
-        if not items:
+        if len(items) == 0:
             return
         await self._commit_progress(
             owner, SessionProgress(owner.state.session, items=items)
@@ -957,7 +957,7 @@ class CodeService:
 
     async def _expire_prompts_locked(self, owner: _SessionRuntime) -> None:
         prompts = owner.state.expire_prompts()
-        if not prompts:
+        if len(prompts) == 0:
             return
         await self._commit_progress(
             owner, SessionProgress(owner.state.session, prompts=prompts)
@@ -1014,7 +1014,7 @@ class CodeService:
                 try:
                     if (
                         connection is not None
-                        and connection.thread_id
+                        and connection.thread_id not in (None, "")
                         and owner.state.session.native_thread_id is None
                     ):
                         await self._commit_progress(

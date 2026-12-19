@@ -43,9 +43,9 @@ def release_kind(title: str, paths: list[str]) -> str | None:
         raise ValueError(
             "Use exactly patch: , minor: , or major: followed by a description"
         )
-    if released and match is None:
+    if len(released) > 0 and match is None:
         raise ValueError("Release changes require a patch: , minor: , or major: title")
-    if not released and match is not None:
+    if len(released) == 0 and match is not None:
         raise ValueError("A non-release PR must not use a release prefix")
     return match[1] if match is not None else None
 
@@ -142,7 +142,7 @@ def main() -> int:
             base, title = pr["base"]["sha"], pr["title"]
         else:
             base, title = args.base, args.title
-        if not base or title is None:
+        if base in (None, "") or title is None:
             raise ValueError("Provide --pr-json or both --base and --title")
         check(base, args.head, title)
     except (

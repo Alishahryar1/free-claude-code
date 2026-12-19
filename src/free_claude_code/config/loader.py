@@ -50,7 +50,7 @@ def format_validation_errors(exc: ValidationError) -> list[str]:
             str(part) for part in error.get("loc", ())
         )
         message = error.get("msg", "Invalid value")
-        errors.append(f"{loc}: {message}" if loc else message)
+        errors.append(f"{loc}: {message}" if loc != "" else message)
     # A shared env key (ZAI_API_KEY) fails once per provider it sets.
     return list(dict.fromkeys(errors))
 
@@ -194,7 +194,7 @@ class ManagedConfigStore:
                 for key in invalid_provider_proxy_keys(managed)
                 if key not in process
             )
-            if removed:
+            if len(removed) > 0:
                 for key in removed:
                     del managed[key]
                 atomic_write_managed_config(managed, path=self.path)
@@ -207,16 +207,18 @@ def _provider_values(
     options = provider_option_defaults(descriptor)
     for option in descriptor.options:
         value = env.get(option.env)
-        if isinstance(value, str) and value.strip():
+        if isinstance(value, str) and value.strip() != "":
             options[option.name] = value.strip()
     return {
         "api_keys": env.get(descriptor.credential_env, ())
-        if descriptor.credential_env
+        if descriptor.credential_env not in (None, "")
         else (),
         "base_url": env.get(descriptor.base_url_env)
-        if descriptor.base_url_env
+        if descriptor.base_url_env not in (None, "")
         else None,
-        "proxy": env.get(descriptor.proxy_env) if descriptor.proxy_env else None,
+        "proxy": env.get(descriptor.proxy_env)
+        if descriptor.proxy_env not in (None, "")
+        else None,
         "options": options,
     }
 

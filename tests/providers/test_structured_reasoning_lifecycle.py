@@ -272,7 +272,7 @@ def _assert_indexed(events: list[SSEEvent]) -> None:
             assert event.data["index"] in active
             if event.event == "content_block_stop":
                 active.remove(event.data["index"])
-    assert not active
+    assert len(active) == 0
 
 
 @pytest.mark.parametrize("terminal", ["normal", "length", "tool", "continuation"])

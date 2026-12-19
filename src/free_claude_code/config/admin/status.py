@@ -41,7 +41,7 @@ def provider_config_status(
 
         configuration_keys = list(descriptor.configuration_envs())
         missing_configuration_keys = [
-            key for key in configuration_keys if not _value(state, key)
+            key for key in configuration_keys if _value(state, key) in (None, "")
         ]
 
         if descriptor.local:
@@ -55,10 +55,10 @@ def provider_config_status(
                     **metadata,
                     "kind": "local",
                     "status": "missing_url"
-                    if missing_configuration_keys
+                    if len(missing_configuration_keys) > 0
                     else "configured",
                     "label": "Missing URL"
-                    if missing_configuration_keys
+                    if len(missing_configuration_keys) > 0
                     else "Configured",
                     "base_url": base_url or descriptor.default_base_url or "",
                     "configuration_keys": configuration_keys,
@@ -68,7 +68,7 @@ def provider_config_status(
             )
             continue
 
-        configured = not missing_configuration_keys
+        configured = len(missing_configuration_keys) == 0
         missing_key = descriptor.credential_env in missing_configuration_keys
         statuses.append(
             {

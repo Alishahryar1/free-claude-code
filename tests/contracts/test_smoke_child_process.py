@@ -239,7 +239,7 @@ def test_smoke_conversation_identity_survives_turns_and_tool_results(
     )
     ConversationDriver(server, config).ask("Different conversation")
 
-    assert captured[0]["x-opencode-session"]
+    assert captured[0]["x-opencode-session"] != ""
     assert len({h["x-opencode-session"] for h in captured[:3]}) == 1
     assert captured[3]["x-opencode-session"] != captured[0]["x-opencode-session"]
     assert all(h["user-agent"].startswith("fcc-smoke/") for h in captured)

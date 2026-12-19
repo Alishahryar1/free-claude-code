@@ -129,7 +129,7 @@ class AnthropicStreamLedger:
             content_block["name"] = kwargs.get("name", "")
             content_block["input"] = kwargs.get("input", {})
             extra_content = kwargs.get("extra_content")
-            if isinstance(extra_content, dict) and extra_content:
+            if isinstance(extra_content, dict) and len(extra_content) > 0:
                 content_block["extra_content"] = extra_content
         elif block_type == "redacted_thinking":
             data = kwargs.get("data")
@@ -250,8 +250,8 @@ class AnthropicStreamLedger:
             tool_count += 1
 
         block_count = (
-            (1 if self.accumulated_reasoning else 0)
-            + (1 if self.accumulated_text else 0)
+            (1 if self.accumulated_reasoning != "" else 0)
+            + (1 if self.accumulated_text != "" else 0)
             + tool_count
         )
         return text_tokens + reasoning_tokens + tool_tokens + (block_count * 4)
@@ -277,12 +277,12 @@ class AnthropicStreamLedger:
             self.blocks.text_index = index
             self.blocks.text_started = True
             text = block.get("text")
-            if isinstance(text, str) and text:
+            if isinstance(text, str) and text != "":
                 state.parts.append(text)
                 self._text_parts.append(text)
         elif block_type == "thinking":
             thinking = block.get("thinking")
-            if isinstance(thinking, str) and thinking:
+            if isinstance(thinking, str) and thinking != "":
                 state.parts.append(thinking)
                 self._thinking_parts.append(thinking)
         self._content_blocks[index] = state

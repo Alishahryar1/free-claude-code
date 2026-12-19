@@ -55,7 +55,7 @@ class PreparedAdminUpdate:
 
     @property
     def valid(self) -> bool:
-        return self.settings is not None and not self.errors
+        return self.settings is not None and len(self.errors) == 0
 
     def validation_response(self) -> JsonObject:
         return {
@@ -100,7 +100,7 @@ def target_values_with_updates(
     values = dict(snapshot.managed)
     known = recognized_env_keys()
     for key in tuple(values):
-        if key in known and key != FCC_CONFIG_SCHEMA_ENV and not values[key].strip():
+        if key in known and key != FCC_CONFIG_SCHEMA_ENV and values[key].strip() == "":
             del values[key]
 
     for key, submitted in updates.items():
@@ -109,11 +109,11 @@ def target_values_with_updates(
             continue
         if field.secret and (
             submitted == MASKED_SECRET
-            or (isinstance(submitted, str) and not submitted.strip())
+            or (isinstance(submitted, str) and submitted.strip() == "")
         ):
             continue
         value = normalize_for_env(submitted, key=key)
-        if value is None or (field.nullable and not value):
+        if value is None or (field.nullable and value == ""):
             values.pop(key, None)
         else:
             values[key] = value
@@ -235,7 +235,7 @@ def prepare_admin_update(
     )
     pending_fields = (
         pending_restart_fields(active_settings, settings)
-        if settings is not None and not errors
+        if settings is not None and len(errors) == 0
         else ()
     )
     state = load_value_state(snapshot)
@@ -244,7 +244,7 @@ def prepare_admin_update(
         for key, submitted in resolved.items()
         if key in FIELD_BY_KEY
         and not is_locked_source(state[key].source)
-        and (value := normalize_for_env(submitted, key=key))
+        and ((value := normalize_for_env(submitted, key=key)) not in (None, ""))
         and value != MASKED_SECRET
         and value != state[key].value
         and key in target_values
@@ -278,7 +278,7 @@ def _update_protocol_errors(
         if (
             not field.secret
             and isinstance(submitted, str)
-            and not submitted.strip()
+            and submitted.strip() == ""
             and not field.nullable
         ):
             errors.append(f"{key}: this setting cannot be blank")

@@ -54,7 +54,7 @@ class NativeMessagesOptions:
     output_effort: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.model.strip():
+        if self.model.strip() == "":
             raise NativeMessagesError("Messages model must not be empty.")
         if (
             not isinstance(self.max_tokens, int)
@@ -99,7 +99,7 @@ def apply_messages_options(body: JsonObject, options: NativeMessagesOptions) -> 
         output.pop("effort", None)
     if options.output_effort is not None:
         output["effort"] = options.output_effort
-    if output:
+    if len(output) > 0:
         body["output_config"] = output
     choice = body.get("tool_choice")
     if (
@@ -118,7 +118,7 @@ def build_native_messages_request(
 ) -> PreparedMessagesRequest:
     """Prepare native input, preserving supported nested protocol extensions."""
 
-    if not request.messages:
+    if len(request.messages) == 0:
         raise NativeMessagesError("Messages input must not be empty.")
     body = dump_messages_request(request)
     raw_request = cast(JsonObject, request.model_dump(mode="json", exclude_none=True))
@@ -145,10 +145,10 @@ def build_native_messages_request(
             )
         raw = cast(JsonObject, message.model_dump(mode="json", exclude_none=True))
         messages.append(raw)
-    if not messages:
+    if len(messages) == 0:
         raise NativeMessagesError("Messages input must contain a conversational turn.")
     body["messages"] = messages
-    if system:
+    if len(system) > 0:
         body["system"] = system
     extra = body.pop("extra_body", None)
     if extra is not None:

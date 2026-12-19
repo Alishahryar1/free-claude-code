@@ -50,7 +50,7 @@ def _require_uv() -> str:
 def _json_object_lines(text: str) -> list[JsonObject]:
     objects: list[JsonObject] = []
     for line in text.splitlines():
-        if not line.strip():
+        if line.strip() == "":
             continue
         try:
             value: JsonValue = json.loads(line)
@@ -244,7 +244,7 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
                     timeout=smoke_config.timeout_s + 15
                 )
                 assert process.returncode == 0, stderr or stdout
-                assert stdout.strip(), stderr or "OpenCode returned no output"
+                assert stdout.strip() != "", stderr or "OpenCode returned no output"
                 return stdout
             finally:
                 _stop_attached_process(process)
@@ -277,7 +277,7 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
             for event in events
         ), output
         session_id = events[0]["sessionID"]
-        assert isinstance(session_id, str) and session_id
+        assert isinstance(session_id, str) and session_id != ""
         resumed = run(
             "run",
             "--format",
@@ -1162,7 +1162,7 @@ def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
     catalog_files = list(
         (isolated_home / "data" / "muse" / "model-catalog").glob("*.json")
     )
-    assert catalog_files, "Muse did not persist its parsed provider catalog"
+    assert len(catalog_files) > 0, "Muse did not persist its parsed provider catalog"
     visible_models = {
         object_payload(row)["model_id"]: row
         for catalog_file in catalog_files
@@ -1366,7 +1366,7 @@ def test_claude_auto_mode_openai_connected_e2e(
     assert run.timed_out is False, run.combined_output
     assert run.returncode == 0, run.combined_output
     cli_events = _json_object_lines(run.stdout)
-    assert cli_events, run.stdout
+    assert len(cli_events) > 0, run.stdout
     encoded_events = json.dumps(cli_events, sort_keys=True)
     assert '"type": "tool_use"' in encoded_events
     assert '"name": "Bash"' in encoded_events
@@ -1698,7 +1698,7 @@ def _successful_openai_provider(
         def do_POST(self) -> None:
             length = int(self.headers.get("content-length", "0"))
             raw_body = self.rfile.read(length)
-            parsed: JsonValue = json.loads(raw_body) if raw_body else {}
+            parsed: JsonValue = json.loads(raw_body) if raw_body != b"" else {}
             if not isinstance(parsed, dict):
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": "invalid body"})
                 return

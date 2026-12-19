@@ -67,7 +67,7 @@ def normalize_messages_history(request: MessagesRequest) -> MessagesRequest:
                 blocks = resolve_messages_replay(blocks)
             if message.reasoning_content is not None:
                 if isinstance(blocks, str):
-                    blocks = [{"type": "text", "text": blocks}] if blocks else []
+                    blocks = [{"type": "text", "text": blocks}] if blocks != "" else []
                 full: list[str] = []
                 blocks = json_array(blocks)
                 for block in blocks:
@@ -83,7 +83,7 @@ def normalize_messages_history(request: MessagesRequest) -> MessagesRequest:
                         if not summary
                     )
                 represented = set(full)
-                if full:
+                if len(full) > 0:
                     represented.update(
                         separator.join(full) for separator in ("", "\n", "\n\n")
                     )
@@ -138,9 +138,9 @@ def replay_origin(
     account = endpoint.account_id if endpoint is not None else None
     credential = (
         "account:" + account
-        if account
+        if account not in (None, "")
         else "key:" + key
-        if isinstance(key, str) and key
+        if isinstance(key, str) and key != ""
         else "auth:"
         + normalized_headers.get(
             "authorization", normalized_headers.get("x-api-key", "")
@@ -277,11 +277,11 @@ def history_retry_body(
                     else {"reasoning_details": [original]}
                 )
             )
-            if protocol == "responses" and context:
+            if protocol == "responses" and context != "":
                 _replace_history_child(
                     parent, target_key, {"role": "assistant", "content": context}
                 )
-            elif protocol == "messages" and context:
+            elif protocol == "messages" and context != "":
                 _replace_history_child(
                     parent, target_key, {"type": "text", "text": context}
                 )
@@ -291,7 +291,7 @@ def history_retry_body(
                     assistant = json_object(
                         json_array(result["messages"])[json_index(path[1])]
                     )
-                    if context:
+                    if context != "":
                         content = assistant.get("content") or ""
                         if not isinstance(content, str):
                             raise TypeError("Expected text in Chat reasoning history")
@@ -421,10 +421,10 @@ def _rejected_record(
         )
     ]
     if len(identified) == 1 and (
-        not named_ids or named_ids == {str(identified[0][1]["id"])}
+        len(named_ids) == 0 or named_ids == {str(identified[0][1]["id"])}
     ):
         return identified[0]
-    if named_ids or identified:
+    if len(named_ids) > 0 or len(identified) > 0:
         return None
     opaque = [
         entry

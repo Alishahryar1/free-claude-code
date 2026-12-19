@@ -366,7 +366,7 @@ class _Shell:
             )
             return _Retry(attempt.body)
         if step is NextStep.RECOVER:
-            if scope is not None and content_released:
+            if scope is not None and content_released is True:
                 # Free the attempt before public recovery reuses the execution.
                 # A terminal failure leaves cleanup to the loop, which closes
                 # with the error the caller actually receives.

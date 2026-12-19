@@ -141,7 +141,7 @@ async def _drain_aiohttp_body_capped(
 
 def _text_encoding(charset: str | None) -> str:
     """Return a usable text codec name from a charset label, defaulting to utf-8."""
-    if isinstance(charset, str) and charset:
+    if isinstance(charset, str) and charset != "":
         try:
             name = codecs.lookup(charset).name
             b"a".decode(name, "replace")  # rejects non-text codecs such as base64
@@ -253,7 +253,7 @@ class HTTPWebToolsClient:
                                 f"({constants.MAX_WEB_FETCH_REDIRECTS})"
                             )
                         location = response.headers.get("location")
-                        if not location or not location.strip():
+                        if location in (None, "") or location.strip() == "":
                             raise WebFetchEgressViolation(
                                 "web_fetch redirect response missing Location header"
                             )
@@ -267,7 +267,7 @@ class HTTPWebToolsClient:
                         response, constants.MAX_WEB_FETCH_RESPONSE_BYTES
                     )
                     charset = response.charset
-                    if not charset and "html" in content_type.lower():
+                    if charset in (None, "") and "html" in content_type.lower():
                         charset = _declared_html_charset(body_bytes)
                     encoding = _text_encoding(charset)
             finally:

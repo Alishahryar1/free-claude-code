@@ -26,7 +26,7 @@ def launch(argv: Sequence[str] | None = None) -> None:
             raise SystemExit(1) from error
         return
     auto_started = args == ("--auto-started",)
-    if args and not auto_started:
+    if len(args) > 0 and not auto_started:
         print("Usage: fcc-desktop [--export-icon PATH]", file=sys.stderr)
         raise SystemExit(2)
     if sys.platform not in {"darwin", "win32"}:

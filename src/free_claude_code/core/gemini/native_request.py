@@ -87,9 +87,9 @@ def _text_parts(value: JsonValue, *, responses: bool = False) -> list[JsonObject
 
 
 def _append(contents: list[JsonObject], role: str, parts: list[JsonObject]) -> None:
-    if not parts:
+    if len(parts) == 0:
         return
-    if contents and contents[-1]["role"] == role:
+    if len(contents) > 0 and contents[-1]["role"] == role:
         json_array(contents[-1]["parts"]).extend(parts)
     else:
         contents.append({"role": role, "parts": parts})
@@ -190,7 +190,7 @@ def _function_result(
     text = "\n".join(json_text(part["text"]) for part in parts if "text" in part)
     result: JsonObject = {"id": call_id, "name": name, "response": {"output": text}}
     images = [part for part in parts if "inlineData" in part]
-    if images:
+    if len(images) > 0:
         result["parts"] = images
     return {"functionResponse": result}
 
@@ -222,7 +222,7 @@ def chat_to_gemini(
     results: dict[str, JsonObject] = {}
 
     def flush_results() -> None:
-        if not results:
+        if len(results) == 0:
             return
         # Signed Gemini calls can lack IDs. Restore call order before replay
         # removes the temporary Chat IDs that pair each result with its call.
@@ -289,7 +289,7 @@ def chat_to_gemini(
             )
         _append(contents, "model" if role == "assistant" else "user", parts)
     flush_results()
-    if calls and not allow_pending_calls:
+    if len(calls) > 0 and not allow_pending_calls:
         raise GeminiConversionError("Unresolved tool calls in history")
     config: JsonObject = {}
     for source, target in {
@@ -314,7 +314,7 @@ def chat_to_gemini(
         "contents": contents,
         "generationConfig": config,
     }
-    if system:
+    if len(system) > 0:
         result["systemInstruction"] = {"parts": system}
     declarations = []
     for tool in json_objects(body.get("tools") or []):
@@ -325,7 +325,7 @@ def chat_to_gemini(
             raise GeminiConversionError(
                 "Native Gemini cannot enforce strict function tools"
             )
-        if set(function) - {"name", "description", "parameters", "strict"}:
+        if not {"name", "description", "parameters", "strict"}.issuperset(function):
             raise GeminiConversionError("Unsupported function declaration fields")
         declarations.append(
             {
@@ -338,7 +338,7 @@ def chat_to_gemini(
                 ),
             }
         )
-    if declarations:
+    if len(declarations) > 0:
         result["tools"] = [{"functionDeclarations": declarations}]
     if (choice := body.get("tool_choice")) is not None:
         result["toolConfig"] = _tool_config(choice)
@@ -357,7 +357,7 @@ def messages_to_gemini(
     unsupported.update(key for key in ("mcp_servers", "extra_body") if body.get(key))
     if not is_noop_context_management(request.context_management):
         unsupported.add("context_management")
-    if unsupported:
+    if len(unsupported) > 0:
         raise GeminiConversionError(
             f"Native Gemini cannot represent Messages fields: {sorted(unsupported)}"
         )
@@ -403,7 +403,7 @@ def messages_to_gemini(
                 call_id = str(block["tool_use_id"])
                 if call_id not in calls:
                     raise GeminiConversionError("Orphaned tool result")
-                if parts:
+                if len(parts) > 0:
                     raise GeminiConversionError(
                         "Tool results must precede other user content"
                     )
@@ -444,7 +444,7 @@ def messages_to_gemini(
                     part.get("type") not in ("image", "text") for part in output_parts
                 ):
                     raise GeminiConversionError("Unsupported tool result content")
-                if images:
+                if len(images) > 0:
                     result["parts"] = images
                 result_parts.append({"functionResponse": result})
             else:
@@ -455,8 +455,8 @@ def messages_to_gemini(
                     json_text(json_object(part["functionResponse"])["id"])
                 ]
             )
-        if parts:
-            if role == "user" and calls:
+        if len(parts) > 0:
+            if role == "user" and len(calls) > 0:
                 raise GeminiConversionError(
                     "Unresolved tool calls before user follow-up"
                 )
@@ -464,9 +464,9 @@ def messages_to_gemini(
             contents.append(
                 {"role": "model" if role == "assistant" else "user", "parts": parts}
             )
-        if not calls:
+        if len(calls) == 0:
             result_parts = None
-    if calls and not allow_pending_calls:
+    if len(calls) > 0 and not allow_pending_calls:
         raise GeminiConversionError("Unresolved tool calls in history")
     config: JsonObject = {}
     for source, target in {
@@ -479,7 +479,7 @@ def messages_to_gemini(
         if body.get(source) is not None:
             config[target] = body[source]
     output = json_object(body.get("output_config") or {})
-    if set(output) - {"effort", "format"}:
+    if not {"effort", "format"}.issuperset(output):
         raise GeminiConversionError("Unsupported Messages output_config")
     if fmt := output.get("format"):
         _format(config, fmt)
@@ -488,7 +488,7 @@ def messages_to_gemini(
         "contents": contents,
         "generationConfig": config,
     }
-    if system:
+    if len(system) > 0:
         result["systemInstruction"] = {"parts": system}
     if body.get("tools"):
         declarations = []
@@ -548,7 +548,7 @@ def responses_to_gemini(
         "text",
         "metadata",
     }
-    if unsupported := set(body) - supported - OPENAI_REQUEST_HINTS:
+    if len(unsupported := set(body) - supported - OPENAI_REQUEST_HINTS) > 0:
         raise GeminiConversionError(
             f"Native Gemini cannot represent Responses fields: {sorted(unsupported)}"
         )
@@ -607,7 +607,7 @@ def responses_to_gemini(
                 [{"functionCall": {"id": call_id, "name": name, "args": args}}],
             )
         elif kind == "function_call_output":
-            if not isinstance(item.get("call_id"), str) or not item["call_id"]:
+            if not isinstance(item.get("call_id"), str) or item["call_id"] == "":
                 raise GeminiConversionError("Function output requires a call ID")
             call_id = item["call_id"]
             if call_id not in calls:
@@ -623,7 +623,7 @@ def responses_to_gemini(
             )
         else:
             raise GeminiConversionError(f"Unsupported Responses input item {kind!r}")
-    if calls and not allow_pending_calls:
+    if len(calls) > 0 and not allow_pending_calls:
         raise GeminiConversionError("Unresolved function calls in history")
     config: JsonObject = {}
     for source, target in {
@@ -634,7 +634,7 @@ def responses_to_gemini(
         if body.get(source) is not None:
             config[target] = body[source]
     if (text := body.get("text")) is not None:
-        if not isinstance(text, dict) or set(text) - {"format"}:
+        if not isinstance(text, dict) or not {"format"}.issuperset(text):
             raise GeminiConversionError(
                 "Native Gemini cannot represent Responses text controls"
             )
@@ -645,7 +645,7 @@ def responses_to_gemini(
         "contents": contents,
         "generationConfig": config,
     }
-    if system:
+    if len(system) > 0:
         result["systemInstruction"] = {"parts": system}
     declarations = []
     for tool in json_objects(body.get("tools") or []):
@@ -655,9 +655,9 @@ def responses_to_gemini(
             raise GeminiConversionError(
                 "Native Gemini cannot enforce strict function tools"
             )
-        if not isinstance(tool.get("name"), str) or not tool["name"]:
+        if not isinstance(tool.get("name"), str) or tool["name"] == "":
             raise GeminiConversionError("Function declarations require a name")
-        if set(tool) - {"type", "name", "description", "parameters", "strict"}:
+        if not {"type", "name", "description", "parameters", "strict"}.issuperset(tool):
             raise GeminiConversionError("Unsupported function declaration fields")
         declarations.append(
             {
@@ -670,7 +670,7 @@ def responses_to_gemini(
                 ),
             }
         )
-    if declarations:
+    if len(declarations) > 0:
         result["tools"] = [{"functionDeclarations": declarations}]
     if (choice := body.get("tool_choice")) is not None:
         result["toolConfig"] = _tool_config(choice, responses=True)

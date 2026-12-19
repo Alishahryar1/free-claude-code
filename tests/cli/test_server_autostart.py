@@ -147,7 +147,7 @@ def test_missing_server_is_started_once_and_awaited(
     assert kwargs["stdout"] not in (None, subprocess.DEVNULL)
     assert kwargs["stderr"] is subprocess.STDOUT
     if sys.platform == "win32":
-        assert kwargs["creationflags"]
+        assert kwargs["creationflags"] != ""
     else:
         assert kwargs["start_new_session"] is True
     assert "Starting Free Claude Code" in capsys.readouterr().err
@@ -691,7 +691,7 @@ def test_two_launchers_share_one_start_attempt(monkeypatch: pytest.MonkeyPatch) 
     def probe(_url: str, *, deadline: float) -> ProxyProbe:
         if healthy.is_set():
             return common.ProxyProbe(common.ProxyState.HEALTHY)
-        if starts and starts[0] != threading.get_ident():
+        if len(starts) > 0 and starts[0] != threading.get_ident():
             other_probed.set()
         return common.ProxyProbe(common.ProxyState.UNREACHABLE, "refused")
 

@@ -76,7 +76,7 @@ class _Credentials:
             access_claims, "https://api.openai.com/auth"
         ) or _mapping_claim(id_claims, "https://api.openai.com/auth")
         account_id = _string_claim(auth_claims, "chatgpt_account_id")
-        if not account_id:
+        if account_id in (None, ""):
             raise OpenAILoginError(
                 "OpenAI sign-in did not return a ChatGPT account identifier."
             )
@@ -103,7 +103,7 @@ class _Credentials:
         values: dict[str, str] = {}
         for key in required:
             value = payload.get(key)
-            if not isinstance(value, str) or not value:
+            if not isinstance(value, str) or value == "":
                 raise ValueError("credential document is missing a token field")
             values[key] = value
         expires_at = payload.get("expires_at")
@@ -226,7 +226,7 @@ class OpenAIAuthManager:
         connecting = self._login_task is not None and not self._login_task.done()
         if connecting:
             state = ConnectedAccountState.CONNECTING
-        elif self._last_error:
+        elif self._last_error not in (None, ""):
             state = ConnectedAccountState.ERROR
         elif credentials is not None:
             state = ConnectedAccountState.CONNECTED
@@ -599,11 +599,11 @@ def _credentials_from_token_response(
         id_token = id_token or previous.id_token
     if not (
         isinstance(access_token, str)
-        and access_token
+        and access_token != ""
         and isinstance(refresh_token, str)
-        and refresh_token
+        and refresh_token != ""
         and isinstance(id_token, str)
-        and id_token
+        and id_token != ""
     ):
         raise OpenAILoginError("OpenAI token response is missing credentials.")
     return _Credentials.from_tokens(
@@ -639,7 +639,7 @@ def _mapping_claim(payload: JsonObject, key: str) -> JsonObject:
 
 def _string_claim(payload: JsonObject, key: str) -> str | None:
     value = payload.get(key)
-    return value if isinstance(value, str) and value else None
+    return value if isinstance(value, str) and value != "" else None
 
 
 def _integer_claim(payload: JsonObject, key: str) -> int | None:

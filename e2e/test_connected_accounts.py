@@ -60,7 +60,7 @@ class _Accounts:
 
     def take_pending_status(self, page: Page) -> Route:
         deadline = time.monotonic() + 5
-        while not self.pending_status:
+        while len(self.pending_status) == 0:
             if time.monotonic() >= deadline:
                 pytest.fail("Account status request did not reach the route handler")
             # Pump Playwright events so the route handler can enqueue the request.
@@ -69,7 +69,7 @@ class _Accounts:
 
     def take_pending_login(self, page: Page) -> Route:
         deadline = time.monotonic() + 5
-        while not self.pending_login:
+        while len(self.pending_login) == 0:
             if time.monotonic() >= deadline:
                 pytest.fail("Account login request did not reach the route handler")
             page.wait_for_timeout(10)

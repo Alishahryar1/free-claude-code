@@ -28,7 +28,7 @@ def extract_text_from_content(content: object) -> str:
         parts: list[str] = []
         for block in content:
             text = get_block_attr(block, "text", "")
-            if isinstance(text, str) and text:
+            if isinstance(text, str) and text != "":
                 parts.append(text)
         return "".join(parts)
     return ""
@@ -40,6 +40,6 @@ def streamed_tool_arguments(joined: str, start_input: object) -> str:
     A zero-argument call streams one empty ``input_json_delta``. Like Anthropic's
     SDK, only non-empty joined deltas replace the ``content_block_start`` input.
     """
-    if joined:
+    if joined != "":
         return joined
     return json.dumps(start_input, ensure_ascii=False, separators=(",", ":"))

@@ -35,7 +35,7 @@ def _refresh_openrouter_models(page: Page) -> None:
 
 def _fallbacks(editor: Locator) -> list[dict[str, str | int]]:
     value = editor.locator("#field-MODEL_FALLBACKS").input_value()
-    return json.loads(value) if value else []
+    return json.loads(value) if value != "" else []
 
 
 def test_model_routing_pairs_five_models_with_effort_and_defaults(

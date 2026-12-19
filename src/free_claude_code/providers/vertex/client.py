@@ -107,7 +107,7 @@ class VertexProvider(GoogleOpenAIProvider):
                     "VERTEX model-list response is malformed: repeated nextPageToken"
                 )
             seen_page_tokens.add(page_token)
-        if not model_ids:
+        if len(model_ids) == 0:
             raise ModelListResponseError(
                 "VERTEX model-list response is malformed: response did not include "
                 "any model ids"
@@ -119,7 +119,9 @@ class VertexProvider(GoogleOpenAIProvider):
             token = await self._access_token_provider()
             response = await self._model_list_client.get(
                 self._models_url,
-                params={"pageToken": page_token} if page_token else None,
+                params={"pageToken": page_token}
+                if page_token not in (None, "")
+                else None,
                 headers={
                     "Authorization": f"Bearer {token}",
                     "x-goog-user-project": self._project_id,

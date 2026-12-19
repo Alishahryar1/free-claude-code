@@ -61,13 +61,13 @@ async def _finish_transition[T](awaitable: Coroutine[object, None, T]) -> T:
 
 async def _drain_cancelled_tasks(tasks: list[asyncio.Task[None]]) -> None:
     """Wait briefly for cancelled claims to finish aggregate cleanup."""
-    if not tasks:
+    if len(tasks) == 0:
         return
     done, pending = await asyncio.wait(
         set(tasks),
         timeout=CANCEL_TASK_DRAIN_TIMEOUT_S,
     )
-    if pending:
+    if len(pending) > 0:
         logger.warning(
             "Timed out waiting for {} cancelled messaging task(s) to finish cleanup",
             len(pending),
@@ -373,7 +373,7 @@ class TreeQueueManager:
                 targets = await self._retire_interrupted(tree, claim)
             completion = None
 
-        if targets:
+        if len(targets) > 0:
             self._notify_failure(
                 FailureResult(
                     affected=targets,

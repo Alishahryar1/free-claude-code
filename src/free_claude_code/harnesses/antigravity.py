@@ -91,7 +91,7 @@ def _connection(state: Path, path: Path) -> _Connection | None:
         or not isinstance(keys, list)
         or not all(isinstance(key, str) and key for key in keys)
         or not isinstance(previous, dict)
-        or set(previous) - {"modelProvider"}
+        or not {"modelProvider"}.issuperset(previous)
     ):
         raise ValueError(
             "Invalid Antigravity connection record; leave it intact for recovery"
@@ -138,7 +138,7 @@ def session_settings(catalog: ModelCatalog) -> JsonObject:
 
 
 def _catalog_models(catalog: ModelCatalog) -> JsonObject:
-    if not catalog.models:
+    if len(catalog.models) == 0:
         raise ValueError("Antigravity requires at least one routable FCC model")
     # AGY 1.4.7 has no custom output limit, and small maxTokens values prevent
     # startup. Keep native capacity defaults rather than inventing model limits.
@@ -185,11 +185,11 @@ def cleanup_previous_connection(path: Path, state: Path) -> bool:
             config = document.get("customModelsConfig", {})
             assert isinstance(config, dict)
             config = dict(config)
-            if retained:
+            if len(retained) > 0:
                 config["customModels"] = retained
             else:
                 config.pop("customModels", None)
-            if config:
+            if len(config) > 0:
                 updated["customModelsConfig"] = config
             else:
                 updated.pop("customModelsConfig", None)

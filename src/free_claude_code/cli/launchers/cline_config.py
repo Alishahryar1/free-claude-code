@@ -36,7 +36,7 @@ def build_cline_config(
 ) -> ClineConfig:
     """Translate a non-empty FCC model snapshot into Cline's file contracts."""
 
-    if not models:
+    if len(models) == 0:
         raise ValueError("Cline requires at least one routable FCC model")
 
     timestamp = (

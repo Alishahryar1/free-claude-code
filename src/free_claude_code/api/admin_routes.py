@@ -154,7 +154,7 @@ async def admin_status(
     require_loopback_admin(request)
     # A local Admin page may reconnect after Apply changes the listening port.
     # The existing security check admits only loopback callers and origins.
-    if origin := request.headers.get("origin"):
+    if (origin := request.headers.get("origin")) not in (None, ""):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
     return await services.admin.admin_status()
@@ -524,7 +524,7 @@ def _filtered_values(values: Mapping[str, JsonValue]) -> JsonObject:
 async def _check_local_provider(provider_id: str, base_url: str) -> JsonObject:
     path = "/models"
     clean_url = base_url.strip().rstrip("/")
-    if not clean_url:
+    if clean_url == "":
         return {
             "provider_id": provider_id,
             "status": "missing_url",

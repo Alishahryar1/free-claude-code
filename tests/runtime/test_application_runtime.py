@@ -528,7 +528,7 @@ async def test_credential_checks_gate_both_apply_paths(
     else:
         commit.assert_called_once_with(prepared)
         assert result["applied"] is True
-        assert manager.current_generation_id == (1 if pending else 2)
+        assert manager.current_generation_id == (1 if len(pending) > 0 else 2)
     await manager.close()
 
 

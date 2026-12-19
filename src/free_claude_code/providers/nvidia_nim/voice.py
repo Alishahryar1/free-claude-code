@@ -56,7 +56,7 @@ class NvidiaNimTranscriber:
             self._key = ""
 
     def _transcribe_sync(self, file_path: Path) -> str:
-        if not self._key:
+        if self._key == "":
             raise ValueError(
                 "NVIDIA NIM transcription requires a non-empty "
                 "nvidia_nim_api_key (configure NVIDIA_NIM_API_KEY)."
@@ -90,7 +90,9 @@ class NvidiaNimTranscriber:
 
             transcript = ""
             results: Sequence[_ASRResult] | None = getattr(response, "results", None)
-            if results and results[0].alternatives:
+            if (results is not None and len(results) > 0) and len(
+                results[0].alternatives
+            ) > 0:
                 transcript = results[0].alternatives[0].transcript
             logger.debug("NIM transcription: {} chars", len(transcript))
             return transcript or "(no speech detected)"

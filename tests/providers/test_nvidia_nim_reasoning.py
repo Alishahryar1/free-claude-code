@@ -69,7 +69,7 @@ async def test_named_effort_reaches_nim_without_numeric_budget(
         )
         reply = await saved_reply(stream, wire)
 
-    assert reply
+    assert len(reply) > 0
     assert len(bodies) == 1
 
 

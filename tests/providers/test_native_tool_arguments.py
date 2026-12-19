@@ -159,7 +159,7 @@ async def test_completed_native_arguments_are_transparent(
         assert len(bodies) == 1
         if wire == "responses":
             # A Messages zero-argument call streams one empty delta after input {}.
-            expected = "{}" if protocol == "messages" and not arguments else arguments
+            expected = "{}" if protocol == "messages" and arguments == "" else arguments
             assert events[-1].event == "response.completed"
             call = array_payload(object_payload(events[-1].data["response"])["output"])[
                 0

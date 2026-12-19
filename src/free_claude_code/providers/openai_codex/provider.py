@@ -270,7 +270,7 @@ def _model_infos(payload: object) -> frozenset[ProviderModelInfo]:
                 ),
             )
         )
-    if not infos:
+    if len(infos) == 0:
         raise ValueError("OpenAI did not advertise any visible models.")
     return frozenset(infos)
 

@@ -162,7 +162,7 @@ class OpenAIChatProvider(BaseProvider):
         path = listing.path
         if path is None:
             return await self._client.models.list()
-        if listing.query_params:
+        if len(listing.query_params) > 0:
             return await self._client.get(
                 path,
                 cast_to=object,

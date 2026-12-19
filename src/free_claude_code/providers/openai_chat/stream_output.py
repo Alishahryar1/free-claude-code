@@ -148,7 +148,7 @@ class ChatStreamOutput(ABC):
     ) -> list[str]:
         events: list[str] = []
         if source in self._open_reasoning_sources:
-            if opaque:
+            if len(opaque) > 0:
                 events.extend(self._attach_reasoning_replay(opaque.pop(0), source))
             events.extend(self._stop_reasoning_block(source))
             self._open_reasoning_sources.remove(source)
@@ -157,13 +157,13 @@ class ChatStreamOutput(ABC):
         return events
 
     def emit_opaque_reasoning(self, data: str) -> list[str]:
-        if not data:
+        if data == "":
             return []
         self._content_started = True
         return self._emit_opaque_reasoning(data)
 
     def defer_opaque_reasoning(self, data: str) -> None:
-        if data:
+        if data != "":
             self._pending_opaque.append(data)
 
     def flush_reasoning_replay(self) -> list[str]:
@@ -182,7 +182,7 @@ class ChatStreamOutput(ABC):
         events: list[str] = []
         if self.reasoning_replay is not None:
             events.extend(self.reasoning_replay.before_content(self))
-        if self._open_reasoning_sources and not (
+        if len(self._open_reasoning_sources) > 0 and not (
             self.reasoning_replay is not None and self.reasoning_replay.active
         ):
             for source in sorted(self._open_reasoning_sources):
@@ -490,7 +490,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         if summary:
             added = (
                 ""
-                if state.summary_parts
+                if len(state.summary_parts) > 0
                 else self._events.reasoning_summary_part(
                     state.item_id, state.output_index, "", done=False
                 )
@@ -500,7 +500,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
                 state.item_id, state.output_index, content, done=False
             )
         state.text_parts.append(content)
-        if not content:
+        if content == "":
             return ""
         return self._events.reasoning_text_delta(
             state.item_id, state.output_index, content
@@ -560,7 +560,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
 
     def _emit_text_delta(self, content: str) -> str:
         state = self._text_state
-        if state is None or not content:
+        if state is None or content == "":
             return ""
         state.text_parts.append(content)
         return self._events.output_text_delta(

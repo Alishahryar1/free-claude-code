@@ -44,7 +44,7 @@ def test_admission_installs_only_the_acknowledged_records() -> None:
         candidate.title == "hello world" and candidate.revision == session.revision + 1
     )
     assert state.session == session and state.run is None
-    assert not state.items and not state.runs
+    assert len(state.items) == 0 and len(state.runs) == 0
 
     admitted = run.model_copy(update={"ordinal": 7})
     state.accept_admission(candidate, admitted, item)

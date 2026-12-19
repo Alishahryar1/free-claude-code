@@ -122,7 +122,7 @@ async def test_unreadable_json_does_not_block_new_conversations(
 ) -> None:
     source = tmp_path / "sessions.json"
     source.write_text('{"conversation":')
-    assert await import_legacy(storage.database, source)
+    assert await import_legacy(storage.database, source) not in (None, "")
     assert source.read_text() == '{"conversation":'
     await storage.commit_trees((tree(),))
     assert not (await storage.load_conversation_snapshot()).is_empty
@@ -204,7 +204,7 @@ async def test_cleanup_failure_cannot_resurrect_cleared_history(
     original = tree()
     source.write_text(json.dumps(pending_to_legacy(original)))
     with patch.object(type(source), "unlink", side_effect=PermissionError("busy")):
-        assert await import_legacy(storage.database, source)
+        assert await import_legacy(storage.database, source) not in (None, "")
     assert source.exists()
     await storage.commit_trees((), clear_scope=original.scope)
     assert await import_legacy(storage.database, source) is None
@@ -231,7 +231,7 @@ async def test_invalid_graph_and_invalid_log_entry_do_not_discard_good_records(
             }
         )
     )
-    assert await import_legacy(storage.database, source)
+    assert await import_legacy(storage.database, source) not in (None, "")
     assert source.exists()
     assert list((await storage.load_conversation_snapshot()).trees) == [
         original.identity
@@ -345,7 +345,7 @@ async def test_import_rejects_storage_invalid_tree_without_reserving_references(
     )
     source.write_text(original)
 
-    assert await import_legacy(storage.database, source)
+    assert await import_legacy(storage.database, source) not in (None, "")
     assert (await storage.load_conversation_snapshot()).trees == {
         before.identity: before,
         after.identity: after,
@@ -435,7 +435,7 @@ async def test_import_last_tree_identity_wins_even_when_unrecoverable(
         object_payload(record["nodes"])["root"] = None
     source = tmp_path / "sessions.json"
     source.write_text(json.dumps({"trees": [first.to_json(), record]}))
-    assert await import_legacy(storage.database, source)
+    assert await import_legacy(storage.database, source) not in (None, "")
     assert (await storage.load_conversation_snapshot()).trees == (
         {last.identity: last} if damage is None else {}
     )
@@ -461,7 +461,7 @@ async def test_partial_import_survives_reopen_and_clear_without_replay(
             }
         )
     )
-    assert await import_legacy(storage.database, source)
+    assert await import_legacy(storage.database, source) not in (None, "")
     receipt = await import_receipt(storage.database)
     await storage.database.close()
     for restart in range(2):
@@ -632,7 +632,7 @@ async def test_startup_partial_import_preserves_links_scopes_and_code(
         ):
             await runtime._messaging._initialize_messaging_storage()
         assert runtime._messaging._messaging_storage_error is None
-        assert runtime._messaging._messaging_warning
+        assert runtime._messaging._messaging_warning not in (None, "")
         assert (await storage.load_conversation_snapshot()).trees == {
             valid.identity: valid,
             inactive.identity: inactive,
@@ -880,7 +880,7 @@ async def test_worker_write_failure_interrupts_queue_and_new_reply_recovers(
     await asyncio.wait_for(manager.wait_idle(), 5)
     assert processed == ["root"]
     assert manager.task_count() == 0
-    assert interrupted
+    assert len(interrupted) > 0
     assert "child" in {
         node.node_id for result in interrupted for node in result.affected
     }

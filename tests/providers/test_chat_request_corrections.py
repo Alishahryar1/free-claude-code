@@ -59,7 +59,7 @@ def _ok() -> httpx2.Response:
                     {
                         "index": 0,
                         "delta": delta,
-                        "finish_reason": "stop" if not delta else None,
+                        "finish_reason": "stop" if len(delta) == 0 else None,
                     }
                 ],
             }

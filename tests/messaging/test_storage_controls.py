@@ -324,7 +324,7 @@ async def test_failed_control_during_cleanup_preserves_other_workers_and_gate(
             )
     assert await storage.load_conversation_snapshot() == before
     assert await manager.snapshot() == before
-    assert not cancelled
+    assert len(cancelled) == 0
     mock_cli_manager.stop_all.assert_not_awaited()
     with pytest.raises(MessagingStorageError, match="cleaning up"):
         await manager.admit(

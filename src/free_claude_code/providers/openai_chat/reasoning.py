@@ -91,13 +91,13 @@ class ReasoningObject:
         if policy.budget_tokens is not None and self.supports_budget:
             reasoning["max_tokens"] = policy.budget_tokens
         elif policy.effort is not None and (
-            effort := dict(self.efforts).get(policy.effort)
+            (effort := dict(self.efforts).get(policy.effort)) not in (None, "")
         ):
             reasoning["effort"] = effort
         elif policy.control is ReasoningControl.ON:
             reasoning["enabled"] = True
 
-        if reasoning:
+        if len(reasoning) > 0:
             _extra_body(body)["reasoning"] = reasoning
 
 

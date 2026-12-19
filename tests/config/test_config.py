@@ -331,7 +331,7 @@ def test_settings_defaults_are_valid_and_nonempty() -> None:
     assert settings.proxy_auth_token == "freecc"
     fields: list[tuple[str, object]] = list(settings)
     assert [
-        name for name, value in fields if isinstance(value, str) and not value
+        name for name, value in fields if isinstance(value, str) and value == ""
     ] == []
     assert [
         name

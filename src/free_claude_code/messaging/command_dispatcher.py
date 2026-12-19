@@ -14,8 +14,8 @@ _COMMAND_HANDLERS = {
 def parse_command_base(text: str | None) -> str:
     """Return the slash command without bot mention suffix."""
     parts = (text or "").strip().split()
-    cmd = parts[0] if parts else ""
-    return cmd.split("@", 1)[0] if cmd else ""
+    cmd = parts[0] if len(parts) > 0 else ""
+    return cmd.split("@", 1)[0] if cmd != "" else ""
 
 
 async def dispatch_command(

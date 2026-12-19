@@ -66,8 +66,8 @@ class CustomProviderDefinition(BaseModel):
         except ValueError:
             raise ValueError("Base URL must be an HTTP or HTTPS API address") from None
         if (
-            url.username
-            or url.password
+            url.username not in (None, "")
+            or url.password not in (None, "")
             or url.query is not None
             or url.fragment is not None
         ):
@@ -90,7 +90,9 @@ class CustomProviderDefinition(BaseModel):
     @field_validator("model_ids")
     @classmethod
     def normalize_models(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(model.strip() for model in value if model.strip()))
+        return tuple(
+            dict.fromkeys(model.strip() for model in value if model.strip() != "")
+        )
 
     @model_validator(mode="after")
     def validate_formats(self) -> CustomProviderDefinition:
@@ -126,7 +128,7 @@ class CustomProviderDefinition(BaseModel):
 def decode_custom_providers[T](value: T) -> T | JsonValue:
     if isinstance(value, str):
         try:
-            if not value.strip():
+            if value.strip() == "":
                 return []
             return load_json_value(value)
         except ValueError:

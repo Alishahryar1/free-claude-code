@@ -58,13 +58,13 @@ class ResponseBlockCompleter:
         self._ledger.commit_output(state.output_index, item)
         chunks: list[str] = []
         text = "".join(state.text_parts)
-        if text:
+        if text != "":
             chunks.append(
                 self._events.reasoning_text_done(
                     state.item_id, state.output_index, text
                 )
             )
-        if state.summary_parts:
+        if len(state.summary_parts) > 0:
             summary = "".join(state.summary_parts)
             chunks.extend(
                 [
@@ -85,7 +85,7 @@ class ResponseBlockCompleter:
         arguments = state.arguments
         item = tool_item(state, status="completed", arguments=arguments)
         chunks: list[str] = []
-        if arguments:
+        if arguments != "":
             chunks.append(
                 self._events.function_call_arguments_delta(
                     state.item_id, state.output_index, arguments
@@ -107,7 +107,7 @@ class ResponseBlockCompleter:
         item = tool_item(state, status="completed", input_text=input_text)
         self._ledger.commit_output(state.output_index, item)
         chunks: list[str] = []
-        if input_text:
+        if input_text != "":
             chunks.append(
                 self._events.custom_tool_call_input_delta(
                     state.item_id, state.output_index, input_text
@@ -149,7 +149,7 @@ def tool_item(
             "name": state.name,
             "arguments": arguments,
         }
-    if state.namespace:
+    if state.namespace not in (None, ""):
         item["namespace"] = state.namespace
     return item
 
@@ -157,13 +157,13 @@ def tool_item(
 def reasoning_output_item(state: ReasoningBlockState, *, status: str) -> JsonObject:
     if state.encrypted_content is not None:
         item = encrypted_reasoning_item(state.item_id, state.encrypted_content, status)
-        if state.text_parts:
+        if len(state.text_parts) > 0:
             item["content"] = [
                 {"type": "reasoning_text", "text": "".join(state.text_parts)}
             ]
     else:
         item = reasoning_item(state.item_id, "".join(state.text_parts), status)
-    if state.summary_parts:
+    if len(state.summary_parts) > 0:
         item["summary"] = [
             {"type": "summary_text", "text": "".join(state.summary_parts)}
         ]

@@ -91,7 +91,7 @@ def prepare_fallback_request[
             for key in ("type", "enabled", "budget_tokens"):
                 thinking.pop(key, None)
             request.thinking = (
-                ThinkingConfig.model_validate(thinking) if thinking else None
+                ThinkingConfig.model_validate(thinking) if len(thinking) > 0 else None
             )
         if request.output_config is not None:
             request.output_config.pop("effort", None)

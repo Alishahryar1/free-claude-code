@@ -124,7 +124,7 @@ def test_native_start_failure_removes_temporary_settings(
 
     launch_capture.on_start = fail
     launch("agy", [], exit_code=1)
-    assert files and all(not path.exists() for path in files)
+    assert len(files) > 0 and all(not path.exists() for path in files)
 
 
 @pytest.mark.parametrize("output", ["1.4.7", "1.5.8", "1.5.9-beta.1", "unknown"])

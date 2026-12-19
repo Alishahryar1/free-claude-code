@@ -134,7 +134,7 @@ def test_retired_legacy_import_repairs_refs_without_importing_credentials(
     legacy.write_text(original, encoding="utf-8")
     consolidate_managed_config({})
     values = dotenv_values_from_file(managed)
-    assert not {"MODEL", "GITHUB_MODELS_TOKEN", "GITHUB_MODELS_PROXY"} & values.keys()
+    assert {"MODEL", "GITHUB_MODELS_TOKEN", "GITHUB_MODELS_PROXY"}.isdisjoint(values)
     assert legacy.read_text(encoding="utf-8") == original
 
 

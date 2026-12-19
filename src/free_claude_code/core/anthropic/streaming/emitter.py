@@ -27,7 +27,9 @@ STOP_REASON_MAP = {
 def map_stop_reason(openai_reason: str | None) -> str:
     """Map OpenAI ``finish_reason`` values to Anthropic ``stop_reason`` values."""
     return (
-        STOP_REASON_MAP.get(openai_reason, "end_turn") if openai_reason else "end_turn"
+        STOP_REASON_MAP.get(openai_reason, "end_turn")
+        if openai_reason not in (None, "")
+        else "end_turn"
     )
 
 

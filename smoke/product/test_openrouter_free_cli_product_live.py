@@ -24,7 +24,7 @@ def test_openrouter_free_cli_matrix_e2e(
     claude_bin = require_claude_cli(smoke_config.claude_bin)
 
     provider_models = smoke_config.openrouter_free_cli_models()
-    if not provider_models:
+    if len(provider_models) == 0:
         pytest.skip("missing_env: no OpenRouter free CLI smoke models configured")
 
     outcomes: list[CliMatrixOutcome] = []

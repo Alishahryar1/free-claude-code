@@ -32,7 +32,7 @@ class DshProvider:
             "Create a concise title for an AI coding-assistant session"
         ):
             return "title"
-        if isinstance(messages, list) and messages:
+        if isinstance(messages, list) and len(messages) > 0:
             if "You are now acting as a compaction engine" in str(messages[-1]):
                 return "compaction"
             first = messages[0]
@@ -142,7 +142,10 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                         }
                     )
                     self.chunk({}, "stop")
-                elif (scenario.read_path or scenario.tool_call) and not any(
+                elif (
+                    scenario.read_path not in (None, "")
+                    or scenario.tool_call is not None
+                ) and not any(
                     object_payload(message).get("role") == "tool"
                     for message in array_payload(body["messages"])
                 ):
@@ -161,11 +164,11 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                                     "type": "function",
                                     "function": {
                                         "name": scenario.tool_call[0]
-                                        if scenario.tool_call
+                                        if scenario.tool_call is not None
                                         else "read",
                                         "arguments": json.dumps(
                                             scenario.tool_call[1]
-                                            if scenario.tool_call
+                                            if scenario.tool_call is not None
                                             else {"file_path": scenario.read_path}
                                         ),
                                     },

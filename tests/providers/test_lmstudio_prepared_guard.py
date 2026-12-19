@@ -117,9 +117,17 @@ async def test_budget_counts_readable_projection_but_not_opaque_carriers(
         request = replay_request(wire, ReplayRecord(origin, native))
         original = request.model_dump(mode="json")
         if source == "opaque":
-            assert [
-                event async for event in stream_request(provider, wire, request=request)
-            ]
+            assert (
+                len(
+                    [
+                        event
+                        async for event in stream_request(
+                            provider, wire, request=request
+                        )
+                    ]
+                )
+                > 0
+            )
             assert len(sent) == 1
             assert "opaque" not in json.dumps(sent)
         else:
@@ -173,7 +181,7 @@ async def test_correction_revalidates_the_exact_prepared_body(wire: str) -> None
     for checked, actual in zip(inspected, sent, strict=True):
         assert checked["messages"] == actual["messages"]
         assert checked["tools"] == actual["tools"]
-        assert not {"messages", "tools"}.intersection(
+        assert {"messages", "tools"}.isdisjoint(
             object_payload(checked.get("extra_body", {}))
         )
 

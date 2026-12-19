@@ -154,9 +154,9 @@ def _build_claude_cli_command(
     cmd: list[str] = [claude_bin]
     if bare:
         cmd.append("--bare")
-    if resume_session_id:
+    if resume_session_id not in (None, ""):
         cmd.extend(["--resume", resume_session_id])
-    if session_id:
+    if session_id not in (None, ""):
         cmd.extend(["--session-id", session_id])
     cmd.extend(
         [
@@ -181,7 +181,7 @@ def _build_claude_cli_command(
     cmd.extend(pre_tool_args)
     if tools is not None:
         cmd.extend(["--tools", tools])
-        if tools and not auto_mode:
+        if tools != "" and not auto_mode:
             cmd.extend(["--allowedTools", tools])
     cmd.extend(extra_args)
     cmd.extend(["-p", prompt])
@@ -286,7 +286,7 @@ def classify_probe(
         return "skipped", "missing_env"
     if run.timed_out:
         return "failed", "probe_timeout"
-    marker_ok = not marker or marker in combined
+    marker_ok = marker == "" or marker in combined
     tool_ok = not requires_tool_result or '"tool_result"' in combined
     agent_ok = not requires_agent or (
         _agent_tool_count(combined) > 0 and _agent_result_count(combined) > 0
@@ -711,7 +711,7 @@ def _first_tool_catalog(log_delta: str) -> str:
             for marker in ("'tool_choice'", '"tool_choice"', "'thinking'", '"thinking"')
             if (index := line.find(marker, start)) != -1
         ]
-        end = min(end_candidates) if end_candidates else len(line)
+        end = min(end_candidates) if len(end_candidates) > 0 else len(line)
         return line[start:end]
     return ""
 

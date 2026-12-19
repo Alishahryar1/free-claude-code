@@ -80,7 +80,7 @@ class CanonicalFailureProvider:
     ) -> AsyncIterator[StreamOutput]:
         self.stream_calls.append(call)
         failure = self._failure(call.request_id)
-        if not self._chunks:
+        if len(self._chunks) == 0:
             if self._grouped:
                 raise self._grouped_failure(failure)
             raise failure

@@ -13,7 +13,7 @@ pytestmark = [pytest.mark.live]
 @pytest.mark.smoke_target("telegram")
 def test_telegram_live_permissions_e2e(smoke_config: SmokeConfig) -> None:
     token = smoke_config.settings.telegram_bot_token
-    if not token:
+    if token in (None, ""):
         pytest.skip("missing_env: TELEGRAM_BOT_TOKEN is not configured")
 
     base_url = f"https://api.telegram.org/bot{token}"
@@ -24,7 +24,7 @@ def test_telegram_live_permissions_e2e(smoke_config: SmokeConfig) -> None:
     chat_id = os.getenv("FCC_SMOKE_TELEGRAM_CHAT_ID") or (
         smoke_config.settings.allowed_telegram_user_id or ""
     )
-    if not chat_id:
+    if chat_id == "":
         pytest.skip(
             "missing_env: FCC_SMOKE_TELEGRAM_CHAT_ID or "
             "ALLOWED_TELEGRAM_USER_ID required"
@@ -58,11 +58,14 @@ def test_telegram_live_permissions_e2e(smoke_config: SmokeConfig) -> None:
 def test_discord_live_permissions_e2e(smoke_config: SmokeConfig) -> None:
     token = smoke_config.settings.discord_bot_token
     channel_id = os.getenv("FCC_SMOKE_DISCORD_CHANNEL_ID")
-    if not channel_id and smoke_config.settings.allowed_discord_channels:
+    if channel_id in (
+        None,
+        "",
+    ) and smoke_config.settings.allowed_discord_channels not in (None, ""):
         channel_id = smoke_config.settings.allowed_discord_channels.split(",", 1)[0]
-    if not token:
+    if token in (None, ""):
         pytest.skip("missing_env: DISCORD_BOT_TOKEN is not configured")
-    if not channel_id:
+    if channel_id in (None, ""):
         pytest.skip(
             "missing_env: FCC_SMOKE_DISCORD_CHANNEL_ID or "
             "ALLOWED_DISCORD_CHANNELS required"

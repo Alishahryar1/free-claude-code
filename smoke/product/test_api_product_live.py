@@ -31,7 +31,7 @@ def test_api_basic_conversation_e2e(smoke_config: SmokeConfig) -> None:
         )
 
     assert_product_stream(turn.events)
-    assert turn.text.strip()
+    assert turn.text.strip() != ""
 
 
 def test_api_count_tokens_full_payload_e2e(

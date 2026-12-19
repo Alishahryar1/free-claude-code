@@ -22,6 +22,7 @@ from free_claude_code.core.json_types import (
 )
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
 from free_claude_code.providers.http import close_provider_stream
+from free_claude_code.providers.openai_stream import chunk_choices
 
 MISTRAL_REASONING_EFFORT = "high"
 
@@ -125,13 +126,9 @@ def normalize_mistral_stream(
 
 def normalize_mistral_chunk(chunk: ChatCompletionChunk) -> ChatCompletionChunk:
     """Normalize one Mistral OpenAI-compatible stream chunk."""
-    choices = chunk.choices
-    if not choices:
-        return chunk
-
     normalized_choices: list[Choice] = []
     changed = False
-    for choice in choices:
+    for choice in chunk_choices(chunk):
         delta: ChoiceDelta | None = getattr(choice, "delta", None)
         normalized_delta = _normalize_mistral_delta(delta)
         if normalized_delta is delta:
@@ -152,15 +149,19 @@ def _normalize_mistral_delta(delta: ChoiceDelta | None) -> ChoiceDelta | None:
     content = wire_field(delta, "content")
     text, reasoning, changed = _split_mistral_content(content)
     native_reasoning = _extract_native_reasoning(delta)
-    if native_reasoning:
-        reasoning = "\n".join(part for part in (reasoning, native_reasoning) if part)
+    if native_reasoning not in (None, ""):
+        reasoning = "\n".join(
+            part for part in (reasoning, native_reasoning) if part not in (None, "")
+        )
         if isinstance(content, str):
             text = content
         changed = True
 
     existing_reasoning = wire_field(delta, "reasoning_content")
     if isinstance(existing_reasoning, str) and existing_reasoning:
-        reasoning = "\n".join(part for part in (existing_reasoning, reasoning) if part)
+        reasoning = "\n".join(
+            part for part in (existing_reasoning, reasoning) if part not in (None, "")
+        )
 
     if not changed:
         return delta
@@ -180,10 +181,10 @@ def _content_with_prepended_thinking(
 
 def _content_to_mistral_text_chunks(content: object) -> list[JsonObject]:
     if isinstance(content, str):
-        return [_text_chunk(content)] if content else []
+        return [_text_chunk(content)] if content != "" else []
     if not is_wire_sequence(content):
         text = _clean_text(content)
-        return [_text_chunk(text)] if text else []
+        return [_text_chunk(text)] if text not in (None, "") else []
 
     chunks: list[JsonObject] = []
     for chunk in content:
@@ -191,7 +192,7 @@ def _content_to_mistral_text_chunks(content: object) -> list[JsonObject]:
         if _is_thinking_chunk_type(chunk_type):
             continue
         text = _chunk_text(chunk)
-        if text:
+        if text != "":
             chunks.append(_text_chunk(text))
     return chunks
 
@@ -206,11 +207,11 @@ def _split_mistral_content(content: object) -> tuple[str | None, str | None, boo
         chunk_type = _chunk_type(chunk)
         if _is_thinking_chunk_type(chunk_type):
             reasoning = _chunk_reasoning(chunk)
-            if reasoning:
+            if reasoning not in (None, ""):
                 reasoning_parts.append(reasoning)
             continue
         text = _chunk_text(chunk)
-        if text:
+        if text != "":
             text_parts.append(text)
 
     return (
@@ -224,7 +225,7 @@ def _extract_native_reasoning(delta: object) -> str | None:
     for name in ("thinking", "reasoning"):
         value = wire_field(delta, name)
         text = _chunk_reasoning(value)
-        if text:
+        if text not in (None, ""):
             return text
     return None
 
@@ -327,7 +328,7 @@ def _chunk_reasoning(chunk: object) -> str | None:
     thinking = wire_field(chunk, "thinking")
     if thinking is not None:
         text = _chunk_text(thinking)
-        if text:
+        if text != "":
             return text
     text = _chunk_text(chunk)
     return text or None
@@ -360,5 +361,5 @@ def _is_thinking_chunk_type(chunk_type: str | None) -> bool:
 
 def _clean_text(value: object) -> str | None:
     if isinstance(value, str):
-        return value if value else None
+        return value if value != "" else None
     return None

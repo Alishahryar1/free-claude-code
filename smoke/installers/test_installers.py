@@ -77,7 +77,7 @@ if os.name == "nt":
 else:
 
     @pytest.fixture
-    def release_harness(posix_harness: PosixHarness):
+    def release_harness(posix_harness: PosixHarness) -> PosixHarness:
         return posix_harness
 
 
@@ -229,7 +229,7 @@ def _assert_update_decision(
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     assert f"decision:{'install' if needed else 'skip'}" in result.stdout, output
-    if message:
+    if message != "":
         assert message in result.stdout, output
     else:
         assert "FCC " not in result.stdout, output
@@ -373,7 +373,7 @@ def _assert_headroom_bundle_workflow(
     setup = [call for call in calls if call.startswith("headroom:mcp install --agent")]
     rtk = [call for call in calls if call.startswith("rtk:init")]
     assert bool(package) is (not reuse)
-    if failure:
+    if failure != "":
         assert result.returncode != 0, result.stdout + result.stderr
         stage = (
             "Headroom configuration"
@@ -385,7 +385,7 @@ def _assert_headroom_bundle_workflow(
         if failure in {"headroom-install", "headroom-check"}:
             assert rtk == [] and setup == []
         else:
-            assert rtk and setup == [
+            assert len(rtk) > 0 and setup == [
                 "headroom:mcp install --agent claude",
                 "headroom:mcp install --agent codex",
             ]
@@ -1170,7 +1170,7 @@ def test_install_sh_auto_selects_installed_harnesses(
         posix_harness.add_client(command)
 
     result = posix_harness.run_interactive(
-        "" if rtk else "\n", *(("--rtk-headroom",) if rtk else ())
+        "" if rtk is True else "\n", *(("--rtk-headroom",) if rtk is True else ())
     )
 
     assert result.returncode == 0, result.stdout
@@ -1564,7 +1564,7 @@ def test_install_sh_checks_existing_aider_in_custom_uv_tool_bin_before_installin
 
     result = posix_harness.run_interactive("n\n" * 10, fail_step=fail_step)
 
-    if fail_step:
+    if fail_step != "":
         assert result.returncode != 0
     else:
         assert result.returncode == 0, result.stderr
@@ -3312,7 +3312,7 @@ def test_install_ps1_auto_selects_installed_harnesses(
         powershell_harness.add_client(command)
 
     result = powershell_harness.run_interactive(
-        [] if rtk else [""], *(("-RtkHeadroom",) if rtk else ())
+        [] if rtk is True else [""], *(("-RtkHeadroom",) if rtk is True else ())
     )
 
     assert result.returncode == 0, result.stderr
@@ -4030,7 +4030,7 @@ def test_install_ps1_checks_existing_aider_in_custom_uv_tool_bin_before_installi
         )
     )
 
-    if fail_step:
+    if fail_step != "":
         assert result.returncode != 0
     else:
         assert result.returncode == 0, result.stderr
@@ -6537,7 +6537,7 @@ def _assert_installer_shows_selected_plan_and_next_steps(
     stages = [
         match.groups() for match in re.finditer(r"\[(\d+)/(\d+)\]", result.stdout)
     ]
-    assert stages
+    assert len(stages) > 0
     assert [int(number) for number, _ in stages] == list(range(1, len(stages) + 1))
     assert {int(total) for _, total in stages} == {len(stages)}
     assert re.findall(r"Run .* with: (fcc-\S+)", result.stdout) == ["fcc-claude"]

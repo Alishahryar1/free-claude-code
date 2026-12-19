@@ -199,7 +199,7 @@ class TelegramMessenger:
         bot = self._require_bot()
 
         async def _do_send(parse_mode: str | None) -> str:
-            reply_id = int(reply_to) if reply_to else None
+            reply_id = int(reply_to) if reply_to not in (None, "") else None
             if message_thread_id is None:
                 msg = await bot.send_message(
                     chat_id=chat_id,
@@ -250,7 +250,7 @@ class TelegramMessenger:
 
     async def delete_messages(self, chat_id: str, message_ids: list[str]) -> None:
         """Delete multiple Telegram messages best-effort."""
-        if not message_ids:
+        if len(message_ids) == 0:
             return
         bot = self._require_bot()
 
@@ -260,7 +260,7 @@ class TelegramMessenger:
                 mids.append(int(mid))
             except Exception:
                 continue
-        if not mids:
+        if len(mids) == 0:
             return
 
         if hasattr(bot, "delete_messages"):

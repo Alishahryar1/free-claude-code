@@ -224,7 +224,7 @@ def test_native_count_estimator_receives_payload_without_mutation_and_traces_ali
     assert route["provider_model_ref"] == "anthropic/selected"
     assert route["gateway_model"] == body["model"]
     render: Callable[[], JsonObject] = next(
-        call.args[0] for call in trace.call_args_list if call.args
+        call.args[0] for call in trace.call_args_list if len(call.args) > 0
     )
     snapshot = object_payload(render()["snapshot"])
     assert object_array(snapshot["tools"])[0]["api_key"] == "<redacted>"

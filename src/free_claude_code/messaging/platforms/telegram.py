@@ -67,9 +67,9 @@ class TelegramRuntime:
         self.bot_token = bot_token
         self.allowed_user_id = allowed_user_id
         self.telegram_proxy_url = telegram_proxy_url
-        if not self.bot_token:
+        if self.bot_token in (None, ""):
             logger.warning("TELEGRAM_BOT_TOKEN not set")
-        if not self.allowed_user_id:
+        if self.allowed_user_id in (None, ""):
             logger.warning(
                 "ALLOWED_TELEGRAM_USER_ID not set; the Telegram bot will ignore everyone"
             )
@@ -121,10 +121,10 @@ class TelegramRuntime:
 
     async def start(self) -> None:
         """Initialize and connect to Telegram."""
-        if not self.bot_token:
+        if self.bot_token in (None, ""):
             raise ValueError("TELEGRAM_BOT_TOKEN is required")
 
-        if self.telegram_proxy_url:
+        if self.telegram_proxy_url not in (None, ""):
             request = HTTPXRequest(
                 connection_pool_size=8,
                 connect_timeout=30.0,

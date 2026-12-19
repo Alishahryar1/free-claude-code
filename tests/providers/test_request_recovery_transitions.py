@@ -261,10 +261,10 @@ def _reasoning_error() -> JsonObject:
 
 def _partial(protocol: str, text: str = "") -> list[JsonObject]:
     if protocol == "messages":
-        return messages_events(text)[:3] if text else messages_events()[:1]
+        return messages_events(text)[:3] if text != "" else messages_events()[:1]
     if protocol == "responses":
         events = events_for(protocol)[:1]
-        if text:
+        if text != "":
             events.append(
                 {
                     "type": "response.output_text.delta",
@@ -280,7 +280,7 @@ def _partial(protocol: str, text: str = "") -> list[JsonObject]:
     chunk = deepcopy(events_for("chat")[-1])
     array_payload(chunk["choices"])[0] = {
         "index": 0,
-        "delta": {"content": text} if text else {"role": "assistant"},
+        "delta": {"content": text} if text != "" else {"role": "assistant"},
         "finish_reason": None,
     }
     return [chunk]
@@ -570,7 +570,7 @@ async def test_cancelled_forced_resolution_closes_attempt_and_releases_admission
         async def endpoint(self, *, force_refresh: bool = False) -> HttpEndpoint:
             if force_refresh:
                 self.calls.append(force_refresh)
-                assert wires and all(wire.close_calls == 1 for wire in wires)
+                assert len(wires) > 0 and all(wire.close_calls == 1 for wire in wires)
                 entered.set()
                 await asyncio.Event().wait()
             return await super().endpoint(force_refresh=force_refresh)

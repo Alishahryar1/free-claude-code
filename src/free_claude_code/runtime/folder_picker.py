@@ -111,7 +111,7 @@ class NativeFolderPicker:
                         stdout.read(), stderr.read(), returncode, platform=sys.platform
                     )
                     if path is not None and (
-                        not path or "\0" in path or not Path(path).is_absolute()
+                        path == "" or "\0" in path or not Path(path).is_absolute()
                     ):
                         raise ValueError("Invalid folder selection")
                     return path

@@ -82,7 +82,7 @@ def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[Json
                         }
                     )
 
-        if results:
+        if len(results) > 0:
             return results
 
     # 2. Handle streaming deltas

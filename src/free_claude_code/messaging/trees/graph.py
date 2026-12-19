@@ -84,7 +84,7 @@ class MessageTreeGraph:
 
     def get_parent(self, node_id: str) -> MessageNode | None:
         node = self._nodes.get(node_id)
-        if node is None or not node.parent_id:
+        if node is None or node.parent_id in (None, ""):
             return None
         return self._nodes.get(node.parent_id)
 
@@ -94,7 +94,7 @@ class MessageTreeGraph:
 
     def find_node_by_status_message(self, status_msg_id: str) -> MessageNode | None:
         node_id = self._status_to_node.get(status_msg_id)
-        return self._nodes.get(node_id) if node_id else None
+        return self._nodes.get(node_id) if node_id not in (None, "") else None
 
     def resolve_reference(
         self, reference_id: str
@@ -116,7 +116,7 @@ class MessageTreeGraph:
             return []
         result: list[str] = []
         stack = [node_id]
-        while stack:
+        while len(stack) > 0:
             current_id = stack.pop()
             result.append(current_id)
             node = self._nodes.get(current_id)
@@ -138,7 +138,7 @@ class MessageTreeGraph:
 
         result: list[str] = []
         stack = [reference_id]
-        while stack:
+        while len(stack) > 0:
             current_id = stack.pop()
             result.append(current_id)
             stack.extend(children.get(current_id, ()))

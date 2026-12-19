@@ -39,7 +39,7 @@ def _render_inline_table_plain(children: list[Token]) -> str:
             out.append(tok.content)
         elif tok.type in {"softbreak", "hardbreak"}:
             out.append(" ")
-        elif tok.type == "image" and tok.content:
+        elif tok.type == "image" and tok.content != "":
             out.append(tok.content)
     return "".join(out)
 
@@ -74,7 +74,7 @@ class MarkdownDialect:
     def format_status(self, emoji: str, label: str, suffix: str | None = None) -> str:
         """Format a status line: emoji, bold label and optional suffix."""
         base = f"{emoji} {self.bold(label)}"
-        if suffix:
+        if suffix not in (None, ""):
             return f"{base} {self.escape(suffix)}"
         return base
 
@@ -117,7 +117,7 @@ class MarkdownDialect:
                 src = _attr(tok, "src")
                 url = self.escape(src) if self.escape_urls else src
                 alt = tok.content or ""
-                if alt:
+                if alt != "":
                     out.append(
                         f"{self.escape(alt)} {self.escape('(')}{url}{self.escape(')')}"
                     )
@@ -130,7 +130,7 @@ class MarkdownDialect:
 
     def render(self, text: str) -> str:
         """Render common Markdown into this dialect."""
-        if not text:
+        if text == "":
             return ""
 
         text = normalize_gfm_tables(text)
@@ -164,7 +164,7 @@ class MarkdownDialect:
             elif t == "bullet_list_open":
                 list_stack.append({"type": "bullet", "index": 1})
             elif t == "bullet_list_close":
-                if list_stack:
+                if len(list_stack) > 0:
                     list_stack.pop()
                 out.append("\n")
             elif t == "ordered_list_open":
@@ -177,11 +177,11 @@ class MarkdownDialect:
                         start = 1
                 list_stack.append({"type": "ordered", "index": start})
             elif t == "ordered_list_close":
-                if list_stack:
+                if len(list_stack) > 0:
                     list_stack.pop()
                 out.append("\n")
             elif t == "list_item_open":
-                if list_stack:
+                if len(list_stack) > 0:
                     top = list_stack[-1]
                     if top["type"] == "bullet":
                         pending_prefix = f"{self.escape('-')} "
@@ -196,7 +196,7 @@ class MarkdownDialect:
                 blockquote_level = max(0, blockquote_level - 1)
                 out.append("\n")
             elif t == "table_open":
-                if pending_prefix:
+                if pending_prefix not in (None, ""):
                     out.append(apply_blockquote(pending_prefix.rstrip()))
                     out.append("\n")
                     pending_prefix = None
@@ -243,7 +243,7 @@ class MarkdownDialect:
                         break
                     j += 1
 
-                if rows:
+                if len(rows) > 0:
                     col_count = max((len(r) for r in rows), default=0)
                     norm_rows: list[list[str]] = []
                     for r in rows:
@@ -297,13 +297,13 @@ class MarkdownDialect:
                     rendered = f"{self.strong}{inner}{self.strong}"
                 else:
                     rendered = self._render_inline(children)
-                if pending_prefix:
+                if pending_prefix not in (None, ""):
                     rendered = pending_prefix + rendered
                     pending_prefix = None
                 rendered = apply_blockquote(rendered)
                 out.append(rendered)
             else:
-                if tok.content:
+                if tok.content != "":
                     out.append(self.escape(tok.content))
             i += 1
 

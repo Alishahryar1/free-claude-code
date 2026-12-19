@@ -34,7 +34,7 @@ _DISPLAY_ERRORS = (
 
 
 def _initial_directory(value: str) -> str | None:
-    if value:
+    if value != "":
         try:
             path = Path(value).expanduser().resolve(strict=True)
             if path.is_dir():
@@ -74,14 +74,14 @@ def _linux(initial: str | None) -> None:
     env = os.environ.copy()
     if (executable := shutil.which("zenity")) is not None:
         command = [executable, "--file-selection", "--directory", f"--title={_TITLE}"]
-        if initial:
+        if initial not in (None, ""):
             command.append(f"--filename={initial.rstrip('/')}/")
         env = {
             key: value for key, value in env.items() if not key.startswith("ZENITY_")
         }
     elif (executable := shutil.which("kdialog")) is not None:
         command = [executable, "--title", _TITLE, "--getexistingdirectory"]
-        if initial:
+        if initial not in (None, ""):
             command.append(initial)
     else:
         raise RuntimeError("No desktop folder picker is available")
@@ -94,7 +94,7 @@ def decode_result(
     diagnostic = stderr.decode("utf-8", errors="replace")
     if platform.startswith("linux"):
         path = stdout.decode("utf-8").removesuffix("\n")
-        if returncode == 0 and path:
+        if returncode == 0 and path != "":
             return path
         if any(message in diagnostic.lower() for message in _DISPLAY_ERRORS):
             raise RuntimeError(diagnostic)

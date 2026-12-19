@@ -242,7 +242,7 @@ class ControlledFallbackProvider:
             for chunk in self._responses_chunks_before_failure:
                 yield StreamOutput((chunk,))
             if self._failure is not None:
-                if self._responses_chunks_before_failure:
+                if len(self._responses_chunks_before_failure) > 0:
                     yield StreamOutput(
                         (responses_failure_event(self._failure, model=public_model),)
                     )

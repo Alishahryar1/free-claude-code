@@ -89,7 +89,7 @@ class ManagedClaudeSessionManager:
             Tuple of (session instance, session_id, is_new_session)
         """
         async with self._lock:
-            if session_id:
+            if session_id not in (None, ""):
                 lookup_id = self._temp_to_real.get(session_id, session_id)
 
                 if lookup_id in self._sessions:
@@ -103,7 +103,11 @@ class ManagedClaudeSessionManager:
                         raise RuntimeError("Managed Claude session is closing.")
                     return session, lookup_id, False
 
-            temp_id = session_id if session_id else f"pending_{uuid.uuid4().hex[:8]}"
+            temp_id = (
+                session_id
+                if session_id not in (None, "")
+                else f"pending_{uuid.uuid4().hex[:8]}"
+            )
 
             new_session = ManagedClaudeSession(
                 workspace_path=self.workspace,

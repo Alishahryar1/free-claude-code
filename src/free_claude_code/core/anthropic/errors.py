@@ -64,10 +64,10 @@ def anthropic_error_payload(
         "type": error_type,
         "message": redact_sensitive_error_text(message),
     }
-    if error_code:
+    if error_code not in (None, ""):
         error["details"] = {"error_code": error_code}
     payload: JsonObject = {"type": "error", "error": error}
-    if request_id:
+    if request_id not in (None, ""):
         payload["request_id"] = request_id
     return payload
 
@@ -119,7 +119,7 @@ def anthropic_failure_from_error(error: Mapping[str, object]) -> ExecutionFailur
         kind,
         status,
         redact_sensitive_error_text(message)
-        if isinstance(message, str) and message
+        if isinstance(message, str) and message != ""
         else "Messages upstream returned an error.",
         status == 429 or status >= 500,
     )

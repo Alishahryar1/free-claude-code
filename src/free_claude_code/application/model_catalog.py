@@ -117,7 +117,7 @@ def catalog_wire_slug_for_ref(
     models: Sequence[CatalogModel], provider_model_ref: str | None
 ) -> str | None:
     """Resolve an explicit selection, retaining a missing or unset reference."""
-    if not provider_model_ref:
+    if provider_model_ref in (None, ""):
         return provider_model_ref
     for model in models:
         if model.provider_model_ref == provider_model_ref:

@@ -225,7 +225,9 @@ def test_sdk_recovers_and_replays_native_generation(
                 == 1
             )
             signatures = [
-                part.thought_signature for part in parts if part.thought_signature
+                part.thought_signature
+                for part in parts
+                if part.thought_signature not in (None, b"")
             ]
             if case == "unsigned":
                 assert signatures == []

@@ -58,11 +58,13 @@ def test_provider_titles_link_to_websites_and_every_logo_loads(
             })),
         })),
     }))""")
-    assert snapshots
+    assert len(snapshots) > 0
     for card in snapshots:
         assert len(card["links"]) == 1, card
         link = card["links"][0]
-        assert link["href"] and link["href"].startswith("https://"), card
+        assert link["href"] not in (None, "") and link["href"].startswith("https://"), (
+            card
+        )
         assert link["target"] == "_blank", card
         assert link["rel"] == "noopener noreferrer", card
         assert len(link["logos"]) == 1, card

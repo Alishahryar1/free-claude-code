@@ -110,7 +110,7 @@ def assess_recovery(
     if not content_released:
         return (
             RecoveryAssessment(RecoveryAction.STOP, reason=source.unsafe_reason)
-            if source.unsafe_reason
+            if source.unsafe_reason not in (None, "")
             else RecoveryAssessment(
                 RecoveryAction.RESTART, reason="no_delivered_content"
             )
@@ -133,9 +133,9 @@ def assess_recovery(
         if source.structured_output
         else source.unsafe_reason or prefix.unsafe_reason
     )
-    if reason or not prefix.eligible:
+    if reason not in (None, "") or not prefix.eligible:
         return RecoveryAssessment(RecoveryAction.STOP, reason=reason or "unsafe_prefix")
-    if not (prefix.text or prefix.thinking):
+    if not (prefix.text != "" or prefix.thinking != ""):
         return RecoveryAssessment(RecoveryAction.STOP, reason="empty_prefix")
     if prefix.continuation is None:
         return RecoveryAssessment(RecoveryAction.STOP, reason="missing_native_prefix")

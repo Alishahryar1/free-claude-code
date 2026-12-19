@@ -54,7 +54,7 @@ class CodexPackets:
             "thread": {
                 "id": identity,
                 "source": {"subAgent": {"thread_spawn": {"parent_thread_id": parent}}}
-                if parent
+                if parent not in (None, "")
                 else "vscode",
             }
         }
@@ -347,7 +347,7 @@ class FakeConnection:
             complete=complete,
             raw={"id": item_id, "text": text},
         )
-        if self.thread_id:
+        if self.thread_id not in (None, ""):
             self.harness.histories[self.thread_id].append(item)
         await self.sink(
             HarnessEvent(

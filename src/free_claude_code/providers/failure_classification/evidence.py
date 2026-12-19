@@ -149,7 +149,7 @@ def error_text(exc: Exception) -> str:
             text: object = getattr(response, "text", None)
             if isinstance(text, str):
                 parts.append(text)
-    return " ".join(part for part in parts if part).lower()
+    return " ".join(part for part in parts if part != "").lower()
 
 
 def _status_from_body(body: object) -> int | None:

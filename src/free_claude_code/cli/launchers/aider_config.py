@@ -32,7 +32,7 @@ def build_aider_config(
 ) -> AiderConfig:
     """Project a non-empty FCC Messages catalog into Aider's file contracts."""
 
-    if not models:
+    if len(models) == 0:
         raise ValueError("Aider requires at least one routable FCC model")
     if _AIDER_API_KEY_ENV_PATTERN.fullmatch(api_key_env) is None:
         raise ValueError("invalid Aider proxy-auth environment variable name")

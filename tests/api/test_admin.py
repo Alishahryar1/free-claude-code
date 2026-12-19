@@ -2077,7 +2077,7 @@ def test_admin_ignores_retired_request_settings_and_preserves_saved_values(
             object_payload(field)["key"]
             for field in array_payload(response_object(response)["fields"])
         }
-        assert not fields.intersection(retired)
+        assert fields.isdisjoint(retired)
 
         response = post_config(
             client,
@@ -2090,7 +2090,7 @@ def test_admin_ignores_retired_request_settings_and_preserves_saved_values(
     values = dotenv_values_from_text(env_file.read_text(encoding="utf-8"))
     assert values["LOG_LEVEL"] == "DEBUG"
     if not already_saved:
-        assert not values.keys() & retired.keys()
+        assert values.keys().isdisjoint(retired)
     for key, value in saved.items():
         assert values[key] == value
         assert f"{key}=********" in string_payload(
@@ -2144,7 +2144,7 @@ def test_admin_restart_status_can_be_read_from_another_local_address(
     assert response.headers["Vary"] == "Origin"
     initial = response_object(response)
     assert initial["status"] == "running"
-    assert isinstance(initial["instance_id"], str) and initial["instance_id"]
+    assert isinstance(initial["instance_id"], str) and initial["instance_id"] != ""
     runtime_for_app(app).begin_shutdown()
     stopping = response_object(_local_client(app).get("/admin/api/status"))
     assert stopping["status"] == "stopping"

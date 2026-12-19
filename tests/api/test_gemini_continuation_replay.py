@@ -124,7 +124,7 @@ def test_recovered_signed_answer_replays_exact_history(
             )
             assert array_payload(value["contents"])[-2] == final_native
             event = native("FOLLOWUP_OK", True)
-        if thinking and (wire != "gemini" or thinking == "visible"):
+        if thinking not in (None, "") and (wire != "gemini" or thinking == "visible"):
             object_array(gemini_content(event)["parts"]).insert(
                 0, {"text": f"Reasoning step {n}.", "thought": True}
             )
@@ -144,7 +144,7 @@ def test_recovered_signed_answer_replays_exact_history(
         else {"role": "user", "content": "hello"}
     )
     path, request = body(wire, [initial])
-    if thinking:
+    if thinking not in (None, ""):
         if wire == "gemini":
             request["generationConfig"] = {
                 "thinkingConfig": {"includeThoughts": thinking == "visible"}
@@ -171,7 +171,7 @@ def test_recovered_signed_answer_replays_exact_history(
             if ambiguous
             else text == "The answer is 42."
         )
-        if thinking:
+        if thinking not in (None, ""):
             assert ("Reasoning step" in json.dumps(value)) == (thinking == "visible")
         _, request = followup_body(wire, initial, value)
         second = client.post(path, json=request)

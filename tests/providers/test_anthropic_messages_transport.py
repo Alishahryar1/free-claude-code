@@ -210,20 +210,27 @@ async def test_model_metadata_cannot_relax_declared_profile_cap(
             client,
             capabilities=MessagesModelCapabilities(max_output_tokens=profile_cap),
         )
-        assert [
-            frame
-            async for item in transport.stream_responses(
-                OpenAIResponsesRequest(
-                    model="native", input="hi", max_output_tokens=8192
-                ),
-                provider_call(
-                    "native",
-                    model_info=ProviderModelInfo("native", max_output_tokens=model_cap),
-                ),
-                endpoint_context=Endpoint(),
+        assert (
+            len(
+                [
+                    frame
+                    async for item in transport.stream_responses(
+                        OpenAIResponsesRequest(
+                            model="native", input="hi", max_output_tokens=8192
+                        ),
+                        provider_call(
+                            "native",
+                            model_info=ProviderModelInfo(
+                                "native", max_output_tokens=model_cap
+                            ),
+                        ),
+                        endpoint_context=Endpoint(),
+                    )
+                    for frame in item.frames
+                ]
             )
-            for frame in item.frames
-        ]
+            > 0
+        )
     assert bodies[0]["max_tokens"] == expected
 
 
@@ -288,11 +295,15 @@ async def test_unauthorized_refresh_uses_same_budget_and_closes_before_next_requ
     wires: list[Wire] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if wires:
+        if len(wires) > 0:
             assert wires[0].closed
             assert request.headers["Authorization"] == "Bearer fresh"
         wire = Wire(
-            [b'{"error":"expired"}' if not wires else messages_sse(*messages_events())]
+            [
+                b'{"error":"expired"}'
+                if len(wires) == 0
+                else messages_sse(*messages_events())
+            ]
         )
         wires.append(wire)
         return httpx.Response(
@@ -302,13 +313,18 @@ async def test_unauthorized_refresh_uses_same_budget_and_closes_before_next_requ
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert [
-            frame
-            async for packet in messages_stream(
-                messages_transport(client), endpoint, responses=True
+        assert (
+            len(
+                [
+                    frame
+                    async for packet in messages_stream(
+                        messages_transport(client), endpoint, responses=True
+                    )
+                    for frame in packet.frames
+                ]
             )
-            for frame in packet.frames
-        ]
+            > 0
+        )
     assert endpoint.refreshes == [False, True] and all(wire.closed for wire in wires)
 
 

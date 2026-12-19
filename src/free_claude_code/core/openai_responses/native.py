@@ -58,7 +58,7 @@ def build_native_responses_request(
         reasoning_config.pop("effort", None)
         for key, value in responses_reasoning_config(reasoning).items():
             reasoning_config.setdefault(key, value)
-        if reasoning_config:
+        if len(reasoning_config) > 0:
             body["reasoning"] = reasoning_config
         else:
             body.pop("reasoning", None)
@@ -114,7 +114,7 @@ class NativeResponsesRelay:
                     response[field] = int(timestamp)
             self._response = cast(JsonObject, deepcopy(response))
             response_id = response.get("id")
-            if isinstance(response_id, str) and response_id:
+            if isinstance(response_id, str) and response_id != "":
                 self._response_id = response_id
         data["sequence_number"] = self._next_sequence_number
         self._next_sequence_number += 1

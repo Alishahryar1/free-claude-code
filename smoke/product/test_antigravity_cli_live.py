@@ -57,10 +57,10 @@ def _reply(
                     for index, path in enumerate(calls)
                 ]
             }
-            if calls
+            if len(calls) > 0
             else {"content": _MARKER}
         )
-        return chat_response(deltas, finish="tool_calls" if calls else "stop")
+        return chat_response(deltas, finish="tool_calls" if len(calls) > 0 else "stop")
     if wire == "openai_responses":
         output: list[JsonObject] = (
             [
@@ -85,7 +85,7 @@ def _reply(
                 }
                 for index, path in enumerate(calls)
             ]
-            if calls
+            if len(calls) > 0
             else [
                 {
                     "type": "message",
@@ -135,7 +135,7 @@ def _reply(
             }
             for index, path in enumerate(calls)
         ]
-        if calls
+        if len(calls) > 0
         else [{"type": "text", "text": _MARKER}]
     )
     events: list[JsonObject] = [
@@ -162,7 +162,7 @@ def _reply(
         [
             {
                 "type": "message_delta",
-                "delta": {"stop_reason": "tool_use" if calls else "end_turn"},
+                "delta": {"stop_reason": "tool_use" if len(calls) > 0 else "end_turn"},
                 "usage": {"output_tokens": 5},
             },
             {"type": "message_stop"},
@@ -389,7 +389,7 @@ def test_native_launcher_session_tools_and_resume(
             if path.endswith(":streamGenerateContent")
         )
         assert list(home.rglob("antigravity-settings.json")) == []
-        assert list((home / ".gemini/antigravity-cli").rglob("*.db")), (
+        assert len(list((home / ".gemini/antigravity-cli").rglob("*.db"))) > 0, (
             "Native history must survive session-only setup"
         )
     finally:

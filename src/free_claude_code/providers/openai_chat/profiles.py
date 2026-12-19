@@ -136,7 +136,7 @@ class OpenAIChatProfile:
     def native_reasoning_delta(self, delta: object) -> tuple[str, str | None]:
         """Return the selected value together with its actual upstream field."""
         value = wire_field(delta, self.reasoning_delta_field)
-        if isinstance(value, str) and value:
+        if isinstance(value, str) and value != "":
             return self.reasoning_delta_field, value
         fallback = self.reasoning_delta_fallback_field
         if fallback is None:
@@ -192,7 +192,7 @@ def _merge_allowed_cohere_extra_body(body: JsonObject, extra_body: JsonValue) ->
     unsupported = sorted(
         key for key in extra_body if key not in _COHERE_EXTRA_BODY_KEYS
     )
-    if unsupported:
+    if len(unsupported) > 0:
         raise InvalidRequestError(
             "Cohere extra_body supports only these keys: "
             f"{sorted(_COHERE_EXTRA_BODY_KEYS)}. Unsupported: {unsupported}"

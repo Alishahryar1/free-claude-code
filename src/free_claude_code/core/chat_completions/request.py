@@ -40,7 +40,7 @@ class ChatRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_messages(self) -> Self:
-        if not self.model.strip():
+        if self.model.strip() == "":
             raise ValueError("model must not be blank")
         if self.stream_options is not None and (
             "include_usage" in self.stream_options
@@ -53,7 +53,7 @@ class ChatRequest(BaseModel):
             if kind in {"function", "custom"} and (
                 not isinstance(declaration, dict)
                 or not isinstance(name := declaration.get("name"), str)
-                or not name.strip()
+                or name.strip() == ""
             ):
                 raise ValueError("Tool declarations require a name")
         choice = self.tool_choice
@@ -72,7 +72,7 @@ class ChatRequest(BaseModel):
             elif (
                 not isinstance(chosen, dict)
                 or not isinstance(chosen.get("name"), str)
-                or not chosen["name"]
+                or chosen["name"] == ""
             ):
                 raise ValueError("Named tool_choice requires a tool name")
         if (
@@ -120,7 +120,7 @@ class ChatRequest(BaseModel):
                 if (
                     not isinstance(call, dict)
                     or not isinstance(call.get("id"), str)
-                    or not call["id"]
+                    or call["id"] == ""
                 ):
                     raise ValueError("Tool calls require an ID")
                 kind = call.get("type")
@@ -128,7 +128,7 @@ class ChatRequest(BaseModel):
                 if kind in {"function", "custom"} and (
                     not isinstance(function, dict)
                     or not isinstance(function.get("name"), str)
-                    or not function["name"]
+                    or function["name"] == ""
                     or not isinstance(
                         function.get("arguments" if kind == "function" else "input"),
                         str,
@@ -175,7 +175,9 @@ def translated_body(request: ChatRequest, *, supported: set[str]) -> JsonObject:
         for key, value in body.items()
         if key not in common | supported | OPENAI_REQUEST_HINTS and value is not None
     ]
-    if set(request.stream_options or {}) - {"include_usage"}:
+    if request.stream_options is not None and not {"include_usage"}.issuperset(
+        request.stream_options
+    ):
         unsupported.append("stream_options")
     if (
         isinstance(request.tool_choice, dict)
@@ -184,7 +186,7 @@ def translated_body(request: ChatRequest, *, supported: set[str]) -> JsonObject:
         unsupported.append("tool_choice")
     if body.get("n") not in (None, 1):
         unsupported.append("n")
-    if unsupported:
+    if len(unsupported) > 0:
         raise ChatConversionError(
             f"This destination cannot represent Chat fields: {', '.join(sorted(unsupported))}"
         )
@@ -223,7 +225,7 @@ def function_calls(message: JsonObject) -> list[JsonObject]:
             raise ChatConversionError("Only named function tool calls are supported")
         # The Chat SDK retains the stream position on completed calls. Only
         # the call ID links a result to its request.
-        if set(call) - {"id", "type", "function", "index"}:
+        if not {"id", "type", "function", "index"}.issuperset(call):
             raise ChatConversionError("Unsupported tool call metadata")
         if "index" in call and (type(call["index"]) is not int or call["index"] < 0):
             raise ChatConversionError("Unsupported tool call metadata")
@@ -252,7 +254,7 @@ def validate_message_fields(message: JsonObject) -> None:
         "reasoning_details",
         "refusal",
     }
-    if unsupported:
+    if len(unsupported) > 0:
         raise ChatConversionError(
             f"Unsupported Chat message fields: {sorted(unsupported)}"
         )
@@ -289,7 +291,7 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
     readable: list[tuple[JsonValue, str, bool]] = [
         (None, text, False)
         for key in ("reasoning_content", "reasoning")
-        if isinstance(text := message.get(key), str) and text
+        if isinstance(text := message.get(key), str) and text != ""
     ]
     carriers: list[JsonObject] = []
     previous: tuple[str, int] | None = None
@@ -333,7 +335,7 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
                     if owner == source and kind == summary
                 )
                 original = "".join(text for text, kind in native if kind == summary)
-                if echoed and echoed != original:
+                if echoed != "" and echoed != original:
                     raise ChatConversionError(
                         "Readable reasoning changed its protected replay record"
                     )
@@ -375,7 +377,7 @@ def _tools(body: JsonObject) -> list[JsonObject]:
         function = tool.get("function")
         if tool.get("type") != "function" or not isinstance(function, dict):
             raise ChatConversionError("Only function tools can be translated")
-        if set(function) - {"name", "description", "parameters", "strict"}:
+        if not {"name", "description", "parameters", "strict"}.issuperset(function):
             raise ChatConversionError("Unsupported function declaration fields")
         result.append(function)
     return result
@@ -437,7 +439,7 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
                 }
                 for call in function_calls(message)
             )
-        if messages and messages[-1]["role"] == role:
+        if len(messages) > 0 and messages[-1]["role"] == role:
             json_array(messages[-1]["content"]).extend(parts)
         else:
             messages.append({"role": role, "content": parts})
@@ -446,7 +448,7 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
         "messages": messages,
         "stream": True,
     }
-    if system:
+    if len(system) > 0:
         result["system"] = system
     for key in ("temperature", "top_p"):
         if body.get(key) is not None:
@@ -458,7 +460,7 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
         result["stop_sequences"] = (
             [body["stop"]] if isinstance(body["stop"], str) else body["stop"]
         )
-    if tools := _tools(body):
+    if len(tools := _tools(body)) > 0:
         result["tools"] = [
             {
                 "name": tool["name"],
@@ -563,7 +565,7 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
         parts = _responses_content(message.get("content"), role=role)
         if message.get("refusal"):
             parts.append({"type": "refusal", "refusal": message["refusal"]})
-        if parts:
+        if len(parts) > 0:
             items.append({"role": role, "content": parts})
         items.extend(
             {
@@ -594,7 +596,7 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
             result[key] = body[key]
     if limit := body.get("max_completion_tokens") or body.get("max_tokens"):
         result["max_output_tokens"] = limit
-    if tools := _tools(body):
+    if len(tools := _tools(body)) > 0:
         # Responses defaults to strict normalization; Chat defaults to non-strict.
         result["tools"] = [
             {

@@ -38,7 +38,7 @@ def model_infos_from_ids(
     return frozenset(
         _ProviderModelInfo(model_id=model_id, supports_thinking=supports_thinking)
         for model_id in model_ids
-        if model_id.strip()
+        if model_id.strip() != ""
     )
 
 
@@ -75,7 +75,7 @@ def extract_openai_model_infos(
         collection_field=collection_field,
     ):
         model_id = wire_field(item, id_field)
-        if not isinstance(model_id, str) or not model_id.strip():
+        if not isinstance(model_id, str) or model_id.strip() == "":
             raise _malformed(
                 provider_name,
                 f"expected every {item_location} item to include {id_field}",
@@ -88,7 +88,7 @@ def extract_openai_model_infos(
                 for allowed in allowed_values
                 if type(path_value) is type(allowed)
             )
-            if path_value is _MISSING or not matching_types:
+            if path_value is _MISSING or len(matching_types) == 0:
                 expected_types = "/".join(
                     dict.fromkeys(_scalar_type_name(value) for value in allowed_values)
                 )
@@ -117,7 +117,7 @@ def extract_openai_model_infos(
                 missing_sequence_field = True
                 continue
             if not is_wire_sequence(values) or any(
-                not isinstance(value, str) or not value.strip() for value in values
+                not isinstance(value, str) or value.strip() == "" for value in values
             ):
                 raise _malformed(
                     provider_name,
@@ -136,7 +136,7 @@ def extract_openai_model_infos(
                 # Absent or null metadata proves nothing: keep the item listed.
                 continue
             if not is_wire_sequence(values) or any(
-                not isinstance(value, str) or not value.strip() for value in values
+                not isinstance(value, str) or value.strip() == "" for value in values
             ):
                 raise _malformed(
                     provider_name,
@@ -209,7 +209,7 @@ def extract_openai_model_infos(
                     f"{aliases_field} array",
                 )
             for alias in aliases:
-                if not isinstance(alias, str) or not alias.strip():
+                if not isinstance(alias, str) or alias.strip() == "":
                     raise _malformed(
                         provider_name,
                         f"expected every {aliases_field} item to be a model id",
@@ -219,7 +219,7 @@ def extract_openai_model_infos(
                     replace(model_info, model_id=alias),
                 )
 
-    if not model_infos:
+    if len(model_infos) == 0:
         raise _malformed(provider_name, "response did not include any model ids")
     return frozenset(model_infos.values())
 
@@ -233,7 +233,7 @@ def extract_tool_capable_model_infos(
     model_infos: set[_ProviderModelInfo] = set()
     for item in data:
         model_id = wire_field(item, "id")
-        if not isinstance(model_id, str) or not model_id.strip():
+        if not isinstance(model_id, str) or model_id.strip() == "":
             raise _malformed(provider_name, "expected every data item to include id")
 
         supported_parameters = wire_field(item, "supported_parameters")
@@ -400,7 +400,7 @@ def _optional_string_sequence(value: object) -> tuple[str, ...] | None:
         return None
     strings: list[str] = []
     for item in value:
-        if not isinstance(item, str) or not item.strip():
+        if not isinstance(item, str) or item.strip() == "":
             return None
         strings.append(item)
     return tuple(strings)
@@ -444,7 +444,7 @@ def live_provider_context_window_consensus(item: object) -> int | None:
         if limit is None:
             return None
         live_limits.append(limit)
-    if not live_limits or len(set(live_limits)) != 1:
+    if len(live_limits) == 0 or len(set(live_limits)) != 1:
         return None
     return live_limits[0]
 
@@ -466,7 +466,7 @@ def _input_modalities(
 ) -> frozenset[ModelInputModality] | None:
     if sequence_path is not None:
         return optional_input_modalities(_path(item, sequence_path))
-    if not boolean_paths:
+    if len(boolean_paths) == 0:
         return fixed
 
     modalities = set(fixed or ())

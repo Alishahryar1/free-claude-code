@@ -36,7 +36,7 @@ def test_fresh_launch_uses_temporary_settings(launch_capture: LaunchCapture) -> 
 
     launch_capture.on_start = inspect
     launch("agy", ["--print", "hello"])
-    assert files and all(not path.exists() for path in files)
+    assert len(files) > 0 and all(not path.exists() for path in files)
 
 
 @pytest.mark.parametrize(

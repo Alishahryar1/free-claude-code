@@ -70,7 +70,8 @@ def build_managed_claude_invocation(
     )
     resume_session_id = (
         request.session_id
-        if request.session_id and not request.session_id.startswith("pending_")
+        if request.session_id not in (None, "")
+        and not request.session_id.startswith("pending_")
         else None
     )
     return ManagedClaudeInvocation(
@@ -123,7 +124,7 @@ def build_managed_claude_command(
 ) -> list[str]:
     """Return the Claude Code stream-json command for a managed task."""
 
-    if session_id and not session_id.startswith("pending_"):
+    if session_id not in (None, "") and not session_id.startswith("pending_"):
         cmd = [
             claude_bin,
             "--resume",
@@ -186,7 +187,7 @@ def parse_managed_claude_stdout_line(
 
     if not state.session_id_extracted:
         extracted_id = extract_managed_claude_session_id(event)
-        if extracted_id:
+        if extracted_id not in (None, ""):
             state.session_id_extracted = True
             logger.info("Extracted session ID: {}", extracted_id)
             yield {"type": "session_info", "session_id": extracted_id}
@@ -200,18 +201,18 @@ def extract_managed_claude_session_id(event: JsonValue) -> str | None:
     if not isinstance(event, dict):
         return None
 
-    if session_id := _string_value(event.get("session_id")):
+    if (session_id := _string_value(event.get("session_id"))) not in (None, ""):
         return session_id
-    if session_id := _string_value(event.get("sessionId")):
+    if (session_id := _string_value(event.get("sessionId"))) not in (None, ""):
         return session_id
 
     for key in ("init", "system", "result", "metadata"):
         nested = event.get(key)
         if not isinstance(nested, dict):
             continue
-        if session_id := _string_value(nested.get("session_id")):
+        if (session_id := _string_value(nested.get("session_id"))) not in (None, ""):
             return session_id
-        if session_id := _string_value(nested.get("sessionId")):
+        if (session_id := _string_value(nested.get("sessionId"))) not in (None, ""):
             return session_id
 
     conversation = event.get("conversation")

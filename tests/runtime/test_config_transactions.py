@@ -17,6 +17,7 @@ from free_claude_code.providers.credential_validation import CredentialCheck
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.assertions import cancel_and_assert_cancelled
 from tests.runtime.test_application_runtime import TrackingFactory, _prepared, _settings
 
 
@@ -213,8 +214,10 @@ async def test_cancelled_commit_settles_before_shutdown(
             await asyncio.wait_for(apply, 5)
         if fail:
             assert isinstance(error.value.__cause__, OSError)
-        assert manager.current_generation_id == (2 if not pending and not fail else 1)
-        assert restart.call_count == (1 if pending and not fail else 0)
+        assert manager.current_generation_id == (
+            2 if len(pending) == 0 and not fail else 1
+        )
+        assert restart.call_count == (1 if len(pending) > 0 and not fail else 0)
         assert await asyncio.wait_for(close, 5)
         with pytest.raises(ApplicationUnavailableError):
             await runtime.apply_admin_config({})
@@ -308,13 +311,24 @@ async def test_cancellation_waiting_for_replacement_does_not_persist(
         "free_claude_code.runtime.application.check_credentials",
         AsyncMock(return_value=()),
     ):
-        async with manager._replace_lock:
-            apply = asyncio.create_task(runtime.apply_admin_config({}))
-            while not manager._replace_lock._waiters:
-                await asyncio.sleep(0)
-            apply.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(apply, 5)
+        committing = asyncio.Event()
+
+        async def hold_commit() -> None:
+            committing.set()
+            await asyncio.Event().wait()
+
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            holder = group.create_task(
+                manager.replace(manager.current_settings(), commit=hold_commit)
+            )
+            await committing.wait()
+            replace = AsyncMock(wraps=manager.replace)
+            with patch.object(manager, "replace", replace):
+                apply = group.create_task(runtime.apply_admin_config({}))
+                while replace.await_count == 0:
+                    await asyncio.sleep(0)
+                await cancel_and_assert_cancelled(apply)
+            await cancel_and_assert_cancelled(holder)
         configuration.commit.assert_not_awaited()
         assert manager.current_generation_id == 1
     await runtime.close()

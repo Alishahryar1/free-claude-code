@@ -130,7 +130,7 @@ def test_messages_suffix_accepts_summary_only_and_incomplete_text(
         for message in object_array(first["messages"])
         if message["role"] == "assistant"
     ]
-    expected = [text for text in parts or [] if text]
+    expected = [text for text in parts or [] if text != ""]
     assert assistant == [
         {
             "role": "assistant",

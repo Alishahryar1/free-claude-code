@@ -949,14 +949,19 @@ async def test_candidate_requests_are_isolated_from_provider_mutation() -> None:
         AsyncMock(side_effect=resolve_provider),
     )
 
-    assert [
-        chunk
-        async for chunk in executor.stream_messages(
-            routed,
-            raw_log_payload=dict,
-            request_id="req_isolated",
+    assert (
+        len(
+            [
+                chunk
+                async for chunk in executor.stream_messages(
+                    routed,
+                    raw_log_payload=dict,
+                    request_id="req_isolated",
+                )
+            ]
         )
-    ]
+        > 0
+    )
     fallback_request = fallback.stream_calls[0]["request"]
     assert isinstance(fallback_request, MessagesRequest)
     assert fallback_request.messages[0].content == "hello"
@@ -1161,7 +1166,7 @@ async def test_empty_chunks_allow_caller_cancellation() -> None:
         task = asyncio.ensure_future(anext(stream))
         await asyncio.sleep(0)
         assert not task.done()
-        assert provider.stream_calls
+        assert len(provider.stream_calls) > 0
         await cancel_and_assert_cancelled(task)
     assert provider.stream_close_calls == 1
 

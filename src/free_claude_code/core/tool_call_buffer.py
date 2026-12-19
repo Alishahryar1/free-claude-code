@@ -110,7 +110,7 @@ class OrderedToolCallBuffer[T]:
             self.discard(key)
 
     def drain(self) -> Iterator[T]:
-        while self._queue and self._queue[0].ready:
+        while len(self._queue) > 0 and self._queue[0].ready:
             slot = self._queue.popleft()
             self.budget.release(slot.size, slot.records)
             if not slot.discarded:

@@ -33,7 +33,7 @@ pytestmark = [pytest.mark.live, pytest.mark.smoke_target("providers")]
 
 def test_provider_matrix_presence_e2e(smoke_config: SmokeConfig) -> None:
     models = ProviderMatrixDriver(smoke_config).provider_smoke_models()
-    assert models or smoke_config.provider_matrix == frozenset()
+    assert len(models) > 0 or smoke_config.provider_matrix == frozenset()
 
 
 def test_model_mapping_matrix_e2e(smoke_config: SmokeConfig) -> None:
@@ -47,8 +47,8 @@ def test_model_mapping_matrix_e2e(smoke_config: SmokeConfig) -> None:
         "MODEL_HAIKU",
     }
     for model in models:
-        assert model.provider
-        assert model.model_name
+        assert model.provider != ""
+        assert model.model_name != ""
 
 
 def test_provider_text_multiturn_e2e(
@@ -285,7 +285,7 @@ def test_openrouter_native_e2e(smoke_config: SmokeConfig) -> None:
         for model in ProviderMatrixDriver(smoke_config).provider_smoke_models()
         if model.provider == "open_router"
     ]
-    if not models:
+    if len(models) == 0:
         pytest.skip("missing_env: open_router is not configured")
 
     provider_model = models[0]
@@ -336,7 +336,7 @@ def _assert_provider_product_stream(events: list[SSEEvent]) -> None:
 def _tool_use_blocks_or_skip(events: list[SSEEvent], message: str) -> list[JsonObject]:
     skip_if_upstream_unavailable_events(events)
     blocks = tool_use_blocks(events)
-    assert blocks, message
+    assert len(blocks) > 0, message
     return blocks
 
 
@@ -715,7 +715,7 @@ def _server_for_provider(
 def _openai_auth_headers(smoke_config: SmokeConfig) -> dict[str, str]:
     headers = {"content-type": "application/json"}
     token = smoke_config.settings.proxy_auth_token
-    if token:
+    if token != "":
         headers["authorization"] = f"Bearer {token}"
     return conversation_headers(headers)
 

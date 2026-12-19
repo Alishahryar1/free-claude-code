@@ -86,7 +86,7 @@ async def _probe(level: str, raw: bool) -> None:
                     request_id="req_lazy",
                 )
             ]
-            assert output
+            assert len(output) > 0
         routed = _routed_request()
         handler = token_count.TokenCountHandler(
             Settings(),

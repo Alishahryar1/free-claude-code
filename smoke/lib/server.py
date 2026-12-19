@@ -59,7 +59,7 @@ def start_server(
             "PYTHONUNBUFFERED": "1",
         }
     )
-    if env_overrides:
+    if env_overrides is not None and len(env_overrides) > 0:
         env.update(env_overrides)
 
     cmd = command or cmd_fcc_server()

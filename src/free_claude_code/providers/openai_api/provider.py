@@ -84,7 +84,7 @@ class OpenAIAPIProvider(BaseProvider):
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         super().__init__(config, history_cache=history_cache)
-        if not config.api_key:
+        if config.api_key in (None, ""):
             raise ValueError("OpenAI API requires an API key")
         timeout = httpx2.Timeout(
             config.http_read_timeout,
@@ -93,7 +93,7 @@ class OpenAIAPIProvider(BaseProvider):
         )
         if transport is not None:
             http_client = httpx2.AsyncClient(transport=transport, timeout=timeout)
-        elif config.proxy:
+        elif config.proxy not in (None, ""):
             http_client = DefaultAsyncHttpx2Client(proxy=config.proxy, timeout=timeout)
         else:
             http_client = None

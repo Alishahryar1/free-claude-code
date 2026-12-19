@@ -117,7 +117,7 @@ def write_text(path: Path, content: str, *, private: bool = False) -> bool:
 def yaml_text(document: CommentedMap | CommentedSeq) -> str:
     # ruamel's flow emitter cannot round-trip a commented empty root sequence.
     # Both styles spell an empty sequence as []; block style retains its comment.
-    if isinstance(document, CommentedSeq) and not document:
+    if isinstance(document, CommentedSeq) and len(document) == 0:
         document.fa.set_block_style()
     stream = io.StringIO()
     yaml_parser().dump(document, stream)

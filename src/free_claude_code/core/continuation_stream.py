@@ -91,7 +91,7 @@ class ContinuationStream:
             self.delivered.wire_api == "responses"
             and payload.get("type")
             not in ("response.failed", "response.error", "error")
-            and responses_text_constraint(payload)
+            and responses_text_constraint(payload) not in (None, "")
         ):
             raise ExecutionFailure(
                 kind=FailureKind.UPSTREAM,

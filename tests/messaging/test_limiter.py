@@ -310,7 +310,7 @@ class TestMessagingRateLimiter:
         assert all(isinstance(result, asyncio.CancelledError) for result in results)
         assert limiter._background_tasks == set()
         assert limiter._queue_map == {}
-        assert not limiter._queue_list
+        assert len(limiter._queue_list) == 0
 
     @pytest.mark.asyncio
     async def test_enqueue_cannot_enter_after_shutdown_begins(
@@ -403,7 +403,7 @@ class TestMessagingRateLimiter:
 
         assert all(isinstance(result, asyncio.CancelledError) for result in results)
         assert limiter._queue_map == {}
-        assert not limiter._queue_list
+        assert len(limiter._queue_list) == 0
         assert limiter._worker_task is None
 
     @pytest.mark.asyncio

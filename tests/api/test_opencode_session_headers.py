@@ -54,7 +54,7 @@ async def wire_client(
         requests.append(request)
         if handler is not None:
             return await handler(request)
-        if not request.headers.get("x-opencode-session"):
+        if request.headers.get("x-opencode-session") in (None, ""):
             return httpx2.Response(
                 400,
                 json={

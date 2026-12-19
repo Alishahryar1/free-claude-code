@@ -98,7 +98,7 @@ class _ProviderGeneration:
 
     def __post_init__(self) -> None:
         for definition in self.settings.custom_providers:
-            if definition.model_ids:
+            if len(definition.model_ids) > 0:
                 self.cache.cache_model_infos(
                     definition.provider_id, model_infos_from_ids(definition.model_ids)
                 )
@@ -317,7 +317,7 @@ class ProviderRuntimeManager:
         self, generation: _ProviderGeneration, provider_id: str
     ) -> ProviderModelRefreshResult:
         definition = generation.settings.custom_provider(provider_id)
-        if definition is not None and definition.model_ids:
+        if definition is not None and len(definition.model_ids) > 0:
             generation.initialized.add(provider_id)
             return ProviderModelRefreshResult(refreshed_provider_ids=(provider_id,))
         try:
@@ -556,10 +556,10 @@ class ProviderRuntimeManager:
             else:
                 result = task.result()
                 message = result.failure_messages.get(provider_id)
-                state = "failed" if result.failed_provider_ids else "ready"
+                state = "failed" if len(result.failed_provider_ids) > 0 else "ready"
                 if is_optional_local_failure(generation.settings, provider_id, message):
                     state = "unavailable"
-                elif message:
+                elif message not in (None, ""):
                     errors[provider_id] = message
             providers[provider_id] = state
         return {

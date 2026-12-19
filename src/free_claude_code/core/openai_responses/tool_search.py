@@ -45,7 +45,7 @@ def resolve_client_search_history(items: JsonValue) -> ClientSearchHistory:
         call_id, execution = item.get("call_id"), item.get("execution")
         if (
             not isinstance(call_id, str)
-            or not call_id
+            or call_id == ""
             or execution not in ("client", "server")
         ):
             continue
@@ -61,12 +61,12 @@ def resolve_client_search_history(items: JsonValue) -> ClientSearchHistory:
     for index, item in searches.items():
         execution = item.get("execution")
         call_id = item.get("call_id")
-        if execution is None and isinstance(call_id, str) and call_id:
+        if execution is None and isinstance(call_id, str) and call_id != "":
             execution = executions.get(call_id)
         if execution != "client":
             continue
         if item.get("type") == "tool_search_call":
-            if isinstance(call_id, str) and call_id:
+            if isinstance(call_id, str) and call_id != "":
                 latest_calls[call_id] = index
             if is_unfinished_search_call(item):
                 omitted_items.add(index)

@@ -172,7 +172,7 @@ def parse_open_code_catalog(
         )
         routes[selector_id] = route
 
-    if not routes:
+    if len(routes) == 0:
         raise _catalog_error(provider_name, "no active or beta models")
     model_infos = frozenset(route.model_info for route in routes.values())
     return OpenCodeCatalogSnapshot(
@@ -294,7 +294,7 @@ def _required_string(
     provider_name: str,
     location: str,
 ) -> str:
-    if isinstance(value, str) and (normalized := value.strip()):
+    if isinstance(value, str) and ((normalized := value.strip()) != ""):
         return normalized
     raise _catalog_error(provider_name, f"expected non-empty {location}")
 

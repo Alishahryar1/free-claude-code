@@ -47,7 +47,7 @@ def json_array[T](value: JsonTree[T]) -> list[JsonTree[T]]:
 def normalize_empty_array_field(payload: JsonObject, key: str) -> None:
     """Canonicalize empty provider placeholders in a known array field."""
     value = payload.get(key)
-    if isinstance(value, (dict, str)) and not value:
+    if isinstance(value, (dict, str)) and len(value) == 0:
         empty: list[JsonValue] = []
         payload[key] = empty
 

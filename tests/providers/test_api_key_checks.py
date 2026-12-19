@@ -146,5 +146,5 @@ async def test_cancelled_batch_closes_every_active_probe(
     )
     await asyncio.wait_for(started.wait(), 1)
     await cancel_and_assert_cancelled(task)
-    assert clients and len(clients) <= validation.MAX_CONCURRENCY
+    assert len(clients) > 0 and len(clients) <= validation.MAX_CONCURRENCY
     assert all(client.is_closed for client in clients)

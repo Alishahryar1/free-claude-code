@@ -24,7 +24,7 @@ if os.name == "nt":
 else:
 
     @pytest.fixture
-    def agy_harness(posix_harness: PosixHarness):
+    def agy_harness(posix_harness: PosixHarness) -> PosixHarness:
         return posix_harness
 
 

@@ -71,7 +71,7 @@ class MessagingTurnIntake:
 
         reply_target: ReplyTarget | None = None
 
-        if incoming.is_reply() and incoming.reply_to_message_id:
+        if incoming.is_reply() and incoming.reply_to_message_id not in (None, ""):
             reply_id = incoming.reply_to_message_id
             reply_target = await self._resolve_reply(incoming.scope, reply_id)
             if reply_target is not None:
@@ -81,7 +81,7 @@ class MessagingTurnIntake:
 
         node_id = incoming.message_id
         status_text = self._get_initial_status(reply_target)
-        if incoming.status_message_id:
+        if incoming.status_message_id not in (None, ""):
             status_msg_id = incoming.status_message_id
             await self.outbound.queue_edit_message(
                 incoming.chat_id,
@@ -134,7 +134,7 @@ class MessagingTurnIntake:
             )
             return
 
-        if decision.position is not None and status_msg_id:
+        if decision.position is not None and status_msg_id != "":
             trace_event(
                 stage="routing",
                 event="turn.queued",

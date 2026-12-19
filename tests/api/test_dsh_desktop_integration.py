@@ -59,7 +59,7 @@ def test_configure_status_disconnect_hide_credentials(client: TestClient) -> Non
 @pytest.mark.parametrize("action", ["", "/connect", "/disconnect", "/refresh"])
 def test_routes_reject_foreign_origins(client: TestClient, action: str) -> None:
     response = client.request(
-        "POST" if action else "GET",
+        "POST" if action != "" else "GET",
         ROOT + action,
         headers={"Origin": "https://evil.test"},
     )

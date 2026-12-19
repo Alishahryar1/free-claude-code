@@ -69,7 +69,7 @@ async def test_read_waits_for_storage_lock_without_blocking_event_loop() -> None
         reader = asyncio.create_task(service.admin_values())
         done, _ = await asyncio.wait({reader}, timeout=0.1)
     try:
-        assert not done
+        assert len(done) == 0
     finally:
         await asyncio.wait_for(reader, 5)
 

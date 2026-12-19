@@ -273,7 +273,7 @@ async def test_connection_recovery_before_output_closes_failed_response(
 
     p = provider(callback)
     try:
-        assert await collect(p, native_body(streaming))
+        assert len(await collect(p, native_body(streaming))) > 0
         assert first.closed and second.closed
     finally:
         await p.cleanup()
@@ -308,7 +308,7 @@ async def test_connect_timeout_before_acceptance_uses_admission_retry(
 
     p = provider(handle)
     try:
-        assert await collect(p, native_body(streaming))
+        assert len(await collect(p, native_body(streaming))) > 0
         assert calls == 2
         assert success.closed
     finally:
@@ -409,7 +409,7 @@ async def test_early_consumer_exit_releases_admission_and_response() -> None:
         assert isinstance(stream, AsyncCloseable)
         await stream.aclose()
         assert wire.closed
-        assert await collect(p, native_body(True))
+        assert len(await collect(p, native_body(True))) > 0
     finally:
         await p.cleanup()
 

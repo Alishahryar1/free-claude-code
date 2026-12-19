@@ -121,12 +121,12 @@ class Publisher:
         previous = None
         for sha in history[history.index(target) + 1 :]:
             names = [name for name, commit in tags.items() if commit == sha]
-            if names:
+            if len(names) > 0:
                 if len(names) != 1:
                     raise ValueError(f"Ambiguous release tags at {sha}")
                 previous = names[0]
                 break
-            if release_paths(changed_paths(f"{sha}^", sha)):
+            if len(release_paths(changed_paths(f"{sha}^", sha))) > 0:
                 raise ValueError(
                     f"Earlier release {sha} is unfinished; retry its post-merge run"
                 )
@@ -186,7 +186,7 @@ class Publisher:
             dist.mkdir()
             command(["git", "worktree", "add", "--detach", str(source), target])
             try:
-                if command(["git", "status", "--porcelain"], cwd=source).strip():
+                if command(["git", "status", "--porcelain"], cwd=source).strip() != "":
                     raise ValueError("Release source must be clean")
                 self.stage(tag, release["id"], version, source, dist)
                 command(

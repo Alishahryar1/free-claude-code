@@ -81,7 +81,7 @@ class TranscriptionService:
         result = pipe(audio, generate_kwargs={"language": "en", "task": "transcribe"})
         text = result.get("text", "") or ""
         if isinstance(text, list):
-            text = " ".join(text) if text else ""
+            text = " ".join(text) if len(text) > 0 else ""
         result_text = text.strip()
         logger.debug("Local transcription: {} chars", len(result_text))
         return result_text or "(no speech detected)"

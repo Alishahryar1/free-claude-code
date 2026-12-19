@@ -131,7 +131,7 @@ def test_accounting_does_not_hide_late_content_or_contradictions(
     )
     with pytest.raises(ExecutionFailure):
         buffer.feed(invalid)
-    assert frames(buffer.feed(terminal(choice=1)))
+    assert len(frames(buffer.feed(terminal(choice=1)))) > 0
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -233,4 +233,4 @@ def test_duplicate_choice_index_is_rejected_before_first_completion(
     )
     with pytest.raises(ExecutionFailure):
         buffer.feed(invalid)
-    assert frames(buffer.feed(terminal()))
+    assert len(frames(buffer.feed(terminal()))) > 0

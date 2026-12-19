@@ -160,7 +160,7 @@ class GatedBody(httpx2.AsyncByteStream):
 
     @override
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        if self.prefix:
+        if self.prefix != b"":
             yield self.prefix
         self.started.set()
         await self.release.wait()
@@ -801,7 +801,9 @@ async def test_metadata_http_policy_preserves_the_generation_client(
         if request.url.path.endswith("/api/v0/models"):
             return httpx2.Response(
                 200,
-                headers={"content-type": content_type} if content_type else {},
+                headers={"content-type": content_type}
+                if content_type not in (None, "")
+                else {},
                 content=b'{"data": [{"state": "loaded", "loaded_context_length": 4096}]}',
             )
         return completion_response()
@@ -820,11 +822,11 @@ async def test_metadata_http_policy_preserves_the_generation_client(
         assert len(requests) == 2
         metadata, generation = requests
         assert str(metadata.url) == metadata_url
-        assert not {
+        assert {
             "authorization",
             "openai-organization",
             "openai-project",
-        }.intersection(metadata.headers)
+        }.isdisjoint(metadata.headers)
         assert metadata.extensions["timeout"] == {
             "connect": 2.0,
             "read": 2.0,

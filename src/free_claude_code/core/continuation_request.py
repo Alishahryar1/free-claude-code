@@ -102,7 +102,7 @@ class ContinuationRequest:
         allow_pending_calls: bool = False,
     ) -> list[Any]:
         """Project the delivered prefix into this upstream's history format."""
-        if not seed.items:
+        if len(seed.items) == 0:
             return []
         items = [deepcopy(dict(item)) for item in seed.items]
         raw_model: object = body.get("model", "continuation")
@@ -176,7 +176,7 @@ class ContinuationRequest:
                     if item.get("type") == "text"
                 )
                 items = [item for item in items if item.get("type") != "text"]
-                if text:
+                if text != "":
                     items.append({"type": "text", "text": text})
             messages = [Message.model_validate({"role": "assistant", "content": items})]
             if self.protocol == "chat":
@@ -203,7 +203,7 @@ class ContinuationRequest:
                     content = [
                         part for part in parts if part.get("type") != "output_text"
                     ]
-                    if text:
+                    if text != "":
                         content.append({"type": "output_text", "text": text})
                     item["content"] = content
             if self.protocol == "responses":

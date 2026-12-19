@@ -40,7 +40,7 @@ async def messages_events(
                 return
             payload = event.data
             kind = event.event or payload.get("type")
-            if not isinstance(kind, str) or not kind:
+            if not isinstance(kind, str) or kind == "":
                 raise RetryableProviderProtocolError(
                     "Messages stream has an invalid event type."
                 )

@@ -20,7 +20,7 @@ MASKED_SECRET = "********"
 _CREDENTIAL_KEYS = frozenset(
     provider.credential_env
     for provider in PROVIDER_CATALOG.values()
-    if provider.credential_env
+    if provider.credential_env not in (None, "")
 )
 
 

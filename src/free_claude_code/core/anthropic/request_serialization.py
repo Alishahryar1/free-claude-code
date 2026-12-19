@@ -61,7 +61,7 @@ def serialize_tool_result_content(content: object) -> str:
 def is_noop_context_management(
     context_management: Mapping[str, object] | None,
 ) -> bool:
-    if not context_management:
+    if context_management is None or len(context_management) == 0:
         return True
     if set(context_management) != {"edits"}:
         return False

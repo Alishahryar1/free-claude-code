@@ -62,8 +62,8 @@ class CodexProtocol:
                 "totalTokens"
             )
             if (
-                not thread_id
-                or not turn_id
+                thread_id in (None, "")
+                or turn_id in (None, "")
                 or not isinstance(used, int)
                 or isinstance(used, bool)
                 or used < 0
@@ -115,7 +115,7 @@ class CodexProtocol:
                     self.generation, thread_id, "resolved", request_id=request_id
                 )
             return None
-        if method == "guardianWarning" and thread_id:
+        if method == "guardianWarning" and thread_id not in (None, ""):
             return HarnessEvent(
                 self.generation,
                 thread_id,
@@ -123,14 +123,14 @@ class CodexProtocol:
                 message=string_value(params.get("message")),
                 raw=dict(params),
             )
-        if not thread_id or not turn_id:
+        if thread_id in (None, "") or turn_id in (None, ""):
             return None
         if method in {
             "item/autoApprovalReview/started",
             "item/autoApprovalReview/completed",
         }:
             review_id = string_value(params.get("reviewId"))
-            if not review_id:
+            if review_id == "":
                 return None
             review = object_value(params.get("review"))
             review_status = string_value(review.get("status"))
@@ -159,7 +159,7 @@ class CodexProtocol:
             )
         raw = object_value(params.get("item"))
         item_id = string_value(params.get("itemId")) or string_value(raw.get("id"))
-        if not item_id:
+        if item_id == "":
             return None
         if method not in {
             "item/started",
@@ -219,7 +219,7 @@ class CodexProtocol:
     def history(self, payload: JsonObject) -> NativeThread:
         thread = object_value(payload.get("thread"))
         thread_id = string_value(thread.get("id"))
-        if not thread_id:
+        if thread_id == "":
             raise CodeValidationError("Codex did not return a conversation ID.")
         turns: list[NativeTurn] = []
         for raw_turn in array_value(thread.get("turns")):
@@ -229,7 +229,7 @@ class CodexProtocol:
             for value in array_value(turn.get("items")):
                 raw = object_value(value)
                 item_id = string_value(raw.get("id"))
-                if not turn_id or not item_id:
+                if turn_id == "" or item_id == "":
                     continue
                 live = self._items.get((thread_id, turn_id, item_id), _Item())
                 accumulated = _Item(
@@ -240,7 +240,7 @@ class CodexProtocol:
                     reasoning=dict(live.reasoning),
                 )
                 items.append(self._project(turn_id, item_id, accumulated, True))
-            if turn_id:
+            if turn_id != "":
                 error = object_value(turn.get("error"))
                 status: RunStatus = (
                     "failed"
@@ -279,7 +279,7 @@ class CodexProtocol:
                 else item.text or string_value(raw.get("text"))
             )
             questions = array_value(raw.get("questions"))
-            if questions:
+            if len(questions) > 0:
                 detail = "\n\n".join(
                     string_value(object_value(question).get("title"))
                     for question in questions
@@ -292,7 +292,7 @@ class CodexProtocol:
                 summary = [value for _, value in sorted(item.summary.items())]
             if not any(content):
                 content = [value for _, value in sorted(item.reasoning.items())]
-            text = "\n\n".join(value for value in [*summary, *content] if value)
+            text = "\n\n".join(value for value in [*summary, *content] if value != "")
         elif native_kind == "commandExecution":
             title = string_value(raw.get("command")) or "Command"
             output = string_value(raw.get("aggregatedOutput")) or item.output
@@ -305,7 +305,7 @@ class CodexProtocol:
                     if raw.get("exitCode") is not None
                     else "",
                 ]
-                if value
+                if value != ""
             )
         elif native_kind == "fileChange":
             kind, title = "tool", "File changes"
@@ -328,7 +328,7 @@ class CodexProtocol:
                     string_value(raw.get("server")),
                     string_value(raw.get("tool")),
                 ]
-                if value
+                if value != ""
             )
             detail = "\n\n".join(
                 value
@@ -338,7 +338,7 @@ class CodexProtocol:
                     pretty(raw.get("error")) if raw.get("error") else "",
                     item.output,
                 ]
-                if value
+                if value != ""
             )
         else:
             title = native_kind or "Native item"
@@ -427,7 +427,7 @@ class NativePrompt:
                 details.append(pretty(params["additionalPermissions"]))
             return "approval", {
                 "title": "Permission requested",
-                "detail": "\n".join(value for value in details if value),
+                "detail": "\n".join(value for value in details if value != ""),
                 "choices": choices,
             }
         if self.method == "item/tool/requestUserInput":
@@ -501,7 +501,7 @@ class NativePrompt:
                     unsupported = True
                 choices = _enum_options(definition)
                 if field_type == "array" and (
-                    not choices
+                    len(choices) == 0
                     or any(
                         not isinstance(object_value(choice).get("value"), str)
                         for choice in choices
@@ -549,8 +549,9 @@ class NativePrompt:
             for question in questions:
                 key = string_value(question.get("id"))
                 entries = array_value(values.get(key))
-                if not entries or any(
-                    not isinstance(value, str) or not value.strip() for value in entries
+                if len(entries) == 0 or any(
+                    not isinstance(value, str) or value.strip() == ""
+                    for value in entries
                 ):
                     raise CodeValidationError("Answer each question before submitting.")
                 options = {
@@ -558,7 +559,7 @@ class NativePrompt:
                     for value in array_value(question.get("options"))
                 }
                 if (
-                    options
+                    len(options) > 0
                     and not question.get("isOther")
                     and any(value not in options for value in entries)
                 ):
@@ -584,7 +585,7 @@ class NativePrompt:
                 for value in array_value(requested_files.get("entries"))
                 if object_value(value).get("access") == "deny"
             ]
-            if denies:
+            if len(denies) > 0:
                 files["entries"] = denies
             for key in selected:
                 access, value = self.grants[string_value(key)]
@@ -592,7 +593,7 @@ class NativePrompt:
                     permissions["network"] = value
                 else:
                     files[access] = [*array_value(files.get(access)), value]
-            if files:
+            if len(files) > 0:
                 if requested_files.get("globScanMaxDepth") is not None:
                     files["globScanMaxDepth"] = requested_files["globScanMaxDepth"]
                 permissions["fileSystem"] = files
@@ -627,7 +628,7 @@ def _enum_options(definition: JsonObject) -> list[JsonValue]:
         definition = object_value(definition.get("items"))
     values = array_value(definition.get("enum"))
     names = array_value(definition.get("enumNames"))
-    if values:
+    if len(values) > 0:
         return [
             {"value": value, "label": names[index] if index < len(names) else value}
             for index, value in enumerate(values)
@@ -683,7 +684,7 @@ def _validate_field(name: str, value: JsonValue, definition: JsonObject) -> None
     options = [
         object_value(option).get("value") for option in _enum_options(definition)
     ]
-    if options:
+    if len(options) > 0:
         candidates = array_value(value) if kind == "array" else [value]
         valid = valid and all(candidate in options for candidate in candidates)
     if not valid:

@@ -202,7 +202,9 @@ class AnthropicMessagesTransport:
                 preserve_native_controls=preserve_native_controls,
                 thinking=request.thinking,
                 output_effort=request.output_config.get("effort")
-                if request.output_config
+                if (
+                    request.output_config is not None and len(request.output_config) > 0
+                )
                 else None,
             )
             return build_native_messages_request(request, options=options)
@@ -223,7 +225,7 @@ class AnthropicMessagesTransport:
                 reasoning=reasoning,
                 capabilities=capabilities,
                 output_effort=request.reasoning.get("effort")
-                if request.reasoning
+                if (request.reasoning is not None and len(request.reasoning) > 0)
                 else None,
             )
             return build_responses_messages_request(request, options=options)
@@ -482,11 +484,11 @@ class _MessagesAttempt(TransportAttempt):
         headers.update(endpoint.headers)
         if forwarding is not None:
             headers.update(forwarding.headers)
-        if endpoint.api_key and not any(
+        if endpoint.api_key not in (None, "") and not any(
             key.lower() in {"authorization", "x-api-key"} for key in headers
         ):
             headers["x-api-key"] = endpoint.api_key
-        if self._betas:
+        if len(self._betas) > 0:
             existing = headers.pop("anthropic-beta", "")
             headers["anthropic-beta"] = ",".join(
                 dict.fromkeys([*filter(None, existing.split(",")), *self._betas])
@@ -582,7 +584,7 @@ def _present(
     for kind, value in group:
         output = presenter.feed(kind, value)
         frames.extend((output,) if isinstance(output, str) else output or ())
-    if not frames:
+    if len(frames) == 0:
         return None
     return completed_output(
         frames, translated_chat=isinstance(presenter, ChatMessagesStream)

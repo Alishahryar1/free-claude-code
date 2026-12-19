@@ -52,7 +52,7 @@ class ServerSockets:
                     raise
                 listener.listen(2048)
                 listener.setblocking(False)
-            if not sockets:
+            if len(sockets) == 0:
                 raise OSError(f"No usable listening address for {host}:{port}")
             return owner
         except BaseException:

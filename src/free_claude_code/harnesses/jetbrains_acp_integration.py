@@ -152,7 +152,9 @@ def _launch(previous: JsonObject) -> tuple[str, list[str]]:
         raise SetupError(_MISSING) from None
     previous_args = previous.get("args")
     old_bin = (
-        previous_args[0] if isinstance(previous_args, list) and previous_args else None
+        previous_args[0]
+        if isinstance(previous_args, list) and len(previous_args) > 0
+        else None
     )
     candidates = sorted(
         system_root().glob("*/acp-agents"), key=lambda path: str(path.resolve())

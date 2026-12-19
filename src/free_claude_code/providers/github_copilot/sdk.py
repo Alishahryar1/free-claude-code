@@ -143,14 +143,14 @@ class SdkRuntime:
             raise CopilotUnavailable(
                 "Copilot must use an existing GitHub profile. Sign in with copilot login --device-code."
             )
-        if not status.login or not status.host:
+        if status.login in (None, "") or status.host in (None, ""):
             raise CopilotUnavailable(
                 "Copilot did not report the selected GitHub profile."
             )
         host = urlsplit(
             status.host if "://" in status.host else f"https://{status.host}"
         ).hostname
-        if not host:
+        if host in (None, ""):
             raise CopilotUnavailable("Copilot reported an invalid GitHub profile host.")
         return CopilotIdentity(host.lower(), status.login)
 
@@ -162,7 +162,7 @@ class SdkRuntime:
             return tuple(
                 _model(model)
                 for model in result.models
-                if model.id.strip()
+                if model.id.strip() != ""
                 and model.id.strip().casefold() != "auto"
                 and (
                     model.policy is None
@@ -279,11 +279,11 @@ class SdkRuntime:
                         "Could not stop the Copilot runtime. Retry disconnect to finish cleanup."
                     ) from None
             self._stopped = True
-        if self._pending_session_ids and not records_only:
+        if len(self._pending_session_ids) > 0 and not records_only:
             # Reconnect solely to clean known UUIDs after their writer is gone.
             await self._close_client()
             return
-        if self._sessions or self._pending_session_ids:
+        if len(self._sessions) > 0 or len(self._pending_session_ids) > 0:
             raise CopilotUnavailable(
                 "Copilot stopped, but an FCC session record could not be removed. Retry disconnect to finish cleanup."
             )
@@ -426,8 +426,8 @@ def _endpoint(endpoint: ProviderEndpoint, model_id: str) -> CopilotEndpoint:
             and bool(url.hostname)
             and url.username is None
             and url.password is None
-            and not url.query
-            and not url.fragment
+            and url.query == ""
+            and url.fragment == ""
             and not any(
                 character.isspace() or ord(character) < 32
                 for character in endpoint.base_url
@@ -455,7 +455,7 @@ def _endpoint(endpoint: ProviderEndpoint, model_id: str) -> CopilotEndpoint:
     if token is not None:
         if (
             token.model not in {None, model_id}
-            or not token.token
+            or token.token == ""
             or _HEADER_NAME.fullmatch(token.header) is None
             or any(character in token.token for character in "\r\n\0")
         ):
@@ -475,7 +475,7 @@ def _endpoint(endpoint: ProviderEndpoint, model_id: str) -> CopilotEndpoint:
                 )
             expires = token.expires_at.timestamp()
     if endpoint.api_key is not None:
-        if not endpoint.api_key or any(
+        if endpoint.api_key == "" or any(
             character in endpoint.api_key for character in "\r\n\0"
         ):
             raise CopilotUnavailable("Copilot returned an invalid endpoint credential.")

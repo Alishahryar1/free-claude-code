@@ -27,7 +27,7 @@ def event(
     finish: str | None = None,
     choice: int = 0,
 ) -> JsonObject:
-    delta: JsonObject = {"tool_calls": list(calls)} if calls else {}
+    delta: JsonObject = {"tool_calls": list(calls)} if len(calls) > 0 else {}
     if content is not None:
         delta["content"] = content
     return {

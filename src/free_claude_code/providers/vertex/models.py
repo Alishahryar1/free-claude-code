@@ -35,9 +35,9 @@ def _openai_model_id(resource_name: str) -> str:
     if (
         len(parts) != 4
         or parts[0] != "publishers"
-        or not parts[1].strip()
+        or parts[1].strip() == ""
         or parts[2] != "models"
-        or not parts[3].strip()
+        or parts[3].strip() == ""
     ):
         raise _malformed("expected publisher model resource names")
     return f"{parts[1]}/{parts[3]}"

@@ -51,7 +51,7 @@ def reasoning_events(
                 if string_payload(event["type"]).endswith(".added")
                 else seeded + delta
             )
-            if text:
+            if text != "":
                 item[field] = [{"type": part_type, "text": text}]
         if event["type"] == "response.reasoning_summary_text.delta":
             event["delta"] = delta

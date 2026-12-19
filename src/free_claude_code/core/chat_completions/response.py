@@ -276,7 +276,7 @@ class ChatResponseAccumulator:
                             if isinstance(kind, str)
                             else None
                         )
-                        previous = json_object(details[-1]) if details else {}
+                        previous = json_object(details[-1]) if len(details) > 0 else {}
                         if (
                             field is not None
                             and previous.get("type") == detail.get("type")
@@ -331,7 +331,7 @@ class ChatResponseAccumulator:
     def result(self) -> DecimalJsonObject:
         if (
             not self.completed
-            or not self.choices
+            or len(self.choices) == 0
             or any(
                 choice.get("finish_reason") is None for choice in self.choices.values()
             )

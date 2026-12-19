@@ -114,7 +114,7 @@ def resolve_credential_edit(
             value = entry["value"]
             if not isinstance(value, str):
                 message = "Enter an API key as text."
-            elif not (text := value.strip()) or text == "********":
+            elif (text := value.strip()) == "" or text == "********":
                 message = "Enter a key or remove this row."
         else:
             message = "A row must retain a saved key or supply a new value."
@@ -132,6 +132,6 @@ def resolve_credential_edit(
                     "Duplicate API key. Remove one of these rows.",
                     provider_id,
                 )
-    if errors:
+    if len(errors) > 0:
         raise CredentialEditError([errors[index] for index in sorted(errors)])
     return tuple(SecretStr(value) for value in values)

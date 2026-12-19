@@ -73,7 +73,7 @@ def initialize_token_estimation() -> _TokenEncoder | None:
 
 def estimate_text_tokens(text: str) -> int:
     """Estimate tokens for plain text using the shared process-wide encoder."""
-    if not text:
+    if text == "":
         return 0
     encoder = initialize_token_estimation()
     if encoder is not None:

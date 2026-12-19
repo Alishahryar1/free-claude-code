@@ -31,7 +31,7 @@ class OpenAIToolNameCodec:
     @classmethod
     def from_names(cls, names: Iterable[str]) -> OpenAIToolNameCodec:
         """Build order-independent aliases for the supplied non-empty names."""
-        unique_names = {name for name in names if name}
+        unique_names = {name for name in names if name != ""}
         portable_names = {
             name
             for name in unique_names

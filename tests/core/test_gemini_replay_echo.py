@@ -78,7 +78,7 @@ def test_only_exact_single_bundle_echo_is_suppressed(
     assert isinstance(signature, str)
     bundle = decode_bundle(signature)
     assert bundle is not None
-    assert bundle.thought_echo_sha256
+    assert bundle.thought_echo_sha256 not in (None, "")
     if echo == "fragmented":
         parts[:1] = [
             {"text": "nat", "thought": True},

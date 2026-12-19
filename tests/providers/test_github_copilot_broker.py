@@ -175,7 +175,7 @@ async def test_account_change_during_discovery_rejects_snapshot() -> None:
     runtime.model_gate.set()
     with pytest.raises(CopilotAuthenticationRequired):
         await task
-    assert not broker.current_models
+    assert len(broker.current_models) == 0
     await broker.close()
 
 
@@ -193,7 +193,7 @@ async def test_confirmed_empty_discovery_revokes_old_model_credentials() -> None
             with pytest.raises(InvalidRequestError):
                 await lease.endpoint(force_refresh=True)
             assert session.endpoint_calls == previous_endpoint_calls
-        assert not broker.current_models
+        assert len(broker.current_models) == 0
         with pytest.raises((CopilotUnavailable, InvalidRequestError)):
             async with broker.lease("model"):
                 pytest.fail("empty discovery left a removed model leasable")

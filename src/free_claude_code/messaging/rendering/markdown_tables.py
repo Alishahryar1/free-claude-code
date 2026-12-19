@@ -13,7 +13,7 @@ def _is_gfm_table_header_line(line: str) -> bool:
     if _TABLE_SEP_RE.match(line) is not None:
         return False
     parts = [part.strip() for part in line.strip().strip("|").split("|")]
-    return len([part for part in parts if part]) >= 2
+    return len([part for part in parts if part != ""]) >= 2
 
 
 def normalize_gfm_tables(text: str) -> str:
@@ -36,7 +36,7 @@ def normalize_gfm_tables(text: str) -> str:
             and idx + 1 < len(lines)
             and _is_gfm_table_header_line(line)
             and _TABLE_SEP_RE.match(lines[idx + 1]) is not None
-            and out_lines
+            and len(out_lines) > 0
             and out_lines[-1].strip() != ""
         ):
             indent_match = re.match(r"^(\s*)", line)

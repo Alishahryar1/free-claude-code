@@ -162,9 +162,12 @@ def format_execution_failure_message(
     has_upstream_detail = detail.status_code is not None or detail.body_text is not None
     if not has_upstream_detail:
         lines = [stable_message]
-        if detail.exception_text and detail.exception_text != stable_message:
+        if (
+            detail.exception_text not in (None, "")
+            and detail.exception_text != stable_message
+        ):
             lines.extend(("", "Provider exception:", detail.exception_text))
-        if detail.cause_chain_text:
+        if detail.cause_chain_text not in (None, ""):
             lines.extend(("", "Caused by:", detail.cause_chain_text))
         _append_request_id_lines(lines, request_id)
         return "\n".join(lines)
@@ -182,7 +185,7 @@ def format_execution_failure_message(
         lines = [f"Upstream provider {upstream_name} returned an error."]
 
     lines.append(f"Category: {failure.kind.value}")
-    if stable_message and stable_message != lines[0]:
+    if stable_message != "" and stable_message != lines[0]:
         lines.append(f"Mapped message: {stable_message}")
     lines.extend(("", "Upstream error:"))
     lines.append(detail.body_text or "(empty upstream error body)")
@@ -240,7 +243,7 @@ def _normalize_body_text(body: object) -> str | None:
         except TypeError:
             text = str(body)
     stripped = text.strip()
-    if not stripped:
+    if stripped == "":
         return None
     try:
         parsed = load_json_value(stripped)
@@ -282,10 +285,10 @@ def _exception_cause_chain_text(exc: BaseException) -> str | None:
         raw_text = str(cause).strip()
         lines.append(
             f"{type(cause).__name__}: {redact_sensitive_error_text(raw_text)}"
-            if raw_text
+            if raw_text != ""
             else type(cause).__name__
         )
-    if not lines:
+    if len(lines) == 0:
         return None
     text, _ = _cap_text_bytes("\n".join(lines))
     return text
@@ -305,15 +308,15 @@ def _category_hint_from_body(body: object) -> str | None:
         if is_wire_dict(error):
             for key in ("type", "code"):
                 value = error.get(key)
-                if isinstance(value, str) and value.strip():
+                if isinstance(value, str) and value.strip() != "":
                     return value.strip()
         for key in ("type", "code"):
             value = parsed.get(key)
-            if isinstance(value, str) and value.strip():
+            if isinstance(value, str) and value.strip() != "":
                 return value.strip()
     return None
 
 
 def _append_request_id_lines(lines: list[str], request_id: str | None) -> None:
-    if request_id:
+    if request_id not in (None, ""):
         lines.extend(("", f"Request ID: {request_id}"))

@@ -35,6 +35,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatRequestPolicy,
     validate_extra_body_does_not_override_canonical_fields,
 )
+from free_claude_code.providers.openai_stream import chunk_choices
 
 _REQUEST_POLICY = OpenAIChatRequestPolicy(
     provider_name="CLOUDFLARE",
@@ -62,7 +63,7 @@ def _cloudflare_account_api_url(api_root: str | None, account_id: str) -> str:
     """Return the account-scoped Cloudflare API root URL."""
 
     stripped_account = account_id.strip()
-    if not stripped_account:
+    if stripped_account == "":
         raise ApplicationUnavailableError(
             "CLOUDFLARE_ACCOUNT_ID is not set. Add it in the Admin UI."
         )
@@ -78,7 +79,7 @@ class CloudflareChatBehavior(OpenAIChatBehavior):
     def normalize_chunk(self, chunk: ChatCompletionChunk) -> ChatCompletionChunk:
         choices = []
         changed = False
-        for choice in getattr(chunk, "choices", None) or ():
+        for choice in chunk_choices(chunk):
             content = getattr(getattr(choice, "delta", None), "content", None)
             if content is None or isinstance(content, str):
                 choices.append(choice)

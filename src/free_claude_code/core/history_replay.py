@@ -58,8 +58,8 @@ class ReplayOrigin:
         return (
             self.provider == source.provider
             and self.protocol == source.protocol
-            and (not source.endpoint or self.endpoint == source.endpoint)
-            and (not source.connection or self.connection == source.connection)
+            and (source.endpoint == "" or self.endpoint == source.endpoint)
+            and (source.connection == "" or self.connection == source.connection)
         )
 
 
@@ -88,7 +88,7 @@ def _json_copy(value: object) -> JsonObject:
     if not is_wire_mapping(value):
         raise HistoryReplayError("History replay must contain a native object.")
     pending: list[tuple[object, int]] = [(value, 0)]
-    while pending:
+    while len(pending) > 0:
         item, depth = pending.pop()
         if depth > 128:
             raise HistoryReplayError("History replay is too deeply nested.")
@@ -178,7 +178,7 @@ def _continuation_replay(value: JsonValue) -> ContinuationReplay:
     try:
         contents = [Content.model_validate(item) for item in context]
         if [item.role for item in contents] not in (["user"], ["model", "user"]) or any(
-            not item.parts
+            len(item.parts) == 0
             or any(
                 part.text is None or part.thought_signature or part.function_call
                 for part in item.parts
@@ -187,11 +187,11 @@ def _continuation_replay(value: JsonValue) -> ContinuationReplay:
         ):
             raise ValueError("Invalid readable context")
         if echo is not None:
-            if not isinstance(echo, list) or not echo:
+            if not isinstance(echo, list) or len(echo) == 0:
                 raise ValueError("Invalid public echo")
             for item in echo:
                 part = Part.model_validate(item)
-                if part.thought_signature or (
+                if part.thought_signature not in (None, "") or (
                     part.text is None and part.function_call is None
                 ):
                     raise ValueError("Invalid public echo part")
@@ -262,12 +262,12 @@ def _validate_record(payload: JsonObject, *, associated: bool = False) -> Replay
                 kind == "thinking"
                 and isinstance(native.get("thinking"), str)
                 and isinstance(native.get("signature"), str)
-                and native["signature"]
+                and native["signature"] != ""
             )
             or (
                 kind == "redacted_thinking"
                 and isinstance(native.get("data"), str)
-                and native["data"]
+                and native["data"] != ""
             )
         ):
             raise HistoryReplayError(
@@ -297,7 +297,7 @@ def _validate_record(payload: JsonObject, *, associated: bool = False) -> Replay
         if (
             protocol != "chat"
             or not isinstance(group_id, str)
-            or not group_id
+            or group_id == ""
             or not isinstance(part, str)
             or part not in {"anchor", "final"}
         ):
@@ -387,17 +387,17 @@ def resolve_messages_replay(content: Sequence[JsonValue]) -> list[JsonValue]:
     removed: set[int] = set()
     for group in groups.values():
         anchor, final = group.get("anchor"), group.get("final")
-        if anchor and final and anchor[0] >= final[0]:
+        if anchor is not None and final is not None and anchor[0] >= final[0]:
             raise HistoryReplayError("Reasoning replay final precedes its anchor.")
         target = anchor or final
         assert target is not None
         index, key, record = target
-        if final:
+        if final is not None:
             record = final[2]
         block = blocks[index]
         assert isinstance(block, dict)
         block[key] = encode_replay(ReplayRecord(record.origin, record.native))
-        if anchor and final:
+        if anchor is not None and final is not None:
             removed.add(final[0])
     return [block for index, block in enumerate(blocks) if index not in removed]
 
@@ -415,7 +415,7 @@ def readable_reasoning(item: Mapping[str, DecimalJsonValue]) -> list[tuple[str, 
         ]
     if item.get("type") == "thinking":
         text = str(item.get("thinking") or "")
-        return [(text, False)] if text else []
+        return [(text, False)] if text != "" else []
     fields: list[tuple[str, bool]] = []
     for key in ("content", "summary"):
         content_parts = item.get(key)
@@ -425,9 +425,9 @@ def readable_reasoning(item: Mapping[str, DecimalJsonValue]) -> list[tuple[str, 
                 for part in content_parts
                 if isinstance(part, dict) and isinstance(part.get("text"), str)
             )
-            if text:
+            if text != "":
                 fields.append((text, key == "summary"))
-    if fields:
+    if len(fields) > 0:
         return fields
     details = item.get("reasoning_details")
     parts: list[tuple[str, bool]] = []
@@ -444,7 +444,7 @@ def readable_reasoning(item: Mapping[str, DecimalJsonValue]) -> list[tuple[str, 
                 if summary
                 else detail.get("text")
             )
-            if isinstance(text, str) and text:
+            if isinstance(text, str) and text != "":
                 parts.append((text, summary))
     # The native string and structured details can be alternate copies. Preserve
     # the typed version in that case, especially when the text is a summary.
@@ -459,7 +459,7 @@ def readable_reasoning(item: Mapping[str, DecimalJsonValue]) -> list[tuple[str, 
     native_parts: list[tuple[str, bool]] = []
     for key in ("reasoning_content", "reasoning"):
         text = item.get(key)
-        if isinstance(text, str) and text and text not in represented:
+        if isinstance(text, str) and text != "" and text not in represented:
             native_parts.append((text, False))
             represented.add(text)
     return [*native_parts, *parts]
@@ -493,7 +493,7 @@ def _replay_readable(
     return native or readable_reasoning(item)
 
 
-def tool_history_context(item: Mapping[str, object]) -> str:
+def tool_history_context[K](item: Mapping[K, object]) -> str:
     """Keep available tool data as quoted history, never as new instructions."""
     return "[Earlier tool record]\n" + json.dumps(
         dict(item), ensure_ascii=False, separators=(",", ":")
@@ -556,7 +556,7 @@ def responses_reasoning_blocks(item: Mapping[str, JsonValue]) -> list[JsonValue]
     """Carry Responses reasoning into Messages until destination preparation."""
     blocks: list[JsonValue] = []
     carrier = item.get("encrypted_content")
-    if isinstance(carrier, str) and carrier:
+    if isinstance(carrier, str) and carrier != "":
         record = _record(item, "encrypted_content")
         if record is not None and not protected_reasoning(record.native):
             return [
@@ -565,7 +565,7 @@ def responses_reasoning_blocks(item: Mapping[str, JsonValue]) -> list[JsonValue]
             ]
         if record is None:
             readable = readable_reasoning(item)
-            if readable or item.get("content"):
+            if len(readable) > 0 or item.get("content"):
                 return [
                     {
                         "type": "thinking",
@@ -586,7 +586,7 @@ def responses_reasoning_blocks(item: Mapping[str, JsonValue]) -> list[JsonValue]
                 }
             ]
         blocks.append({"type": "redacted_thinking", "data": carrier})
-        if record is not None and readable_reasoning(record.native):
+        if record is not None and len(readable_reasoning(record.native)) > 0:
             return blocks
     blocks.extend(
         {"type": "thinking", "thinking": text} for text, _ in readable_reasoning(item)
@@ -722,7 +722,7 @@ def prepare_history(
                         for detail in details
                         if isinstance(detail, dict) and protected_reasoning(detail)
                     ]
-                    if retained:
+                    if len(retained) > 0:
                         message["reasoning_details"] = retained
                     else:
                         message.pop("reasoning_details", None)
@@ -838,7 +838,7 @@ def _prepare_response_history(
                     # Preserve the pre-existing opaque compatibility contract.
                     if record is not None and destination.accepts(record.origin):
                         values.append(record.native)
-                        if not readable_reasoning(record.native):
+                        if len(readable_reasoning(record.native)) == 0:
                             values.extend(
                                 _context_item(text)
                                 for text, _ in readable_reasoning(item)
@@ -897,7 +897,7 @@ def _prepare_messages_content(
                 has_reasoning = True
                 if record is not None and destination.accepts(record.origin):
                     values.append(record.native)
-                    if not readable_reasoning(record.native):
+                    if len(readable_reasoning(record.native)) == 0:
                         values.extend(
                             {"type": "text", "text": text}
                             for text, _ in readable_reasoning(block)
@@ -933,7 +933,7 @@ def _prepare_messages_content(
 
 def _append_context(message: JsonObject, text: str) -> None:
     """Legacy fallback only for protected foreign native state."""
-    if not text:
+    if text == "":
         return
     content = message.get("content")
     if isinstance(content, list):
@@ -941,7 +941,7 @@ def _append_context(message: JsonObject, text: str) -> None:
     else:
         message["content"] = (
             f"{content}\n\n{text}"
-            if isinstance(content, str) and content.strip()
+            if isinstance(content, str) and content.strip() != ""
             else text
         )
 
@@ -1028,13 +1028,16 @@ def _prepare_chat_content(
             separator.join(native_full) for separator in ("", "\n", "\n\n")
         )
         full = [
-            *dict.fromkeys(text for text in scalar if text and text not in represented),
+            *dict.fromkeys(
+                text for text in scalar if text != "" and text not in represented
+            ),
             *full,
         ]
-    if restored:
+    if len(restored) > 0:
         message["reasoning_details"] = restored
-    if full or (
-        include and ("" in scalar or not (restored or message.get("extra_content")))
+    if len(full) > 0 or (
+        include
+        and ("" in scalar or not (len(restored) > 0 or message.get("extra_content")))
     ):
         message[reasoning_field] = "\n".join(full)
 
@@ -1072,7 +1075,7 @@ def _visible_gemini_parts(
         if value.get("text") == "":
             continue
         if (
-            result
+            len(result) > 0
             and isinstance(value.get("text"), str)
             and isinstance(result[-1].get("text"), str)
             and bool(result[-1].get("thought")) == bool(value.get("thought"))
@@ -1162,7 +1165,7 @@ def _restore_gemini_parts(
             stripped = {
                 key: value for key, value in part.items() if key != "thoughtSignature"
             }
-            if stripped:
+            if len(stripped) > 0:
                 echo.append(stripped)
         else:
             if isinstance(signature, str):
@@ -1175,10 +1178,10 @@ def _restore_gemini_parts(
                         "Saved compatibility signatures require a fresh Gemini turn"
                     )
             echo.append(part)
-    if not records:
+    if len(records) == 0:
         return parts, None, ()
     native = [record for record in records if record.origin.protocol == "gemini"]
-    if not native:
+    if len(native) == 0:
         # A compatibility signature is bound to the old Chat representation.
         # Google does not document a lossless cross-API signature migration.
         raise HistoryReplayError(
@@ -1303,7 +1306,7 @@ def _prepare_gemini_history(
         if carrier_index is not None:
             source = part_sources[carrier_index][:-2]
             paths[target] = source
-        if continuation_context:
+        if len(continuation_context) > 0:
             for context in continuation_context:
                 paths[("contents", len(projected))] = source
                 projected.append(context)
@@ -1313,7 +1316,7 @@ def _prepare_gemini_history(
         kept: list[JsonObject] = []
         for part_index, part in enumerate(parts):
             if (
-                not continuation_context
+                len(continuation_context) == 0
                 and part.get("thought")
                 and not part.get("thoughtSignature")
                 and not include
@@ -1324,14 +1327,14 @@ def _prepare_gemini_history(
             ]
             kept.append(part)
         if (
-            not continuation_context
+            len(continuation_context) == 0
             and include
             and not any(
                 part.get("thought") or part.get("thoughtSignature") for part in kept
             )
         ):
             kept.append({"text": "", "thought": True})
-        if kept:
+        if len(kept) > 0:
             content["parts"] = kept
             projected.append(content)
     body["contents"] = projected

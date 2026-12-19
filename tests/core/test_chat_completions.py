@@ -174,7 +174,7 @@ def test_nullable_chat_assistant_fields_are_absent_in_translation(
             {"role": "user", "content": "next"},
         ],
     )
-    assert destination(request)
+    assert len(destination(request)) > 0
 
 
 @pytest.mark.parametrize(

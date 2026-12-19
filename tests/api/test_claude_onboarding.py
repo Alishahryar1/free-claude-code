@@ -71,7 +71,7 @@ def test_invalid_onboarding_is_scoped_and_does_not_change_connection(
     assert client.post(f"{VSCODE}/connect").status_code == 200
     source = '{"onboarding-secret": invalid}'
     path.write_text(source)
-    response = client.request("POST" if action else "GET", ROOT + action)
+    response = client.request("POST" if action != "" else "GET", ROOT + action)
     assert response.status_code == 400
     assert response.headers["cache-control"] == "no-store"
     assert "onboarding-secret" not in response.text
@@ -92,7 +92,7 @@ def test_loopback_admin_guard(
     client, _, path = onboarding
     assert (
         client.request(
-            "POST" if action else "GET", ROOT + action, headers=headers
+            "POST" if action != "" else "GET", ROOT + action, headers=headers
         ).status_code
         == 403
     )
@@ -134,8 +134,10 @@ def test_io_failure_returns_safe_error(
     def fail(*args: object) -> Never:
         raise PermissionError("onboarding-secret")
 
-    monkeypatch.setattr(claude_onboarding, "complete" if action else "status", fail)
-    response = client.request("POST" if action else "GET", ROOT + action)
+    monkeypatch.setattr(
+        claude_onboarding, "complete" if action != "" else "status", fail
+    )
+    response = client.request("POST" if action != "" else "GET", ROOT + action)
     assert response.status_code == 503
     assert response.headers["cache-control"] == "no-store"
     assert "onboarding-secret" not in response.text

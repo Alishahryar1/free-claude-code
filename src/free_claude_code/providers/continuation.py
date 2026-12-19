@@ -55,13 +55,13 @@ class SourceRecoveryState:
 
     @property
     def can_handoff(self) -> bool:
-        return not self._handoff_blocked and not self._pending_reasoning
+        return not self._handoff_blocked and len(self._pending_reasoning) == 0
 
     @property
     def _attempt_unsafe_reason(self) -> str | None:
         # The signature arrives last, so open thinking may still be signed.
         return self.unsafe_reason or (
-            "open_thinking" if self._pending_reasoning else None
+            "open_thinking" if len(self._pending_reasoning) > 0 else None
         )
 
     def snapshot(
@@ -93,7 +93,7 @@ class SourceRecoveryState:
             usage = json_object(payload.get("message", {})).get("usage")
         elif protocol == "responses":
             usage = json_object(payload.get("response", {})).get("usage")
-        if isinstance(usage, dict) and usage:
+        if isinstance(usage, dict) and len(usage) > 0:
             trace_event(
                 stage="provider",
                 event="provider.attempt.usage",
@@ -222,7 +222,7 @@ class SourceRecoveryState:
                 self._handoff_blocked = True
         if (
             continuing
-            and self.unsafe_reason
+            and self.unsafe_reason not in (None, "")
             and not (protocol == "gemini" and self.unsafe_reason == "signed_thinking")
         ):
             raise ExecutionFailure(
@@ -279,7 +279,7 @@ def public_stream_failure(
     )
     if (
         failure.stream_context is not None
-        and failure.stream_context.source.unsafe_reason
+        and failure.stream_context.source.unsafe_reason not in (None, "")
     ):
         snapshot = replace(
             snapshot, unsafe_reason=failure.stream_context.source.unsafe_reason

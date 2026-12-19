@@ -92,7 +92,7 @@ class PlatformOutbox:
         """Queue or immediately bulk-delete platform messages."""
         self._require_open()
         ids_snapshot = tuple(message_ids)
-        if not ids_snapshot:
+        if len(ids_snapshot) == 0:
             return
 
         async def _delete_many() -> None:
@@ -122,7 +122,7 @@ class PlatformOutbox:
         for task in tasks:
             task.cancel()
         try:
-            if tasks:
+            if len(tasks) > 0:
                 await asyncio.gather(*tasks, return_exceptions=True)
         finally:
             self._background_tasks.difference_update(

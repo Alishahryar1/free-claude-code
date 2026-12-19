@@ -63,7 +63,7 @@ def subprocess_checks() -> JsonObject:
 def install() -> None:
     global _installed
     case = os.environ.get("FCC_NATIVE_CASE")
-    if not case or _installed:
+    if case in (None, "") or _installed:
         return
     _installed = True
     if "FCC_NATIVE_DIALOG_RESULT" in os.environ:

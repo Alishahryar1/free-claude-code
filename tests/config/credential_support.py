@@ -9,7 +9,7 @@ def credential_edit(projection: JsonObject, value: JsonValue) -> JsonObject:
         return value
     if value is None:
         entries: list[JsonObject] = []
-    elif isinstance(value, str) and (not value.strip() or value == "********"):
+    elif isinstance(value, str) and (value.strip() == "" or value == "********"):
         entries = [
             {"retain": object_payload(row)["reference"]}
             for row in object_array(projection["entries"])

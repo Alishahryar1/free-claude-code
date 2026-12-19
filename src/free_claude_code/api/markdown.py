@@ -16,7 +16,7 @@ def _safe_http_url(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     parsed = urlsplit(value)
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+    if parsed.scheme.lower() not in {"http", "https"} or parsed.netloc == "":
         return None
     return value
 

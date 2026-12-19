@@ -29,7 +29,11 @@ from tests.wire_payload import array_payload
 
 @pytest.mark.parametrize(
     "descriptor",
-    [provider for provider in PROVIDER_CATALOG.values() if provider.credential_env],
+    [
+        provider
+        for provider in PROVIDER_CATALOG.values()
+        if provider.credential_env not in (None, "")
+    ],
 )
 def test_every_catalog_owner_loads_an_ordered_secret_collection(
     descriptor: ProviderDescriptor,
@@ -150,7 +154,7 @@ def test_schema_one_upgrade_preserves_custom_order_and_unknown_values() -> None:
 def _old_store(values: dict[str, str], schema: str | None = "1") -> ManagedConfigStore:
     store = ManagedConfigStore()
     store.path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"FCC_CONFIG_SCHEMA={schema}"] if schema else []
+    lines = [f"FCC_CONFIG_SCHEMA={schema}"] if schema not in (None, "") else []
     lines.extend(f"{key}={quote_env_value(value)}" for key, value in values.items())
     store.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return store

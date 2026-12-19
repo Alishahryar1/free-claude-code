@@ -1116,7 +1116,11 @@ class ProviderAdmissionController:
         deadline = None
         removed = False
         for model, episode in tuple(self._episodes.items()):
-            if episode.leader is not None or episode.waiters or episode.probe_active:
+            if (
+                episode.leader is not None
+                or len(episode.waiters) > 0
+                or episode.probe_active
+            ):
                 continue
             expires_at = (
                 episode.terminal_until

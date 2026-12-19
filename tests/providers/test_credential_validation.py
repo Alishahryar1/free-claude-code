@@ -311,7 +311,11 @@ async def test_unsupported_shared_credentials_never_send_http(
 
     _mock_http(monkeypatch, unexpected)
     supported = {PROVIDER_CATALOG[row[0]].credential_env for row in CASES}
-    all_keys = {d.credential_env for d in PROVIDER_CATALOG.values() if d.credential_env}
+    all_keys = {
+        d.credential_env
+        for d in PROVIDER_CATALOG.values()
+        if d.credential_env not in (None, "")
+    }
     keys = tuple(all_keys - supported)
     assert "OPENAI_API_KEY" in keys
     result = await _check_credentials(

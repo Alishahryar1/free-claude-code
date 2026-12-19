@@ -19,7 +19,7 @@ class Pipe(asyncio.StreamReader):
     @override
     async def read(self, n: int = -1) -> bytes:
         data = await super().read(n)
-        if not data:
+        if data == b"":
             self.drained.set()
         return data
 
@@ -62,7 +62,7 @@ async def test_cancel_during_spawn_drains_pipes_before_waiting_for_child(
         return child
 
     async def discard(pipe: Pipe) -> None:
-        while await pipe.read(1024):
+        while await pipe.read(1024) != b"":
             pass
 
     monkeypatch.setattr(login, "verified_cli_path", AsyncMock(return_value="inert-cli"))

@@ -54,7 +54,7 @@ def config_root() -> Path:
 
 def legacy_windows_root() -> Path | None:
     appdata = os.environ.get("APPDATA")
-    return Path(appdata) / "Claude-3p" if appdata else None
+    return Path(appdata) / "Claude-3p" if appdata not in (None, "") else None
 
 
 def _check_pending_migration(root: Path) -> None:
@@ -190,7 +190,7 @@ class _Library:
             "desktop_library": str(self.metadata_path),
             "desktop_settings": str(self.mode_path),
         }
-        if not self.entries or self.selected:
+        if len(self.entries) == 0 or self.selected:
             result["default_profile"] = str(self.default_path)
         return result
 
@@ -212,7 +212,7 @@ def _load(root: Path) -> _Library:
     library.mode = _read(library.mode_path) or {}
     if library.metadata is not None:
         entries = library.metadata.get("entries")
-        if not isinstance(entries, list) or not entries:
+        if not isinstance(entries, list) or len(entries) == 0:
             raise ValueError("Invalid Desktop configuration library")
         ids: set[str] = set()
         for entry in entries:
@@ -245,12 +245,12 @@ def _load(root: Path) -> _Library:
 def _values(url: str, token: str) -> JsonObject:
     parsed = urlsplit(url)
     if (
-        not token
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
+        token == ""
+        or parsed.hostname in (None, "")
+        or parsed.username not in (None, "")
+        or parsed.password not in (None, "")
+        or parsed.query != ""
+        or parsed.fragment != ""
         or parsed.path not in ("", "/")
     ):
         raise ValueError("Invalid Desktop gateway")
@@ -437,7 +437,7 @@ def configure(
             raise PendingDisconnectError
         _check_pending_migration(library.root)
         values = _values(proxy_root_url, auth_token)
-        if not library.entries:
+        if len(library.entries) == 0:
             library.validate_default()
             library.entries = [library.ensure_default()]
         _update_profile(library, values, token_path)

@@ -116,7 +116,7 @@ class ConversationDriver:
             "max_tokens": max_tokens,
             "messages": list(self.messages),
         }
-        if extra:
+        if extra is not None and len(extra) > 0:
             payload.update(extra)
         turn = self.stream(payload, headers=headers)
         if append_assistant:
@@ -186,14 +186,14 @@ class ProviderMatrixDriver:
             if provider in self.ALL_PROVIDERS
             and not self.config.has_provider_configuration(provider)
         ]
-        if missing_selected:
+        if len(missing_selected) > 0:
             fail_missing_env(
                 "selected providers are not configured: "
                 + ", ".join(sorted(missing_selected))
             )
 
         models = self.config.provider_smoke_models()
-        if not models and os.getenv("FCC_ALLOW_NO_PROVIDER_SMOKE") != "1":
+        if len(models) == 0 and os.getenv("FCC_ALLOW_NO_PROVIDER_SMOKE") != "1":
             fail_missing_env(
                 "no configured provider smoke models; set FCC_ALLOW_NO_PROVIDER_SMOKE=1 "
                 "only for no-provider smoke collection"
@@ -202,7 +202,7 @@ class ProviderMatrixDriver:
 
     def first_model(self) -> ProviderModel:
         models = self.provider_smoke_models()
-        if not models:
+        if len(models) == 0:
             pytest.skip("missing_env: no configured provider model")
         return models[0]
 
@@ -353,7 +353,7 @@ class FakePlatform:
         for task in self._tasks:
             if not task.done():
                 task.cancel()
-        if self._tasks:
+        if len(self._tasks) > 0:
             await asyncio.gather(*self._tasks, return_exceptions=True)
 
     @property
@@ -659,7 +659,7 @@ class FakePlatformDriver:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             pending = [task for task in self.platform._tasks if not task.done()]
-            if not pending and await self._all_tree_nodes_terminal():
+            if len(pending) == 0 and await self._all_tree_nodes_terminal():
                 await self.workflow.tree_queue.wait_idle()
                 return
             await asyncio.sleep(0.02)
@@ -740,7 +740,7 @@ def assistant_content_from_events(events: list[SSEEvent]) -> list[JsonObject]:
         block = blocks[index]
         if block.get("type") == "tool_use":
             partial = str(block.pop("_partial_json", ""))
-            if partial:
+            if partial != "":
                 try:
                     block["input"] = load_json_value(partial)
                 except json.JSONDecodeError:
@@ -786,7 +786,7 @@ def default_cli_events(session_id: str) -> list[JsonObject]:
 
 def assert_product_stream(events: list[SSEEvent]) -> None:
     assert_anthropic_stream_contract(events)
-    assert text_content(events).strip() or has_tool_use(events), (
+    assert text_content(events).strip() != "" or has_tool_use(events), (
         "product stream emitted neither text nor tool_use"
     )
 

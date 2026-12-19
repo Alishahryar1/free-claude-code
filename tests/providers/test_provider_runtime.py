@@ -179,7 +179,7 @@ def test_provider_catalog_covers_advertised_provider_ids() -> None:
     assert set(PROVIDER_CATALOG) == set(SUPPORTED_PROVIDER_IDS)
     assert set(OPENAI_CHAT_PROFILES) < set(PROVIDER_CATALOG)
     for descriptor in PROVIDER_CATALOG.values():
-        assert descriptor.provider_id
+        assert descriptor.provider_id != ""
 
 
 def test_ollama_descriptor_uses_local_openai_endpoint_semantics() -> None:

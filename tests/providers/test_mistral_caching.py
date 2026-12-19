@@ -244,7 +244,7 @@ async def test_stream_responses_sends_affinity_header(
         for frame in chunk.frames
     ]
 
-    assert chunks
+    assert len(chunks) > 0
     assert mock_create.await_args is not None
     assert mock_create.await_args.kwargs["extra_headers"] == {
         MISTRAL_AFFINITY_HEADER: "sess-123"
@@ -268,7 +268,7 @@ async def test_stream_responses_without_session_header_sends_no_extra_headers(
         for frame in chunk.frames
     ]
 
-    assert chunks
+    assert len(chunks) > 0
     assert mock_create.await_args is not None
     assert "extra_headers" not in mock_create.await_args.kwargs
 

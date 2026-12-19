@@ -21,7 +21,7 @@ from smoke.product import test_codex_modes_product_live as codex_smoke
         {
             descriptor.credential_env
             for descriptor in PROVIDER_CATALOG.values()
-            if descriptor.credential_env
+            if descriptor.credential_env not in (None, "")
         }
     ),
 )

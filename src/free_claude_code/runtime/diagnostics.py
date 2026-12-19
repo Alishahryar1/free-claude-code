@@ -120,13 +120,16 @@ def classified_settings() -> set[str]:
 
 def _url_summary(value: str | None) -> JsonObject:
     origin = None
-    if value:
+    if value not in (None, ""):
         try:
             parsed = urlsplit(value)
-            if (
-                parsed.scheme in {"http", "https", "socks5", "socks5h", "socks4"}
-                and parsed.hostname
-            ):
+            if parsed.scheme in {
+                "http",
+                "https",
+                "socks5",
+                "socks5h",
+                "socks4",
+            } and parsed.hostname not in (None, ""):
                 host = parsed.hostname
                 if ":" in host:
                     host = f"[{host}]"
@@ -150,11 +153,11 @@ def settings_report(settings: Settings, accounts: dict[str, str]) -> JsonObject:
         if descriptor.auth_kind is ProviderAuthKind.CONNECTED_ACCOUNT:
             row["saved_connection"] = account or "unavailable"
         provider = settings.providers[name]
-        if descriptor.base_url_env:
+        if descriptor.base_url_env not in (None, ""):
             row["base_url"] = _url_summary(
                 provider.base_url or descriptor.default_base_url
             )
-        if descriptor.proxy_env:
+        if descriptor.proxy_env not in (None, ""):
             row["proxy"] = _url_summary(provider.proxy)
         if name == "vertex":
             row["location"] = provider.options["location"]

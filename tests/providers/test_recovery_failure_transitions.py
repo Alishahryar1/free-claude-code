@@ -189,7 +189,7 @@ async def test_last_probe_exhausts_the_episode_and_fails_its_waiters(
     assert episode.terminal_until == 106.0
     assert episode.last_error is error
     assert episode.leader is None
-    assert not episode.waiters
+    assert len(episode.waiters) == 0
     assert isinstance(follower.last_failure, ProviderRecoveryExhausted)
     assert follower.last_failure.last_error is error
     assert follower.last_failure.retry_not_before is None

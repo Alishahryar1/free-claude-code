@@ -33,7 +33,7 @@ def test_claude_cli_prompt_when_available(
     if claude_bin is None:
         pytest.skip(f"Claude CLI not found: {smoke_config.claude_bin}")
     models = smoke_config.provider_models()
-    if not models:
+    if len(models) == 0:
         pytest.skip("no configured provider model available for Claude CLI smoke")
 
     with start_server(

@@ -121,7 +121,7 @@ def test_harness_waits_through_owner_apply_restart(
         open_admin_browser: bool,
         restart_generation: int,
     ) -> bool:
-        if runtimes:
+        if len(runtimes) > 0:
             restart_entered.set()
             assert release_restart.wait(10)
         return run_once(
@@ -226,7 +226,7 @@ def test_harness_waits_through_owner_apply_restart(
             code_ready(next_port)
     finally:
         release_restart.set()
-        if trays:
+        if len(trays) > 0:
             trays[0].controller.quit()
         else:
             supervisor.request_stop()

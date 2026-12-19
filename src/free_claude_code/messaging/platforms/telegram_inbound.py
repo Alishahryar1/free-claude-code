@@ -25,7 +25,7 @@ def telegram_text_message_from_update(
     """Normalize a Telegram text update into an incoming message."""
     if (
         update.message is None
-        or not update.message.text
+        or update.message.text in (None, "")
         or update.effective_user is None
         or update.effective_chat is None
     ):

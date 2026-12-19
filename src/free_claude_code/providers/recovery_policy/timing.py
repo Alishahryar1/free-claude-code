@@ -44,7 +44,7 @@ def retry_after_seconds(value: object, *, now: datetime) -> float | None:
 
     Accepts delta-seconds or an HTTP date; a date without a zone is UTC.
     """
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or value.strip() == "":
         return None
     stripped = value.strip()
     try:

@@ -139,8 +139,8 @@ async def test_completed_turn_releases_bodies_but_keeps_connection(
     await connection.finish("turn-1")
     await service.wait_idle(session.id)
     owner = service._owners[session.id]
-    assert not owner.state.items
-    assert not owner.state.prompts
+    assert len(owner.state.items) == 0
+    assert len(owner.state.prompts) == 0
     assert len(owner.state.runs) == 1
     assert not connection.closed
     assert any(
@@ -190,7 +190,7 @@ async def test_many_turns_release_history_and_preserve_prompt_receipts(
         previous_sequence = detail.items[-1].sequence
         session = detail.session
         owner = service._owners[session.id]
-        assert not owner.state.items and not owner.state.prompts
+        assert len(owner.state.items) == 0 and len(owner.state.prompts) == 0
         assert tuple(owner.state.runs) == (require_present(detail.run).id,)
     assert len(harness.connections) == 1 and not harness.connections[0].closed
     for prompt_id, response_id in receipts:
@@ -198,7 +198,7 @@ async def test_many_turns_release_history_and_preserve_prompt_receipts(
             session.id, prompt_id, response_id, {"decision": "accept"}
         )
         assert receipt.response_id == response_id
-    assert not service._owners[session.id].state.prompts
+    assert len(service._owners[session.id].state.prompts) == 0
     all_items = await code_store.items(session.id, None, None)
     assert [item.sequence for item in all_items] == list(range(1, 61))
 
@@ -752,7 +752,7 @@ async def test_forced_interrupt_clears_pending_child_review_liveness(
     packets = CodexPackets(connection)
     await packets.spawn()
     await packets.review()
-    assert (await service.get_detail(session.id)).active_review_ids
+    assert len((await service.get_detail(session.id)).active_review_ids) > 0
 
     async def unavailable(_turn_id: str) -> Never:
         raise CodeUnavailableError("Native interrupt transport failed")
@@ -1615,7 +1615,7 @@ async def test_local_delete_commit_failure_keeps_fence_and_can_reconcile(
     await asyncio.wait_for(service.wait_idle(session.id), 3)
     detail = await service.get_detail(session.id)
     assert detail.session.status == "delete_uncertain"
-    assert detail.items
+    assert len(detail.items) > 0
     with pytest.raises(CodeConflictError):
         await service.send(
             session.id,
@@ -2513,7 +2513,9 @@ async def test_failed_terminal_bundle_retains_committed_records_and_staged_outpu
     assert tuple(owner.state.prompts.values()) == before.prompts
     assert [item.text for item in owner.state.pending_items] == ["unsaved"]
     assert connection.closed
-    assert published and all(event == "session.notice" for event, _ in published)
+    assert len(published) > 0 and all(
+        event == "session.notice" for event, _ in published
+    )
     assert all(
         data["run"] == require_present(before.run).model_dump(mode="json")
         for _, data in published
@@ -2631,7 +2633,7 @@ async def test_startup_reconciles_persisted_deletion_without_another_native_dele
         await asyncio.wait_for(restarted.wait_idle(session.id), 3)
         if native_exists:
             detail = await restarted.get_detail(session.id)
-            assert detail.session.status == "ready" and detail.items
+            assert detail.session.status == "ready" and len(detail.items) > 0
         else:
             assert (await restarted.list_sessions()).sessions == ()
             assert await restarted_store.is_deleted(session.id)

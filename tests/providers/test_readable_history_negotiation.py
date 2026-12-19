@@ -255,7 +255,7 @@ async def test_non_400_does_not_change_mode(protocol: str, status: int) -> None:
     async with history_harness(protocol, reply, max_attempts=3) as (send, bodies, _):
         with pytest.raises(ExecutionFailure):
             await saved_reply(send("messages", readable_history()), "messages")
-        assert bodies
+        assert len(bodies) > 0
         assert all(
             "Old" in json.dumps(body) and "New" in json.dumps(body) for body in bodies
         )
@@ -579,7 +579,7 @@ async def test_native_messages_negotiates_stream_and_json_and_reuses_cache(
                     headers={},
                 )
             ]
-            assert result
+            assert len(result) > 0
     assert len(bodies) == 4
     assert "Old" in json.dumps(bodies[0])
     assert "Old" not in json.dumps(bodies[1]) and "New" in json.dumps(bodies[1])

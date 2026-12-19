@@ -32,6 +32,7 @@ from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
     is_context_window_finish_reason,
 )
+from free_claude_code.providers.openai_stream import chunk_choices
 from free_claude_code.providers.stream_recovery import TruncatedProviderStreamError
 
 from .native_output import NativeChatStreamOutput
@@ -145,7 +146,8 @@ class ChatStreamPresenter(_ChatPresentation):
         return self._raw_stop_seen or self._finish_reason is not None
 
     def observe_upstream_chunk(self, chunk: ChatCompletionChunk) -> None:
-        if chunk.choices and chunk.choices[0].finish_reason is not None:
+        choices = chunk_choices(chunk)
+        if len(choices) > 0 and choices[0].finish_reason is not None:
             self._raw_stop_seen = True
 
     def start_events(self) -> Iterator[str]:
@@ -158,8 +160,9 @@ class ChatStreamPresenter(_ChatPresentation):
         if not self._started or self._upstream_finished:
             raise RuntimeError("stream presenter is not accepting chunks")
 
-        if chunk.choices and chunk.choices[0].finish_reason is not None:
-            self._finish_reason = chunk.choices[0].finish_reason
+        choices = chunk_choices(chunk)
+        if len(choices) > 0 and choices[0].finish_reason is not None:
+            self._finish_reason = choices[0].finish_reason
         payload: JsonObject = chunk.model_dump(mode="json", exclude_unset=True)
         yield from self._present(self._tool_buffer.feed(payload))
 
@@ -200,7 +203,7 @@ class ChatStreamPresenter(_ChatPresentation):
                     )
                 raw_extra = call.body.get("extra_content")
                 extra = raw_extra if isinstance(raw_extra, dict) else None
-                if extra:
+                if extra is not None and len(extra) > 0:
                     self._record_extra_content(tool_id, extra)
                 frames = [
                     *self._output.close_content_blocks(),
@@ -218,7 +221,7 @@ class ChatStreamPresenter(_ChatPresentation):
             else:
                 assert isinstance(item, dict)
                 frames = tuple(self._feed_frame(item))
-                if frames:
+                if len(frames) > 0:
                     yield StreamOutput(frames)
 
     def _feed_frame(self, chunk: JsonObject) -> Iterator[str]:
@@ -312,7 +315,7 @@ class ChatStreamPresenter(_ChatPresentation):
             not has_content_blocks
             or (
                 not has_emitted_tool
-                and not self._output.accumulated_text.strip()
+                and self._output.accumulated_text.strip() == ""
                 and self._output.accumulated_reasoning.strip()
             )
         ):

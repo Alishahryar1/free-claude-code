@@ -86,7 +86,7 @@ class NativeMessagesStreamState:
                 raise NativeMessagesError("Native message_delta requires an object.")
             reason = delta.get("stop_reason")
             if reason is not None:
-                if self._blocks:
+                if len(self._blocks) > 0:
                     raise NativeMessagesError(
                         "Stop reason arrived with open content blocks."
                     )
@@ -99,7 +99,7 @@ class NativeMessagesStreamState:
                 self.stop_reason = reason
             return None
         if event_type == "message_stop":
-            if self._blocks or self.stop_reason is None:
+            if len(self._blocks) > 0 or self.stop_reason is None:
                 raise NativeMessagesError(
                     "message_stop arrived before content or stop reason completed."
                 )
@@ -147,7 +147,7 @@ class NativeMessagesStreamState:
                 tool_id = body.get("id")
                 if (
                     not isinstance(tool_id, str)
-                    or not tool_id
+                    or tool_id == ""
                     or tool_id in self._tool_ids
                     or not isinstance(body.get("name"), str)
                     or not body["name"]

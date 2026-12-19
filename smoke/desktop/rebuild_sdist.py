@@ -23,7 +23,9 @@ def check(directory: Path) -> None:
         with zipfile.ZipFile(original) as before, zipfile.ZipFile(rebuilt) as after:
             for architecture in ("arm64", "x86_64"):
                 name = f"free_claude_code/assets/macos/fcc-desktop-{architecture}"
-                assert before.read(name) and before.read(name) == after.read(name)
+                assert before.read(name) != b"" and before.read(name) == after.read(
+                    name
+                )
                 print(f"Preserved {name}: {len(after.read(name))} bytes")
             entrypoints = next(
                 name for name in before.namelist() if name.endswith("/entry_points.txt")

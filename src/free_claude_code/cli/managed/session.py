@@ -79,7 +79,7 @@ class ManagedClaudeSession:
         received = 0
         while True:
             chunk = await process.stderr.read(65_536)
-            if not chunk:
+            if chunk == b"":
                 break
             if received < max_bytes:
                 take = min(len(chunk), max_bytes - received)
@@ -163,12 +163,12 @@ class ManagedClaudeSession:
                 try:
                     while True:
                         chunk = await process.stdout.read(65536)
-                        if not chunk:
-                            if buffer:
+                        if chunk == b"":
+                            if len(buffer) > 0:
                                 line_str = buffer.decode(
                                     "utf-8", errors="replace"
                                 ).strip()
-                                if line_str:
+                                if line_str != "":
                                     async for event in self._handle_line_gen(
                                         line_str, parse_state
                                     ):
@@ -186,7 +186,7 @@ class ManagedClaudeSession:
                             buffer = buffer[newline_pos + 1 :]
 
                             line_str = line.decode("utf-8", errors="replace").strip()
-                            if line_str:
+                            if line_str != "":
                                 async for event in self._handle_line_gen(
                                     line_str, parse_state
                                 ):
@@ -202,11 +202,11 @@ class ManagedClaudeSession:
                         stderr_bytes = await stderr_task
 
                 stderr_text = None
-                if stderr_bytes:
+                if stderr_bytes != b"":
                     raw_stderr_text = stderr_bytes.decode(
                         "utf-8", errors="replace"
                     ).strip()
-                    if raw_stderr_text:
+                    if raw_stderr_text != "":
                         diagnostics = classify_managed_claude_stderr(raw_stderr_text)
                         if diagnostics.has_benign:
                             logger.info(
@@ -214,7 +214,7 @@ class ManagedClaudeSession:
                                 len(diagnostics.benign_lines),
                             )
                         stderr_text = diagnostics.fatal_text
-                    if stderr_text:
+                    if stderr_text not in (None, ""):
                         if self._log_raw_cli_diagnostics:
                             logger.error("Claude CLI stderr: {}", stderr_text)
                         else:
@@ -231,7 +231,7 @@ class ManagedClaudeSession:
                 logger.info(
                     f"Claude CLI exited with code {return_code}, stderr_present={bool(stderr_text)}"
                 )
-                if return_code != 0 and not stderr_text:
+                if return_code != 0 and stderr_text in (None, ""):
                     logger.warning(
                         f"CLI_SESSION: Process exited with code {return_code} but no stderr captured"
                     )

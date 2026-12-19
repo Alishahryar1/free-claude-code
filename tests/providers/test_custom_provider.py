@@ -61,7 +61,7 @@ async def test_custom_requests_use_first_key_in_each_protocol(api_format: str) -
             ),
             provider_call("m"),
         )
-        assert [frame async for event in stream for frame in event.frames]
+        assert len([frame async for event in stream for frame in event.frames]) > 0
     finally:
         await instance.cleanup()
     assert len(requests) == 1
@@ -109,13 +109,19 @@ async def test_native_default_preserves_controls_without_advertised_support(
     )
     before = request.model_dump()
     try:
-        assert [
-            frame
-            async for item in instance.stream_messages(
-                request, provider_call(request.model, reasoning=ReasoningPolicy.off())
+        assert (
+            len(
+                [
+                    frame
+                    async for item in instance.stream_messages(
+                        request,
+                        provider_call(request.model, reasoning=ReasoningPolicy.off()),
+                    )
+                    for frame in item.frames
+                ]
             )
-            for frame in item.frames
-        ]
+            > 0
+        )
         assert bodies[0].get("thinking") == thinking
         assert bodies[0]["output_config"] == request.output_config
         assert request.model_dump() == before
@@ -166,7 +172,7 @@ async def test_messages_egress_obeys_request_model_limit(
                 request, provider_call(request.model, model_info=info)
             )
         before = request.model_dump()
-        assert [frame async for item in stream for frame in item.frames]
+        assert len([frame async for item in stream for frame in item.frames]) > 0
         assert bodies[0]["max_tokens"] == expected
         assert "thinking" not in bodies[0]
         assert "effort" not in object_payload(bodies[0].get("output_config", {}))
@@ -227,7 +233,7 @@ async def test_manual_preset_respects_cap_before_resolving_budget(
                 await consume()
             assert bodies == []
         else:
-            assert await consume()
+            assert len(await consume()) > 0
             assert bodies[0]["max_tokens"] == cap
             assert (
                 1024
@@ -545,7 +551,9 @@ async def test_six_paths_use_exact_endpoint_and_credentials(
             key if api_format == "anthropic_messages" else None
         )
         assert sent.headers.get("authorization") == (
-            f"Bearer {key}" if key and api_format != "anthropic_messages" else None
+            f"Bearer {key}"
+            if key not in (None, "") and api_format != "anthropic_messages"
+            else None
         )
         assert "openai-organization" not in sent.headers
         assert "openai-project" not in sent.headers
@@ -665,17 +673,22 @@ async def test_reasoning_presets_encode_controls_on_the_wire(
         request = MessagesRequest(
             model="m", max_tokens=4096, messages=[{"role": "user", "content": "Hello"}]
         )
-        assert [
-            frame
-            async for chunk in instance.stream_messages(
-                request,
-                provider_call(
-                    request.model,
-                    reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
-                ),
+        assert (
+            len(
+                [
+                    frame
+                    async for chunk in instance.stream_messages(
+                        request,
+                        provider_call(
+                            request.model,
+                            reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+                        ),
+                    )
+                    for frame in chunk.frames
+                ]
             )
-            for frame in chunk.frames
-        ]
+            > 0
+        )
         assert bodies[0][field] == expected
     finally:
         await instance.cleanup()
@@ -783,7 +796,7 @@ async def test_tool_continuation_keeps_tool_results_and_images(
                 ],
             )
             chunks = instance.stream_responses(request, provider_call(request.model))
-        assert [chunk async for chunk in chunks]
+        assert len([chunk async for chunk in chunks]) > 0
         body = json.dumps(bodies[0])
         assert (
             "tool-result-token" in body and "aGVsbG8=" in body and "call_read" in body

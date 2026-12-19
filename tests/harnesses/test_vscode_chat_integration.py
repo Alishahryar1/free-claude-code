@@ -236,7 +236,7 @@ def test_native_config_paths(
 
     monkeypatch.setattr(claude_integration.sys, "platform", platform)
     monkeypatch.setattr(claude_integration.Path, "home", lambda: tmp_path)
-    if env:
+    if env not in (None, ""):
         monkeypatch.setenv(env, str(tmp_path))
     assert native_config_path() == tmp_path / tail
 

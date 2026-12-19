@@ -32,7 +32,7 @@ class ResponsesToolIdentity:
 def flatten_responses_tool_name(name: str, *, namespace: str | None = None) -> str:
     """Return a deterministic flat tool name for a Responses tool identity."""
 
-    if not namespace:
+    if namespace in (None, ""):
         return name
     combined = (
         f"{_tool_name_part(namespace)}"
@@ -61,14 +61,14 @@ def custom_tool_input_text_from_wrapper(value: object) -> str:
             return raw_input
         if raw_input is not None:
             return custom_tool_input_text(raw_input)
-        if not value:
+        if len(value) == 0:
             return ""
         return _json_dumps(value)
     return custom_tool_input_text(value)
 
 
 def custom_tool_input_text_from_arguments(arguments: str) -> str:
-    if not arguments:
+    if arguments == "":
         return ""
     try:
         parsed = load_json_value(arguments)
@@ -79,13 +79,13 @@ def custom_tool_input_text_from_arguments(arguments: str) -> str:
 
 def call_id_from_item(item: Mapping[str, JsonValue]) -> str:
     for key in ("call_id", "id"):
-        if value := optional_str(item.get(key)):
+        if (value := optional_str(item.get(key))) not in (None, ""):
             return value
     return new_call_id()
 
 
 def required_str(value: object, field_name: str) -> str:
-    if isinstance(value, str) and value:
+    if isinstance(value, str) and value != "":
         return value
     raise ResponsesConversionError(
         f"Responses field {field_name} must be a non-empty string"
@@ -98,7 +98,7 @@ def optional_str(value: object) -> str | None:
 
 def custom_tool_description(source: Mapping[str, JsonValue]) -> str | None:
     parts: list[str] = []
-    if description := optional_str(source.get("description")):
+    if (description := optional_str(source.get("description"))) not in (None, ""):
         parts.append(description)
     format_value = source.get("format")
     if isinstance(format_value, Mapping):
@@ -109,15 +109,19 @@ def custom_tool_description(source: Mapping[str, JsonValue]) -> str | None:
             syntax = optional_str(format_value.get("syntax"))
             definition = optional_str(format_value.get("definition"))
             guidance = "Custom tool input format: grammar"
-            if syntax:
+            if syntax not in (None, ""):
                 guidance = f"{guidance} ({syntax})"
-            guidance = f"{guidance}: {definition}" if definition else f"{guidance}."
+            guidance = (
+                f"{guidance}: {definition}"
+                if definition not in (None, "")
+                else f"{guidance}."
+            )
             parts.append(guidance)
-        elif format_type:
+        elif format_type not in (None, ""):
             parts.append(f"Custom tool input format: {format_type}.")
         else:
             parts.append(f"Custom tool input format: {_json_dumps(format_value)}")
-    return "\n\n".join(parts) if parts else None
+    return "\n\n".join(parts) if len(parts) > 0 else None
 
 
 def _tool_name_part(value: str) -> str:

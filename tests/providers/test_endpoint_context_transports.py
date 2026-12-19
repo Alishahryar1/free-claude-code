@@ -48,12 +48,14 @@ class Context:
             "uSeR-AgEnT": f"context-{self.name}",
             "accept": "text/event-stream",
         }
-        if self.authorization:
+        if self.authorization not in (None, ""):
             headers["authorization"] = self.authorization
         return HttpEndpoint(
             f"https://{self.name}.invalid/",
             headers,
-            f"{self.token}-fresh" if force_refresh and self.token else self.token,
+            f"{self.token}-fresh"
+            if force_refresh and self.token not in (None, "")
+            else self.token,
         )
 
 
@@ -148,7 +150,7 @@ def _stream(
 
 
 async def _consume(stream: AsyncIterator[StreamOutput]) -> None:
-    assert [frame async for event in stream for frame in event.frames]
+    assert len([frame async for event in stream for frame in event.frames]) > 0
 
 
 @pytest.mark.asyncio

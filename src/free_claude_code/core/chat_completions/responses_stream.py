@@ -166,7 +166,7 @@ class ChatResponsesStream:
         self, index: int, field: str, value: str, position: int
     ) -> list[str]:
         key = (index, field, position)
-        if value and key not in self._emitted_parts:
+        if value != "" and key not in self._emitted_parts:
             if field in {"reasoning", "summary"} and any(
                 owner == index and channel == field
                 for owner, channel, _ in self._emitted_parts
@@ -250,7 +250,7 @@ class ChatResponsesStream:
         ):
             return []
         name = item.get("name", "")
-        if not isinstance(name, str) or not name:
+        if not isinstance(name, str) or name == "":
             raise chat_failure("Responses function call requires a name")
         arguments = item.get("arguments", self._arguments.get(index, ""))
         if not isinstance(arguments, str) or not arguments.startswith(
@@ -258,7 +258,7 @@ class ChatResponsesStream:
         ):
             raise chat_failure("Responses changed streamed function arguments")
         call_id = item.get("call_id")
-        if not isinstance(call_id, str) or not call_id or call_id in self._reserved:
+        if not isinstance(call_id, str) or call_id == "" or call_id in self._reserved:
             call_id = f"call_{uuid4().hex}"
         self._reserved.add(call_id)
         events = self._output.tool(self._calls, call_id, name, arguments)

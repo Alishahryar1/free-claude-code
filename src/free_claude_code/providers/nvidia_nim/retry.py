@@ -21,7 +21,7 @@ def _clone_strip_extra_body(
         return None
     if not strip(extra_body):
         return None
-    if not extra_body:
+    if len(extra_body) == 0:
         del cloned_body["extra_body"]
     return cloned_body
 

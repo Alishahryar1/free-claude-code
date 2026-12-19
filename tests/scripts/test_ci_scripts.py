@@ -35,7 +35,7 @@ def _path_without_uv() -> str:
     uv_names = ("uv", "uv.exe", "uv.cmd", "uv.bat")
     entries = []
     for raw_entry in os.environ.get("PATH", "").split(os.pathsep):
-        if not raw_entry:
+        if raw_entry == "":
             continue
         entry = Path(raw_entry)
         if any((entry / name).exists() for name in uv_names):

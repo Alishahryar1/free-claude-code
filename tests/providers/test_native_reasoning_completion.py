@@ -89,7 +89,7 @@ async def test_plain_reasoning_emits_no_artificial_replay_state(
             event.data for event in events if event.event == "content_block_start"
         ]
         assert [object_payload(event["content_block"])["type"] for event in starts] == (
-            ["thinking"] if thinking else []
+            ["thinking"] if thinking != "" else []
         ) + ["text"]
         stops = [
             event.data["index"]
@@ -104,7 +104,7 @@ async def test_plain_reasoning_emits_no_artificial_replay_state(
     else:
         output = object_payload(events[-1].data["response"])["output"]
         assert [object_payload(item)["type"] for item in array_payload(output)] == (
-            ["reasoning"] if thinking else []
+            ["reasoning"] if thinking != "" else []
         ) + ["message"]
         assert all(
             not object_payload(item).get("encrypted_content")
@@ -373,7 +373,7 @@ async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
     assert "fcc:history" not in raw
     assert names[-1] == failure
     assert names.count(failure) == 1
-    assert not {"message_stop", "response.completed", "response.incomplete"} & set(
+    assert {"message_stop", "response.completed", "response.incomplete"}.isdisjoint(
         names
     )
     assert text_deltas == ["Partial answer."]

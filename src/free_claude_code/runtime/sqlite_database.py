@@ -99,7 +99,7 @@ def _schema_version(connection: sqlite3.Connection) -> int:
             "SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'",
         )
     }
-    if version == 0 and not tables:
+    if version == 0 and len(tables) == 0:
         return version
     columns = _BASE_COLUMNS | (_MESSAGING_COLUMNS if version >= 4 else {})
     if tables != columns.keys():
@@ -402,7 +402,7 @@ class SQLiteDatabase:
     async def close(self) -> None:
         async with self._lifecycle:
             self._closing = True
-            if self._operations:
+            if len(self._operations) > 0:
                 drain = asyncio.gather(*self._operations, return_exceptions=True)
                 while not drain.done():
                     try:

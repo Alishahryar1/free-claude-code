@@ -395,7 +395,7 @@ def load_server_settings() -> Settings:
 
     settings = get_settings()
     removed = ManagedConfigStore().repair_invalid_provider_proxies()
-    if not removed:
+    if len(removed) == 0:
         return settings
 
     logger.warning(

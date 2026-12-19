@@ -237,7 +237,7 @@ class PacketPublication:
         for start in self._pending_starts:
             self._record(start, synthetic=synthetic)
         self._record(frame, synthetic=synthetic)
-        if not self._pending_starts:
+        if len(self._pending_starts) == 0:
             return frame
         self.start_frame = self._pending_starts[0]
         self._published_starts.add("message_start")
@@ -333,7 +333,7 @@ class PacketPublication:
                 if self._replacement and kind in self._published_starts:
                     return None, False
             self._published_starts.add(kind)
-            if not self.start_frame:
+            if self.start_frame == "":
                 self.start_frame = frame
                 value = payload.get(
                     "message" if self._wire_api == "messages" else "response"
@@ -388,7 +388,7 @@ class PacketPublication:
             )
         if self._wire_api == "gemini":
             return (
-                not gemini_parts(payload)
+                len(gemini_parts(payload)) == 0
                 and not gemini_finished(payload)
                 and "error" not in payload
             )

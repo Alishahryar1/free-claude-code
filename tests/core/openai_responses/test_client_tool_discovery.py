@@ -1157,7 +1157,7 @@ def test_generic_choice_uses_declared_tool_kind(
         definition["parameters"] = {"type": "object"}
     choice: JsonObject = {"type": "tool", "name": "edit"}
     tools = [definition]
-    if namespace:
+    if namespace not in (None, ""):
         tools = [{"type": "namespace", "name": namespace, "tools": tools}]
         choice["namespace"] = namespace
     if nested:
@@ -1171,7 +1171,7 @@ def test_generic_choice_uses_declared_tool_kind(
         model="example", input="Edit", tools=tools, tool_choice=choice
     )
     original = request.model_dump()
-    wire_name = "editor__edit" if namespace else "edit"
+    wire_name = "editor__edit" if namespace not in (None, "") else "edit"
     if native:
         prepared = ResponsesToolAdapter(
             request,
@@ -1180,7 +1180,9 @@ def test_generic_choice_uses_declared_tool_kind(
             ),
         ).request
         assert prepared.tool_choice == {"type": "function", "name": wire_name}
-        assert prepared.tools and prepared.tools[0]["name"] == wire_name
+        assert (
+            prepared.tools is not None and len(prepared.tools) > 0
+        ) and prepared.tools[0]["name"] == wire_name
     else:
         body = build_responses_chat_request(
             request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
@@ -2108,7 +2110,9 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
         custom_tools_as_functions=True, flatten_namespaces=True, client_tool_search=True
     )
     adapter = ResponsesToolAdapter(request, policy)
-    assert adapter.request.tools and len(adapter.request.tools) == 1
+    assert (
+        adapter.request.tools is not None and len(adapter.request.tools) > 0
+    ) and len(adapter.request.tools) == 1
     assert adapter.request.tools[0]["name"] == "fcc_tool_search_2"
     call = object_payload(
         adapter.restore_item(
@@ -2156,7 +2160,7 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
     )
     replay = ResponsesToolAdapter(continuation, policy)
     assert (
-        replay.request.tools and replay.request.tools[0]["name"] == "fcc_tool_search_2"
-    )
+        replay.request.tools is not None and len(replay.request.tools) > 0
+    ) and replay.request.tools[0]["name"] == "fcc_tool_search_2"
     assert object_array(replay.request.input)[-2]["name"] == "fcc_tool_search"
     assert request.model_dump() == original

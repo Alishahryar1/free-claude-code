@@ -145,7 +145,7 @@ def _strip_document_blocks(messages: JsonValue) -> JsonValue:
                                 )
                                 continue
                             filtered_inner.append(sub)
-                        if not filtered_inner:
+                        if len(filtered_inner) == 0:
                             filtered_inner = [_OMITTED_DOCUMENT_BLOCK]
                             placeholder_replacements += 1
                         new_block = dict(block)
@@ -153,14 +153,14 @@ def _strip_document_blocks(messages: JsonValue) -> JsonValue:
                         new_content.append(new_block)
                         continue
             new_content.append(block)
-        if not new_content and message_dropped_document:
+        if len(new_content) == 0 and message_dropped_document:
             new_content = [_OMITTED_DOCUMENT_BLOCK]
             placeholder_replacements += 1
         new_msg = dict(message)
         new_msg["content"] = new_content
         stripped.append(new_msg)
 
-    if top_level_dropped or nested_dropped:
+    if len(top_level_dropped) > 0 or len(nested_dropped) > 0:
         logger.warning(
             "DEEPSEEK_REQUEST: stripped unsupported document blocks "
             "(top_level={} nested_in_tool_result={} placeholder_tool_results={}). "

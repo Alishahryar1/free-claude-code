@@ -34,7 +34,7 @@ def message_payload(
         "max_tokens": max_tokens,
         "messages": [{"role": "user", "content": text}],
     }
-    if extra:
+    if extra is not None and len(extra) > 0:
         payload.update(extra)
     return payload
 

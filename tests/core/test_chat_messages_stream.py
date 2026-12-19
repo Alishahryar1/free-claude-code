@@ -34,7 +34,7 @@ def test_completed_thinking_replays_only_signed_state(signature: str | None) -> 
                 "delta": {"type": "signature_delta", "signature": signature},
             }
         ]
-        if signature
+        if signature not in (None, "")
         else []
     )
     chunks = _chunks(

@@ -65,7 +65,7 @@ class MessagingRateLimiter:
             try:
                 # Get a task from the queue
                 async with self._condition:
-                    while not self._queue_list and not self._shutdown.is_set():
+                    while len(self._queue_list) == 0 and not self._shutdown.is_set():
                         await self._condition.wait()
 
                     if self._shutdown.is_set():
@@ -191,7 +191,7 @@ class MessagingRateLimiter:
         background_tasks = tuple(self._background_tasks)
         for background_task in background_tasks:
             background_task.cancel()
-        if background_tasks:
+        if len(background_tasks) > 0:
             try:
                 await asyncio.gather(*background_tasks, return_exceptions=True)
             except asyncio.CancelledError as exc:

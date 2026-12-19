@@ -49,8 +49,10 @@ def finalize_provider_failure(
                 request_id=request_id,
             )
             return replace(failure, message=message)
-        request_id_line = f"Request ID: {request_id}" if request_id else None
-        if request_id_line and request_id_line not in message:
+        request_id_line = (
+            f"Request ID: {request_id}" if request_id not in (None, "") else None
+        )
+        if request_id_line not in (None, "") and request_id_line not in message:
             message = f"{message}\n\n{request_id_line}"
         return replace(exc, message=message)
 

@@ -124,7 +124,7 @@ async def test_voice_flow_success_builds_incoming_message() -> None:
     assert incoming.status_message_id == "status"
     transcriber.run.assert_awaited_once()
     assert transcriber.paths == downloaded_paths
-    assert downloaded_paths and not downloaded_paths[0].exists()
+    assert len(downloaded_paths) > 0 and not downloaded_paths[0].exists()
 
 
 @pytest.mark.asyncio

@@ -152,7 +152,7 @@ def test_startup_model_count_handles_empty_and_single_model_catalogs(
     page.route("**/admin/api/status", status)
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
     expect(page.locator('[data-provider-check-result="open_router"]')).to_have_text(
-        "1 model available" if models else "0 models available"
+        "1 model available" if len(models) > 0 else "0 models available"
     )
     expect(page.locator('[data-provider-check-result="nvidia_nim"]')).to_be_hidden()
 
@@ -169,7 +169,7 @@ def test_delayed_startup_status_does_not_replace_a_manual_provider_check(
 
     def hold_first_status(route: Route) -> None:
         # Only the stale snapshot is held. Later refreshes must finish normally.
-        if startup:
+        if len(startup) > 0:
             route.continue_()
         else:
             startup.append(route)
@@ -227,7 +227,7 @@ def test_local_model_discovery_takes_precedence_over_reachability(
     availability: list[Route] = []
 
     def status(route: Route) -> None:
-        if startup:
+        if len(startup) > 0:
             route.fulfill(json=snapshot)
         else:
             startup.append(route)
