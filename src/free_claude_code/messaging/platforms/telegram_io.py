@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from loguru import logger
 
@@ -346,7 +346,7 @@ class TelegramMessenger:
             fire_and_forget,
         )
 
-    def fire_and_forget(self, task: Awaitable[Any]) -> None:
+    def fire_and_forget(self, task: Awaitable[object]) -> None:
         """Execute a coroutine without awaiting it."""
         self._outbox.fire_and_forget(task)
 

@@ -10,7 +10,6 @@ from collections.abc import Awaitable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import httpx
 
@@ -21,7 +20,7 @@ from free_claude_code.application.connected_accounts import (
 )
 from free_claude_code.config.paths import openai_auth_lock_path, openai_auth_path
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
-from free_claude_code.core.json_types import JsonValue, load_json_value
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 
 from .login import (
     OPENAI_CODEX_ORIGINATOR,
@@ -97,7 +96,7 @@ class _Credentials:
         )
 
     @classmethod
-    def from_json(cls, payload: Any) -> _Credentials:
+    def from_json(cls, payload: JsonValue) -> _Credentials:
         if not isinstance(payload, dict):
             raise ValueError("credential document must be an object")
         required = ("access_token", "refresh_token", "id_token", "account_id")
@@ -123,7 +122,7 @@ class _Credentials:
             fedramp=payload.get("fedramp") is True,
         )
 
-    def as_json(self) -> dict[str, Any]:
+    def as_json(self) -> JsonObject:
         return {
             "access_token": self.access_token,
             "refresh_token": self.refresh_token,
@@ -606,7 +605,7 @@ def _credentials_from_token_response(
     )
 
 
-def _jwt_claims(token: str) -> dict[str, Any]:
+def _jwt_claims(token: str) -> JsonObject:
     try:
         encoded = token.split(".")[1]
         encoded += "=" * (-len(encoded) % 4)
@@ -618,24 +617,24 @@ def _jwt_claims(token: str) -> dict[str, Any]:
     return payload
 
 
-def _optional_jwt_claims(token: str) -> dict[str, Any]:
+def _optional_jwt_claims(token: str) -> JsonObject:
     try:
         return _jwt_claims(token)
     except OpenAILoginError:
         return {}
 
 
-def _mapping_claim(payload: dict[str, Any], key: str) -> dict[str, Any]:
+def _mapping_claim(payload: JsonObject, key: str) -> JsonObject:
     value = payload.get(key)
     return value if isinstance(value, dict) else {}
 
 
-def _string_claim(payload: dict[str, Any], key: str) -> str | None:
+def _string_claim(payload: JsonObject, key: str) -> str | None:
     value = payload.get(key)
     return value if isinstance(value, str) and value else None
 
 
-def _integer_claim(payload: dict[str, Any], key: str) -> int | None:
+def _integer_claim(payload: JsonObject, key: str) -> int | None:
     value = payload.get(key)
     return value if isinstance(value, int) else None
 

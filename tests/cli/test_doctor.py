@@ -64,10 +64,11 @@ def test_live_discovery_report_projects_only_safe_current_errors(
     monkeypatch.setattr(httpx, "get", get)
     result = diagnostics.model_discovery_report(Settings())
     assert result["status"] == "available"
-    assert result["providers"]["nvidia_nim"] == {"state": "failed", "message": message}
-    assert result["providers"]["open_router"] == {"state": "ready"}
+    providers = object_payload(result["providers"])
+    assert providers["nvidia_nim"] == {"state": "failed", "message": message}
+    assert providers["open_router"] == {"state": "ready"}
     for provider_id in ("lmstudio", "llamacpp", "ollama"):
-        assert result["providers"][provider_id] == {"state": "unavailable"}
+        assert providers[provider_id] == {"state": "unavailable"}
     assert "private-canary" not in json.dumps(result)
     assert requests == [
         (
@@ -136,7 +137,8 @@ def test_doctor_does_not_trust_arbitrary_server_failure_text(
         replace_get,
     )
     result = diagnostics.model_discovery_report(Settings())
-    assert result["providers"]["nvidia_nim"] == {
+    providers = object_payload(result["providers"])
+    assert providers["nvidia_nim"] == {
         "state": "failed",
         "message": "Could not load models. Check the provider's settings and retry.",
     }
@@ -205,9 +207,9 @@ def test_malformed_host_still_produces_a_doctor_report(
 
     monkeypatch.setattr(diagnostics, "integration_report", replace_integration_report)
     report = diagnostics.collect_report()
-    assert report["configuration"]["status"] == "available"
-    assert report["runtime"]["host"] == host
-    assert report["model_discovery"]["status"] == "unavailable"
+    assert object_payload(report["configuration"])["status"] == "available"
+    assert object_payload(report["runtime"])["host"] == host
+    assert object_payload(report["model_discovery"])["status"] == "unavailable"
     assert json.dumps(report)
 
 
@@ -217,10 +219,10 @@ def test_missing_configuration_still_produces_report(
     monkeypatch.setattr(diagnostics, "harness_report", lambda: {})
     report = diagnostics.collect_report()
     assert next(iter(report)) == "version"
-    assert report["configuration"]["status"] == "missing"
+    assert object_payload(report["configuration"])["status"] == "missing"
     assert report["runtime"] is None
     assert report["providers"] is None
-    assert report["system"]["python_version"]
+    assert object_payload(report["system"])["python_version"]
 
 
 def test_settings_projection_excludes_secrets_and_url_credentials() -> None:
@@ -240,13 +242,14 @@ def test_settings_projection_excludes_secrets_and_url_credentials() -> None:
     encoded = json.dumps(result)
     assert "secret-" not in encoded
     assert "/private" not in encoded
-    assert result["providers"]["openai_api"]["configured"] is True
-    assert result["providers"]["openai_api"]["referenced"] is True
-    assert (
-        result["providers"]["lmstudio"]["base_url"]["origin"] == "http://localhost:1234"
-    )
-    assert result["model_routing"]["model"] == "openai_api/gpt-example"
-    assert "provider_progress_timeout" not in result["runtime"]
+    providers = object_payload(result["providers"])
+    openai = object_payload(providers["openai_api"])
+    assert openai["configured"] is True
+    assert openai["referenced"] is True
+    lmstudio = object_payload(providers["lmstudio"])
+    assert object_payload(lmstudio["base_url"])["origin"] == "http://localhost:1234"
+    assert object_payload(result["model_routing"])["model"] == "openai_api/gpt-example"
+    assert "provider_progress_timeout" not in object_payload(result["runtime"])
 
 
 def test_all_settings_have_an_explicit_reporting_policy() -> None:
@@ -266,7 +269,7 @@ def test_collection_does_not_initialize_or_expose_validation_input(
     monkeypatch.setattr(ManagedConfigStore, "initialize", forbidden)
     monkeypatch.setattr(diagnostics, "harness_report", lambda: {})
     report = diagnostics.collect_report()
-    assert report["configuration"]["status"] == "invalid"
+    assert object_payload(report["configuration"])["status"] == "invalid"
     assert "secret-value" not in json.dumps(report)
 
 
@@ -383,8 +386,9 @@ def test_one_unreadable_integration_does_not_hide_other_sections(
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)
     report = diagnostics.collect_report()
     assert report["runtime"] is not None
-    assert report["integrations"]["codex"]["connected"] is None
-    assert report["integrations"]["claude-vscode"]["status"] == "available"
+    integrations = object_payload(report["integrations"])
+    assert object_payload(integrations["codex"])["connected"] is None
+    assert object_payload(integrations["claude-vscode"])["status"] == "available"
     assert "private-content" not in json.dumps(report)
 
 

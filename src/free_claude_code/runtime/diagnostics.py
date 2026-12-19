@@ -5,7 +5,6 @@ import platform
 import re
 import shutil
 import subprocess
-from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -119,7 +118,7 @@ def classified_settings() -> set[str]:
     )
 
 
-def _url_summary(value: str | None) -> dict[str, Any]:
+def _url_summary(value: str | None) -> JsonObject:
     origin = None
     if value:
         try:
@@ -139,7 +138,7 @@ def _url_summary(value: str | None) -> dict[str, Any]:
     return {"configured": bool(value), "origin": origin}
 
 
-def settings_report(settings: Settings, accounts: dict[str, str]) -> dict[str, Any]:
+def settings_report(settings: Settings, accounts: dict[str, str]) -> JsonObject:
     referenced = referenced_provider_ids(settings)
     providers: dict[str, JsonObject] = {}
     for name, descriptor in sorted(PROVIDER_CATALOG.items()):
@@ -219,7 +218,7 @@ def integration_report(settings: Settings) -> dict[str, JsonObject]:
     return result
 
 
-def probe_harness(binary: str, args: tuple[str, ...]) -> dict[str, Any]:
+def probe_harness(binary: str, args: tuple[str, ...]) -> JsonObject:
     path = shutil.which(binary)
     result: JsonObject = {
         "installed": path is not None,
@@ -262,8 +261,8 @@ def probe_harness(binary: str, args: tuple[str, ...]) -> dict[str, Any]:
     return result
 
 
-def harness_report() -> dict[str, Any]:
-    result = {}
+def harness_report() -> dict[str, JsonObject]:
+    result: dict[str, JsonObject] = {}
     from free_claude_code.cli.launchers.runner import HarnessSpec
 
     for name in HARNESS_NAMES:
@@ -280,9 +279,9 @@ def harness_report() -> dict[str, Any]:
     return result
 
 
-def model_discovery_report(settings: Settings) -> dict[str, Any]:
+def model_discovery_report(settings: Settings) -> JsonObject:
     """Read a safe snapshot from an existing local server without refreshing it."""
-    unavailable = {"status": "unavailable", "source": "running_server"}
+    unavailable: JsonObject = {"status": "unavailable", "source": "running_server"}
     try:
         url = local_proxy_root_url(settings)
         if urlsplit(url).hostname not in {"127.0.0.1", "localhost", "::1"}:
@@ -321,7 +320,7 @@ def model_discovery_report(settings: Settings) -> dict[str, Any]:
     return {"status": "available", "source": "running_server", "providers": providers}
 
 
-def collect_report() -> dict[str, Any]:
+def collect_report() -> JsonObject:
     configuration = {
         "source": "saved_config_with_process_overrides",
         "status": "available",

@@ -1,7 +1,5 @@
 """Task/subagent display state for messaging transcripts."""
 
-from typing import Any
-
 from loguru import logger
 
 from .segments import SubagentSegment
@@ -89,7 +87,7 @@ class SubagentState:
                 )
 
 
-def task_heading_from_input(input_value: Any) -> str:
+def task_heading_from_input(input_value: object) -> str:
     if isinstance(input_value, dict):
         for key in ("description", "subagent_type", "type"):
             value = str(input_value.get(key, "") or "").strip()

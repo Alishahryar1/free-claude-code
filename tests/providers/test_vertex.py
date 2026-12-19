@@ -17,7 +17,7 @@ from free_claude_code.application.errors import (
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import VERTEX_AI_API_ROOT
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.vertex import VertexProvider
@@ -392,7 +392,7 @@ def test_vertex_model_page_translates_google_resource_names_generically() -> Non
         {"publisherModels": [], "nextPageToken": 123},
     ],
 )
-def test_vertex_model_page_rejects_malformed_responses(payload: object) -> None:
+def test_vertex_model_page_rejects_malformed_responses(payload: JsonValue) -> None:
     with pytest.raises(ModelListResponseError, match="VERTEX model-list response"):
         extract_vertex_model_page(payload)
 

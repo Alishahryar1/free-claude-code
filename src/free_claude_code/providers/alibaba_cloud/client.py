@@ -1,11 +1,12 @@
 """Model Studio chat transport with native DashScope model discovery."""
 
-from typing import Any, override
+from typing import override
 from urllib.parse import urljoin
 
 from openai import AsyncOpenAI
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -65,7 +66,7 @@ class AlibabaCloudProvider(OpenAIChatProvider):
     async def _list_models_payload(self) -> object:
         # An absolute URL avoids the OpenAI SDK appending to /compatible-mode/v1.
         url = urljoin(self._base_url, "/api/v1/models")
-        models: list[dict[str, Any]] = []
+        models: list[JsonObject] = []
         seen_ids: set[str] = set()
         expected_total: int | None = None
         for page in range(1, 101):
