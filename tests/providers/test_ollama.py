@@ -11,6 +11,7 @@ from free_claude_code.config.provider_catalog import (
     OLLAMA_DEFAULT_BASE,
 )
 from free_claude_code.core.anthropic.sse import parse_sse_text
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
@@ -19,8 +20,8 @@ from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import thinking_content
@@ -83,7 +84,11 @@ def test_cloud_init_uses_fixed_openai_endpoint_and_api_key() -> None:
 
 
 def test_build_request_body_uses_openai_chat_shape() -> None:
-    body = _provider()._chat._build_request_body(make_messages_request(OLLAMA_MODEL))
+    body = messages_chat_body(
+        _provider(),
+        make_messages_request(OLLAMA_MODEL),
+        reasoning=DEFAULT_REASONING_POLICY,
+    )
 
     assert body["model"] == OLLAMA_MODEL
     assert object_payload(array_payload(body["messages"])[0])["role"] == "system"
@@ -96,9 +101,7 @@ def test_cloud_build_request_body_forwards_client_reasoning_effort() -> None:
     request = make_messages_request(
         OLLAMA_CLOUD_MODEL, output_config={"effort": "high"}
     )
-    body = _cloud_provider()._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(_cloud_provider(), request)
 
     assert body["model"] == OLLAMA_CLOUD_MODEL
     assert body["reasoning_effort"] == "high"
@@ -133,9 +136,7 @@ def test_cloud_build_request_body_replays_thinking_in_ollama_reasoning_field() -
         ],
     )
 
-    body = _cloud_provider()._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(_cloud_provider(), request)
 
     assistant = next(
         message
@@ -164,7 +165,7 @@ def test_replay_is_independent_of_disabled_current_turn_reasoning(
         ],
     )
 
-    body = provider()._chat._build_request_body(request, reasoning=REASONING_OFF)
+    body = messages_chat_body(provider(), request, reasoning=REASONING_OFF)
     assistant = next(
         message
         for message in array_payload(body["messages"])

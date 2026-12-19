@@ -10,6 +10,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import GROQ_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.groq import GroqProvider
 from tests.provider_calls import provider_call
@@ -19,6 +20,7 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -91,7 +93,7 @@ async def test_model_catalog_extracts_documented_token_limits(
 def test_build_request_body_basic(groq_provider: GroqProvider) -> None:
     """Basic request body conversion attaches system message from Claude request."""
     req = make_request()
-    body = groq_provider._chat._build_request_body(req)
+    body = messages_chat_body(groq_provider, req, reasoning=DEFAULT_REASONING_POLICY)
 
     assert body["model"] == "llama-3.3-70b-versatile"
     assert object_payload(array_payload(body["messages"])[0])["role"] == "system"
@@ -130,7 +132,9 @@ def test_build_request_body_replays_reasoning_in_native_field(
         ]
     )
 
-    body = groq_provider._chat._build_request_body(request)
+    body = messages_chat_body(
+        groq_provider, request, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assistant = next(
         message
@@ -165,7 +169,7 @@ def test_build_request_body_global_disable_blocks_reasoning_mapping() -> None:
         admission=immediate_admission(),
     )
     req = make_request()
-    body = provider._chat._build_request_body(req)
+    body = messages_chat_body(provider, req, reasoning=DEFAULT_REASONING_POLICY)
 
     roles = [
         object_payload(m).get("role") for m in array_payload(body.get("messages", []))
@@ -198,7 +202,9 @@ def test_build_request_body_sanitizes_and_remaps_via_mock_converter(
         }
         mock_convert.return_value = converted
         req = make_request()
-        body = groq_provider._chat._build_request_body(req)
+        body = messages_chat_body(
+            groq_provider, req, reasoning=DEFAULT_REASONING_POLICY
+        )
 
     msgs = body["messages"]
     assert (
@@ -224,7 +230,9 @@ def test_build_request_body_prefers_existing_max_completion_tokens(
             "max_completion_tokens": 77,
             "max_tokens": 999,
         }
-        body = groq_provider._chat._build_request_body(make_request())
+        body = messages_chat_body(
+            groq_provider, make_request(), reasoning=DEFAULT_REASONING_POLICY
+        )
 
     assert body["max_completion_tokens"] == 77
     assert "max_tokens" not in body
@@ -235,7 +243,7 @@ def test_build_request_body_preserves_caller_extra_body(
 ) -> None:
     req = make_request(extra_body={"metadata": {"user": "u1"}})
 
-    body = groq_provider._chat._build_request_body(req)
+    body = messages_chat_body(groq_provider, req, reasoning=DEFAULT_REASONING_POLICY)
 
     eb = body.get("extra_body")
     assert isinstance(eb, dict)

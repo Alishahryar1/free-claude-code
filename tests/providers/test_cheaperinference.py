@@ -18,8 +18,8 @@ from free_claude_code.providers.openai_chat.profiles import OPENAI_CHAT_PROFILES
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -75,8 +75,8 @@ def test_default_and_off_reasoning_omit_effort_and_keep_standard_fields(
     cheaperinference_provider: OpenAIChatProvider,
     reasoning: ReasoningPolicy,
 ) -> None:
-    body = cheaperinference_provider._chat._build_request_body(
-        _request(), reasoning=reasoning
+    body = messages_chat_body(
+        cheaperinference_provider, _request(), reasoning=reasoning
     )
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -110,8 +110,8 @@ def test_reasoning_maps_efforts_onto_documented_vocabulary(
     reasoning: ReasoningPolicy,
     expected: str,
 ) -> None:
-    body = cheaperinference_provider._chat._build_request_body(
-        _request(), reasoning=reasoning
+    body = messages_chat_body(
+        cheaperinference_provider, _request(), reasoning=reasoning
     )
 
     assert body["reasoning_effort"] == expected
@@ -149,10 +149,7 @@ def test_replays_reasoning_content_with_tool_history(
         ]
     )
 
-    body = cheaperinference_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(cheaperinference_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",

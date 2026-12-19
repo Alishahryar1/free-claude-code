@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from openai.types.chat import ChatCompletionChunk
 
+from free_claude_code.application.reasoning import client_reasoning_policy
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import ReplayOrigin
@@ -24,7 +25,7 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
     sdk_chat_chunk,
 )
 from tests.wire_payload import (
@@ -82,7 +83,7 @@ def test_build_request_body_preserves_tool_call_extra_content(
         ],
     )
 
-    body = gemini_provider._chat._build_request_body(req, reasoning=reasoning_for(req))
+    body = messages_chat_body(gemini_provider, req)
 
     tool_call = array_payload(
         object_payload(array_payload(body["messages"])[1])["tool_calls"]
@@ -134,7 +135,7 @@ def test_build_request_body_uses_cached_tool_call_signature(
         ],
     )
 
-    body = gemini_provider._chat._build_request_body(req, reasoning=reasoning_for(req))
+    body = messages_chat_body(gemini_provider, req)
 
     body = gemini_provider._behavior.prepare_history_body(
         body, cache_origin(gemini_provider)
@@ -189,7 +190,7 @@ def test_build_request_body_adds_current_turn_fallback_signature(
         ],
     )
 
-    body = gemini_provider._chat._build_request_body(req, reasoning=reasoning_for(req))
+    body = messages_chat_body(gemini_provider, req)
 
     body = gemini_provider._behavior.prepare_history_body(
         body, cache_origin(gemini_provider)
@@ -231,7 +232,7 @@ async def test_stream_messages_text(gemini_provider: GoogleOpenAIProvider) -> No
         events = [
             frame
             async for event in gemini_provider.stream_messages(
-                req, provider_call(req.model, reasoning=reasoning_for(req))
+                req, provider_call(req.model, reasoning=client_reasoning_policy(req))
             )
             for frame in event.frames
         ]
@@ -421,10 +422,7 @@ async def test_colliding_stream_tool_id_rekeys_cached_thought_signature(
             },
         ],
     )
-    body = gemini_provider._chat._build_request_body(
-        replay,
-        reasoning=reasoning_for(replay),
-    )
+    body = messages_chat_body(gemini_provider, replay)
     body = gemini_provider._behavior.prepare_history_body(
         body, cache_origin(gemini_provider)
     )

@@ -28,7 +28,7 @@ from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
     sdk_chat_chunk,
 )
 from tests.wire_payload import (
@@ -143,9 +143,7 @@ def test_build_request_body_preserves_literal_cf_model_id_and_controls_thinking(
         }
     )
 
-    body = cloudflare_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(cloudflare_provider, request)
 
     assert body["model"] == "@cf/moonshotai/kimi-k2.6"
     assert body["max_completion_tokens"] == 100
@@ -169,9 +167,7 @@ def test_build_request_body_disabled_thinking_sets_cloudflare_template_flag(
         }
     )
 
-    body = cloudflare_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(cloudflare_provider, request)
 
     assert (
         object_payload(object_payload(body["extra_body"])["chat_template_kwargs"])[
@@ -192,9 +188,7 @@ def test_build_request_body_preserves_user_extra_body_without_overriding_thinkin
         }
     )
 
-    body = cloudflare_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(cloudflare_provider, request)
 
     assert (
         object_payload(object_payload(body["extra_body"])["chat_template_kwargs"])[

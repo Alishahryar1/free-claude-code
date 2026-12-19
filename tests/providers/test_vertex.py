@@ -32,7 +32,7 @@ from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
 )
 from tests.wire_payload import object_payload
 
@@ -251,7 +251,7 @@ def test_vertex_request_uses_google_thinking_budget_without_named_effort() -> No
         thinking={"type": "enabled", "budget_tokens": 2048},
     )
 
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
 
     assert body["model"] == "google/gemini-3.5-flash"
     assert "reasoning_effort" not in body
@@ -270,7 +270,7 @@ def test_vertex_request_maps_reasoning_off_to_zero_budget() -> None:
         thinking={"type": "disabled"},
     )
 
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
 
     assert object_payload(
         object_payload(object_payload(body["extra_body"])["extra_body"])["google"]
@@ -309,7 +309,8 @@ def test_vertex_reasoning_has_one_google_wire_owner(
 ) -> None:
     provider = _provider()
 
-    body = provider._chat._build_request_body(
+    body = messages_chat_body(
+        provider,
         make_messages_request("google/gemini", thinking=None),
         reasoning=reasoning,
     )
@@ -336,9 +337,8 @@ def test_vertex_preserves_caller_thinking_config_only_for_provider_default() -> 
         },
     )
 
-    body = provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.provider_default(),
+    body = messages_chat_body(
+        provider, request, reasoning=ReasoningPolicy.provider_default()
     )
     wire = _simulate_openai_sdk_wire_json(body)
 
@@ -359,9 +359,8 @@ def test_vertex_rejects_caller_thinking_config_with_fcc_reasoning_control() -> N
     )
 
     with pytest.raises(InvalidRequestError, match="thinking_config"):
-        provider._chat._build_request_body(
-            request,
-            reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+        messages_chat_body(
+            provider, request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
         )
 
 

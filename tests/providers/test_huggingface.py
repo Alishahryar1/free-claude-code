@@ -13,7 +13,11 @@ from free_claude_code.config.provider_catalog import HUGGINGFACE_DEFAULT_BASE
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.model_capabilities import ModelInputModality
-from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+from free_claude_code.core.reasoning import (
+    DEFAULT_REASONING_POLICY,
+    ReasoningEffort,
+    ReasoningPolicy,
+)
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
@@ -23,6 +27,7 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
     sdk_chat_chunk,
 )
@@ -167,7 +172,9 @@ def test_build_request_body_keeps_max_tokens(
             "max_tokens": 42,
         }
 
-        body = huggingface_provider._chat._build_request_body(make_request())
+        body = messages_chat_body(
+            huggingface_provider, make_request(), reasoning=DEFAULT_REASONING_POLICY
+        )
 
     mock_convert.assert_called_once()
     assert (
@@ -185,7 +192,9 @@ def test_build_request_body_preserves_caller_extra_body(
     extra_body = {"provider": "auto", "routing": {"bill_to": "my-org"}}
     req = make_request(extra_body=extra_body)
 
-    body = huggingface_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        huggingface_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["extra_body"] == extra_body
     assert body["extra_body"] is not extra_body
@@ -203,10 +212,7 @@ def test_build_request_body_preserves_caller_extra_body(
 def test_build_request_body_leaves_reasoning_control_to_selected_upstream(
     huggingface_provider: OpenAIChatProvider, reasoning: ReasoningPolicy
 ) -> None:
-    body = huggingface_provider._chat._build_request_body(
-        make_request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(huggingface_provider, make_request(), reasoning=reasoning)
 
     assert "reasoning_effort" not in body
     assert "reasoning" not in body
@@ -230,7 +236,9 @@ def test_build_request_body_keeps_prior_thinking_in_native_field(
         ],
     )
 
-    body = huggingface_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        huggingface_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["messages"] == [
         {
@@ -260,7 +268,9 @@ def test_build_request_body_keeps_top_level_reasoning_in_native_field(
         ],
     )
 
-    body = huggingface_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        huggingface_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["messages"] == [
         {

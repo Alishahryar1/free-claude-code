@@ -27,7 +27,7 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
@@ -105,9 +105,7 @@ def test_build_request_body_openai_shape(kilo_provider: KiloProvider) -> None:
         }
     )
 
-    body = kilo_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kilo_provider, request)
 
     assert body["model"] == "anthropic/claude-sonnet-4.5"
     assert array_payload(body["messages"])[0] == {"role": "user", "content": "Hello"}
@@ -125,9 +123,7 @@ def test_build_request_body_forwards_caller_extra_body(
         }
     )
 
-    body = kilo_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kilo_provider, request)
 
     assert object_payload(body.get("extra_body", {})).get("custom_field") == "value"
 
@@ -155,9 +151,7 @@ def test_extra_body_cannot_override_canonical_request_fields(
     )
 
     with pytest.raises(InvalidRequestError, match=field):
-        kilo_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        messages_chat_body(kilo_provider, request)
 
 
 def test_build_request_body_sends_reasoning_object(kilo_provider: KiloProvider) -> None:
@@ -169,9 +163,7 @@ def test_build_request_body_sends_reasoning_object(kilo_provider: KiloProvider) 
         }
     )
 
-    body = kilo_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kilo_provider, request)
 
     assert object_payload(body.get("extra_body", {})).get("reasoning") is not None
 
@@ -186,10 +178,7 @@ def test_build_request_body_sends_reasoning_disabled(
         }
     )
 
-    body = kilo_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.off(),
-    )
+    body = messages_chat_body(kilo_provider, request, reasoning=ReasoningPolicy.off())
 
     assert object_payload(body["extra_body"])["reasoning"] == {"enabled": False}
 
@@ -234,10 +223,7 @@ def test_build_request_body_replays_opaque_reasoning_details_on_tool_turn(
         }
     )
 
-    body = kilo_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(kilo_provider, request)
 
     assistant = next(
         msg

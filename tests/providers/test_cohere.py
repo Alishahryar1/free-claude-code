@@ -10,6 +10,7 @@ from openai.types.chat import ChatCompletionChunk
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.provider_catalog import COHERE_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
@@ -19,8 +20,8 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -91,7 +92,9 @@ def test_build_request_body_sanitizes_documented_unsupported_fields(
             "parallel_tool_calls": True,
         }
 
-        body = cohere_provider._chat._build_request_body(make_request())
+        body = messages_chat_body(
+            cohere_provider, make_request(), reasoning=DEFAULT_REASONING_POLICY
+        )
 
     assert object_payload(array_payload(body["messages"])[0]).get("name") is None
     assert body["max_tokens"] == 42
@@ -115,9 +118,7 @@ def test_build_request_body_maps_reasoning_on_to_high(
     cohere_provider: OpenAIChatProvider,
 ) -> None:
     request = make_request()
-    body = cohere_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(cohere_provider, request)
 
     assert body["reasoning_effort"] == "high"
 
@@ -140,9 +141,7 @@ def test_build_request_body_preserves_replayed_reasoning_content(
         }
 
         request = make_request()
-        body = cohere_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        body = messages_chat_body(cohere_provider, request)
 
     assert body["messages"] == [
         {
@@ -165,7 +164,7 @@ def test_build_request_body_maps_reasoning_off_to_none() -> None:
     )
 
     request = make_request(thinking={"type": "disabled"})
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
 
     assert body["reasoning_effort"] == "none"
 
@@ -182,7 +181,7 @@ def test_build_request_body_promotes_allowed_extra_body(
         }
     )
 
-    body = cohere_provider._chat._build_request_body(req, reasoning=reasoning_for(req))
+    body = messages_chat_body(cohere_provider, req)
 
     assert body["frequency_penalty"] == 0.1
     assert body["presence_penalty"] == 0.2
@@ -197,7 +196,7 @@ def test_build_request_body_rejects_unsupported_extra_body(
     req = make_request(extra_body={"documents": [{"text": "x"}]})
 
     with pytest.raises(InvalidRequestError, match="Unsupported"):
-        cohere_provider._chat._build_request_body(req, reasoning=reasoning_for(req))
+        messages_chat_body(cohere_provider, req)
 
 
 @pytest.mark.asyncio

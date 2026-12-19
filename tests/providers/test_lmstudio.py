@@ -53,6 +53,7 @@ from tests.providers.support import (
     continuation_seed,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_array, object_payload
@@ -303,7 +304,9 @@ async def test_context_metadata_wait_keeps_event_loop_responsive(
 
 def test_build_request_body_basic(lmstudio_provider: LMStudioProvider) -> None:
     req = make_request()
-    body = lmstudio_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        lmstudio_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["model"] == "lmstudio-community/qwen2.5-7b-instruct"
     assert object_payload(array_payload(body["messages"])[0])["role"] == "system"
@@ -314,7 +317,7 @@ def test_adaptive_client_reasoning_uses_documented_named_effort(
 ) -> None:
     req = make_request()
 
-    body = lmstudio_provider._chat._build_request_body(req, reasoning=REASONING_ON)
+    body = messages_chat_body(lmstudio_provider, req, reasoning=REASONING_ON)
 
     assert object_payload(body["extra_body"])["reasoning_effort"] == "high"
     assert "reasoning_effort" not in body
@@ -325,7 +328,8 @@ def test_exact_client_budget_is_not_derived_from_output_tokens(
 ) -> None:
     req = make_request(max_tokens=8192)
 
-    body = lmstudio_provider._chat._build_request_body(
+    body = messages_chat_body(
+        lmstudio_provider,
         req,
         reasoning=ReasoningPolicy.on(
             effort=ReasoningEffort.HIGH,
@@ -357,7 +361,9 @@ def test_build_request_body_never_replays_prior_thinking(
             },
         ]
     )
-    body = lmstudio_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        lmstudio_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     messages: JsonValue = body.get("messages", [])
     roles = [m.get("role") for m in object_array(messages)]

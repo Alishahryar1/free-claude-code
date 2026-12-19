@@ -27,6 +27,7 @@ from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
     sdk_chat_chunk,
 )
@@ -177,9 +178,8 @@ def test_build_request_body_preserves_nested_model_images_tools_and_results(
         extra_body={"provider_option": "must-not-pass-through"},
     )
 
-    body = cline_pass_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.on(),
+    body = messages_chat_body(
+        cline_pass_provider, request, reasoning=ReasoningPolicy.on()
     )
 
     assert body["model"] == "cline-pass/kimi-k3"
@@ -232,10 +232,7 @@ def test_build_request_body_adds_no_undocumented_reasoning_control_or_default_ca
     cline_pass_provider: OpenAIChatProvider,
     reasoning: ReasoningPolicy,
 ) -> None:
-    body = cline_pass_provider._chat._build_request_body(
-        _request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(cline_pass_provider, _request(), reasoning=reasoning)
 
     assert "max_tokens" not in body
     assert "max_completion_tokens" not in body
@@ -275,9 +272,8 @@ def test_build_request_body_preserves_readable_and_native_reasoning(
         ]
     )
 
-    body = cline_pass_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.on(),
+    body = messages_chat_body(
+        cline_pass_provider, request, reasoning=ReasoningPolicy.on()
     )
     assistant = next(
         message

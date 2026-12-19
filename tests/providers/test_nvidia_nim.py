@@ -26,7 +26,7 @@ from free_claude_code.core.history_replay import (
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.nvidia_nim.client import _PROFILE as NIM_PROFILE
@@ -42,7 +42,7 @@ from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
     sdk_chat_chunk,
 )
 from tests.providers.test_native_tool_arguments import tool_events
@@ -449,7 +449,7 @@ async def test_build_request_body(provider_config: ProviderConfig) -> None:
         admission=immediate_admission(),
     )
     req = make_request()
-    body = provider._chat._build_request_body(req, reasoning=reasoning_for(req))
+    body = messages_chat_body(provider, req)
 
     assert body["model"] == "test-model"
     assert body["temperature"] == 0.5
@@ -588,7 +588,7 @@ async def test_build_request_body_encodes_explicit_reasoning_off(
         admission=immediate_admission(),
     )
     req = make_request()
-    body = provider._chat._build_request_body(req, reasoning=REASONING_OFF)
+    body = messages_chat_body(provider, req, reasoning=REASONING_OFF)
 
     extra = object_payload(body.get("extra_body", {}))
     assert body["reasoning_effort"] == "none"
@@ -607,7 +607,7 @@ async def test_build_request_body_omits_reasoning_when_request_disables_thinking
     req = make_request()
     assert req.thinking is not None
     req.thinking.enabled = False
-    body = provider._chat._build_request_body(req)
+    body = messages_chat_body(provider, req, reasoning=DEFAULT_REASONING_POLICY)
 
     extra = object_payload(body.get("extra_body", {}))
     assert "chat_template_kwargs" not in extra
@@ -647,7 +647,7 @@ def test_startup_and_build_request_issue_206_post_tool_text(
         ],
     )
     nim_provider.stream_messages(req, provider_call(req.model, reasoning=REASONING_OFF))
-    body = nim_provider._chat._build_request_body(req, reasoning=REASONING_OFF)
+    body = messages_chat_body(nim_provider, req, reasoning=REASONING_OFF)
     assert "messages" in body
     assert any(
         object_payload(m).get("role") == "tool" for m in array_payload(body["messages"])

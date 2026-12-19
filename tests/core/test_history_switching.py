@@ -19,7 +19,7 @@ from free_claude_code.core.openai_responses.chat_request import (
     build_responses_chat_request,
 )
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.providers.deepseek.client import DeepSeekProvider
 from free_claude_code.providers.deepseek.compat import finalize_deepseek_chat_body
 from free_claude_code.providers.open_router import OpenRouterProvider
@@ -27,6 +27,7 @@ from tests.provider_calls import provider_call
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     without_empty_reasoning,
 )
 from tests.wire_payload import array_payload, object_array, object_payload
@@ -168,7 +169,9 @@ def test_opaque_details_stay_with_the_assistant_that_produced_them() -> None:
     assistants = [
         message
         for message in array_payload(
-            provider._chat._build_request_body(request)["messages"]
+            messages_chat_body(provider, request, reasoning=DEFAULT_REASONING_POLICY)[
+                "messages"
+            ]
         )
         if object_payload(message)["role"] == "assistant"
     ]
@@ -247,9 +250,7 @@ def test_deepseek_off_to_on_preserves_effort_and_all_available_history(
             }
         )
         original = deepcopy(request.model_dump())
-        body = provider._chat._build_request_body(
-            request, reasoning=ReasoningPolicy.on()
-        )
+        body = messages_chat_body(provider, request, reasoning=ReasoningPolicy.on())
     else:
         request = OpenAIResponsesRequest(
             model="synthetic",
@@ -362,7 +363,9 @@ def test_messages_interleaved_reasoning_belongs_to_the_tool_group() -> None:
             ],
         }
     )
-    messages = provider._chat._build_request_body(request)["messages"]
+    messages = messages_chat_body(
+        provider, request, reasoning=DEFAULT_REASONING_POLICY
+    )["messages"]
     assistant = next(
         message
         for message in array_payload(messages)
@@ -414,7 +417,7 @@ def test_completed_native_hosted_tools_become_readable_chat_history() -> None:
             ],
         }
     )
-    body = provider._chat._build_request_body(request)
+    body = messages_chat_body(provider, request, reasoning=DEFAULT_REASONING_POLICY)
     rendered = json.dumps(body["messages"])
     assert "[Earlier tool record]" in rendered
     assert "sample" in rendered and "web_search_tool_result" in rendered

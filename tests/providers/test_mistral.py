@@ -10,6 +10,7 @@ from httpx2 import Request, Response
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.reasoning import client_reasoning_policy
 from free_claude_code.config.provider_catalog import MISTRAL_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.failures import ExecutionFailure
@@ -26,7 +27,7 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_array, object_payload
@@ -144,7 +145,7 @@ async def test_model_catalog_degrades_incomplete_capabilities_to_unknown(
 def test_build_request_body_basic(mistral_provider: MistralProvider) -> None:
     """Basic request body conversion works for Mistral."""
     req = make_request()
-    body = mistral_provider._chat._build_request_body(req, reasoning=reasoning_for(req))
+    body = messages_chat_body(mistral_provider, req)
 
     assert body["model"] == "devstral-small-latest"
     assert object_payload(array_payload(body["messages"])[0])["role"] == "system"
@@ -183,7 +184,7 @@ def test_build_request_body_replays_prior_thinking_as_mistral_chunks(
         ],
     )
 
-    body = mistral_provider._chat._build_request_body(req, reasoning=reasoning_for(req))
+    body = messages_chat_body(mistral_provider, req)
 
     assert (
         object_payload(array_payload(body["messages"])[0])["reasoning_content"]
@@ -224,7 +225,7 @@ def test_build_request_body_preserves_tools_tool_choice_and_params(
         stop_sequences=["STOP"],
     )
 
-    body = mistral_provider._chat._build_request_body(req, reasoning=reasoning_for(req))
+    body = messages_chat_body(mistral_provider, req)
 
     assert body["max_tokens"] == 100
     assert body["temperature"] == 0.5
@@ -248,7 +249,7 @@ def test_build_request_body_reasoning_off_uses_native_none() -> None:
         admission=immediate_admission(),
     )
     req = make_request()
-    body = provider._chat._build_request_body(req, reasoning=REASONING_OFF)
+    body = messages_chat_body(provider, req, reasoning=REASONING_OFF)
 
     assert body["reasoning_effort"] == "none"
     assert all(
@@ -277,7 +278,7 @@ def test_reasoning_off_keeps_replay_separate_from_new_turn_compute() -> None:
         ],
     )
 
-    body = provider._chat._build_request_body(req, reasoning=REASONING_OFF)
+    body = messages_chat_body(provider, req, reasoning=REASONING_OFF)
 
     assert body["reasoning_effort"] == "none"
     assert (
@@ -742,7 +743,7 @@ async def test_stream_messages_retries_without_mistral_reasoning_on_rejection(
         events = [
             frame
             async for e in mistral_provider.stream_messages(
-                req, provider_call(req.model, reasoning=reasoning_for(req))
+                req, provider_call(req.model, reasoning=client_reasoning_policy(req))
             )
             for frame in e.frames
         ]
@@ -814,7 +815,7 @@ async def test_stream_messages_reasoning_retry_preserves_visible_text_and_tools(
         events = [
             frame
             async for e in mistral_provider.stream_messages(
-                req, provider_call(req.model, reasoning=reasoning_for(req))
+                req, provider_call(req.model, reasoning=client_reasoning_policy(req))
             )
             for frame in e.frames
         ]
@@ -857,7 +858,7 @@ async def test_stream_messages_retries_on_mistral_422_reasoning_rejection(
         events = [
             frame
             async for e in mistral_provider.stream_messages(
-                req, provider_call(req.model, reasoning=reasoning_for(req))
+                req, provider_call(req.model, reasoning=client_reasoning_policy(req))
             )
             for frame in e.frames
         ]

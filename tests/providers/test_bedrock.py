@@ -7,11 +7,13 @@ import pytest
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import BEDROCK_DEFAULT_BASE
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -76,7 +78,7 @@ def test_request_uses_portable_chat_fields_without_invented_reasoning() -> None:
         ],
     )
 
-    body = _provider()._chat._build_request_body(request)
+    body = messages_chat_body(_provider(), request, reasoning=DEFAULT_REASONING_POLICY)
 
     assert body["model"] == BEDROCK_MODEL
     assert array_payload(body["messages"])[0] == {
@@ -125,7 +127,7 @@ def test_reasoning_history_replays_in_native_field() -> None:
         ],
     )
 
-    body = _provider()._chat._build_request_body(request)
+    body = messages_chat_body(_provider(), request, reasoning=DEFAULT_REASONING_POLICY)
     assistant = next(
         message
         for message in array_payload(body["messages"])

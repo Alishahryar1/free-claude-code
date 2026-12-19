@@ -17,8 +17,8 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -69,9 +69,7 @@ def test_build_request_body_openai_shape_and_defaults(
         }
     )
 
-    body = wafer_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(wafer_provider, request)
 
     assert body["model"] == "DeepSeek-V4-Pro"
     assert array_payload(body["messages"])[0] == {"role": "user", "content": "Hello"}
@@ -95,7 +93,7 @@ def test_build_request_body_honors_effective_no_thinking(
         }
     )
 
-    body = wafer_provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+    body = messages_chat_body(wafer_provider, request, reasoning=REASONING_OFF)
 
     assert body["reasoning_effort"] == "none"
 
@@ -111,9 +109,7 @@ def test_build_request_body_preserves_request_disabled_thinking(
         }
     )
 
-    body = wafer_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(wafer_provider, request)
 
     assert body["reasoning_effort"] == "none"
 
@@ -128,7 +124,7 @@ def test_build_request_body_uses_resolved_policy_without_inspecting_model(
         }
     )
 
-    body = wafer_provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+    body = messages_chat_body(wafer_provider, request, reasoning=REASONING_OFF)
 
     assert body["reasoning_effort"] == "none"
 

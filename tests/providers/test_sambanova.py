@@ -9,7 +9,11 @@ from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import SAMBANOVA_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+from free_claude_code.core.reasoning import (
+    DEFAULT_REASONING_POLICY,
+    ReasoningEffort,
+    ReasoningPolicy,
+)
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
@@ -19,6 +23,7 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
     sdk_chat_chunk,
 )
@@ -76,7 +81,9 @@ def test_init_strips_trailing_slash(sambanova_config: ProviderConfig) -> None:
 
 def test_build_request_body_basic(sambanova_provider: OpenAIChatProvider) -> None:
     """Basic request body conversion attaches system message and keeps max_tokens."""
-    body = sambanova_provider._chat._build_request_body(make_request())
+    body = messages_chat_body(
+        sambanova_provider, make_request(), reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["model"] == "Meta-Llama-3.3-70B-Instruct"
     assert object_payload(array_payload(body["messages"])[0])["role"] == "system"
@@ -89,7 +96,9 @@ def test_build_request_body_preserves_caller_extra_body(
 ) -> None:
     req = make_request(extra_body={"metadata": {"user": "u1"}})
 
-    body = sambanova_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        sambanova_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     eb = body.get("extra_body")
     assert isinstance(eb, dict)
@@ -111,10 +120,7 @@ def test_build_request_body_uses_only_documented_reasoning_efforts(
     reasoning: ReasoningPolicy,
     expected: str | None,
 ) -> None:
-    body = sambanova_provider._chat._build_request_body(
-        make_request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(sambanova_provider, make_request(), reasoning=reasoning)
 
     assert body.get("reasoning_effort") == expected
 

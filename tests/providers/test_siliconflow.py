@@ -22,8 +22,8 @@ from tests.providers.support import (
     immediate_admission,
     list_profile_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -87,9 +87,8 @@ def test_build_request_body_preserves_common_chat_tools_and_images(
         ],
     )
 
-    body = siliconflow_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.provider_default(),
+    body = messages_chat_body(
+        siliconflow_provider, request, reasoning=ReasoningPolicy.provider_default()
     )
 
     assert body["model"] == _MODEL
@@ -128,9 +127,7 @@ def test_build_request_body_omits_model_specific_thinking_controls(
     siliconflow_provider: OpenAIChatProvider,
     reasoning: ReasoningPolicy,
 ) -> None:
-    body = siliconflow_provider._chat._build_request_body(
-        _request(), reasoning=reasoning
-    )
+    body = messages_chat_body(siliconflow_provider, _request(), reasoning=reasoning)
 
     assert "extra_body" not in body
 
@@ -140,7 +137,8 @@ def test_build_request_body_preserves_unrelated_extra_body(
 ) -> None:
     request = _request(extra_body={"min_p": 0.05})
 
-    body = siliconflow_provider._chat._build_request_body(
+    body = messages_chat_body(
+        siliconflow_provider,
         request,
         reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
     )
@@ -158,7 +156,7 @@ def test_build_request_body_rejects_caller_thinking_override(
     request = _request(extra_body={field: "caller-owned"})
 
     with pytest.raises(InvalidRequestError, match="must not override reasoning"):
-        siliconflow_provider._chat._build_request_body(request, reasoning=REASONING_ON)
+        messages_chat_body(siliconflow_provider, request, reasoning=REASONING_ON)
 
 
 def test_build_request_body_replays_reasoning_content_verbatim(
@@ -178,10 +176,7 @@ def test_build_request_body_replays_reasoning_content_verbatim(
         ]
     )
 
-    body = siliconflow_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(siliconflow_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",

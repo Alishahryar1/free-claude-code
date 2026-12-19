@@ -20,8 +20,8 @@ from tests.providers.support import (
     REASONING_ON,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -82,10 +82,7 @@ def test_build_request_body_preserves_common_chat_tools_and_images(
         }
     )
 
-    body = together_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(together_provider, request)
 
     assert body["model"] == "zai-org/GLM-5.2"
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -120,7 +117,7 @@ def test_build_request_body_does_not_invent_catalog_wide_reasoning_control(
         }
     )
 
-    body = together_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(together_provider, request, reasoning=reasoning)
     extra_body = body.get("extra_body", {})
 
     for field in ("reasoning", "reasoning_effort", "chat_template_kwargs"):
@@ -148,10 +145,7 @@ def test_build_request_body_replays_documented_reasoning_field(
         }
     )
 
-    body = together_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(together_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",

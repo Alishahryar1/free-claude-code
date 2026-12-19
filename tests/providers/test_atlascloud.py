@@ -22,8 +22,8 @@ from tests.providers.support import (
     REASONING_ON,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -90,10 +90,7 @@ def test_encodes_only_efforts_every_model_accepts(
     reasoning: ReasoningPolicy,
     expected: str | None,
 ) -> None:
-    body = atlascloud_provider._chat._build_request_body(
-        _request(),
-        reasoning=reasoning,
-    )
+    body = messages_chat_body(atlascloud_provider, _request(), reasoning=reasoning)
 
     assert body.get("reasoning_effort") == expected
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -140,10 +137,7 @@ def test_replays_reasoning_content_with_tool_history(
         ]
     )
 
-    body = atlascloud_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(atlascloud_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",

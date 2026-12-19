@@ -53,7 +53,7 @@ from tests.providers.support import (
     capture_openai_chat_wire_body,
     immediate_admission,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
     without_empty_reasoning,
 )
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
@@ -1400,7 +1400,7 @@ def test_build_request_body_replays_tool_reasoning_natively(
         }
     )
 
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
 
     assistant = array_payload(body["messages"])[0]
     assert object_payload(assistant)["content"] == ""
@@ -1462,7 +1462,7 @@ async def test_tool_only_history_sends_empty_reasoning_content_on_wire(
         }
     )
 
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
     wire = await capture_openai_chat_wire_body(
         prepare_history(
             body,

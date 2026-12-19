@@ -20,8 +20,8 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
@@ -102,9 +102,7 @@ def test_build_request_body_requests_split_output_and_max_completion_tokens(
         }
     )
 
-    body = minimax_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(minimax_provider, request)
 
     assert body["model"] == "MiniMax-M3"
     assert (
@@ -126,7 +124,7 @@ def test_build_request_body_does_not_invent_unsupported_compute_control(
         messages=[Message(role="user", content="Hello")],
     )
 
-    body = minimax_provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+    body = messages_chat_body(minimax_provider, request, reasoning=REASONING_OFF)
 
     assert body["extra_body"] == {"reasoning_split": True}
 

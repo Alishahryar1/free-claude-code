@@ -37,6 +37,7 @@ from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
     sdk_chat_chunk,
 )
@@ -1405,10 +1406,7 @@ class TestStreamingExceptionHandling:
                 },
             ]
         )
-        body = provider._chat._build_request_body(
-            replay,
-            reasoning=DEFAULT_REASONING_POLICY,
-        )
+        body = messages_chat_body(provider, replay, reasoning=DEFAULT_REASONING_POLICY)
         assistant_ids = [
             object_payload(array_payload(object_payload(message)["tool_calls"])[0])[
                 "id"

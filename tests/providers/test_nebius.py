@@ -19,8 +19,8 @@ from tests.providers.support import (
     REASONING_ON,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload
 
@@ -64,7 +64,7 @@ def test_encodes_documented_reasoning_effort(
         }
     )
 
-    body = nebius_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(nebius_provider, request, reasoning=reasoning)
 
     assert body["reasoning_effort"] == expected
     assert "extra_body" not in body
@@ -88,10 +88,7 @@ def test_replays_reasoning_content(nebius_provider: OpenAIChatProvider) -> None:
         }
     )
 
-    body = nebius_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(nebius_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",

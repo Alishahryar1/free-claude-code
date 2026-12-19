@@ -11,6 +11,7 @@ from free_claude_code.config.provider_catalog import CODESTRAL_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
@@ -20,6 +21,7 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
     sdk_chat_chunk,
 )
@@ -67,7 +69,9 @@ def test_default_base_url() -> None:
 def test_build_request_body_basic(codestral_provider: OpenAIChatProvider) -> None:
     """Basic request body conversion works for Codestral."""
     req = make_request()
-    body = codestral_provider._chat._build_request_body(req)
+    body = messages_chat_body(
+        codestral_provider, req, reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["model"] == "devstral-small-latest"
     assert object_payload(array_payload(body["messages"])[0])["role"] == "system"
@@ -84,7 +88,7 @@ def test_build_request_body_global_disable_blocks_reasoning_mapping() -> None:
         admission=immediate_admission(),
     )
     req = make_request()
-    body = provider._chat._build_request_body(req)
+    body = messages_chat_body(provider, req, reasoning=DEFAULT_REASONING_POLICY)
 
     roles = [
         object_payload(m).get("role") for m in array_payload(body.get("messages", []))

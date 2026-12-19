@@ -15,8 +15,8 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -61,9 +61,7 @@ def test_build_request_body_openai_chat(zai_provider: OpenAIChatProvider) -> Non
         }
     )
 
-    body = zai_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(zai_provider, request)
 
     assert body["model"] == "glm-5.2"
     assert body["max_tokens"] == 100
@@ -82,9 +80,7 @@ def test_build_request_body_default_max_tokens(
         messages=[Message(role="user", content="x")],
     )
 
-    body = zai_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(zai_provider, request)
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 
@@ -101,9 +97,7 @@ def test_build_request_body_rejects_caller_extra_body(
     )
 
     with pytest.raises(InvalidRequestError, match=r"Z\.ai Chat Completions"):
-        zai_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        messages_chat_body(zai_provider, request)
 
 
 def test_build_request_body_disables_zai_thinking(
@@ -117,9 +111,7 @@ def test_build_request_body_disables_zai_thinking(
         }
     )
 
-    body = zai_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(zai_provider, request)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "disabled"}
 
@@ -140,9 +132,7 @@ def test_build_request_body_replays_prior_reasoning_content(
         }
     )
 
-    body = zai_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(zai_provider, request)
 
     assert (
         object_payload(array_payload(body["messages"])[0])["reasoning_content"]

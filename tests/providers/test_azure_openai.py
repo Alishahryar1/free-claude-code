@@ -5,12 +5,17 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
+from free_claude_code.core.reasoning import (
+    DEFAULT_REASONING_POLICY,
+    ReasoningEffort,
+    ReasoningPolicy,
+)
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -63,9 +68,8 @@ def test_request_uses_deployment_name_modern_token_field_tools_and_reasoning() -
         ],
     )
 
-    body = _provider()._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+    body = messages_chat_body(
+        _provider(), request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
     )
 
     assert body["model"] == AZURE_OPENAI_DEPLOYMENT
@@ -97,7 +101,8 @@ def test_reasoning_uses_azure_supported_provider_vocabulary(
     policy: ReasoningPolicy,
     expected: str,
 ) -> None:
-    body = _provider()._chat._build_request_body(
+    body = messages_chat_body(
+        _provider(),
         make_messages_request(
             AZURE_OPENAI_DEPLOYMENT,
             temperature=None,
@@ -126,7 +131,7 @@ def test_reasoning_history_replays_in_native_field() -> None:
         ],
     )
 
-    body = _provider()._chat._build_request_body(request)
+    body = messages_chat_body(_provider(), request, reasoning=DEFAULT_REASONING_POLICY)
     assistant = next(
         message
         for message in array_payload(body["messages"])

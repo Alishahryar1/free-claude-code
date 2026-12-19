@@ -22,8 +22,8 @@ from tests.providers.support import (
     REASONING_ON,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -82,10 +82,7 @@ def test_build_request_body_preserves_common_chat_tools_and_images(
         }
     )
 
-    body = xai_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(xai_provider, request)
 
     assert body["model"] == "grok-4.5"
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -122,7 +119,7 @@ def test_build_request_body_does_not_invent_catalog_wide_reasoning_control(
         }
     )
 
-    body = xai_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(xai_provider, request, reasoning=reasoning)
 
     assert "reasoning_effort" not in body
     assert "reasoning" not in object_payload(body.get("extra_body", {}))
@@ -148,10 +145,7 @@ def test_build_request_body_replays_prior_reasoning_content(
         }
     )
 
-    body = xai_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(xai_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",

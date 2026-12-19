@@ -18,8 +18,8 @@ from tests.providers.support import (
     REASONING_ON,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -65,7 +65,7 @@ def test_preserves_upstream_reasoning_default(
         }
     )
 
-    body = chutes_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(chutes_provider, request, reasoning=reasoning)
 
     assert "reasoning_effort" not in body
     assert "reasoning" not in body
@@ -107,10 +107,7 @@ def test_keeps_reasoning_separate_and_preserves_tool_history(
         }
     )
 
-    body = chutes_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(chutes_provider, request)
 
     assistant = array_payload(body["messages"])[1]
     assert object_payload(assistant)["content"] == "I will inspect it."

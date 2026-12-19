@@ -36,6 +36,7 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
     create_openai_chat_provider,
 )
+from free_claude_code.providers.opencode import OpenCodeProvider
 from tests.provider_calls import provider_call
 from tests.wire_payload import (
     decode_object,
@@ -308,10 +309,16 @@ async def list_profile_models(
         await provider.cleanup()
 
 
-def reasoning_for(request: MessagesRequest) -> ReasoningPolicy:
-    """Resolve provider-test input through the production client boundary."""
-
-    return client_reasoning_policy(request)
+def messages_chat_body(
+    provider: OpenAIChatProvider | OpenCodeProvider,
+    request: MessagesRequest,
+    *,
+    reasoning: ReasoningPolicy | None = None,
+) -> JsonObject:
+    """Build the Chat body using client intent unless a test supplies the policy."""
+    if reasoning is None:
+        reasoning = client_reasoning_policy(request)
+    return provider._chat._build_request_body(request, reasoning=reasoning)
 
 
 def without_empty_reasoning(value: JsonValue) -> JsonValue:

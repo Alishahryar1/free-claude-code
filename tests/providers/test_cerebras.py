@@ -8,6 +8,7 @@ from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.provider_catalog import CEREBRAS_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
@@ -18,8 +19,8 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -96,9 +97,7 @@ def test_default_base_url_constant() -> None:
 def test_build_request_body_basic(cerebras_provider: OpenAIChatProvider) -> None:
     """Basic request body conversion attaches system message from Claude request."""
     req = make_request()
-    body = cerebras_provider._chat._build_request_body(
-        req, reasoning=reasoning_for(req)
-    )
+    body = messages_chat_body(cerebras_provider, req)
 
     assert body["model"] == "llama3.1-8b"
     assert object_payload(array_payload(body["messages"])[0])["role"] == "system"
@@ -108,8 +107,10 @@ def test_build_request_body_basic(cerebras_provider: OpenAIChatProvider) -> None
 def test_build_request_body_replays_reasoning_in_native_field(
     cerebras_provider: OpenAIChatProvider,
 ) -> None:
-    body = cerebras_provider._chat._build_request_body(
-        make_reasoning_tool_history_request()
+    body = messages_chat_body(
+        cerebras_provider,
+        make_reasoning_tool_history_request(),
+        reasoning=DEFAULT_REASONING_POLICY,
     )
 
     assistant = next(
@@ -144,8 +145,8 @@ def test_replay_is_independent_of_current_turn_reasoning_control() -> None:
         ),
         admission=immediate_admission(),
     )
-    body = provider._chat._build_request_body(
-        make_reasoning_tool_history_request(), reasoning=REASONING_OFF
+    body = messages_chat_body(
+        provider, make_reasoning_tool_history_request(), reasoning=REASONING_OFF
     )
 
     assistant = next(
@@ -175,9 +176,7 @@ def test_build_request_body_remaps_max_tokens_preserves_message_name(
             "max_tokens": 42,
         }
         req = make_request()
-        body = cerebras_provider._chat._build_request_body(
-            req, reasoning=reasoning_for(req)
-        )
+        body = messages_chat_body(cerebras_provider, req)
 
     assert object_payload(array_payload(body["messages"])[0]).get("name") == "alice"
     assert body.get("max_tokens") is None
@@ -196,7 +195,9 @@ def test_build_request_body_prefers_existing_max_completion_tokens(
             "max_completion_tokens": 77,
             "max_tokens": 999,
         }
-        body = cerebras_provider._chat._build_request_body(make_request())
+        body = messages_chat_body(
+            cerebras_provider, make_request(), reasoning=DEFAULT_REASONING_POLICY
+        )
 
     assert body["max_completion_tokens"] == 77
     assert "max_tokens" not in body
@@ -207,9 +208,7 @@ def test_build_request_body_preserves_caller_extra_body(
 ) -> None:
     req = make_request(extra_body={"clear_thinking": False})
 
-    body = cerebras_provider._chat._build_request_body(
-        req, reasoning=reasoning_for(req)
-    )
+    body = messages_chat_body(cerebras_provider, req)
 
     eb = body.get("extra_body")
     assert isinstance(eb, dict)

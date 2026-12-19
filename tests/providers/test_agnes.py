@@ -18,8 +18,8 @@ from tests.providers.support import (
     immediate_admission,
     list_profile_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -80,10 +80,7 @@ def test_build_request_body_preserves_common_chat_tools_and_images(
         ],
     )
 
-    body = agnes_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(agnes_provider, request)
 
     assert body["model"] == "agnes-2.0-flash"
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -117,7 +114,7 @@ def test_build_request_body_encodes_documented_thinking_control(
 ) -> None:
     request = _request()
 
-    body = agnes_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(agnes_provider, request, reasoning=reasoning)
 
     assert body["extra_body"] == {"chat_template_kwargs": {"enable_thinking": enabled}}
 
@@ -127,9 +124,8 @@ def test_build_request_body_omits_thinking_control_for_provider_default(
 ) -> None:
     request = _request()
 
-    body = agnes_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.provider_default(),
+    body = messages_chat_body(
+        agnes_provider, request, reasoning=ReasoningPolicy.provider_default()
     )
 
     assert "extra_body" not in body
@@ -152,10 +148,7 @@ def test_build_request_body_keeps_readable_reasoning_separate(
         ]
     )
 
-    body = agnes_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(agnes_provider, request)
 
     assistant = array_payload(body["messages"])[1]
     assert assistant == {
@@ -173,7 +166,7 @@ def test_build_request_body_rejects_caller_reasoning_override(
     request = _request(extra_body={field: "caller-owned"})
 
     with pytest.raises(InvalidRequestError, match="must not override reasoning"):
-        agnes_provider._chat._build_request_body(request, reasoning=REASONING_ON)
+        messages_chat_body(agnes_provider, request, reasoning=REASONING_ON)
 
 
 @pytest.mark.asyncio

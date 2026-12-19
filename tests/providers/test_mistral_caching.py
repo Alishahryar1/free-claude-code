@@ -9,6 +9,7 @@ import pytest
 from httpx2 import Request, Response
 from openai.types.chat import ChatCompletionChunk
 
+from free_claude_code.application.reasoning import client_reasoning_policy
 from free_claude_code.config.provider_catalog import (
     MISTRAL_DEFAULT_BASE,
     XAI_DEFAULT_BASE,
@@ -30,7 +31,6 @@ from tests.providers.support import (
     immediate_admission,
     make_provider_config,
     profiled_provider,
-    reasoning_for,
     sdk_chat_chunk,
 )
 
@@ -233,7 +233,7 @@ async def test_stream_messages_affinity_header_survives_reasoning_retry(
                 req,
                 provider_call(
                     req.model,
-                    reasoning=reasoning_for(req),
+                    reasoning=client_reasoning_policy(req),
                     request_headers=SESSION_HEADERS,
                 ),
             )

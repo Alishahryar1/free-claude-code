@@ -35,6 +35,7 @@ from tests.providers.support import (
     capture_openai_chat_wire_body,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content
@@ -440,7 +441,7 @@ async def test_initial_reasoning_policy_reaches_sdk_wire(
     policy: ReasoningPolicy,
     expected: str | None,
 ) -> None:
-    body = _provider()._chat._build_request_body(_request(), reasoning=policy)
+    body = messages_chat_body(_provider(), _request(), reasoning=policy)
 
     wire = await capture_openai_chat_wire_body(body)
 
@@ -478,9 +479,7 @@ def test_cached_none_default_preserves_off() -> None:
     provider = _provider()
     _reasoning_vocabularies(provider)[_MODEL] = frozenset({"none", "default"})
 
-    body = provider._chat._build_request_body(
-        _request(), reasoning=ReasoningPolicy.off()
-    )
+    body = messages_chat_body(provider, _request(), reasoning=ReasoningPolicy.off())
 
     assert body["reasoning_effort"] == "none"
 
@@ -500,9 +499,8 @@ def test_cached_named_vocabulary_preserves_enabled_efforts(
     provider = _provider()
     _reasoning_vocabularies(provider)[_MODEL] = frozenset({"low", "medium", "high"})
 
-    body = provider._chat._build_request_body(
-        _request(),
-        reasoning=ReasoningPolicy.on(effort=effort),
+    body = messages_chat_body(
+        provider, _request(), reasoning=ReasoningPolicy.on(effort=effort)
     )
 
     assert body["reasoning_effort"] == expected
@@ -512,9 +510,7 @@ def test_cached_named_vocabulary_omits_unrepresentable_off() -> None:
     provider = _provider()
     _reasoning_vocabularies(provider)[_MODEL] = frozenset({"low", "medium", "high"})
 
-    body = provider._chat._build_request_body(
-        _request(), reasoning=ReasoningPolicy.off()
-    )
+    body = messages_chat_body(provider, _request(), reasoning=ReasoningPolicy.off())
 
     assert "reasoning_effort" not in body
 
@@ -534,9 +530,8 @@ async def test_unknown_vocabulary_retries_without_effort_and_negative_caches() -
 
     assert "reasoning_effort" not in _sent(create, 1)
     assert _reasoning_vocabularies(provider)[_MODEL] == frozenset()
-    assert "reasoning_effort" not in provider._chat._build_request_body(
-        _request(),
-        reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH),
+    assert "reasoning_effort" not in messages_chat_body(
+        provider, _request(), reasoning=ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
     )
 
 
@@ -545,9 +540,9 @@ def test_reasoning_cache_isolated_by_opaque_model_id() -> None:
     policy = ReasoningPolicy.on(effort=ReasoningEffort.HIGH)
     _reasoning_vocabularies(provider)[_MODEL] = frozenset({"none", "default"})
 
-    learned = provider._chat._build_request_body(_request(_MODEL), reasoning=policy)
-    unlearned = provider._chat._build_request_body(
-        _request("opaque-model-b"), reasoning=policy
+    learned = messages_chat_body(provider, _request(_MODEL), reasoning=policy)
+    unlearned = messages_chat_body(
+        provider, _request("opaque-model-b"), reasoning=policy
     )
 
     assert learned["reasoning_effort"] == "default"
@@ -604,7 +599,7 @@ async def test_stale_cache_self_heals_without_guessing_original_effort() -> None
     assert _reasoning_vocabularies(provider)[_MODEL] == frozenset(
         {"low", "medium", "high"}
     )
-    rebuilt = provider._chat._build_request_body(_request(), reasoning=policy)
+    rebuilt = messages_chat_body(provider, _request(), reasoning=policy)
     assert rebuilt["reasoning_effort"] == "high"
 
 
@@ -676,9 +671,7 @@ async def test_last_attempt_learns_but_does_not_exceed_budget() -> None:
     assert create.await_count == 1
     assert _reasoning_vocabularies(provider)[_MODEL] == frozenset({"none", "default"})
     assert (
-        provider._chat._build_request_body(_request(), reasoning=policy)[
-            "reasoning_effort"
-        ]
+        messages_chat_body(provider, _request(), reasoning=policy)["reasoning_effort"]
         == "default"
     )
 

@@ -18,6 +18,7 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import FailureKind
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.model_capabilities import ModelInputModality
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.failure_reporting import finalize_provider_failure
 from free_claude_code.providers.open_router import OpenRouterProvider
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
@@ -29,7 +30,7 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
@@ -197,7 +198,9 @@ def test_init_uses_openai_chat_provider(
 def test_build_request_body_uses_openai_chat_shape(
     open_router_provider: OpenRouterProvider,
 ) -> None:
-    body = open_router_provider._chat._build_request_body(make_request())
+    body = messages_chat_body(
+        open_router_provider, make_request(), reasoning=DEFAULT_REASONING_POLICY
+    )
 
     assert body["model"] == "moonshotai/kimi-k2.6:free"
     assert body["temperature"] == 0.5
@@ -212,7 +215,11 @@ def test_build_request_body_uses_openai_chat_shape(
 def test_build_request_body_default_max_tokens(
     open_router_provider: OpenRouterProvider,
 ) -> None:
-    body = open_router_provider._chat._build_request_body(make_request(max_tokens=None))
+    body = messages_chat_body(
+        open_router_provider,
+        make_request(max_tokens=None),
+        reasoning=DEFAULT_REASONING_POLICY,
+    )
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 
@@ -221,15 +228,18 @@ def test_openrouter_extra_body_rejects_overriding_reserved_fields(
     open_router_provider: OpenRouterProvider,
 ) -> None:
     with pytest.raises(InvalidRequestError, match="model"):
-        open_router_provider._chat._build_request_body(
-            make_request(extra_body={"model": "hijack"})
+        messages_chat_body(
+            open_router_provider,
+            make_request(extra_body={"model": "hijack"}),
+            reasoning=DEFAULT_REASONING_POLICY,
         )
 
 
 def test_openrouter_extra_body_allows_provider_keys(
     open_router_provider: OpenRouterProvider,
 ) -> None:
-    body = open_router_provider._chat._build_request_body(
+    body = messages_chat_body(
+        open_router_provider,
         make_request(extra_body={"transforms": ["no-web"], "plugins": []}),
         reasoning=REASONING_OFF,
     )
@@ -245,9 +255,7 @@ def test_build_request_body_disables_reasoning_when_client_disables_it(
     open_router_provider: OpenRouterProvider,
 ) -> None:
     request = make_request(thinking={"type": "disabled"})
-    body = open_router_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(open_router_provider, request)
 
     assert object_payload(body["extra_body"])["reasoning"] == {"enabled": False}
 
@@ -256,9 +264,7 @@ def test_build_request_body_maps_thinking_budget_to_reasoning_max_tokens(
     open_router_provider: OpenRouterProvider,
 ) -> None:
     request = make_request(thinking={"type": "enabled", "budget_tokens": 4096})
-    body = open_router_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(open_router_provider, request)
 
     assert object_payload(body["extra_body"])["reasoning"] == {"max_tokens": 4096}
 
@@ -286,9 +292,7 @@ def test_build_request_body_replays_openrouter_reasoning_details(
         }
     )
 
-    body = open_router_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(open_router_provider, request)
 
     assistant = next(
         msg
@@ -347,9 +351,7 @@ def test_reasoning_details_skip_neutral_tool_turn_boundary(
         }
     )
 
-    body = open_router_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(open_router_provider, request)
 
     assistants = [
         message
@@ -410,9 +412,7 @@ def test_reasoning_details_preserve_redacted_only_assistant_after_tool(
         }
     )
 
-    body = open_router_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(open_router_provider, request)
 
     assistants = [
         message

@@ -14,8 +14,8 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -57,9 +57,7 @@ def test_explicit_output_limit_uses_max_completion_tokens(
 ) -> None:
     request = _request(max_tokens=32_768)
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert body["max_completion_tokens"] == 32_768
     assert "max_tokens" not in body
@@ -70,9 +68,7 @@ def test_omitted_output_limit_preserves_kimi_default(
 ) -> None:
     request = _request()
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert "max_tokens" not in body
     assert "max_completion_tokens" not in body
@@ -97,9 +93,7 @@ def test_named_reasoning_effort_uses_kimi_vocabulary(
 ) -> None:
     request = _request(output_config={"effort": client_effort})
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert body["reasoning_effort"] == upstream_effort
 
@@ -109,9 +103,7 @@ def test_enabled_reasoning_without_named_effort_uses_max(
 ) -> None:
     request = _request(thinking={"type": "enabled", "budget_tokens": 4_096})
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert body["reasoning_effort"] == "max"
 
@@ -119,9 +111,7 @@ def test_enabled_reasoning_without_named_effort_uses_max(
 def test_disabled_reasoning_uses_none(kimi_code_provider: OpenAIChatProvider) -> None:
     request = _request(thinking={"type": "disabled"})
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert body["reasoning_effort"] == "none"
 
@@ -142,9 +132,7 @@ def test_reasoning_history_uses_reasoning_content(
         ]
     )
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
     assistant = array_payload(body["messages"])[0]
 
     assert object_payload(assistant)["reasoning_content"] == "Inspect the repository."
@@ -155,9 +143,7 @@ def test_caller_extra_body_is_rejected(kimi_code_provider: OpenAIChatProvider) -
     request = _request(extra_body={"thinking": {"type": "enabled"}})
 
     with pytest.raises(InvalidRequestError, match="Kimi Code Chat Completions"):
-        kimi_code_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        messages_chat_body(kimi_code_provider, request)
 
 
 @pytest.mark.asyncio

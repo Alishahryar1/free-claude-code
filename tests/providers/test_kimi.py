@@ -15,8 +15,8 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import object_payload
 
@@ -46,9 +46,7 @@ def test_build_request_body_openai_chat(kimi_provider: OpenAIChatProvider) -> No
         messages=[Message(role="user", content="hi")],
     )
 
-    body = kimi_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_provider, request)
 
     assert body["model"] == "kimi-k2.5"
     assert body["max_tokens"] == 50
@@ -64,9 +62,7 @@ def test_build_request_body_default_max_tokens(
         messages=[Message(role="user", content="x")],
     )
 
-    body = kimi_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_provider, request)
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 
@@ -83,9 +79,7 @@ def test_build_request_body_rejects_caller_extra_body(
     )
 
     with pytest.raises(InvalidRequestError, match="Kimi Chat Completions"):
-        kimi_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        messages_chat_body(kimi_provider, request)
 
 
 def test_build_request_body_disables_kimi_thinking(
@@ -99,9 +93,7 @@ def test_build_request_body_disables_kimi_thinking(
         }
     )
 
-    body = kimi_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_provider, request)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "disabled"}
 

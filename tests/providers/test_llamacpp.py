@@ -17,8 +17,8 @@ from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
     sdk_chat_chunk,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -86,7 +86,7 @@ def test_build_request_body_uses_openai_chat_shape(
 ) -> None:
     request = make_messages_request(LLAMACPP_MODEL, max_tokens=None)
 
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    body = messages_chat_body(provider, request)
 
     assert body["model"] == LLAMACPP_MODEL
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -112,7 +112,7 @@ def test_replay_is_independent_of_current_turn_reasoning_control(
         ],
     )
 
-    body = provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+    body = messages_chat_body(provider, request, reasoning=REASONING_OFF)
 
     assert object_payload(array_payload(body["messages"])[1])["content"] == "visible"
     assert (

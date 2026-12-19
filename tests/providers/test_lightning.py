@@ -22,6 +22,7 @@ from tests.providers.support import (
     REASONING_ON,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
 )
 from tests.wire_payload import array_payload, object_payload
@@ -100,7 +101,7 @@ def test_encodes_documented_reasoning_effort_and_standard_request_fields(
     reasoning: ReasoningPolicy,
     expected_reasoning_effort: str | None,
 ) -> None:
-    body = lightning_provider._chat._build_request_body(_request(), reasoning=reasoning)
+    body = messages_chat_body(lightning_provider, _request(), reasoning=reasoning)
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
     assert body["model"] == _MODEL
@@ -135,7 +136,7 @@ def test_reasoning_uses_lightning_documented_effort_vocabulary(
     policy: ReasoningPolicy,
     expected: str,
 ) -> None:
-    body = lightning_provider._chat._build_request_body(_request(), reasoning=policy)
+    body = messages_chat_body(lightning_provider, _request(), reasoning=policy)
 
     assert body["reasoning_effort"] == expected
 

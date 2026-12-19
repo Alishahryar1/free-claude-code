@@ -31,8 +31,8 @@ from tests.providers.support import (
     immediate_admission,
     list_profile_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
     sdk_chat_chunk,
 )
 from tests.stream_contracts import text_content, thinking_content
@@ -129,10 +129,7 @@ def test_build_request_body_uses_supported_output_field_tools_and_images(
         ],
     )
 
-    body = zenmux_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(zenmux_provider, request)
 
     assert body["model"] == "deepseek/deepseek-v4-flash-free"
     assert body["max_completion_tokens"] == 100
@@ -171,9 +168,8 @@ def test_build_request_body_maps_reasoning_effort_to_documented_vocabulary(
     effort: ReasoningEffort,
     expected: str,
 ) -> None:
-    body = zenmux_provider._chat._build_request_body(
-        _request(),
-        reasoning=ReasoningPolicy.on(effort=effort),
+    body = messages_chat_body(
+        zenmux_provider, _request(), reasoning=ReasoningPolicy.on(effort=effort)
     )
 
     assert object_payload(body["extra_body"])["reasoning"] == {"effort": expected}
@@ -192,7 +188,7 @@ def test_build_request_body_maps_reasoning_control_and_budget(
     reasoning: ReasoningPolicy,
     expected: JsonObject,
 ) -> None:
-    body = zenmux_provider._chat._build_request_body(_request(), reasoning=reasoning)
+    body = messages_chat_body(zenmux_provider, _request(), reasoning=reasoning)
 
     assert object_payload(body["extra_body"])["reasoning"] == expected
 
@@ -200,9 +196,8 @@ def test_build_request_body_maps_reasoning_control_and_budget(
 def test_build_request_body_leaves_reasoning_to_provider_by_default(
     zenmux_provider: OpenAIChatProvider,
 ) -> None:
-    body = zenmux_provider._chat._build_request_body(
-        _request(),
-        reasoning=ReasoningPolicy.provider_default(),
+    body = messages_chat_body(
+        zenmux_provider, _request(), reasoning=ReasoningPolicy.provider_default()
     )
 
     assert "reasoning" not in object_payload(body.get("extra_body", {}))
@@ -213,9 +208,8 @@ def test_build_request_body_preserves_unrelated_gateway_options(
 ) -> None:
     request = _request(extra_body={"provider": {"fallback": "true"}})
 
-    body = zenmux_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.provider_default(),
+    body = messages_chat_body(
+        zenmux_provider, request, reasoning=ReasoningPolicy.provider_default()
     )
 
     assert body["extra_body"] == {"provider": {"fallback": "true"}}
@@ -232,10 +226,7 @@ def test_build_request_body_rejects_caller_canonical_override(
     request = _request(extra_body={field: "caller-owned"})
 
     with pytest.raises(InvalidRequestError, match="must not override canonical"):
-        zenmux_provider._chat._build_request_body(
-            request,
-            reasoning=ReasoningPolicy.on(),
-        )
+        messages_chat_body(zenmux_provider, request, reasoning=ReasoningPolicy.on())
 
 
 def test_build_request_body_replays_reasoning_and_signed_details_unchanged(
@@ -277,10 +268,7 @@ def test_build_request_body_replays_reasoning_and_signed_details_unchanged(
         ]
     )
 
-    body = zenmux_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(zenmux_provider, request)
 
     assistant = next(
         message

@@ -27,8 +27,8 @@ from tests.providers.support import (
     immediate_admission,
     list_profile_models,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -117,10 +117,7 @@ def test_build_request_body_preserves_common_chat_tools_and_images(
         }
     )
 
-    body = deepinfra_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(deepinfra_provider, request)
 
     assert body["model"] == "deepseek-ai/DeepSeek-V4-Flash"
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -161,7 +158,7 @@ def test_build_request_body_encodes_documented_reasoning_effort(
 ) -> None:
     request = _request()
 
-    body = deepinfra_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(deepinfra_provider, request, reasoning=reasoning)
 
     assert body["extra_body"] == {"reasoning_effort": expected}
 
@@ -171,7 +168,7 @@ def test_build_request_body_preserves_extra_body_without_reasoning_override(
 ) -> None:
     request = _request(extra_body={"service_tier": "priority"})
 
-    body = deepinfra_provider._chat._build_request_body(request, reasoning=REASONING_ON)
+    body = messages_chat_body(deepinfra_provider, request, reasoning=REASONING_ON)
 
     assert body["extra_body"] == {
         "service_tier": "priority",
@@ -187,7 +184,7 @@ def test_build_request_body_rejects_caller_reasoning_override(
     request = _request(extra_body={field: "caller-owned"})
 
     with pytest.raises(InvalidRequestError, match="must not override reasoning"):
-        deepinfra_provider._chat._build_request_body(request, reasoning=REASONING_ON)
+        messages_chat_body(deepinfra_provider, request, reasoning=REASONING_ON)
 
 
 def test_build_request_body_replays_documented_reasoning_content(
@@ -210,10 +207,7 @@ def test_build_request_body_replays_documented_reasoning_content(
         }
     )
 
-    body = deepinfra_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(deepinfra_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",

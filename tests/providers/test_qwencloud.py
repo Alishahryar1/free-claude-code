@@ -19,8 +19,8 @@ from tests.providers.support import (
     REASONING_ON,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -81,10 +81,7 @@ def test_build_request_body_preserves_common_chat_tools_and_images(
         }
     )
 
-    body = qwencloud_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(qwencloud_provider, request)
 
     assert body["model"] == "qwen3.7-plus"
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -119,7 +116,7 @@ def test_build_request_body_does_not_invent_catalog_wide_reasoning_control(
         }
     )
 
-    body = qwencloud_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(qwencloud_provider, request, reasoning=reasoning)
     extra_body = body.get("extra_body", {})
 
     for field in (
@@ -152,10 +149,7 @@ def test_build_request_body_replays_prior_reasoning_content(
         }
     )
 
-    body = qwencloud_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(qwencloud_provider, request)
 
     assert array_payload(body["messages"])[1] == {
         "role": "assistant",

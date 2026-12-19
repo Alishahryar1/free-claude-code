@@ -12,6 +12,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import VERCEL_AI_GATEWAY_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.model_capabilities import ModelInputModality
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
@@ -21,6 +22,7 @@ from tests.providers.support import (
     assert_cleanup_closes_client,
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
     sdk_chat_chunk,
 )
@@ -142,7 +144,9 @@ def test_build_request_body_keeps_max_tokens(
             "max_tokens": 42,
         }
 
-        body = vercel_provider._chat._build_request_body(make_request())
+        body = messages_chat_body(
+            vercel_provider, make_request(), reasoning=DEFAULT_REASONING_POLICY
+        )
 
     assert object_payload(array_payload(body["messages"])[0]).get("name") == "alice"
     assert body["max_tokens"] == 42
@@ -154,7 +158,7 @@ def test_build_request_body_preserves_caller_extra_body(
 ) -> None:
     req = make_request(extra_body={"providerOptions": {"openai": {"reasoning": "low"}}})
 
-    body = vercel_provider._chat._build_request_body(req)
+    body = messages_chat_body(vercel_provider, req, reasoning=DEFAULT_REASONING_POLICY)
 
     assert body["extra_body"] == {"providerOptions": {"openai": {"reasoning": "low"}}}
 
