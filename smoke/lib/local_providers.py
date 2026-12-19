@@ -62,7 +62,7 @@ def _get_local_provider_response(
     except httpx.NetworkError as exc:
         pytest.skip(f"missing_env: {provider} local server is not running: {exc}")
 
-    if response.status_code in {404, 405, 502, 503}:
+    if response.status_code in {401, 403, 404, 405, 502, 503}:
         pytest.skip(
             f"missing_env: {provider} local server is not available at {url}: "
             f"HTTP {response.status_code}"

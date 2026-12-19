@@ -51,7 +51,7 @@ async def runtime(request: pytest.FixtureRequest) -> AsyncIterator[ApplicationRu
         _api_key_number: int,
         _history_cache: HistoryModeCache,
     ) -> MagicMock:
-        if provider_id in {"lmstudio", "llamacpp", "ollama"}:
+        if provider_id in {"lmstudio", "llamacpp", "ollama", "rapid_mlx"}:
             raise ConnectionError()
         return provider
 

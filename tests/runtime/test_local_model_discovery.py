@@ -35,7 +35,7 @@ from tests.runtime.catalog_support import (
 )
 from tests.wire_payload import object_payload
 
-LOCAL_IDS = ("lmstudio", "llamacpp", "ollama")
+LOCAL_IDS = ("lmstudio", "llamacpp", "ollama", "rapid_mlx")
 
 
 def manager_for(
