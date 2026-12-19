@@ -1,5 +1,7 @@
 """Block finalization for OpenAI Responses streams."""
 
+from free_claude_code.core.json_types import JsonObject
+
 from ..items import encrypted_reasoning_item, message_item, reasoning_item
 from ..tools import (
     custom_tool_input_text_from_arguments,
@@ -128,9 +130,9 @@ def tool_item(
     status: str,
     arguments: str = "",
     input_text: str = "",
-) -> dict[str, object]:
+) -> JsonObject:
     if state.kind == "custom":
-        item: dict[str, object] = {
+        item: JsonObject = {
             "id": state.item_id,
             "type": "custom_tool_call",
             "status": status,
@@ -152,9 +154,7 @@ def tool_item(
     return item
 
 
-def reasoning_output_item(
-    state: ReasoningBlockState, *, status: str
-) -> dict[str, object]:
+def reasoning_output_item(state: ReasoningBlockState, *, status: str) -> JsonObject:
     if state.encrypted_content is not None:
         item = encrypted_reasoning_item(state.item_id, state.encrypted_content, status)
         if state.text_parts:
@@ -170,7 +170,5 @@ def reasoning_output_item(
     return item
 
 
-def _reasoning_output_item(
-    state: ReasoningBlockState, *, status: str
-) -> dict[str, object]:
+def _reasoning_output_item(state: ReasoningBlockState, *, status: str) -> JsonObject:
     return reasoning_output_item(state, status=status)

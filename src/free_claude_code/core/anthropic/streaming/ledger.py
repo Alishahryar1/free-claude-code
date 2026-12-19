@@ -3,7 +3,6 @@
 import uuid
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.token_estimation import estimate_text_tokens
@@ -24,7 +23,7 @@ class StreamBlockState:
     tool_id: str = ""
     name: str = ""
     parts: list[str] = field(default_factory=list)
-    extra_content: dict[str, Any] | None = None
+    extra_content: JsonObject | None = None
 
     @property
     def content(self) -> str:
@@ -103,14 +102,8 @@ class AnthropicStreamLedger:
         )
         safe_out = output_tokens if isinstance(output_tokens, int) else 0
         usage = {"input_tokens": safe_in, "output_tokens": safe_out}
-        if usage_fields:
-            usage.update(
-                {
-                    key: value
-                    for key, value in usage_fields.items()
-                    if isinstance(value, int)
-                }
-            )
+        if usage_fields is not None:
+            usage.update(usage_fields)
         return self._emitter.event(
             "message_delta",
             {
@@ -126,7 +119,7 @@ class AnthropicStreamLedger:
     def content_block_start(
         self, index: int, block_type: str, **kwargs: JsonValue
     ) -> str:
-        content_block: dict[str, Any] = {"type": block_type}
+        content_block: JsonObject = {"type": block_type}
         if block_type == "thinking":
             content_block["thinking"] = kwargs.get("thinking", "")
         elif block_type == "text":
@@ -154,7 +147,7 @@ class AnthropicStreamLedger:
         )
 
     def content_block_delta(self, index: int, delta_type: str, content: str) -> str:
-        delta: dict[str, Any] = {"type": delta_type}
+        delta: JsonObject = {"type": delta_type}
         if delta_type == "thinking_delta":
             delta["thinking"] = content
         elif delta_type == "signature_delta":
@@ -199,7 +192,7 @@ class AnthropicStreamLedger:
         tool_id: str,
         name: str,
         *,
-        extra_content: dict[str, Any] | None = None,
+        extra_content: JsonObject | None = None,
     ) -> str:
         block_idx = self.blocks.allocate_index()
         self.blocks.tool_block_indexes[tool_index] = block_idx
@@ -294,7 +287,7 @@ class AnthropicStreamLedger:
                 self._thinking_parts.append(thinking)
         self._content_blocks[index] = state
 
-    def _record_block_delta(self, index: int, delta: dict[str, Any]) -> None:
+    def _record_block_delta(self, index: int, delta: JsonObject) -> None:
         state = self._content_blocks.get(index)
         if state is None:
             return

@@ -1,8 +1,8 @@
 """Reasoning and thinking conversion helpers for OpenAI Responses."""
 
 from collections.abc import Mapping
-from typing import Any
 
+from free_claude_code.core.json_types import JsonValue
 from free_claude_code.core.reasoning import (
     ReasoningControl,
     ReasoningEffort,
@@ -12,7 +12,7 @@ from free_claude_code.core.reasoning import (
 from .tools import optional_str
 
 
-def encrypted_reasoning_from_item(item: Mapping[str, Any]) -> str | None:
+def encrypted_reasoning_from_item(item: Mapping[str, JsonValue]) -> str | None:
     """Return opaque reasoning content without interpreting it."""
 
     return optional_str(item.get("encrypted_content"))

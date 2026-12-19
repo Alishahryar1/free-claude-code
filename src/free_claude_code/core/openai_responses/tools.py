@@ -5,9 +5,9 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
-from free_claude_code.core.json_types import JsonObject, load_json_value
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 
 from .errors import ResponsesConversionError
 from .ids import new_call_id
@@ -72,7 +72,7 @@ def custom_tool_input_text_from_arguments(arguments: str) -> str:
     return custom_tool_input_text_from_wrapper(parsed)
 
 
-def call_id_from_item(item: Mapping[str, Any]) -> str:
+def call_id_from_item(item: Mapping[str, JsonValue]) -> str:
     for key in ("call_id", "id"):
         if value := optional_str(item.get(key)):
             return value
@@ -91,7 +91,7 @@ def optional_str(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def custom_tool_description(source: Mapping[str, Any]) -> str | None:
+def custom_tool_description(source: Mapping[str, JsonValue]) -> str | None:
     parts: list[str] = []
     if description := optional_str(source.get("description")):
         parts.append(description)

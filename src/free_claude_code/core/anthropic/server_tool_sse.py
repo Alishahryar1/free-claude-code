@@ -202,7 +202,7 @@ def _summary_frames(summary: str, *, index: int) -> Iterator[str]:
 def _message_start_usage(
     input_tokens: int,
     provider_usage: Mapping[str, object] | None,
-) -> dict[str, object]:
+) -> JsonObject:
     if provider_usage is None:
         return {"input_tokens": input_tokens, "output_tokens": 1}
     usage = _integer_usage(provider_usage)
@@ -218,9 +218,9 @@ def _completion_usage(
     *,
     usage_key: str,
     request_count: int,
-) -> dict[str, object]:
+) -> JsonObject:
     if provider_usage is None:
-        usage: dict[str, object] = {
+        usage: JsonObject = {
             "input_tokens": input_tokens,
             "output_tokens": max(1, len(summary) // 4),
         }
@@ -232,7 +232,7 @@ def _completion_usage(
     return usage
 
 
-def _integer_usage(usage: Mapping[str, object]) -> dict[str, object]:
+def _integer_usage(usage: Mapping[str, object]) -> JsonObject:
     return {
         key: value
         for key, value in usage.items()

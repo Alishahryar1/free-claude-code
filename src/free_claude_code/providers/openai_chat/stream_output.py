@@ -12,7 +12,7 @@ from free_claude_code.core.anthropic.streaming import (
 )
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.history_replay import ReplayOrigin
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
     ReasoningBlockState,
     ResponseBlockCompleter,
@@ -413,16 +413,16 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         )
         self._text_state: TextBlockState | None = None
         self._reasoning_states: dict[int, ReasoningBlockState] = {}
-        self._usage: dict[str, object] | None = None
+        self._usage: JsonObject | None = None
         self._started = False
 
     def _response_payload(
         self,
         *,
         status: str,
-        error: Mapping[str, object] | None = None,
+        error: Mapping[str, JsonValue] | None = None,
         incomplete_details: Mapping[str, str] | None = None,
-    ) -> dict[str, object]:
+    ) -> JsonObject:
         return {
             "id": self._response_id,
             "object": "response",
@@ -622,7 +622,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         )
 
 
-def _responses_usage(usage: ChatStreamUsage) -> dict[str, object]:
+def _responses_usage(usage: ChatStreamUsage) -> JsonObject:
     cached_tokens = usage.cached_tokens
     if (
         not isinstance(cached_tokens, int)

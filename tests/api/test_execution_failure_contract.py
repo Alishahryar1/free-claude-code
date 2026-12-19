@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Any, cast, override
+from typing import Any, override
 from unittest.mock import MagicMock, patch
 
 import httpx2
@@ -221,7 +221,7 @@ def _partial_responses_stream(failure: ExecutionFailure) -> list[str]:
                 response_id=response_id,
                 status="failed",
                 output=[message],
-                error=cast(JsonObject, openai_error_from_failure(failure)),
+                error=openai_error_from_failure(failure),
             ),
         },
     )
