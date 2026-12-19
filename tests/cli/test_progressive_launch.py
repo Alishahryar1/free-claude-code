@@ -8,10 +8,12 @@ import threading
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager
 from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
 import pytest
 import uvicorn
@@ -61,8 +63,13 @@ def test_partial_address_failure_closes_every_reserved_socket(
 ) -> None:
     from free_claude_code.cli import server_socket
 
-    listeners = [MagicMock(), MagicMock()]
-    listeners[1].bind.side_effect = OSError(errno.EADDRINUSE, "busy")
+    listen = MagicMock()
+    close_first, close_second = MagicMock(), MagicMock()
+    busy = MagicMock(side_effect=OSError(errno.EADDRINUSE, "busy"))
+    listeners = [
+        MagicMock(spec=socket.socket, listen=listen, close=close_first),
+        MagicMock(spec=socket.socket, bind=busy, close=close_second),
+    ]
     addresses = [
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 12345)),
         (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 12345, 0, 0)),
@@ -76,9 +83,9 @@ def test_partial_address_failure_closes_every_reserved_socket(
     )
     with pytest.raises(OSError):
         ServerSockets.reserve("localhost", 12345)
-    for listener in listeners:
-        listener.close.assert_called_once()
-    listeners[0].listen.assert_called_once()
+    close_first.assert_called_once()
+    close_second.assert_called_once()
+    listen.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -88,7 +95,7 @@ async def test_uvicorn_readiness_and_early_exit_close_runtime(failure: str) -> N
     began = asyncio.Event()
 
     @asynccontextmanager
-    async def lifespan(_app) -> AsyncGenerator[None]:
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         if failure == "lifespan":
             raise RuntimeError("controlled startup failure")
         if failure == "quit":
@@ -124,6 +131,26 @@ async def test_uvicorn_readiness_and_early_exit_close_runtime(failure: str) -> N
         pass
 
 
+def _server_status(settings: Settings, status: str = "running") -> JsonObject:
+    return {
+        "instance_id": "a" * 32,
+        "status": status,
+        "host": settings.host,
+        "port": settings.port,
+        "provider_status": [],
+        "cached_models": {},
+    }
+
+
+def _status_request(payload: JsonObject) -> MagicMock:
+    body = json.dumps(payload).encode()
+
+    def open_status(request: Request, *, timeout: float) -> BytesIO:
+        return BytesIO(body)
+
+    return MagicMock(side_effect=open_status)
+
+
 @pytest.mark.parametrize("valid", [False, True])
 @pytest.mark.parametrize("browser_result", [True, False, RuntimeError("opener failed")])
 def test_existing_server_must_identify_itself_as_fcc(
@@ -134,21 +161,8 @@ def test_existing_server_must_identify_itself_as_fcc(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     settings = Settings()
-    payload = {"unrelated": "server"}
-    if valid:
-        payload: JsonObject = {
-            "instance_id": "a" * 32,
-            "status": "running",
-            "host": settings.host,
-            "port": settings.port,
-            "provider_status": [],
-            "cached_models": {},
-        }
-    response = MagicMock()
-    response.__enter__.return_value.read.return_value = json.dumps(payload).encode()
-    monkeypatch.setattr(
-        commands, "open_local_request", MagicMock(return_value=response)
-    )
+    payload: JsonObject = _server_status(settings) if valid else {"unrelated": "server"}
+    monkeypatch.setattr(commands, "open_local_request", _status_request(payload))
     browser = MagicMock(
         side_effect=browser_result if isinstance(browser_result, Exception) else None,
         return_value=browser_result,
@@ -266,19 +280,12 @@ def test_terminal_serve_explains_busy_port(
         error.close()  # Only the status code matters; release its body up front.
         request = MagicMock(side_effect=error)
     else:
-        payload = {"unrelated": "server"}
-        if occupant != "other":
-            payload: JsonObject = {
-                "instance_id": "a" * 32,
-                "status": occupant,
-                "host": settings.host,
-                "port": settings.port,
-                "provider_status": [],
-                "cached_models": {},
-            }
-        response = MagicMock()
-        response.__enter__.return_value.read.return_value = json.dumps(payload).encode()
-        request = MagicMock(return_value=response)
+        payload: JsonObject = (
+            _server_status(settings, occupant)
+            if occupant != "other"
+            else {"unrelated": "server"}
+        )
+        request = _status_request(payload)
     monkeypatch.setattr(commands, "open_local_request", request)
 
     with pytest.raises(SystemExit) as exited:
@@ -348,22 +355,9 @@ def test_browser_thread_start_failure_does_not_fail_fcc(
         threading.Thread, "start", MagicMock(side_effect=RuntimeError("no thread"))
     )
     if reuse:
-        response = MagicMock()
-        response.__enter__.return_value.read.return_value = json.dumps(
-            {
-                "instance_id": "a" * 32,
-                "status": "running",
-                "host": settings.host,
-                "port": settings.port,
-                "provider_status": [],
-                "cached_models": {},
-            }
-        ).encode()
-
-        def replace_open_local_request(*a: object, **kw: object) -> MagicMock:
-            return response
-
-        monkeypatch.setattr(commands, "open_local_request", replace_open_local_request)
+        monkeypatch.setattr(
+            commands, "open_local_request", _status_request(_server_status(settings))
+        )
         assert commands.open_admin_when_ready(settings)
     else:
         supervisor = commands.ServerSupervisor()
@@ -483,22 +477,11 @@ def _run_browser_shutdown_probe(
                 return browser("http://127.0.0.1:0/admin")
 
             patcher.setattr(commands.webbrowser, "open", reuse_browser)
-            response = MagicMock()
-            response.__enter__.return_value.read.return_value = json.dumps(
-                {
-                    "instance_id": "a" * 32,
-                    "status": "running",
-                    "host": settings.host,
-                    "port": settings.port,
-                    "provider_status": [],
-                    "cached_models": {},
-                }
-            ).encode()
-
-            def replace_open_local_request(*a: object, **kw: object) -> MagicMock:
-                return response
-
-            patcher.setattr(commands, "open_local_request", replace_open_local_request)
+            patcher.setattr(
+                commands,
+                "open_local_request",
+                _status_request(_server_status(settings)),
+            )
 
             class Tray:
                 def __init__(self, controller: DesktopController):

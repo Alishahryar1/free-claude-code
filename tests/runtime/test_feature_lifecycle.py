@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -20,14 +20,15 @@ from tests.runtime.test_application_runtime import (
 @pytest.mark.asyncio
 async def test_close_cancels_both_feature_owners_before_acquiring_config_lock() -> None:
     manager = ProviderRuntimeManager(_settings("nvidia_nim/model"))
-    database = AsyncMock(spec=SQLiteDatabase)
     import_started = asyncio.Event()
 
     async def start_database() -> None:
         import_started.set()
         await asyncio.Event().wait()
 
-    database.start.side_effect = start_database
+    database = MagicMock(spec_set=SQLiteDatabase)
+    database.start = AsyncMock(side_effect=start_database)
+    database.close = AsyncMock()
     runtime = ApplicationRuntime(
         manager,
         configuration=AsyncMock(spec=ConfigurationService),
@@ -86,10 +87,10 @@ async def test_failed_messaging_drain_retains_shared_dependencies_until_retry() 
     manager = ProviderRuntimeManager(
         _settings("nvidia_nim/model"), runtime_factory=factory
     )
-    code = AsyncMock(spec=CodeService)
-    database = AsyncMock(spec=SQLiteDatabase)
-    code.close.side_effect = lambda: events.append("code.close")
-    database.close.side_effect = lambda: events.append("database.close")
+    code = MagicMock(spec_set=CodeService)
+    database = MagicMock(spec_set=SQLiteDatabase)
+    code.close = AsyncMock(side_effect=lambda: events.append("code.close"))
+    database.close = AsyncMock(side_effect=lambda: events.append("database.close"))
     transcriber = TrackingTranscriber(events)
     runtime = ApplicationRuntime(
         manager,

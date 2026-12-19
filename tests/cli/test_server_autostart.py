@@ -7,6 +7,7 @@ import sys
 import threading
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass
 from http.client import RemoteDisconnected
 from pathlib import Path
@@ -14,6 +15,7 @@ from types import SimpleNamespace
 from typing import IO, Never
 from unittest.mock import MagicMock
 from urllib.error import URLError
+from urllib.request import Request
 
 import pytest
 
@@ -30,13 +32,11 @@ from tests.cli.test_launcher_workflow import launch
 URL = "http://127.0.0.1:8182"
 
 
-def _status(code: int) -> MagicMock:
-    response = MagicMock()
-    response.__enter__.return_value.status = code
-    return response
+def _status(code: int) -> nullcontext[SimpleNamespace]:
+    return nullcontext(SimpleNamespace(status=code))
 
 
-def _healthy() -> MagicMock:
+def _healthy() -> nullcontext[SimpleNamespace]:
     return _status(200)
 
 
@@ -392,7 +392,7 @@ def test_manual_listener_wins_the_bind_race(monkeypatch: pytest.MonkeyPatch) -> 
             )
             child = FakeServer(exit_code=1)
 
-            def spawn(_env) -> tuple[FakeServer, None]:
+            def spawn(_env: Mapping[str, str]) -> tuple[FakeServer, None]:
                 assert owner.acquire()
                 return child, None
 
@@ -427,12 +427,12 @@ def test_unowned_listener_winning_bind_race_does_not_hide_child_failure(
 def test_probe_caps_both_connections_to_remaining_time(
     monkeypatch: pytest.MonkeyPatch, clock: Clock
 ) -> None:
-    def http(_request, *, timeout: float) -> Never:
+    def http(_request: Request, *, timeout: float) -> Never:
         assert timeout == 1.0
         clock.now = 0.8
         raise TimeoutError("loading")
 
-    def tcp(_address, *, timeout: float) -> MagicMock:
+    def tcp(_address: tuple[str, int], *, timeout: float) -> MagicMock:
         assert timeout == pytest.approx(0.2)
         return MagicMock()
 
@@ -456,7 +456,7 @@ def test_expired_probe_does_not_start_any_connection(
 def test_http_timeout_at_deadline_does_not_start_tcp_probe(
     monkeypatch: pytest.MonkeyPatch, clock: Clock
 ) -> None:
-    def http(_request, *, timeout: object) -> Never:
+    def http(_request: Request, *, timeout: float) -> Never:
         clock.now = 1.0
         raise TimeoutError("loading")
 
@@ -474,7 +474,7 @@ def test_exhausted_recheck_budget_does_not_spawn(
 ) -> None:
     calls = 0
 
-    def request(_request, *, timeout: object) -> Never:
+    def request(_request: Request, *, timeout: float) -> Never:
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -493,16 +493,17 @@ def test_detached_streams_and_browser_preference_are_independent(
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
     observed = {}
 
-    def popen(_command, **kwargs: object) -> FakeServer:
+    def popen(
+        _command: list[str], *, env: Mapping[str, str], **kwargs: object
+    ) -> FakeServer:
+        assert isinstance(env, dict)
+        assert env["FCC_OPEN_BROWSER"] == "0"
         observed.update(kwargs)
         return FakeServer()
 
     monkeypatch.setattr(common.subprocess, "Popen", popen)
     common._spawn_server({"FCC_OPEN_BROWSER": "0"})
 
-    env = observed["env"]
-    assert isinstance(env, dict)
-    assert env["FCC_OPEN_BROWSER"] == "0"
     assert observed["stdin"] is subprocess.DEVNULL
     assert observed["stdout"] not in (None, subprocess.DEVNULL)
     assert observed["stderr"] is subprocess.STDOUT
@@ -697,14 +698,14 @@ def test_two_launchers_share_one_start_attempt(monkeypatch: pytest.MonkeyPatch) 
     starts = []
     child = FakeServer()
 
-    def probe(_url, *, deadline: object) -> ProxyProbe:
+    def probe(_url: str, *, deadline: float) -> ProxyProbe:
         if healthy.is_set():
             return common.ProxyProbe(common.ProxyState.HEALTHY)
         if starts and starts[0] != threading.get_ident():
             other_probed.set()
         return common.ProxyProbe(common.ProxyState.UNREACHABLE, "refused")
 
-    def spawn(_env) -> tuple[FakeServer, None]:
+    def spawn(_env: Mapping[str, str]) -> tuple[FakeServer, None]:
         starts.append(threading.get_ident())
         spawning.set()
         assert release.wait(5)
@@ -732,14 +733,13 @@ def test_startup_budget_starts_after_the_lock_is_acquired(
     spawned: list[tuple[list[str], dict[str, str]]],
     clock: Clock,
 ) -> None:
-    lock = MagicMock(spec=InterprocessFileLock)
-
-    def acquire(**_kwargs) -> bool:
+    def acquire(**_kwargs: object) -> bool:
         # Waiting for the previous launcher exceeds our one-second startup budget.
         clock.now += 2.0
         return True
 
-    lock.acquire.side_effect = acquire
+    release = MagicMock()
+    lock = MagicMock(spec=InterprocessFileLock, acquire=acquire, release=release)
 
     def lock_for_path(path: Path) -> InterprocessFileLock | MagicMock:
         return (
@@ -750,7 +750,7 @@ def test_startup_budget_starts_after_the_lock_is_acquired(
     _responses(monkeypatch, _refused(), _refused(), _refused(), _healthy())
     assert common.ensure_proxy_available(URL, env={}) is None
     assert clock.now == 2.25
-    lock.release.assert_called_once_with()
+    release.assert_called_once_with()
     assert len(spawned) == 1
 
 
@@ -798,13 +798,13 @@ def test_launcher_starts_the_server_then_runs_the_client(
     client_start = subprocess.Popen
     server_command = common.server_command()
 
-    def popen(command: list[str], **kwargs: object) -> object:
+    def popen(
+        command: list[str], *, env: Mapping[str, str], **kwargs: object
+    ) -> object:
         if command == server_command:
             assert kwargs["stdout"] not in (None, subprocess.DEVNULL)
             launch_capture.health_error = None
             return FakeServer()
-        env = kwargs["env"]
-        assert isinstance(env, Mapping)
         return client_start(command, env=env)
 
     monkeypatch.setattr(subprocess, "Popen", popen)

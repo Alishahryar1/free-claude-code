@@ -7,7 +7,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from free_claude_code.application.errors import ApplicationUnavailableError
+from free_claude_code.config.admin.credentials import CredentialSubmission
+from free_claude_code.config.admin.persistence import PreparedAdminUpdate
 from free_claude_code.config.loader import ManagedConfigSnapshot, ManagedConfigStore
+from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.harnesses import claude_integration
 from free_claude_code.providers.credential_validation import CredentialCheck
@@ -26,10 +29,10 @@ async def test_integration_write_finishes_before_configuration_publication(
     manager = ProviderRuntimeManager(
         _settings("nvidia_nim/old"), runtime_factory=factory
     )
-    configuration = AsyncMock(spec=ConfigurationService)
     prepared = _prepared(_settings("nvidia_nim/new"), tmp_path)
-    configuration.prepare.return_value = prepared
-    configuration.commit.return_value = prepared.applied_response()
+    configuration = MagicMock(spec_set=ConfigurationService)
+    configuration.prepare = AsyncMock(return_value=prepared)
+    configuration.commit = AsyncMock(return_value=prepared.applied_response())
     runtime = ApplicationRuntime(manager, configuration=configuration, transcriber=None)
     entered, release = threading.Event(), threading.Event()
     apply_started = asyncio.Event()
@@ -84,14 +87,16 @@ async def test_credential_validation_does_not_block_integrations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
-    configuration = AsyncMock(spec=ConfigurationService)
-    configuration.prepare.return_value = _prepared(
-        _settings("nvidia_nim/new"), tmp_path
-    )
+    prepared = _prepared(_settings("nvidia_nim/new"), tmp_path)
+    configuration = MagicMock(spec_set=ConfigurationService)
+    configuration.prepare = AsyncMock(return_value=prepared)
+    configuration.commit = AsyncMock()
     runtime = ApplicationRuntime(manager, configuration=configuration, transcriber=None)
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def check(*_args) -> tuple[CredentialCheck, ...]:
+    async def check(
+        _settings: Settings, _submissions: tuple[CredentialSubmission, ...]
+    ) -> tuple[CredentialCheck, ...]:
         entered.set()
         await release.wait()
         return ()
@@ -116,12 +121,12 @@ async def test_awaitable_restart_callback_is_not_executed_under_apply_lock(
     tmp_path: Path,
 ) -> None:
     manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
-    configuration = AsyncMock(spec=ConfigurationService)
     prepared = _prepared(
         _settings("nvidia_nim/old", port=9090), tmp_path, pending_fields=("PORT",)
     )
-    configuration.prepare.return_value = prepared
-    configuration.commit.return_value = prepared.applied_response()
+    configuration = MagicMock(spec_set=ConfigurationService)
+    configuration.prepare = AsyncMock(return_value=prepared)
+    configuration.commit = AsyncMock(return_value=prepared.applied_response())
     callback_tasks = []
 
     async def close_on_restart() -> None:
@@ -172,19 +177,19 @@ async def test_cancelled_commit_settles_before_shutdown(
     manager = ProviderRuntimeManager(
         _settings("nvidia_nim/old"), runtime_factory=factory
     )
-    configuration = AsyncMock(spec=ConfigurationService)
     prepared = _prepared(_settings("nvidia_nim/new"), tmp_path, pending_fields=pending)
-    configuration.prepare.return_value = prepared
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def commit(_prepared) -> JsonObject:
+    async def commit(update: PreparedAdminUpdate) -> JsonObject:
         entered.set()
         await release.wait()
         if fail:
             raise OSError("disk full")
-        return prepared.applied_response()
+        return update.applied_response()
 
-    configuration.commit.side_effect = commit
+    configuration = MagicMock(spec_set=ConfigurationService)
+    configuration.prepare = AsyncMock(return_value=prepared)
+    configuration.commit = AsyncMock(side_effect=commit)
     restart = MagicMock(return_value=None)
     runtime = ApplicationRuntime(
         manager, configuration=configuration, transcriber=None, restart_callback=restart
@@ -213,7 +218,7 @@ async def test_cancelled_commit_settles_before_shutdown(
         assert await asyncio.wait_for(close, 5)
         with pytest.raises(ApplicationUnavailableError):
             await runtime.apply_admin_config({})
-    configuration.commit.assert_awaited_once()
+    configuration.commit.assert_awaited_once_with(prepared)
 
 
 @pytest.mark.asyncio
@@ -252,7 +257,9 @@ async def test_cancellation_at_finalization_handoff_prevents_persistence(
                 await asyncio.sleep(0)
         return await runtime.apply_admin_config(updates)
 
-    async def check_credentials(*_args) -> tuple[CredentialCheck, ...]:
+    async def check_credentials(
+        _settings: Settings, _submissions: tuple[CredentialSubmission, ...]
+    ) -> tuple[CredentialCheck, ...]:
         if cancel_during_apply:
             # Queue cancellation before finalization, with the caller's wakeup after it.
             asyncio.get_running_loop().call_soon(apply.cancel)
@@ -292,10 +299,10 @@ async def test_cancellation_waiting_for_replacement_does_not_persist(
     tmp_path: Path,
 ) -> None:
     manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
-    configuration = AsyncMock(spec=ConfigurationService)
-    configuration.prepare.return_value = _prepared(
-        _settings("nvidia_nim/new"), tmp_path
-    )
+    prepared = _prepared(_settings("nvidia_nim/new"), tmp_path)
+    configuration = MagicMock(spec_set=ConfigurationService)
+    configuration.prepare = AsyncMock(return_value=prepared)
+    configuration.commit = AsyncMock()
     runtime = ApplicationRuntime(manager, configuration=configuration, transcriber=None)
     with patch(
         "free_claude_code.runtime.application.check_credentials",
