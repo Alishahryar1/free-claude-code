@@ -28,15 +28,15 @@ from tests.api.test_hidden_stream_retries import delivered, partial_tool
 from tests.api.test_tool_call_buffer import _response
 from tests.api.test_tool_call_buffer_transports import _tools
 from tests.provider_calls import provider_call
+from tests.providers.history_support import events_for, history_harness
+from tests.providers.messages_support import Wire, messages_sse
 from tests.providers.support import (
     assistant_history_text,
     immediate_admission,
     make_provider_config,
     without_empty_reasoning,
 )
-from tests.providers.test_anthropic_messages_transport import Wire, _sse
 from tests.providers.test_anthropic_provider import native_body, provider
-from tests.providers.test_history_transports import _events_for, _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -52,7 +52,7 @@ from tests.wire_payload import (
 def text_events(protocol: str, text: str, *, complete: bool = True) -> list[JsonObject]:
     events: list[JsonObject]
     if protocol == "chat":
-        template = _events_for(protocol)[0]
+        template = events_for(protocol)[0]
         events = [
             {
                 **template,
@@ -71,7 +71,7 @@ def text_events(protocol: str, text: str, *, complete: bool = True) -> list[Json
         return events
     if protocol == "messages":
         events = [
-            _events_for(protocol)[0],
+            events_for(protocol)[0],
             {
                 "type": "content_block_start",
                 "index": 0,
@@ -96,7 +96,7 @@ def text_events(protocol: str, text: str, *, complete: bool = True) -> list[Json
                 ]
             )
         return events
-    response = deepcopy(object_payload(_events_for(protocol)[-1]["response"]))
+    response = deepcopy(object_payload(events_for(protocol)[-1]["response"]))
     text_part: JsonObject = {"type": "output_text", "text": text, "annotations": []}
     item: JsonObject = {
         "id": "msg_text",
@@ -182,7 +182,7 @@ async def test_empty_chat_stop_delta_completes_translation(
 ) -> None:
     events = text_events("chat", "hello")
     object_array(events[-1]["choices"])[0]["delta"] = empty_delta
-    async with _harness("chat", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=1) as (
         send,
         _,
         _,
@@ -210,7 +210,7 @@ async def test_nonstring_chat_text_cannot_complete_translation(
     malformed = text_events("chat", "", complete=False)[0]
     object_array(malformed["choices"])[0]["delta"] = {field: invalid_text}
     events.insert(1, malformed)
-    async with _harness("chat", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=1) as (
         send,
         _,
         _,
@@ -263,7 +263,7 @@ async def test_text_cutoff_continues_one_response_and_preserves_tools(
             complete=len(bodies) > 1,
         )
 
-    async with _harness(protocol, reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "greet"}], tools=_tools(wire)), wire
         )
@@ -296,7 +296,7 @@ async def test_released_tool_finishes_handoff_without_another_request(
         events = tool_events(protocol, '{"path":"kept"}')
         return 200, events[:-1]
 
-    async with _harness(protocol, reply, max_attempts=1) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=1) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
         )
@@ -347,7 +347,7 @@ async def test_partial_call_after_public_text_is_discarded_before_continuation(
         assert "abandoned" not in str(bodies[-1])
         return 200, tool_events(protocol, '{"path":"winning"}')
 
-    async with _harness(protocol, reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
         )
@@ -389,7 +389,7 @@ async def test_repeated_interruption_uses_latest_prefix_and_one_budget(
             protocol, ["One ", "two ", "three."][index], complete=index == 2
         )
 
-    async with _harness(protocol, reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=3) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "count"}]), wire
         )
@@ -429,7 +429,7 @@ async def test_exact_overlap_filter_preserves_nonmatching_text(
             complete=len(bodies) > 1,
         )
 
-    async with _harness(protocol, reply, max_attempts=2) as (send, _, _):
+    async with history_harness(protocol, reply, max_attempts=2) as (send, _, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "greet"}]), wire
         )
@@ -454,7 +454,7 @@ async def test_exact_overlap_filter_preserves_nonmatching_text(
 async def test_exact_replay_without_new_output_is_not_success(
     protocol: str, wire: WireProtocol
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (200, text_events(protocol, "Same.", complete=len(bodies) > 1)),
         max_attempts=2,
@@ -512,7 +512,7 @@ async def test_partial_overlap_across_single_character_chunks(
                 expanded.append(event)
         return 200, expanded
 
-    async with _harness(protocol, reply, max_attempts=2) as (send, _, _):
+    async with history_harness(protocol, reply, max_attempts=2) as (send, _, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "continue"}]), wire
         )
@@ -535,8 +535,8 @@ async def test_partial_overlap_across_single_character_chunks(
 @pytest.mark.asyncio
 async def test_native_passthrough_continuation_closes_original_connection() -> None:
     bodies = []
-    first = Wire([_sse(*text_events("messages", "Hello ", complete=False))])
-    second = Wire([_sse(*text_events("messages", "world."))])
+    first = Wire([messages_sse(*text_events("messages", "Hello ", complete=False))])
+    second = Wire([messages_sse(*text_events("messages", "world."))])
 
     def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
@@ -576,7 +576,7 @@ async def test_retention_limit_does_not_truncate_healthy_output(
     monkeypatch.setattr(
         "free_claude_code.core.delivered_response.RECOVERY_RETENTION_BYTES", 100
     )
-    async with _harness(
+    async with history_harness(
         "chat", lambda _: (200, text_events("chat", "x" * 1000, complete=complete))
     ) as (send, bodies, _):
         result = await delivered(
@@ -612,7 +612,7 @@ async def test_stopped_continuation_cannot_request_another_body_correction(
             raise RetryableProviderProtocolError("malformed terminal snapshot")
         return payload
 
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -640,14 +640,14 @@ async def test_stopped_continuation_cannot_request_another_body_correction(
 async def test_opaque_reasoning_is_not_regenerated_after_delivery(
     protocol: str, wire: WireProtocol
 ) -> None:
-    events = _events_for(protocol)
+    events = events_for(protocol)
     if protocol == "chat":
         events = events[:1]
     elif protocol == "messages":
         events = events[:-2]
     else:
         events = events[:-1]
-    async with _harness(protocol, lambda _: (200, events)) as (send, bodies, _):
+    async with history_harness(protocol, lambda _: (200, events)) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "think"}]), wire
         )
@@ -675,7 +675,11 @@ async def test_hidden_hosted_action_after_text_blocks_continuation(
             },
         }
     )
-    async with _harness("responses", lambda _: (200, events)) as (send, bodies, _):
+    async with history_harness("responses", lambda _: (200, events)) as (
+        send,
+        bodies,
+        _,
+    ):
         result = await delivered(
             send(wire, [{"role": "user", "content": "search"}], tools=_tools(wire)),
             wire,
@@ -691,14 +695,14 @@ async def test_hidden_hosted_action_after_text_blocks_continuation(
 async def test_cancellation_during_continuation_closes_both_attempts() -> None:
     entered = asyncio.Event()
     calls = []
-    first = Wire([_sse(*text_events("messages", "First ", complete=False))])
+    first = Wire([messages_sse(*text_events("messages", "First ", complete=False))])
 
     class BlockingWire(httpx.AsyncByteStream):
         closes = 0
 
         @override
         async def __aiter__(self) -> AsyncIterator[bytes]:
-            yield _sse(*text_events("messages", "second ", complete=False))
+            yield messages_sse(*text_events("messages", "second ", complete=False))
             entered.set()
             await asyncio.Event().wait()
 
@@ -748,12 +752,12 @@ async def test_cancellation_during_continuation_closes_both_attempts() -> None:
 async def test_completed_signed_thinking_and_call_can_finish_without_regeneration(
     wire: WireProtocol,
 ) -> None:
-    events = _events_for("messages")[:-2]
+    events = events_for("messages")[:-2]
     calls = tool_events("messages", '{"path":"kept"}')[1:]
     for event in calls:
         if "index" in event:
             event["index"] = int_payload(event["index"]) + 1
-    async with _harness(
+    async with history_harness(
         "messages", lambda _: (200, events + calls), max_attempts=1
     ) as (send, bodies, _):
         result = await delivered(
@@ -785,7 +789,7 @@ def test_http_recovery_then_real_harness_tool_result_has_no_private_history() ->
             if len(sent) == 1
             else tool_events("messages", '{"path":"winning"}')
         )
-        wire = Wire([_sse(*events)])
+        wire = Wire([messages_sse(*events)])
         wires.append(wire)
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
@@ -854,7 +858,7 @@ async def test_readable_thinking_retries_or_continues_into_text(
     first = text_events("chat", "", complete=False)
     thought = "Look at the request first."
     object_array(first[0]["choices"])[0]["delta"] = {"reasoning_content": thought}
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (
             200,
@@ -889,7 +893,7 @@ async def test_retention_limit_during_continuation_keeps_final_output_consistent
     monkeypatch.setattr(
         "free_claude_code.core.delivered_response.RECOVERY_RETENTION_BYTES", 1200
     )
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -945,7 +949,7 @@ async def test_retention_limit_during_continuation_keeps_final_output_consistent
 async def test_partial_replay_without_new_output_is_not_success(
     wire: WireProtocol,
 ) -> None:
-    async with _harness(
+    async with history_harness(
         "messages",
         lambda bodies: (
             200,
@@ -980,7 +984,7 @@ async def test_malformed_messages_block_index_can_retry(
             block_start["index"] = invalid_index
         return 200, events
 
-    async with _harness("messages", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("messages", reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "continue"}]), wire
         )
@@ -1002,7 +1006,7 @@ async def test_seeded_text_start_participates_in_overlap_filter(
         object_payload(events[1]["content_block"])["text"] = "answer is"
         return 200, events
 
-    async with _harness("messages", reply, max_attempts=2) as (send, _, _):
+    async with history_harness("messages", reply, max_attempts=2) as (send, _, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "continue"}]), wire
         )
@@ -1071,7 +1075,7 @@ async def test_completed_unsigned_messages_thinking_continues(
     thought = "Look at the request first."
 
     def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
-        start = _events_for("messages")[0]
+        start = events_for("messages")[0]
         if len(bodies) == 1:
             return 200, [
                 start,
@@ -1084,7 +1088,7 @@ async def test_completed_unsigned_messages_thinking_continues(
             *shifted(text_events("messages", "Answer.")[1:], 1),
         ]
 
-    async with _harness("messages", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("messages", reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "answer"}]), wire
         )
@@ -1109,8 +1113,8 @@ async def test_completed_unsigned_messages_thinking_continues(
 async def test_open_unsigned_messages_thinking_is_not_continued(
     wire: WireProtocol,
 ) -> None:
-    events = [_events_for("messages")[0], *unsigned_thinking("Still", closed=False)]
-    async with _harness("messages", lambda _: (200, events), max_attempts=2) as (
+    events = [events_for("messages")[0], *unsigned_thinking("Still", closed=False)]
+    async with history_harness("messages", lambda _: (200, events), max_attempts=2) as (
         send,
         bodies,
         _,
@@ -1155,11 +1159,11 @@ async def test_split_signature_does_not_abort_a_healthy_stream(
 ) -> None:
     carrier = readable_carrier("Plan.")
     events = [
-        _events_for("messages")[0],
+        events_for("messages")[0],
         *carrier_thinking("Plan.", carrier[:20], carrier[20:]),
         *shifted(text_events("messages", "Answer.")[1:], 1),
     ]
-    async with _harness("messages", lambda _: (200, events), max_attempts=2) as (
+    async with history_harness("messages", lambda _: (200, events), max_attempts=2) as (
         send,
         bodies,
         _,
@@ -1180,7 +1184,7 @@ async def test_continuation_with_signed_thinking_is_not_combined(
 ) -> None:
     # A readable carrier keeps the untrimmed thought, so it would repeat history.
     def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
-        start = _events_for("messages")[0]
+        start = events_for("messages")[0]
         if len(bodies) == 1:
             return 200, [start, *unsigned_thinking("Earlier.")]
         return 200, [
@@ -1189,7 +1193,7 @@ async def test_continuation_with_signed_thinking_is_not_combined(
             *shifted(text_events("messages", "Answer.")[1:], 1),
         ]
 
-    async with _harness("messages", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("messages", reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "answer"}]), wire
         )
@@ -1219,7 +1223,7 @@ async def test_continuation_call_is_not_published_before_later_protected_state(
             *calls[-2:],
         ]
 
-    async with _harness("messages", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("messages", reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire)), wire
         )
@@ -1256,7 +1260,7 @@ async def test_unsupported_native_content_is_not_dropped_by_recovery(
             ]
         return 200, text_events("messages", " Answer.")
 
-    async with _harness("messages", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("messages", reply, max_attempts=2) as (send, bodies, _):
         result = await delivered(
             send(wire, [{"role": "user", "content": "answer"}]), wire
         )

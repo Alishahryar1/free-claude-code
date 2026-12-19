@@ -28,7 +28,7 @@ from free_claude_code.core.stream_delivery import (
 )
 from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
 from free_claude_code.providers.anthropic.provider import AnthropicProvider
-from tests.providers.test_anthropic_messages_transport import Wire, _events, _sse
+from tests.providers.messages_support import Wire, messages_events, messages_sse
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.wire_payload import object_payload
 
@@ -88,7 +88,7 @@ async def test_client_protocol_headers_reach_upstream(streaming: bool) -> None:
     def handle(request: httpx.Request):
         received.append(request)
         if streaming:
-            return _stream(_sse(*_events()))
+            return _stream(messages_sse(*messages_events()))
         return httpx.Response(
             200, json={"type": "message", "content": [], "stop_reason": "end_turn"}
         )
@@ -113,7 +113,9 @@ async def test_client_protocol_headers_reach_upstream(streaming: bool) -> None:
 @pytest.mark.asyncio
 async def test_context_window_stop_reaches_the_client_as_a_stop() -> None:
     def callback(request: object):
-        return _stream(_sse(*_events(stop="model_context_window_exceeded")))
+        return _stream(
+            messages_sse(*messages_events(stop="model_context_window_exceeded"))
+        )
 
     p = provider(callback)
     try:
@@ -139,7 +141,7 @@ async def test_error_event_failure_carries_upstream_evidence(
     }
 
     def callback(request: object):
-        return _stream(_sse(_events()[0], error))
+        return _stream(messages_sse(messages_events()[0], error))
 
     p = provider(callback)
     try:

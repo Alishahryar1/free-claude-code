@@ -15,8 +15,8 @@ from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_tool_call_buffer import _frames, _response
+from tests.providers.history_support import history_harness
 from tests.providers.support import assistant_history_text
-from tests.providers.test_history_transports import _harness
 from tests.wire_payload import (
     array_payload,
     int_payload,
@@ -178,7 +178,7 @@ async def test_split_replay_has_one_answer_across_representations(
             representation=representation,
         )
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -236,7 +236,7 @@ async def test_responses_continuation_preserves_text_with_provider_index_encodin
                 delta[index_case] = index_value
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -273,7 +273,7 @@ async def test_split_pure_replay_is_not_public_progress(
             return 200, events
         return 200, responses_parts(["He", "llo "], representation=representation)
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -307,7 +307,7 @@ async def test_messages_replay_across_blocks_uses_the_same_rule(
             events.extend(part)
         return 200, [*events, *template[-2:]]
 
-    async with _harness("messages", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("messages", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send(wire, [{"role": "user", "content": "continue"}]), wire
         )
@@ -533,7 +533,7 @@ async def test_snapshot_text_is_published_once_before_another_interruption(
             )[:-1]
         return 200, text_events("responses", " Finished.")
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )

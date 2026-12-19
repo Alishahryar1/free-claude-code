@@ -25,11 +25,11 @@ from free_claude_code.providers.openai_chat.stream_output import (
     AnthropicChatStreamOutput,
     ChatStreamUsage,
 )
-from tests.providers.test_history_transports import (
-    _carrier,
-    _chat_reasoning_events,
-    _harness,
-    _saved_reply,
+from tests.providers.history_support import (
+    chat_reasoning_events,
+    history_harness,
+    reasoning_carrier,
+    saved_reply,
 )
 from tests.wire_payload import (
     array_payload,
@@ -45,7 +45,7 @@ from tests.wire_payload import (
 async def test_distinct_native_reasoning_survives_structured_summary(
     wire: WireProtocol,
 ) -> None:
-    events = _chat_reasoning_events(
+    events = chat_reasoning_events(
         [
             {
                 "reasoning_details": [
@@ -59,11 +59,11 @@ async def test_distinct_native_reasoning_survives_structured_summary(
             {"reasoning_content": "Distinct native thought."},
         ]
     )
-    async with _harness("chat", lambda _: (200, events)) as (send, bodies, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, events)) as (send, bodies, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     body = json.dumps(bodies[-1])
@@ -74,14 +74,14 @@ async def test_distinct_native_reasoning_survives_structured_summary(
 @pytest.mark.asyncio
 async def test_encrypted_only_reasoning_stays_with_its_answer() -> None:
     details = [{"type": "reasoning.encrypted", "data": "opaque", "index": 0}]
-    events = _chat_reasoning_events([{"reasoning_details": details}])
-    async with _harness("chat", lambda _: (200, events)) as (send, bodies, _):
-        saved = await _saved_reply(
+    events = chat_reasoning_events([{"reasoning_details": details}])
+    async with history_harness("chat", lambda _: (200, events)) as (send, bodies, _):
+        saved = await saved_reply(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
         assert [item["type"] for item in saved] == ["message", "reasoning"]
         assert saved[1]["encrypted_content"] == "opaque"
-        await _saved_reply(
+        await saved_reply(
             send("responses", [*saved, {"role": "user", "content": "next"}]),
             "responses",
         )
@@ -99,7 +99,7 @@ async def test_encrypted_only_reasoning_stays_with_its_answer() -> None:
 
 @pytest.mark.asyncio
 async def test_late_metadata_uses_open_indices_and_closes_final_text_last() -> None:
-    events = _chat_reasoning_events(
+    events = chat_reasoning_events(
         [
             {
                 "reasoning_content": "Plan.",
@@ -115,7 +115,7 @@ async def test_late_metadata_uses_open_indices_and_closes_final_text_last() -> N
             },
         ]
     )
-    async with _harness("chat", lambda _: (200, events)) as (send, bodies, _):
+    async with history_harness("chat", lambda _: (200, events)) as (send, bodies, _):
         stream = [
             frame
             async for chunk in send("messages", [{"role": "user", "content": "hello"}])
@@ -134,10 +134,10 @@ async def test_late_metadata_uses_open_indices_and_closes_final_text_last() -> N
             for event in parsed
             if event.event == "content_block_stop"
         ][-1] == text_index
-        saved = await _saved_reply(
+        saved = await saved_reply(
             send("messages", [{"role": "user", "content": "hello"}]), "messages"
         )
-        await _saved_reply(
+        await saved_reply(
             send("messages", [*saved, {"role": "user", "content": "next"}]), "messages"
         )
     assert object_array(bodies[-1]["messages"])[0]["reasoning_details"] == [
@@ -158,7 +158,7 @@ async def test_legacy_associated_messages_replay_into_every_transport(
     }
     if readable:
         first["reasoning_content"] = "Plan."
-    async with _harness("chat") as (_, _, provider):
+    async with history_harness("chat") as (_, _, provider):
         origin = replay_origin(
             "OPENROUTER", "chat", "actual-returned", client=provider._client
         )
@@ -186,8 +186,8 @@ async def test_legacy_associated_messages_replay_into_every_transport(
     ]
     history = [*saved, {"role": "user", "content": "next"}]
     before = json.dumps(history)
-    async with _harness(destination) as (send, bodies, _):
-        await _saved_reply(send("messages", history), "messages")
+    async with history_harness(destination) as (send, bodies, _):
+        await saved_reply(send("messages", history), "messages")
     assert json.dumps(history) == before
     body = json.dumps(bodies[-1])
     assert "fcc:history" not in body
@@ -376,7 +376,7 @@ async def test_private_replacement_discards_prior_reasoning_for_any_draft_size(
     wire: WireProtocol, committed: bool
 ) -> None:
     prefix = "x" * 66000 if committed else "partial"
-    first = _chat_reasoning_events(
+    first = chat_reasoning_events(
         [
             {
                 "reasoning_content": "Original thought.",
@@ -387,7 +387,7 @@ async def test_private_replacement_discards_prior_reasoning_for_any_draft_size(
             {"content": prefix},
         ]
     )[:-1]
-    second = _chat_reasoning_events(
+    second = chat_reasoning_events(
         [
             {
                 "reasoning_content": "Recovery thought.",
@@ -398,15 +398,15 @@ async def test_private_replacement_discards_prior_reasoning_for_any_draft_size(
             {"content": "continued"},
         ]
     )
-    async with _harness(
+    async with history_harness(
         "chat", lambda bodies: (200, first if len(bodies) == 1 else second)
     ) as (send, bodies, _):
-        saved = await _saved_reply(
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
     assert len(bodies) == 2
     assert "Recovery thought." in json.dumps(saved)
-    assert _carrier(saved, wire) == "replacement"
+    assert reasoning_carrier(saved, wire) == "replacement"
     assert "continued" in json.dumps(saved)
     assert "Original thought." not in json.dumps(saved)
 
@@ -416,7 +416,7 @@ async def test_private_replacement_discards_prior_reasoning_for_any_draft_size(
 async def test_first_metadata_after_text_does_not_invent_earlier_reasoning(
     wire: WireProtocol,
 ) -> None:
-    events = _chat_reasoning_events(
+    events = chat_reasoning_events(
         [
             {"content": "Earlier answer."},
             {
@@ -426,7 +426,7 @@ async def test_first_metadata_after_text_does_not_invent_earlier_reasoning(
             },
         ]
     )
-    async with _harness("chat", lambda _: (200, events)) as (send, _, _):
+    async with history_harness("chat", lambda _: (200, events)) as (send, _, _):
         if wire == "messages":
             frames = [
                 frame
@@ -434,7 +434,7 @@ async def test_first_metadata_after_text_does_not_invent_earlier_reasoning(
                 for frame in part.frames
             ]
             _assert_indexed(parse_sse_text("".join(frames)))
-        saved = await _saved_reply(
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
     assert (

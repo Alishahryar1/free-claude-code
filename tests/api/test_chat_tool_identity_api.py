@@ -21,9 +21,9 @@ from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.support import create_test_app
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_tool_call_buffer_transports import _tools
+from tests.providers.history_support import history_harness, saved_reply
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_chat_tool_identity import call
-from tests.providers.test_history_transports import _harness, _saved_reply
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -405,7 +405,7 @@ async def test_public_identity_failure_respects_delivery_stop_and_budget(
                 else {prefix: "already visible"}
             ),
         )
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (
             200,
@@ -475,7 +475,9 @@ async def test_private_identity_failure_never_salvages_or_repairs(
     fragment_index: int | None,
 ) -> None:
     first = ambiguous_events(stop, incomplete=incomplete, fragment_index=fragment_index)
-    async with _harness("chat", lambda _: (200, first), max_attempts=max_attempts) as (
+    async with history_harness(
+        "chat", lambda _: (200, first), max_attempts=max_attempts
+    ) as (
         send,
         bodies,
         _,
@@ -530,7 +532,7 @@ async def test_google_compat_metadata_replays_under_each_public_id(
             admission=immediate_admission(max_attempts=2),
         )
 
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (
             200,
@@ -538,7 +540,7 @@ async def test_google_compat_metadata_replays_under_each_public_id(
         ),
         chat_provider_factory=gemini,
     ) as (send, bodies, _):
-        saved = await _saved_reply(
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "read both"}], tools=_tools(wire)),
             wire,
         )
@@ -586,7 +588,7 @@ async def test_google_compat_metadata_replays_under_each_public_id(
                 for tool_id in public_ids
             ]
         assert len(set(public_ids)) == 2
-        await _saved_reply(send(wire, followup, tools=_tools(wire)), wire)
+        await saved_reply(send(wire, followup, tools=_tools(wire)), wire)
         replayed = next(
             object_array(row["tool_calls"])
             for row in object_array(bodies[1]["messages"])

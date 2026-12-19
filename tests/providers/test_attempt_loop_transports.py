@@ -33,10 +33,10 @@ from free_claude_code.providers.gemini.transport import GeminiTransport
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
+from tests.providers.history_support import history_harness
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_gemini import _request as gemini_ingress_request
 from tests.providers.test_gemini import _sse as gemini_sse
-from tests.providers.test_history_transports import _harness
 from tests.providers.test_stream_failure_resolution_transports import (
     _drain_gemini,
     _events,
@@ -123,7 +123,7 @@ LIFECYCLE_TRACES = {
 async def test_successful_request_lifecycle_traces(
     protocol: str, traces: list[JsonObject]
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol, lambda _bodies: (200, text_events(protocol, "hi"))
     ) as (send, _bodies, _):
         assert await _drain(send("messages", HISTORY)) is None
@@ -156,7 +156,7 @@ async def test_endpoint_failure_opens_no_attempt(
     protocol: str, traces: list[JsonObject]
 ) -> None:
     context = _UnreachableEndpoint()
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda _bodies: (200, text_events(protocol, "hi")),
         max_attempts=2,
@@ -208,7 +208,7 @@ EXHAUSTED_STATUS = {"chat": 503, "responses": 503, "messages": 529, "gemini": 52
 async def test_exhausted_attempts_resolve_each_failure_once(
     protocol: str, traces: list[JsonObject]
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol, lambda _bodies: (503, {"message": "busy"}), max_attempts=2
     ) as (send, bodies, _):
         status = await _drain(send("messages", HISTORY))
@@ -256,7 +256,7 @@ async def test_continuation_still_drops_a_rejected_reasoning_control(
             return 400, THINKING_REQUIRED
         return 200, text_events(protocol, "world.")
 
-    async with _harness(protocol, reply) as (send, bodies, _):
+    async with history_harness(protocol, reply) as (send, bodies, _):
         await delivered(
             send("messages", HISTORY, reasoning=ReasoningPolicy.prefer_off()),
             "messages",

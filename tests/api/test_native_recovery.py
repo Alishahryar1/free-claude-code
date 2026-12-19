@@ -25,8 +25,8 @@ from free_claude_code.providers.admission import (
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_native_token_count import count_body
 from tests.api.test_request_lifetime import _http_scope
+from tests.providers.messages_support import Wire, messages_events, messages_sse
 from tests.providers.support import without_empty_reasoning
-from tests.providers.test_anthropic_messages_transport import Wire, _events, _sse
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.wire_payload import decode_object, object_payload
 
@@ -61,7 +61,7 @@ async def test_native_fallback_tries_other_model_during_primary_cooldown(
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                content=_sse(*_events()),
+                content=messages_sse(*messages_events()),
             )
         return httpx.Response(
             200,
@@ -117,7 +117,7 @@ def test_only_leading_pings_then_all_candidates_fail_returns_json_error() -> Non
         calls.append(decode_object(request.content)["model"])
         wire = Wire(
             [
-                _sse(
+                messages_sse(
                     {"type": "ping"},
                     {
                         "type": "error",
@@ -165,7 +165,7 @@ async def test_leading_ping_timeout_or_disconnect_releases_all_resources(
         @override
         async def __aiter__(self) -> AsyncIterator[bytes]:
             entered.set()
-            yield _sse({"type": "ping"})
+            yield messages_sse({"type": "ping"})
             if disconnect:
                 await asyncio.Event().wait()
             raise httpx.ReadTimeout("No message started")
@@ -266,7 +266,7 @@ def test_count_generate_and_continue_native_tool_history_with_recovery() -> None
         "tool_use_id": "srvtoolu_new",
         "content": {"payload": "hosted tool response " * 30},
     }
-    events = _events(stop="pause_turn")
+    events = messages_events(stop="pause_turn")
     events[1]["content_block"] = result_block
     del events[2]
 
@@ -274,9 +274,11 @@ def test_count_generate_and_continue_native_tool_history_with_recovery() -> None
         body = decode_object(request.content)
         sent.append(body)
         if len(sent) == 1:
-            wire = Wire([_sse({"type": "ping"}), httpx.ReadError("retry before start")])
+            wire = Wire(
+                [messages_sse({"type": "ping"}), httpx.ReadError("retry before start")]
+            )
         elif body.get("stream"):
-            wire = Wire([_sse({"type": "ping"}, *events)])
+            wire = Wire([messages_sse({"type": "ping"}, *events)])
         else:
             return httpx.Response(
                 200,

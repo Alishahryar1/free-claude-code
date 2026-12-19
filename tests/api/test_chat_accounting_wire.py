@@ -27,7 +27,7 @@ from tests.api.test_native_tool_wire_contract import public_frames
 from tests.core.test_chat_accounting_trailers import accounting, terminal
 from tests.core.test_chat_tool_buffer import call, event
 from tests.provider_calls import provider_call
-from tests.providers.test_history_transports import _harness, _Send
+from tests.providers.history_support import HistorySend, history_harness
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -64,7 +64,9 @@ def source_events(tools: bool) -> list[JsonObject]:
     ]
 
 
-def destination_stream(wire: WireProtocol, send: _Send, provider: OpenRouterProvider):
+def destination_stream(
+    wire: WireProtocol, send: HistorySend, provider: OpenRouterProvider
+):
     schema = {"type": "object", "properties": {"path": {"type": "string"}}}
     if wire == "chat":
         return provider.stream_chat(
@@ -138,7 +140,7 @@ async def test_accounting_retains_usage_and_exactly_once_completion(
     # Repeated accounting must not reseal calls or add usage totals.
     events.append(deepcopy(events[-1]))
     completed = []
-    async with _harness("chat", lambda _: (200, events), max_attempts=2) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=2) as (
         send,
         bodies,
         provider,
@@ -286,7 +288,7 @@ async def test_late_semantic_output_is_not_accounting_or_another_generation(
         )
     else:
         events[-1]["error"] = {"message": "upstream failed", "code": 503}
-    async with _harness("chat", lambda _: (200, events), max_attempts=2) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=2) as (
         send,
         bodies,
         provider,

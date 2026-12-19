@@ -20,9 +20,13 @@ from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
 from tests.provider_calls import provider_call
+from tests.providers.history_support import (
+    events_for,
+    history_harness,
+    native_reasoning,
+)
+from tests.providers.messages_support import Endpoint, messages_events
 from tests.providers.responses_support import completed_response
-from tests.providers.test_anthropic_messages_transport import Endpoint, _events
-from tests.providers.test_history_transports import _events_for, _harness, _native
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import array_payload, object_array, object_payload
 
@@ -70,7 +74,7 @@ def _stream_chat(
 async def test_messages_to_chat_completes_with_provider_usage(
     include_usage: bool, input_count: JsonValue, output_count: float
 ) -> None:
-    events = _events("Hello")
+    events = messages_events("Hello")
     object_payload(events[0]["message"])["usage"] = {
         "input_tokens": input_count,
         "cache_read_input_tokens": 5.0,
@@ -86,7 +90,11 @@ async def test_messages_to_chat_completes_with_provider_usage(
             "stream_options": {"include_usage": include_usage},
         }
     )
-    async with _harness("messages", lambda _: (200, events)) as (_, _, transport):
+    async with history_harness("messages", lambda _: (200, events)) as (
+        _,
+        _,
+        transport,
+    ):
         result = await collect(_stream_chat(transport, request, ReasoningPolicy()))
 
     message = object_payload(object_array(result["choices"])[0]["message"])
@@ -111,7 +119,7 @@ async def test_messages_to_chat_completes_with_provider_usage(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["messages", "responses"])
 async def test_chat_round_trip_preserves_native_reasoning_once(protocol: str) -> None:
-    async with _harness(protocol) as (_, bodies, transport):
+    async with history_harness(protocol) as (_, bodies, transport):
         request = ChatRequest.model_validate(
             {
                 "model": "test",
@@ -140,11 +148,11 @@ async def test_chat_round_trip_preserves_native_reasoning_once(protocol: str) ->
         else bodies[-1]["input"]
     )
     history = object_array(history)
-    assert history.count(_native(protocol)) == 1
+    assert history.count(native_reasoning(protocol)) == 1
     reasoning = [
         item for item in history if item.get("type") in {"thinking", "reasoning"}
     ]
-    assert reasoning == [_native(protocol)]
+    assert reasoning == [native_reasoning(protocol)]
 
 
 @pytest.mark.asyncio
@@ -152,7 +160,7 @@ async def test_chat_round_trip_preserves_native_reasoning_once(protocol: str) ->
 async def test_chat_explicit_off_keeps_protected_state_without_readable_echo(
     protocol: str,
 ) -> None:
-    async with _harness(protocol) as (_, _, transport):
+    async with history_harness(protocol) as (_, _, transport):
         request = ChatRequest(
             model="test", messages=[{"role": "user", "content": "hello"}]
         )
@@ -171,7 +179,7 @@ async def test_chat_explicit_off_keeps_protected_state_without_readable_echo(
 async def test_completed_chat_tool_arguments_remain_opaque(
     protocol: str, arguments: str
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, arguments))
     ) as (_, _, transport):
         request = ChatRequest.model_validate(
@@ -203,20 +211,19 @@ async def test_completed_chat_tool_arguments_remain_opaque(
 
 @pytest.mark.asyncio
 async def test_chat_round_trip_keeps_multiple_summary_parts() -> None:
-    from tests.providers.test_history_transports import _events_for
 
-    native = _native("responses")
+    native = native_reasoning("responses")
     array_payload(native["summary"]).append(
         {"type": "summary_text", "text": "Then verify 19."}
     )
 
     def reply(_):
-        events = _events_for("responses")
+        events = events_for("responses")
         events[-2]["item"] = native
         object_payload(events[-1]["response"])["output"] = [native]
         return 200, events
 
-    async with _harness("responses", reply) as (_, bodies, transport):
+    async with history_harness("responses", reply) as (_, bodies, transport):
         request = ChatRequest(
             model="test", messages=[{"role": "user", "content": "hello"}]
         )
@@ -261,7 +268,11 @@ async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> Non
         },
         {"type": "response.completed", "sequence_number": 2, "response": completed},
     ]
-    async with _harness("responses", lambda _: (200, events)) as (_, bodies, transport):
+    async with history_harness("responses", lambda _: (200, events)) as (
+        _,
+        bodies,
+        transport,
+    ):
         request = ChatRequest(
             model="m", messages=[{"role": "user", "content": "hello"}]
         )
@@ -334,7 +345,11 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
             ],
         }
     )
-    async with _harness("chat", lambda _: (200, events)) as (_, bodies, transport):
+    async with history_harness("chat", lambda _: (200, events)) as (
+        _,
+        bodies,
+        transport,
+    ):
         request = ChatRequest(
             model="m", messages=[{"role": "user", "content": "hello"}], stream=False
         )
@@ -383,7 +398,7 @@ def _tool_names(event: SSEEvent):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_fragmented_tool_name_starts_with_complete_name(wire: str) -> None:
-    template = _events_for("chat")[0]
+    template = events_for("chat")[0]
     deltas = [
         {
             "tool_calls": [
@@ -411,7 +426,7 @@ async def test_fragmented_tool_name_starts_with_complete_name(wire: str) -> None
         }
     ]
     schema = {"type": "object", "properties": {"path": {"type": "string"}}}
-    async with _harness("chat", lambda _: (200, events)) as (send, _, _):
+    async with history_harness("chat", lambda _: (200, events)) as (send, _, _):
         stream = send(
             wire,
             [{"role": "user", "content": "read"}],

@@ -29,10 +29,10 @@ from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
+from tests.providers.history_support import history_harness
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_gemini import _request as gemini_ingress_request
 from tests.providers.test_gemini import _sse as gemini_sse
-from tests.providers.test_history_transports import _harness
 
 
 class _TimedOut(httpx.AsyncByteStream, httpx2.AsyncByteStream):
@@ -111,7 +111,11 @@ async def test_continuation_failure_before_first_event_reaches_admission(
         return 200, text_events(protocol, "world.")
 
     admission = immediate_admission(max_attempts=4).for_key(2)
-    async with _harness(protocol, reply, admission=admission) as (send, bodies, _):
+    async with history_harness(protocol, reply, admission=admission) as (
+        send,
+        bodies,
+        _,
+    ):
         await delivered(
             send("messages", [{"role": "user", "content": "greet"}]), "messages"
         )
@@ -139,7 +143,7 @@ async def test_messages_stop_rejected_before_acceptance_accepts_the_attempt(
             }
         ]
 
-    async with _harness("messages", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("messages", reply, max_attempts=3) as (send, bodies, _):
         failure = await _failure(
             send("messages", [{"role": "user", "content": "greet"}])
         )
@@ -270,7 +274,7 @@ async def test_exhausted_undelivered_stream_traces(
     def reply(bodies: object):
         return 200, _TimedOut(module)
 
-    async with _harness(protocol, reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=2) as (send, bodies, _):
         await _failure(send("messages", [{"role": "user", "content": "greet"}]))
 
     assert len(bodies) == 2

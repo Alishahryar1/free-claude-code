@@ -26,6 +26,7 @@ from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_delivered_stream_recovery import text_events
+from tests.providers.history_support import native_reasoning
 from tests.providers.support import (
     MockHandler,
     immediate_admission,
@@ -33,7 +34,6 @@ from tests.providers.support import (
     mock_response,
 )
 from tests.providers.test_custom_provider import definition, provider
-from tests.providers.test_history_transports import _native
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -115,7 +115,7 @@ def source_events(protocol: str) -> list[JsonObject]:
             }
         ]
     events = tool_events(protocol, '{"path":"kept"}')
-    native = _native(protocol)
+    native = native_reasoning(protocol)
     if protocol == "chat":
         return [
             {
@@ -743,14 +743,14 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
             )
             if object_payload(block).get("type") == "thinking"
         )
-        expected = _native(protocol)
+        expected = native_reasoning(protocol)
         # The existing Messages -> Responses codec retains signed fields, but
         # has never retained arbitrary block extensions. New paths retain both.
         if wire == "responses":
             expected.pop("extension")
         assert replayed == expected
     elif protocol == "responses":
-        assert _native(protocol) in array_payload(bodies[1]["input"])
+        assert native_reasoning(protocol) in array_payload(bodies[1]["input"])
     else:
         assistant = next(
             message
@@ -760,7 +760,7 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
         if wire in {"chat", "gemini"}:
             assert (
                 object_payload(assistant)["reasoning_details"]
-                == _native(protocol)["reasoning_details"]
+                == native_reasoning(protocol)["reasoning_details"]
             )
         else:
             # Existing Messages/Responses presentations expose Chat's opaque

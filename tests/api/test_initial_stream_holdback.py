@@ -31,7 +31,7 @@ from tests.api.test_hidden_stream_retries import (
 from tests.api.test_response_streams import _json_error, _serve
 from tests.api.test_tool_call_buffer import _response
 from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.test_history_transports import _events_for, _harness
+from tests.providers.history_support import events_for, history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import object_payload
 
@@ -90,7 +90,7 @@ async def test_initial_text_reaches_http_without_another_upstream_event(
         if b"buffered text" in data:
             visible.set()
 
-    async with _harness(protocol, lambda _: (200, body)) as (send, bodies, _):
+    async with history_harness(protocol, lambda _: (200, body)) as (send, bodies, _):
 
         async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
@@ -160,7 +160,7 @@ async def test_cutoff_continues_already_released_text(
         body: bytes = message.get("body", b"")
         sent.append(body)
 
-    async with _harness(protocol, reply) as (send, bodies, _):
+    async with history_harness(protocol, reply) as (send, bodies, _):
 
         async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
@@ -205,7 +205,7 @@ async def test_failure_after_immediate_release_continues_the_visible_answer(
         if b"Hello " in data:
             visible.set()
 
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -256,7 +256,7 @@ async def test_cancellation_drains_the_read_before_closing_its_http_body(
         if b"visible" in message.get("body", b""):
             visible.set()
 
-    async with _harness(protocol, lambda _: (200, body)) as (send, bodies, _):
+    async with history_harness(protocol, lambda _: (200, body)) as (send, bodies, _):
 
         async def serve() -> None:
             source = send(
@@ -299,7 +299,7 @@ async def test_closing_prefetched_response_closes_without_starting_another_read(
     async def release() -> None:
         released.append("released")
 
-    async with _harness(protocol, lambda _: (200, body)) as (send, bodies, _):
+    async with history_harness(protocol, lambda _: (200, body)) as (send, bodies, _):
         source = send(wire, [{"role": "user", "content": "hello"}])
         response = await asyncio.wait_for(_response(wire, executed(source, wire)), 2)
         await bind_response_lifetime(response, release)
@@ -333,7 +333,7 @@ async def test_immediate_delivery_keeps_incomplete_tools_hidden_and_retryable(
         body: bytes = message.get("body", b"")
         sent.append(body)
 
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -368,7 +368,7 @@ async def test_immediate_delivery_keeps_projected_reasoning_hidden_and_retryable
     protocol: str,
 ) -> None:
     prefix_size = {"chat": 1, "messages": 3, "responses": 4}[protocol]
-    first = GatedBody(encode(protocol, _events_for(protocol)[:prefix_size]), b"")
+    first = GatedBody(encode(protocol, events_for(protocol)[:prefix_size]), b"")
     started = asyncio.Event()
     sent = []
 
@@ -378,7 +378,7 @@ async def test_immediate_delivery_keeps_projected_reasoning_hidden_and_retryable
         body: bytes = message.get("body", b"")
         sent.append(body)
 
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,

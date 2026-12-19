@@ -20,7 +20,7 @@ from free_claude_code.providers.admission_capacity import ProviderCapacityLimite
 from tests.api.support import create_test_app
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.fixture_parameters import fixture_parameter
-from tests.providers.test_anthropic_messages_transport import _sse
+from tests.providers.messages_support import messages_sse
 from tests.wire_payload import decode_object
 
 KEYS = ["synthetic-first", "synthetic-second", "synthetic-third"]
@@ -105,7 +105,7 @@ def upstream(
         raw = (
             "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
             if protocol == "chat"
-            else _sse(*events)
+            else messages_sse(*events)
         )
         return 200, raw
 

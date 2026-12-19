@@ -20,7 +20,7 @@ from tests.api.test_delivered_stream_recovery import (
 )
 from tests.api.test_hidden_stream_retries import delivered, partial_tool
 from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.test_history_transports import _harness
+from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import array_payload, object_array, object_payload
 
@@ -54,7 +54,7 @@ async def test_partial_closure_with_delayed_source_frames(
         return original_transport(handle)
 
     monkeypatch.setattr(httpx2, "MockTransport", transport)
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -104,7 +104,7 @@ async def test_reasoning_before_continuation_text_keeps_overlap_filter(
         }
         return 200, [reasoning, *text_events("chat", candidate)]
 
-    async with _harness("chat", reply, max_attempts=2) as (send, _, _):
+    async with history_harness("chat", reply, max_attempts=2) as (send, _, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "greet"}]), wire)
     events = parse_sse_text(raw)
     assert_completed(events, wire)
@@ -149,7 +149,7 @@ async def test_continuation_preserves_refusal_and_completed_metadata(
         monkeypatch.setattr(
             "free_claude_code.core.delivered_response.RECOVERY_RETENTION_BYTES", 600
         )
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -181,7 +181,7 @@ async def test_continuation_preserves_refusal_and_completed_metadata(
 
 @pytest.mark.asyncio
 async def test_published_refusal_interruption_does_not_generate_again() -> None:
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -210,7 +210,7 @@ async def test_published_refusal_interruption_does_not_generate_again() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cut", [4, 5, 6, 7])
 async def test_recovery_emits_only_missing_text_completion_stages(cut: int) -> None:
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -278,7 +278,9 @@ async def test_handoff_snapshot_matches_published_closures(
             {**event, "sequence_number": index} for index, event in enumerate(events)
         ]
 
-    async with _harness("responses", reply, max_attempts=2 if continued else 1) as (
+    async with history_harness(
+        "responses", reply, max_attempts=2 if continued else 1
+    ) as (
         send,
         bodies,
         _,

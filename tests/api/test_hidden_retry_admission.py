@@ -24,14 +24,14 @@ from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from tests.api.test_response_streams import _json_error, _serve
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import (
+from tests.providers.history_support import events_for, history_harness
+from tests.providers.messages_support import (
     Endpoint,
-    _events,
-    _sse,
-    _stream,
-    _transport,
+    messages_events,
+    messages_sse,
+    messages_stream,
+    messages_transport,
 )
-from tests.providers.test_history_transports import _events_for, _harness
 from tests.providers.test_provider_admission import _controller, _open, _status_error
 from tests.providers.test_request_recovery_transitions import Wire
 from tests.wire_payload import decode_object
@@ -66,7 +66,7 @@ async def _messages_path(
             payload
             if isinstance(payload, Wire)
             else Wire(
-                _sse(*payload)
+                messages_sse(*payload)
                 if isinstance(payload, list)
                 else json.dumps(payload).encode()
             )
@@ -79,7 +79,7 @@ async def _messages_path(
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-        transport = _transport(client, admission)
+        transport = messages_transport(client, admission)
 
         def source():
             if route == "native":
@@ -93,7 +93,9 @@ async def _messages_path(
                     endpoint_context=Endpoint(),
                     headers={},
                 )
-            return _stream(transport, Endpoint(), responses=route == "responses")
+            return messages_stream(
+                transport, Endpoint(), responses=route == "responses"
+            )
 
         yield source, bodies, wires, admission
 
@@ -114,7 +116,7 @@ async def test_stopped_first_messages_event_releases_admission(
     def respond(ordinal: int) -> tuple[int, JsonObject | list[JsonObject]]:
         if probe and ordinal == 1:
             return 503, {"error": {"type": "overloaded_error", "message": "busy"}}
-        return 200, [stopped] if ordinal == 1 + probe else _events()
+        return 200, [stopped] if ordinal == 1 + probe else messages_events()
 
     wire = "responses" if route == "responses" else "messages"
     async with _messages_path(route, respond, max_attempts=max_attempts) as (
@@ -142,7 +144,7 @@ async def test_unstopped_first_messages_event_still_retries(route: str) -> None:
         return 200, (
             [{"type": "message_delta", "delta": {"stop_reason": None}}]
             if ordinal == 1
-            else _events()
+            else messages_events()
         )
 
     async with _messages_path(route, respond) as (source, bodies, wires, admission):
@@ -166,9 +168,9 @@ async def test_stopped_first_responses_event_releases_admission(
         "type": terminal,
         "response": {"status": terminal.split(".")[1], "output": []},
     }
-    async with _harness(
+    async with history_harness(
         "responses",
-        lambda bodies: (200, [event] if len(bodies) == 1 else _events_for("responses")),
+        lambda bodies: (200, [event] if len(bodies) == 1 else events_for("responses")),
     ) as (send, bodies, transport):
 
         def adapter(kind: object, payload: JsonObject):
@@ -216,7 +218,7 @@ async def test_stopped_messages_cannot_close_another_executions_recovery(
                 yield chunk
 
     def callback(_: object):
-        return (200, ConcurrentWire(_sse({"type": "message_stop"})))
+        return (200, ConcurrentWire(messages_sse({"type": "message_stop"})))
 
     async with _messages_path(route, callback) as (source, _bodies, _wires, admission):
         with bind_stream_delivery(StreamDeliveryState()):

@@ -30,7 +30,7 @@ from tests.api.test_hidden_stream_retries import partial_tool
 from tests.api.test_midstream_model_fallback import delivered_candidates
 from tests.api.test_tool_call_buffer_transports import _tools
 from tests.assertions import require_present
-from tests.providers.test_history_transports import _harness
+from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -71,7 +71,9 @@ async def test_final_native_failure_preserves_projected_error_output_usage_and_e
 ):
     source = failed_response("Partial text", "only")
     expected = deepcopy(source[-1])
-    async with _harness("responses", lambda _: (200, source), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, source), max_attempts=1
+    ) as (
         send,
         bodies,
         _,
@@ -107,7 +109,9 @@ async def test_final_native_snapshot_cannot_release_a_withheld_call() -> None:
     array_payload(object_payload(final["response"])["output"]).append(call)
     final["sequence_number"] = len(source)
     source.append(final)
-    async with _harness("responses", lambda _: (200, source), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, source), max_attempts=1
+    ) as (
         send,
         _,
         _,
@@ -140,12 +144,12 @@ async def test_zero_call_final_candidate_keeps_published_response_identity(
         jitter=0,
     )
     async with (
-        _harness(
+        history_harness(
             "responses",
             lambda _: (200, text_events("responses", "")[:1]),
             max_attempts=1,
         ) as (first, first_bodies, _),
-        _harness(
+        history_harness(
             protocol,
             lambda _: (503, {"type": "server_error", "message": "Unavailable"}),
             max_attempts=1,
@@ -245,7 +249,7 @@ async def test_failed_snapshot_preserves_independently_completed_call(
     monkeypatch: pytest.MonkeyPatch, same_candidate: bool, hold_final_attempt: bool
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "responses",
             lambda bodies: (
                 200,
@@ -255,7 +259,7 @@ async def test_failed_snapshot_preserves_independently_completed_call(
             ),
             max_attempts=2 if same_candidate else 1,
         ) as (first, first_bodies, _),
-        _harness(
+        history_harness(
             "responses", lambda _: (200, failed_overlapping_calls()), max_attempts=1
         ) as (last, last_bodies, _),
     ):
@@ -280,12 +284,12 @@ async def test_last_model_error_keeps_combined_output_with_public_item_ids() -> 
     first_events = failed_response("One ", "first")
     last_events = failed_response("two", "last")
     async with (
-        _harness("responses", lambda _: (200, first_events), max_attempts=5) as (
+        history_harness("responses", lambda _: (200, first_events), max_attempts=5) as (
             first,
             first_bodies,
             _,
         ),
-        _harness("responses", lambda _: (200, last_events), max_attempts=5) as (
+        history_harness("responses", lambda _: (200, last_events), max_attempts=5) as (
             last,
             last_bodies,
             _,
@@ -364,7 +368,7 @@ async def test_fallback_timeout_before_its_first_frame_retains_prefix_and_closes
         finally:
             closed.append(True)
 
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (200, text_events("chat", "Before. ", complete=False)),
         max_attempts=1,

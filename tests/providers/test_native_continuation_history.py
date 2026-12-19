@@ -19,6 +19,7 @@ from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
 from tests.provider_calls import provider_call
+from tests.providers.history_support import history_harness, saved_reply
 from tests.providers.support import stream_provider_request
 
 
@@ -146,7 +147,6 @@ async def test_fallback_prefix_follows_effective_sdk_history_override(
     from free_claude_code.providers.deepseek import DeepSeekProvider
     from tests.api.test_delivered_stream_recovery import text_events
     from tests.providers.support import immediate_admission, make_provider_config
-    from tests.providers.test_history_transports import _harness, _saved_reply
 
     field = "messages" if protocol == "chat" else "input"
     supplied = {
@@ -164,7 +164,7 @@ async def test_fallback_prefix_follows_effective_sdk_history_override(
     )
     before = request.model_dump()
     wire = "messages" if protocol == "chat" else "responses"
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda _: (200, text_events(protocol, "Finished.")),
         chat_provider_factory=lambda: DeepSeekProvider(
@@ -195,7 +195,7 @@ async def test_fallback_prefix_follows_effective_sdk_history_override(
                 reasoning=ReasoningPolicy.on(),
                 continuation=native_seed(wire),
             )
-        await _saved_reply(stream, wire)
+        await saved_reply(stream, wire)
     assert len(bodies) == 1
     assert bodies[0]["model"] == "effective-model"
     assert "Effective question" in str(bodies[0][field])

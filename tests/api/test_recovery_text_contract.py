@@ -30,9 +30,9 @@ from tests.api.test_delivered_stream_recovery import (
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_tool_call_buffer_transports import _tools
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import Endpoint, _sse
+from tests.providers.history_support import events_for, history_harness
+from tests.providers.messages_support import Endpoint, messages_sse
 from tests.providers.test_anthropic_provider import native_body, provider
-from tests.providers.test_history_transports import _events_for, _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     decode_object,
@@ -145,7 +145,11 @@ async def test_structured_request_keeps_healthy_output_and_failure_policy(
             complete=not interrupted,
         )
 
-    async with _harness(protocol, reply, max_attempts=3) as (_, bodies, transport):
+    async with history_harness(protocol, reply, max_attempts=3) as (
+        _,
+        bodies,
+        transport,
+    ):
         raw = await delivered(
             responses_stream(transport, text={"format": output_format(kind)}),
             "responses",
@@ -174,7 +178,7 @@ async def test_structured_request_keeps_healthy_output_and_failure_policy(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["chat", "responses", "messages"])
 async def test_explicit_plain_text_format_can_continue(protocol: str) -> None:
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -228,7 +232,9 @@ async def test_messages_structured_request_does_not_resume_partial_json(
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                content=_sse(*text_events("messages", '{"value":', complete=False)),
+                content=messages_sse(
+                    *text_events("messages", '{"value":', complete=False)
+                ),
             )
 
         p = provider(reply)
@@ -245,7 +251,7 @@ async def test_messages_structured_request_does_not_resume_partial_json(
             await p.cleanup()
     else:
         protocol = "chat" if path == "chat_extra" else "messages"
-        async with _harness(
+        async with history_harness(
             protocol,
             lambda _: (200, text_events(protocol, '{"value":', complete=False)),
             max_attempts=2,
@@ -328,7 +334,7 @@ async def test_preserved_logprobs_prevent_text_reconstruction(
             ]
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
@@ -355,7 +361,7 @@ async def test_preserved_logprobs_prevent_text_reconstruction(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", [None, []])
 async def test_empty_logprobs_do_not_block_recovery(value: JsonValue) -> None:
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -375,7 +381,11 @@ async def test_empty_logprobs_do_not_block_recovery(value: JsonValue) -> None:
 @pytest.mark.asyncio
 async def test_healthy_logprob_payloads_are_preserved() -> None:
     source = scored_events("Hello world.", "all")
-    async with _harness("responses", lambda _: (200, source)) as (send, bodies, _):
+    async with history_harness("responses", lambda _: (200, source)) as (
+        send,
+        bodies,
+        _,
+    ):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
@@ -407,7 +417,7 @@ async def test_echoed_structured_format_prevents_reconstruction(
             }
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
@@ -426,7 +436,7 @@ async def test_complete_calls_do_not_bypass_unsupported_text_guard(
     if constraint == "logprobs":
         prefix = scored_events("Hello ", "delta")[:4]
     if later_reasoning:
-        reasoning = deepcopy(_events_for("responses")[1:-1])
+        reasoning = deepcopy(events_for("responses")[1:-1])
         for event in reasoning:
             event["output_index"] = 1
         prefix += reasoning
@@ -435,7 +445,7 @@ async def test_complete_calls_do_not_bypass_unsupported_text_guard(
         event["output_index"] = int_payload(event["output_index"]) + (
             2 if later_reasoning else 1
         )
-    async with _harness(
+    async with history_harness(
         "responses", lambda _: (200, prefix + calls), max_attempts=1
     ) as (_, bodies, transport):
         fields: JsonObject = {"tools": _tools("responses")}
@@ -476,7 +486,7 @@ async def test_metadata_already_omitted_by_projection_does_not_block_recovery(
         }
         return 200, events
 
-    async with _harness(protocol, reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "hello"}]), wire)
     assert len(bodies) == 2
     assert_completed(parse_sse_text(raw), wire)
@@ -503,7 +513,7 @@ async def test_failed_snapshot_keeps_its_error_category_with_text_metadata(
         }
         return 200, [failed]
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )

@@ -21,7 +21,7 @@ from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.providers.anthropic.provider import AnthropicProvider
 from free_claude_code.providers.history_replay import replay_origin
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import Wire, _events, _sse
+from tests.providers.messages_support import Wire, messages_events, messages_sse
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.wire_payload import decode_object, object_array, object_payload
 
@@ -139,7 +139,7 @@ async def test_helpers_cannot_override_transport_ownership(helper: JsonObject) -
 
 @pytest.mark.asyncio
 async def test_hosted_tool_stream_preserves_signatures_usage_and_pause_turn() -> None:
-    events = _events(stop="pause_turn")
+    events = messages_events(stop="pause_turn")
     content_block: JsonObject = {
         "type": "server_tool_use",
         "id": "srv",
@@ -184,7 +184,7 @@ async def test_hosted_tool_stream_preserves_signatures_usage_and_pause_turn() ->
         },
         {"type": "content_block_stop", "index": 2},
     ]
-    wire = Wire([_sse(*events)])
+    wire = Wire([messages_sse(*events)])
 
     def callback(request: object) -> httpx.Response:
         return httpx.Response(
@@ -254,7 +254,7 @@ async def test_connection_recovery_before_output_closes_failed_response(
     first = Wire([httpx.ReadError("connection closed")])
     second = Wire(
         [
-            _sse(*_events())
+            messages_sse(*messages_events())
             if streaming
             else b'{"type":"message","content":[],"stop_reason":"end_turn"}'
         ]
@@ -286,7 +286,7 @@ async def test_connect_timeout_before_acceptance_uses_admission_retry(
     calls = 0
     success = Wire(
         [
-            _sse(*_events())
+            messages_sse(*messages_events())
             if streaming
             else b'{"type":"message","content":[],"stop_reason":"end_turn"}'
         ]
@@ -320,14 +320,14 @@ async def test_leading_ping_does_not_accept_attempt_or_prevent_retry(
     failure: str,
 ) -> None:
     tail = {
-        "error": _sse({"type": "error", "error": {"type": "overloaded_error"}}),
+        "error": messages_sse({"type": "error", "error": {"type": "overloaded_error"}}),
         "connection": httpx.ReadError("connection lost"),
         "eof": b"",
     }[failure]
-    first = Wire([_sse({"type": "ping"}), tail])
-    events = _events()
+    first = Wire([messages_sse({"type": "ping"}), tail])
+    events = messages_events()
     events.insert(1, {"type": "ping", "extension": "preserve after start"})
-    second = Wire([_sse({"type": "ping"}, *events)])
+    second = Wire([messages_sse({"type": "ping"}, *events)])
     wires = iter([first, second])
 
     def callback(request: object) -> httpx.Response:
@@ -354,14 +354,14 @@ async def test_leading_ping_does_not_accept_attempt_or_prevent_retry(
     [
         b"",
         b"event: content_block_delta\ndata: not-json\n\n",
-        _sse({"type": "message_start", "message": {}}),
+        messages_sse({"type": "message_start", "message": {}}),
     ],
 )
 async def test_malformed_or_incomplete_stream_after_output_never_replays(
     bad_tail: bytes,
 ) -> None:
     calls = []
-    wire = Wire([_sse(_events()[0]), bad_tail])
+    wire = Wire([messages_sse(messages_events()[0]), bad_tail])
 
     def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
@@ -390,7 +390,7 @@ async def test_malformed_or_incomplete_stream_after_output_never_replays(
 
 @pytest.mark.asyncio
 async def test_early_consumer_exit_releases_admission_and_response() -> None:
-    wire = Wire([_sse(*_events())])
+    wire = Wire([messages_sse(*messages_events())])
 
     def callback(request: object) -> httpx.Response:
         return httpx.Response(

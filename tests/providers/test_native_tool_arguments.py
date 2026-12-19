@@ -13,7 +13,7 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses.streaming.event_builders import (
     ResponseEventBuilder,
 )
-from tests.providers.test_history_transports import _events_for, _harness
+from tests.providers.history_support import events_for, history_harness
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -35,7 +35,7 @@ ARGUMENTS = [
 
 def tool_events(protocol: str, arguments: str) -> list[JsonObject]:
     if protocol == "chat":
-        template = _events_for("chat")[0]
+        template = events_for("chat")[0]
         deltas = [
             {
                 "tool_calls": [
@@ -66,7 +66,7 @@ def tool_events(protocol: str, arguments: str) -> list[JsonObject]:
         ]
     if protocol == "messages":
         return [
-            _events_for("messages")[0],
+            events_for("messages")[0],
             {
                 "type": "content_block_start",
                 "index": 0,
@@ -130,7 +130,7 @@ def tool_events(protocol: str, arguments: str) -> list[JsonObject]:
 async def test_completed_native_arguments_are_transparent(
     protocol: str, wire: str, arguments: str
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, arguments))
     ) as (send, bodies, _):
         history = [{"role": "user", "content": "read"}]
@@ -193,7 +193,7 @@ async def test_completed_native_arguments_are_transparent(
 async def test_harness_tool_error_is_kept_in_next_request(
     protocol: str, arguments: str
 ) -> None:
-    async with _harness(
+    async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, arguments))
     ) as (send, bodies, _):
         history = [{"role": "user", "content": "read"}]
@@ -286,7 +286,7 @@ async def test_nonstream_messages_requires_an_object_and_preserves_upstream_erro
 async def test_tool_looking_text_stays_literal_across_chunk_boundaries(
     wire: str, text: str
 ) -> None:
-    template = _events_for("chat")[0]
+    template = events_for("chat")[0]
     for split in range(len(text) + 1):
         events = [
             {
@@ -303,7 +303,7 @@ async def test_tool_looking_text_stays_literal_across_chunk_boundaries(
                 "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
             }
         )
-        async with _harness("chat", lambda _, events=events: (200, events)) as (
+        async with history_harness("chat", lambda _, events=events: (200, events)) as (
             send,
             _bodies,
             _,

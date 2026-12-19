@@ -25,9 +25,9 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
 from tests.api.test_tool_call_buffer import _response
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import Wire, _sse
+from tests.providers.history_support import history_harness
+from tests.providers.messages_support import Wire, messages_sse
 from tests.providers.test_anthropic_provider import native_body, provider
-from tests.providers.test_history_transports import _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -95,7 +95,7 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                stream=Wire([_sse(*events)]),
+                stream=Wire([messages_sse(*events)]),
             )
 
         p = provider(callback)
@@ -110,7 +110,9 @@ async def test_filtered_messages_blocks_have_dense_consistent_client_indexes(
         finally:
             await p.cleanup()
     else:
-        async with _harness("messages", lambda _: (200, events), max_attempts=1) as (
+        async with history_harness(
+            "messages", lambda _: (200, events), max_attempts=1
+        ) as (
             send,
             _,
             _,
@@ -167,7 +169,9 @@ async def test_native_responses_number_every_emitted_event_in_output_order(
     events = parallel_responses()
     if snapshot_only:
         events = [events[0], events[-1]]
-    async with _harness("responses", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, events), max_attempts=1
+    ) as (
         send,
         bodies,
         _,
@@ -216,7 +220,7 @@ async def test_native_chat_never_releases_calls_without_unambiguous_ids(
         ],
     }
     events.insert(0, prefix)
-    async with _harness("chat", lambda _: (200, events), max_attempts=2) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=2) as (
         _,
         bodies,
         p,
@@ -263,7 +267,7 @@ async def test_native_complete_calls_require_execution_identity(
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                stream=Wire([_sse(*events)]),
+                stream=Wire([messages_sse(*events)]),
             )
 
         p = provider(callback)
@@ -285,7 +289,9 @@ async def test_native_complete_calls_require_execution_identity(
             if "response" in event:
                 for item in object_array(object_payload(event["response"])["output"]):
                     item.pop(field, None)
-        async with _harness("responses", lambda _: (200, events), max_attempts=1) as (
+        async with history_harness(
+            "responses", lambda _: (200, events), max_attempts=1
+        ) as (
             send,
             _,
             _,
@@ -367,7 +373,7 @@ async def test_generated_alias_with_arguments_waits_for_remaining_name_and_sourc
         if wire == "messages"
         else [{"type": "function", "name": original, "parameters": {"type": "object"}}]
     )
-    async with _harness("chat", reply, max_attempts=1) as (send, bodies, _):
+    async with history_harness("chat", reply, max_attempts=1) as (send, bodies, _):
         frames = await public_frames(
             send(wire, [{"role": "user", "content": "read"}], tools=tools), wire
         )
@@ -405,7 +411,9 @@ async def test_contradictory_snapshot_never_replaces_a_completed_native_call(
             "message": "upstream failed",
         }
     events[-1:] = [changed, final] if kind == "response.in_progress" else [changed]
-    async with _harness("responses", lambda _: (200, events), max_attempts=2) as (
+    async with history_harness(
+        "responses", lambda _: (200, events), max_attempts=2
+    ) as (
         send,
         bodies,
         _,
@@ -438,7 +446,7 @@ async def test_chat_fragment_placeholders_preserve_the_resolved_execution_id(
     object_array(
         object_payload(object_array(events[1]["choices"])[0]["delta"])["tool_calls"]
     )[0]["id"] = placeholder
-    async with _harness("chat", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=1) as (
         send,
         bodies,
         source,

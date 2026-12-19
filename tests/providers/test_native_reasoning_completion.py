@@ -32,13 +32,13 @@ from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
-from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_history_transports import (
-    _events_for,
-    _harness,
-    _native,
-    _saved_reply,
+from tests.providers.history_support import (
+    events_for,
+    history_harness,
+    native_reasoning,
+    saved_reply,
 )
+from tests.providers.support import immediate_admission, make_provider_config
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -72,7 +72,7 @@ async def test_plain_reasoning_emits_no_artificial_replay_state(
             ({"content": "Answer."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, _, _):
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, _, _):
         stream = "".join(
             [
                 frame
@@ -135,7 +135,7 @@ async def test_late_opaque_metadata_finishes_before_answer(wire: str) -> None:
             ),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, _, _):
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, _, _):
         stream = "".join(
             [
                 frame
@@ -184,12 +184,12 @@ async def test_late_opaque_metadata_finishes_before_answer(wire: str) -> None:
 async def test_native_reasoning_is_forwarded_without_replacement(
     protocol: WireProtocol,
 ) -> None:
-    async with _harness(protocol) as (send, _, _):
-        saved = await _saved_reply(
+    async with history_harness(protocol) as (send, _, _):
+        saved = await saved_reply(
             send(protocol, [{"role": "user", "content": "hello"}]), protocol
         )
     item = array_payload(saved[0]["content"])[0] if protocol == "messages" else saved[0]
-    assert item == _native(protocol)
+    assert item == native_reasoning(protocol)
 
 
 @pytest.mark.asyncio
@@ -226,13 +226,13 @@ async def test_google_message_signature_round_trips_in_its_native_field(
             admission=immediate_admission(),
         )
 
-    async with _harness(
+    async with history_harness(
         "chat", lambda _: (200, upstream), chat_provider_factory=factory
     ) as (send, bodies, _):
-        saved = await _saved_reply(
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     assistant = [
@@ -288,7 +288,7 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
         )
 
     second = _chunks([({"content": "Recovered answer."}, "stop")])
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (200, Cutoff() if len(bodies) == 1 else second),
         chat_provider_factory=factory if provider_kind == "google" else None,
@@ -345,7 +345,7 @@ async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
             admission=immediate_admission(max_attempts=1),
         )
 
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (200, upstream),
         chat_provider_factory=factory if provider_kind == "google" else None,
@@ -379,7 +379,7 @@ async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
 
 @pytest.mark.asyncio
 async def test_responses_late_cipher_preserves_thinking_and_final_answer() -> None:
-    original = _events_for("responses")
+    original = events_for("responses")
     message = {
         "id": "msg_answer",
         "type": "message",
@@ -414,7 +414,7 @@ async def test_responses_late_cipher_preserves_thinking_and_final_answer() -> No
         {**original[3], "sequence_number": 6},
         {**terminal, "sequence_number": 7},
     ]
-    async with _harness("responses", lambda _: (200, upstream)) as (send, _, _):
+    async with history_harness("responses", lambda _: (200, upstream)) as (send, _, _):
         stream = "".join(
             [
                 frame
@@ -463,8 +463,8 @@ async def test_responses_retains_distinct_summary_and_full_reasoning() -> None:
             ({"content": "Answer."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, _, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, _, _):
+        saved = await saved_reply(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
     reasoning = saved[0]
@@ -497,7 +497,7 @@ async def test_hiding_readable_thinking_preserves_opaque_replay_state(
             ({"content": "Answer."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (_, _, provider):
+    async with history_harness("chat", lambda _: (200, upstream)) as (_, _, provider):
         if wire == "messages":
             stream = provider.stream_messages(
                 MessagesRequest(
@@ -623,8 +623,8 @@ async def test_unrecognized_detail_data_is_not_a_reasoning_signature(
             )
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, _, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, _, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
     assert "ordinary-extra-data" not in str(saved)
@@ -661,11 +661,11 @@ async def test_fragmented_summary_and_distinct_full_thought_replay_once(
             ({"content": "Answer."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     assert json.dumps(saved).count("Short summary.") == 1
@@ -700,7 +700,7 @@ async def test_hidden_readable_only_cutoff_retries_without_delivered_content() -
             await asyncio.sleep(0.9)
 
     second = _chunks([({"content": "Recovered answer."}, "stop")])
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (200, Cutoff() if len(bodies) == 1 else second),
         max_attempts=2,
@@ -722,7 +722,7 @@ async def test_hidden_readable_only_cutoff_retries_without_delivered_content() -
 async def test_completed_full_reasoning_survives_streamed_summary(
     answer_before_done: bool,
 ) -> None:
-    upstream = deepcopy(_events_for("responses"))
+    upstream = deepcopy(events_for("responses"))
     object_payload(upstream[3]["item"])["content"] = [
         {"type": "reasoning_text", "text": "Distinct full thought."}
     ]
@@ -754,7 +754,11 @@ async def test_completed_full_reasoning_survives_streamed_summary(
         )
         for sequence, event in enumerate(upstream):
             event["sequence_number"] = sequence
-    async with _harness("responses", lambda _: (200, upstream)) as (send, bodies, _):
+    async with history_harness("responses", lambda _: (200, upstream)) as (
+        send,
+        bodies,
+        _,
+    ):
         frames = [
             frame
             async for frame in send("messages", [{"role": "user", "content": "hello"}])
@@ -765,8 +769,8 @@ async def test_completed_full_reasoning_survives_streamed_summary(
             for frame in frames:
                 yield StreamOutput((frame,))
 
-        saved = await _saved_reply(saved_frames(), "messages")
-        await _saved_reply(
+        saved = await saved_reply(saved_frames(), "messages")
+        await saved_reply(
             send("messages", [*saved, {"role": "user", "content": "next"}]), "messages"
         )
     assert json.dumps(saved).count("Find 17.") == 1

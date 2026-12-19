@@ -24,7 +24,7 @@ from tests.api.test_delivered_stream_recovery import (
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered
-from tests.providers.test_history_transports import _harness
+from tests.providers.history_support import history_harness
 from tests.wire_payload import (
     array_payload,
     int_payload,
@@ -72,7 +72,7 @@ async def test_retention_failure_does_not_claim_a_partial_final_snapshot(
         text = "First " if continuing and len(bodies) == 1 else "x" * 2000
         return 200, text_events(protocol, text, complete=False)
 
-    async with _harness(protocol, reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "write"}]), wire)
     events = parse_sse_text(raw)
     assert len(bodies) == (2 if continuing else 1)
@@ -126,7 +126,7 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
         object_payload(events[-1]["response"]).update(status="failed", error=error)
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "write"}]), "responses"
         )
@@ -176,7 +176,7 @@ async def test_production_cap_during_closures_does_not_count_as_new_output(
             complete=len(bodies) > 1,
         )
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "write"}]), "responses"
         )
@@ -196,7 +196,7 @@ async def test_cap_during_closures_does_not_turn_pure_echo_into_success(
     monkeypatch.setattr(
         "free_claude_code.core.delivered_response.RECOVERY_RETENTION_BYTES", 1200
     )
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -228,7 +228,7 @@ async def test_cap_failure_formatting_does_not_reenter_a_failed_mapper(
         return original(self, object_payload(payload))
 
     monkeypatch.setattr(ContinuationStream, "prepare", prepare)
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -281,7 +281,7 @@ async def test_annotated_part_blocks_continuation_before_its_item_snapshot(
         ] = [ANNOTATION]
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "cite"}]), wire)
     events = parse_sse_text(raw)
     assert len(bodies) == annotated_attempt
@@ -301,7 +301,11 @@ async def test_healthy_original_response_preserves_annotations(annotated: bool) 
     if annotated:
         object_payload(source[2]["part"])["annotations"] = [ANNOTATION]
         object_payload(source[5]["part"])["annotations"] = [ANNOTATION]
-    async with _harness("responses", lambda _: (200, source)) as (send, bodies, _):
+    async with history_harness("responses", lambda _: (200, source)) as (
+        send,
+        bodies,
+        _,
+    ):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "cite"}]), "responses"
         )

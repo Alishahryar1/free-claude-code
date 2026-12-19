@@ -33,12 +33,13 @@ from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
 from tests.api.test_response_streams import _serve
 from tests.api.test_unified_thinking_recovery import completed_thinking_and_text
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import (
+from tests.providers.history_support import events_for, history_harness
+from tests.providers.messages_support import (
     Endpoint,
     Wire,
-    _events,
-    _sse,
-    _transport,
+    messages_events,
+    messages_sse,
+    messages_transport,
 )
 from tests.providers.test_gemini_review_regressions import TOOLS, transport
 from tests.providers.test_gemini_transport import (
@@ -47,7 +48,6 @@ from tests.providers.test_gemini_transport import (
     collect_frames,
     gemini_request,
 )
-from tests.providers.test_history_transports import _events_for, _harness
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -80,7 +80,7 @@ async def test_gemini_followup_replays_only_delivered_thinking_after_overlap(
             else text_events("responses", "Next")
         )
 
-    async with _harness(
+    async with history_harness(
         "responses", reply, max_attempts=3 if interrupt_again else 2
     ) as (_, bodies, adapter):
 
@@ -149,7 +149,7 @@ async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
         deltas = [scalar, detail] if native_first else [detail, scalar]
         if len(bodies) == 2:
             deltas.append({"content": "Answer"})
-        template = _events_for("chat")[0]
+        template = events_for("chat")[0]
         events = [
             {
                 **template,
@@ -161,7 +161,7 @@ async def test_gemini_open_chat_group_survives_cutoff_and_overlap(
             events.extend(text_events("chat", "", complete=True)[-1:])
         return 200, events
 
-    async with _harness("chat", reply, max_attempts=2) as (_, bodies, adapter):
+    async with history_harness("chat", reply, max_attempts=2) as (_, bodies, adapter):
         request = gemini_request(
             generationConfig={"thinkingConfig": {"includeThoughts": True}}
         )
@@ -365,7 +365,11 @@ async def test_public_continuation_retains_unencrypted_responses_reasoning(
             )
         return 200, events
 
-    async with _harness("responses", reply, max_attempts=2) as (_, bodies, adapter):
+    async with history_harness("responses", reply, max_attempts=2) as (
+        _,
+        bodies,
+        adapter,
+    ):
         response = await gemini_sse_streaming_response(
             adapter.stream_gemini(
                 gemini_request(
@@ -404,7 +408,7 @@ async def test_messages_success_keeps_completed_reasoning_replay_and_calls() -> 
     def reply(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         events: list[JsonObject] = [
-            *_events("x" * 70_000)[:4],
+            *messages_events("x" * 70_000)[:4],
             {
                 "type": "content_block_start",
                 "index": 1,
@@ -432,11 +436,11 @@ async def test_messages_success_keeps_completed_reasoning_replay_and_calls() -> 
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            stream=Wire([_sse(*events)]),
+            stream=Wire([messages_sse(*events)]),
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-        body = _transport(client).stream_gemini(
+        body = messages_transport(client).stream_gemini(
             gemini_request(tools=[{"functionDeclarations": [{"name": "read"}]}]),
             provider_call("model"),
             endpoint_context=Endpoint(),
@@ -492,7 +496,9 @@ async def test_responses_handoff_keeps_source_order_and_echo_ownership(
         {"type": "response.output_item.done", "output_index": index, "item": item}
         for index, item in [(1, second), (0, first), (2, call)]
     ]
-    async with _harness("responses", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, events), max_attempts=1
+    ) as (
         _,
         bodies,
         adapter,
@@ -569,7 +575,11 @@ async def test_gemini_recovery_uses_published_evidence(
             else {}
         )
     )
-    async with _harness(protocol, reply, max_attempts=2) as (_, bodies, transport):
+    async with history_harness(protocol, reply, max_attempts=2) as (
+        _,
+        bodies,
+        transport,
+    ):
         if isinstance(transport, AnthropicMessagesTransport):
             stream = transport.stream_gemini(
                 request,

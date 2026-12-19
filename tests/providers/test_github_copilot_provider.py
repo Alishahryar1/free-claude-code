@@ -54,14 +54,13 @@ from free_claude_code.providers.openai_responses.transport import (
 )
 from tests.provider_calls import provider_call
 from tests.providers.copilot_support import FakeRuntime, FakeSession
+from tests.providers.messages_support import messages_events, messages_sse
 from tests.providers.responses_support import completed_event, responses_sse, text_delta
 from tests.providers.support import (
     continuation_seed,
     immediate_admission,
     make_provider_config,
 )
-from tests.providers.test_anthropic_messages_transport import _events as messages_events
-from tests.providers.test_anthropic_messages_transport import _sse as messages_sse
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
     array_payload,

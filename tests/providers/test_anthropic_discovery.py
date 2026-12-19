@@ -18,7 +18,7 @@ from free_claude_code.core.reasoning import (
 from free_claude_code.providers.anthropic.models import model_record
 from free_claude_code.providers.model_listing import ModelListResponseError
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import _events, _sse
+from tests.providers.messages_support import messages_events, messages_sse
 from tests.providers.test_anthropic_provider import provider
 from tests.wire_payload import decode_object, object_payload
 
@@ -154,7 +154,9 @@ async def test_concurrent_models_use_independent_conversion_capabilities() -> No
         sent.append(decode_object(request.content))
         await asyncio.sleep(0)
         return httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=_sse(*_events())
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=messages_sse(*messages_events()),
         )
 
     p = provider(handle)
@@ -229,7 +231,9 @@ async def test_refresh_does_not_mutate_an_inflight_model_record() -> None:
         posted.set()
         await release.wait()
         return httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=_sse(*_events())
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=messages_sse(*messages_events()),
         )
 
     p = provider(handle)

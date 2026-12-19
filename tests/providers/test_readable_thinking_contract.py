@@ -27,14 +27,14 @@ from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import Endpoint
-from tests.providers.test_gemini_transport import collect, gemini_request
-from tests.providers.test_history_transports import (
-    _chat_reasoning_events,
-    _events_for,
-    _harness,
-    _saved_reply,
+from tests.providers.history_support import (
+    chat_reasoning_events,
+    events_for,
+    history_harness,
+    saved_reply,
 )
+from tests.providers.messages_support import Endpoint
+from tests.providers.test_gemini_transport import collect, gemini_request
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -44,7 +44,7 @@ from tests.wire_payload import (
 
 
 def unsigned_events(protocol: str):
-    events = deepcopy(_events_for(protocol))
+    events = deepcopy(events_for(protocol))
     if protocol == "chat":
         object_array(events[0]["choices"])[0]["delta"] = {
             "reasoning_content": "Find 17.",
@@ -71,7 +71,9 @@ def unsigned_events(protocol: str):
 async def test_unsigned_thinking_has_only_client_native_history(
     protocol: str, wire: WireProtocol
 ) -> None:
-    async with _harness(protocol, lambda _: (200, unsigned_events(protocol))) as (
+    async with history_harness(
+        protocol, lambda _: (200, unsigned_events(protocol))
+    ) as (
         send,
         _,
         provider,
@@ -121,7 +123,7 @@ async def test_unsigned_thinking_has_only_client_native_history(
                 for chunk in chunks:
                     yield StreamOutput((chunk,))
 
-            saved = await _saved_reply(replay(), wire)
+            saved = await saved_reply(replay(), wire)
             if wire == "messages":
                 blocks = object_array(saved[0]["content"])
                 assert (
@@ -229,9 +231,13 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
     deltas.insert(0 if parsed_first else 1, parsed_delta)
     if scalar_first:
         deltas.append(typed)
-    events = _chat_reasoning_events(deltas)
+    events = chat_reasoning_events(deltas)
 
-    async with _harness("chat", lambda _: (200, events)) as (send, bodies, provider):
+    async with history_harness("chat", lambda _: (200, events)) as (
+        send,
+        bodies,
+        provider,
+    ):
         if wire == "gemini":
             value, _ = await collect(
                 provider.stream_gemini(
@@ -258,10 +264,10 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
                 )
             )
         else:
-            saved = await _saved_reply(
+            saved = await saved_reply(
                 send(wire, [{"role": "user", "content": "hello"}]), wire
             )
-            await _saved_reply(
+            await saved_reply(
                 send(wire, [*saved, {"role": "user", "content": "next"}]), wire
             )
     assert len(bodies) == 2
@@ -289,13 +295,13 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
 async def test_owned_thinking_and_answer_stream_before_late_signature(
     wire: str,
 ) -> None:
-    prefix = _chat_reasoning_events(
+    prefix = chat_reasoning_events(
         [
             {"reasoning_content": "Native thought."},
             {"content": "<think>Parsed thought.</think>Answer."},
         ]
     )[:-1]
-    suffix = _chat_reasoning_events(
+    suffix = chat_reasoning_events(
         [
             {
                 "reasoning_details": [
@@ -327,7 +333,7 @@ async def test_owned_thinking_and_answer_stream_before_late_signature(
             for event in suffix:
                 yield f"data: {json.dumps(event)}\n\n".encode()
 
-    async with _harness("chat", lambda _: (200, Gated())) as (send, _, provider):
+    async with history_harness("chat", lambda _: (200, Gated())) as (send, _, provider):
         stream = (
             provider.stream_gemini(
                 gemini_request(
@@ -367,7 +373,7 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
         "signature": "second",
         "index": 0,
     }
-    events = _chat_reasoning_events(
+    events = chat_reasoning_events(
         [
             {"reasoning_content": "Unsigned."},
             {"content": "start"},
@@ -381,7 +387,11 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
     )
     # Leave the parser in thinking mode so its final flush also has no owner.
     object_array(events[-1]["choices"])[0]["delta"] = {}
-    async with _harness("chat", lambda _: (200, events)) as (_, bodies, provider):
+    async with history_harness("chat", lambda _: (200, events)) as (
+        _,
+        bodies,
+        provider,
+    ):
         value, chunks = await collect(
             provider.stream_gemini(
                 gemini_request(

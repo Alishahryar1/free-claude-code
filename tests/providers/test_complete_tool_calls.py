@@ -16,8 +16,8 @@ from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from tests.api.test_tool_call_buffer import _response
 from tests.provider_calls import provider_call
+from tests.providers.history_support import events_for, history_harness
 from tests.providers.test_chat_translated_transport import _tool_names
-from tests.providers.test_history_transports import _events_for, _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import object_array, object_payload
 
@@ -30,7 +30,7 @@ from tests.wire_payload import object_array, object_payload
 async def test_parallel_name_fragments_wait_for_source_completion(
     wire: str, name: str, fragments: tuple[str, ...]
 ) -> None:
-    template = _events_for("chat")[0]
+    template = events_for("chat")[0]
     deltas = [
         {
             "tool_calls": [
@@ -73,7 +73,7 @@ async def test_parallel_name_fragments_wait_for_source_completion(
         else {"name": value, "input_schema": {"type": "object"}}
         for value in (name, "other")
     ]
-    async with _harness("chat", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness("chat", lambda _: (200, events), max_attempts=1) as (
         send,
         bodies,
         _,
@@ -114,7 +114,9 @@ async def test_incomplete_response_item_never_becomes_a_complete_message_tool() 
     object_array(object_payload(terminal["response"])["output"])[0]["status"] = (
         "incomplete"
     )
-    async with _harness("responses", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, events), max_attempts=1
+    ) as (
         send,
         _,
         _,
@@ -164,7 +166,9 @@ async def test_completed_response_call_survives_an_earlier_unfinished_call(
             },
         },
     ]
-    async with _harness("responses", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, events), max_attempts=1
+    ) as (
         send,
         _,
         provider,

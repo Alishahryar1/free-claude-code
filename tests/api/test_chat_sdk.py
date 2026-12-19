@@ -31,7 +31,7 @@ from tests.api.test_four_protocol_matrix import (
 )
 from tests.api.test_native_tool_wire_contract import parallel_responses, public_frames
 from tests.api.test_new_protocol_recovery import native_text
-from tests.providers.test_history_transports import _events_for, _native
+from tests.providers.history_support import events_for, native_reasoning
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import decode_object, object_array, object_payload
 
@@ -147,7 +147,7 @@ class AssistantWithDetails(ChatCompletionAssistantMessageParam):
 
 @pytest.mark.parametrize("protocol", ["messages", "responses"])
 def test_raw_reasoning_fragments_replay_only_if_unchanged(protocol: str) -> None:
-    events = _events_for(protocol)
+    events = events_for(protocol)
     split_thinking(events)
     with chat_client(protocol, events, text_turn(protocol, "ok")) as (client, sent):
         details: list[JsonObject] = []
@@ -172,7 +172,7 @@ def test_raw_reasoning_fragments_replay_only_if_unchanged(protocol: str) -> None
             if protocol == "messages"
             else sent[-1]["input"]
         )
-        assert object_array(history).count(_native(protocol)) == 1
+        assert object_array(history).count(native_reasoning(protocol)) == 1
         details[1]["text" if protocol == "messages" else "summary"] = "edited"
         with pytest.raises(BadRequestError, match="Readable reasoning changed"):
             answer(client, assistant, followup)
@@ -231,14 +231,14 @@ def test_sdk_tool_round_trip(protocol: str, protected: bool, resumed: bool) -> N
         assert tool["id"] == "call_probe" and "index" not in tool
         assert object_array(messages[2]["content"])[0]["tool_use_id"] == "call_probe"
         if protected:
-            assert blocks.count(_native(protocol)) == 1
+            assert blocks.count(native_reasoning(protocol)) == 1
     elif protocol == "responses":
         items = object_array(body["input"])
         tool, output = items[-2:]
         assert tool["call_id"] == output["call_id"] == "call_probe"
         assert "index" not in tool
         if protected:
-            assert items.count(_native(protocol)) == 1
+            assert items.count(native_reasoning(protocol)) == 1
     else:
         messages = object_array(body["messages"])
         assert messages[1]["tool_calls"] == assistant["tool_calls"]
@@ -246,7 +246,7 @@ def test_sdk_tool_round_trip(protocol: str, protected: bool, resumed: bool) -> N
         if protected:
             assert (
                 messages[1]["reasoning_details"]
-                == _native(protocol)["reasoning_details"]
+                == native_reasoning(protocol)["reasoning_details"]
             )
 
 

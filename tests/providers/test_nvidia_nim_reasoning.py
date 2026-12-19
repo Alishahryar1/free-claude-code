@@ -9,7 +9,7 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from tests.provider_calls import provider_call
-from tests.providers.test_history_transports import _harness, _saved_reply
+from tests.providers.history_support import history_harness, saved_reply
 from tests.providers.test_nvidia_nim import _alias_provider, _alias_request
 
 
@@ -50,7 +50,9 @@ async def test_named_effort_reaches_nim_without_numeric_budget(
             }
         ]
 
-    async with _harness("chat", responder, chat_provider_factory=_alias_provider) as (
+    async with history_harness(
+        "chat", responder, chat_provider_factory=_alias_provider
+    ) as (
         _,
         bodies,
         provider,
@@ -65,7 +67,7 @@ async def test_named_effort_reaches_nim_without_numeric_budget(
                 request, provider_call(request.model, reasoning=policy)
             )
         )
-        reply = await _saved_reply(stream, wire)
+        reply = await saved_reply(stream, wire)
 
     assert reply
     assert len(bodies) == 1
@@ -85,7 +87,9 @@ async def test_unsupported_named_effort_is_not_silently_remapped(
             "param": "reasoning_effort",
         }
 
-    async with _harness("chat", responder, chat_provider_factory=_alias_provider) as (
+    async with history_harness(
+        "chat", responder, chat_provider_factory=_alias_provider
+    ) as (
         _,
         bodies,
         provider,
@@ -101,6 +105,6 @@ async def test_unsupported_named_effort_is_not_silently_remapped(
                     request, provider_call(request.model, reasoning=policy)
                 )
             )
-            await _saved_reply(stream, wire)
+            await saved_reply(stream, wire)
 
     assert len(bodies) == 1

@@ -27,6 +27,7 @@ from free_claude_code.providers.history_replay import (
     normalize_messages_history,
 )
 from tests.provider_calls import provider_call
+from tests.providers.history_support import history_harness, saved_reply
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -200,7 +201,6 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
     from free_claude_code.providers.deepseek import DeepSeekProvider
     from tests.api.test_delivered_stream_recovery import text_events
     from tests.providers.support import immediate_admission, make_provider_config
-    from tests.providers.test_history_transports import _harness, _saved_reply
 
     detail = {"type": "reasoning.text", "text": "Plan"}
     if carrier:
@@ -230,7 +230,7 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
         }
     )
     before = request.model_dump()
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (200, text_events("chat", "Next")),
         chat_provider_factory=lambda: DeepSeekProvider(
@@ -238,7 +238,7 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
             admission=immediate_admission(),
         ),
     ) as (_, bodies, provider):
-        await _saved_reply(
+        await saved_reply(
             provider.stream_messages(
                 request,
                 provider_call(

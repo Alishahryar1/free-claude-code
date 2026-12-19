@@ -48,12 +48,9 @@ from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_response_streams import _json_error, _serve
 from tests.provider_calls import provider_call
+from tests.providers.history_support import events_for
+from tests.providers.messages_support import messages_events, messages_transport
 from tests.providers.support import make_provider_config
-from tests.providers.test_anthropic_messages_transport import _events
-from tests.providers.test_anthropic_messages_transport import (
-    _transport as messages_transport,
-)
-from tests.providers.test_history_transports import _events_for
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -253,9 +250,9 @@ def _reasoning_error():
 
 def _partial(protocol: str, text: str = ""):
     if protocol == "messages":
-        return _events(text)[:3] if text else _events()[:1]
+        return messages_events(text)[:3] if text else messages_events()[:1]
     if protocol == "responses":
-        events = _events_for(protocol)[:1]
+        events = events_for(protocol)[:1]
         if text:
             events.append(
                 {
@@ -269,7 +266,7 @@ def _partial(protocol: str, text: str = ""):
                 }
             )
         return events
-    chunk = deepcopy(_events_for("chat")[-1])
+    chunk = deepcopy(events_for("chat")[-1])
     array_payload(chunk["choices"])[0] = {
         "index": 0,
         "delta": {"content": text} if text else {"role": "assistant"},
@@ -321,7 +318,7 @@ async def test_hidden_normal_stop_prevents_request_corrections(
     events.append({"type": "error", "error": error})
 
     def callback(ordinal: int):
-        return (200, events if ordinal == 1 else _events_for(protocol))
+        return (200, events if ordinal == 1 else events_for(protocol))
 
     async with _transport(
         protocol,
@@ -412,7 +409,7 @@ async def test_mixed_recovery_keeps_one_budget_and_correction_history(
             return 200, _partial(protocol)
         if exhausted:
             return 503, {"type": "overloaded_error", "message": "unavailable"}
-        return 200, _events_for(protocol)
+        return 200, events_for(protocol)
 
     request = _request(protocol)
     original = deepcopy(request.model_dump())
@@ -492,7 +489,7 @@ async def test_credential_resolution_preserves_admission_order(
     def respond(ordinal: int):
         if refresh and ordinal == 1:
             return 401, {"type": "authentication_error", "message": "expired"}
-        return 200, _events_for(protocol)
+        return 200, events_for(protocol)
 
     async with _transport(protocol, respond, endpoint=FailingEndpoint()) as (
         provider,

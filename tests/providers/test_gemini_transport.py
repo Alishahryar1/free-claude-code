@@ -32,21 +32,15 @@ from free_claude_code.providers.openai_responses.transport import (
 )
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.provider_calls import provider_call
+from tests.providers.history_support import events_for, history_harness
+from tests.providers.messages_support import (
+    Endpoint,
+    messages_events,
+    messages_sse,
+    messages_transport,
+)
 from tests.providers.responses_support import responses_sse, responses_transport
 from tests.providers.support import immediate_admission
-from tests.providers.test_anthropic_messages_transport import (
-    Endpoint,
-)
-from tests.providers.test_anthropic_messages_transport import (
-    _events as messages_events,
-)
-from tests.providers.test_anthropic_messages_transport import (
-    _sse as messages_sse,
-)
-from tests.providers.test_anthropic_messages_transport import (
-    _transport as messages_transport,
-)
-from tests.providers.test_history_transports import _events_for, _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.providers.test_openai_chat_transport import _transport
 from tests.wire_payload import (
@@ -373,7 +367,7 @@ async def test_responses_gemini_replay_uses_output_order_not_completion_order(
         "id": "rs_ordinary",
         "summary": [{"type": "summary_text", "text": "Independent"}],
     }
-    response = deepcopy(object_payload(_events_for("responses")[-1]["response"]))
+    response = deepcopy(object_payload(events_for("responses")[-1]["response"]))
     response.update(output=[first, ordinary, second], usage=None)
     if terminal == "response.incomplete":
         response.update(
@@ -388,7 +382,11 @@ async def test_responses_gemini_replay_uses_output_order_not_completion_order(
             {"type": "response.output_item.done", "output_index": 0, "item": first}
         )
     events.append({"type": terminal, "response": response})
-    async with _harness("responses", lambda _: (200, events)) as (_, bodies, adapter):
+    async with history_harness("responses", lambda _: (200, events)) as (
+        _,
+        bodies,
+        adapter,
+    ):
 
         async def send(request: GeminiRequest):
             return await collect(
@@ -462,7 +460,7 @@ async def test_responses_gemini_usage_accounts_for_terminal_only_reasoning(
     }
     if kind == "protected":
         item["encrypted_content"] = "cipher"
-    response = deepcopy(object_payload(_events_for("responses")[-1]["response"]))
+    response = deepcopy(object_payload(events_for("responses")[-1]["response"]))
     response.update(
         output=[] if kind == "none" else [item],
         usage={"input_tokens": 10, "output_tokens": 20, "total_tokens": 30},
@@ -471,7 +469,7 @@ async def test_responses_gemini_usage_accounts_for_terminal_only_reasoning(
         object_payload(response["usage"])["output_tokens_details"] = {
             "reasoning_tokens": breakdown
         }
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda _: (200, [{"type": "response.completed", "response": response}]),
     ) as (_, _, adapter):
@@ -635,7 +633,7 @@ async def test_fragmented_tools_require_object_json_without_schema_coercion(
         ]
     )
     chunks = []
-    async with _harness(
+    async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, arguments)), max_attempts=1
     ) as (_, bodies, transport):
         stream = gemini_stream(transport, request, request_id="fragmented")
@@ -664,7 +662,7 @@ async def test_fragmented_tools_require_object_json_without_schema_coercion(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["chat", "messages", "responses"])
 async def test_unknown_upstream_function_is_rejected(protocol: str) -> None:
-    async with _harness(
+    async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, "{}")), max_attempts=1
     ) as (_, bodies, transport):
         with pytest.raises(ExecutionFailure, match="undeclared"):

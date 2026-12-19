@@ -16,8 +16,8 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.groq import GroqProvider
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.open_router import OpenRouterProvider
+from tests.providers.history_support import events_for, history_harness, saved_reply
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_history_transports import _events_for, _harness, _saved_reply
 from tests.providers.test_openai_chat_output_cap import (
     _BadRequest,
     _ok,
@@ -66,27 +66,27 @@ async def test_rejected_cached_history_mode_is_forgotten_even_when_no_attempt_re
     cache = HistoryModeCache()
 
     # Two rejections teach the cache that this upstream wants no thoughts.
-    async with _harness(
+    async with history_harness(
         "chat",
-        lambda bodies: REJECTED if len(bodies) < 3 else (200, _events_for("chat")),
+        lambda bodies: REJECTED if len(bodies) < 3 else (200, events_for("chat")),
         chat_provider_factory=_chat(cache, 5),
     ) as (send, bodies, _):
-        await _saved_reply(send("messages", readable_history()), "messages")
+        await saved_reply(send("messages", readable_history()), "messages")
     assert _thoughts(bodies[-1]) == (False, False)
 
     # The cached mode is rejected on the only attempt this request has.
-    async with _harness(
+    async with history_harness(
         "chat", lambda _bodies: REJECTED, chat_provider_factory=_chat(cache, 1)
     ) as (send, bodies, _):
         with pytest.raises(ExecutionFailure):
-            await _saved_reply(send("messages", readable_history()), "messages")
+            await saved_reply(send("messages", readable_history()), "messages")
     assert [_thoughts(body) for body in bodies] == [(False, False)]
 
     # The next request starts from every thought again.
-    async with _harness("chat", chat_provider_factory=_chat(cache, 1)) as (
+    async with history_harness("chat", chat_provider_factory=_chat(cache, 1)) as (
         send,
         bodies,
         _,
     ):
-        await _saved_reply(send("messages", readable_history()), "messages")
+        await saved_reply(send("messages", readable_history()), "messages")
     assert [_thoughts(body) for body in bodies] == [(True, True)]

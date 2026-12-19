@@ -30,13 +30,13 @@ from free_claude_code.providers.history_negotiation import (
     resolve_history_overrides,
 )
 from tests.provider_calls import provider_call
-from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_anthropic_messages_transport import (
-    _events,
-    _sse,
-    _transport,
+from tests.providers.history_support import events_for, history_harness, saved_reply
+from tests.providers.messages_support import (
+    messages_events,
+    messages_sse,
+    messages_transport,
 )
-from tests.providers.test_history_transports import _events_for, _harness, _saved_reply
+from tests.providers.support import immediate_admission, make_provider_config
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -131,9 +131,9 @@ async def test_deepseek_tool_history_keeps_empty_reasoning_after_native_filterin
             return 400, {
                 "message": "Missing reasoning_content in assistant tool history"
             }
-        return 200, _events_for("chat")
+        return 200, events_for("chat")
 
-    async with _harness(
+    async with history_harness(
         "chat",
         reply,
         chat_provider_factory=lambda: DeepSeekProvider(
@@ -141,7 +141,7 @@ async def test_deepseek_tool_history_keeps_empty_reasoning_after_native_filterin
             admission=immediate_admission(),
         ),
     ) as (_, bodies, provider):
-        await _saved_reply(
+        await saved_reply(
             provider.stream_messages(
                 request,
                 provider_call(
@@ -176,12 +176,12 @@ async def test_http_400_tries_all_current_none_without_changing_source() -> None
     def reply(bodies: list[JsonObject]):
         if len(bodies) < 3:
             return 400, {"type": "invalid_request_error", "message": "Rejected"}
-        return 200, _events_for("chat")
+        return 200, events_for("chat")
 
     history = readable_history()
     original = deepcopy(history)
-    async with _harness("chat", reply) as (send, bodies, _):
-        await _saved_reply(send("messages", history), "messages")
+    async with history_harness("chat", reply) as (send, bodies, _):
+        await saved_reply(send("messages", history), "messages")
     assert len(bodies) == 3
     fields = [
         [
@@ -209,11 +209,11 @@ async def test_modes_are_shared_across_transports_and_cached(protocol: str) -> N
     def reply(bodies: list[JsonObject]):
         if len(bodies) < 3:
             return 400, {"type": "invalid_request_error", "message": "Rejected"}
-        return 200, _events_for(protocol)
+        return 200, events_for(protocol)
 
-    async with _harness(protocol, reply) as (send, bodies, _):
-        await _saved_reply(send("messages", readable_history()), "messages")
-        await _saved_reply(send("messages", readable_history()), "messages")
+    async with history_harness(protocol, reply) as (send, bodies, _):
+        await saved_reply(send("messages", readable_history()), "messages")
+        await saved_reply(send("messages", readable_history()), "messages")
         assert len(bodies) == 4
         assert bodies[2] == bodies[3] or protocol == "responses"
         for index, expected in enumerate([("Old", "New"), ("New",), (), ()]):
@@ -229,11 +229,11 @@ async def test_cached_none_rejection_restores_all(protocol: str) -> None:
     def reply(bodies: list[JsonObject]):
         if len(bodies) in {1, 2, 4}:
             return 400, {"message": "Rejected"}
-        return 200, _events_for(protocol)
+        return 200, events_for(protocol)
 
-    async with _harness(protocol, reply) as (send, bodies, _):
-        await _saved_reply(send("messages", readable_history()), "messages")
-        await _saved_reply(send("messages", readable_history()), "messages")
+    async with history_harness(protocol, reply) as (send, bodies, _):
+        await saved_reply(send("messages", readable_history()), "messages")
+        await saved_reply(send("messages", readable_history()), "messages")
         assert len(bodies) == 5
         assert "Old" not in json.dumps(bodies[3])
         assert "Old" in json.dumps(bodies[4])
@@ -247,9 +247,9 @@ async def test_non_400_does_not_change_mode(protocol: str, status: int) -> None:
     def reply(bodies: object):
         return status, {"type": "invalid_request_error", "message": "Rejected"}
 
-    async with _harness(protocol, reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=3) as (send, bodies, _):
         with pytest.raises(ExecutionFailure):
-            await _saved_reply(send("messages", readable_history()), "messages")
+            await saved_reply(send("messages", readable_history()), "messages")
         assert bodies
         assert all(
             "Old" in json.dumps(body) and "New" in json.dumps(body) for body in bodies
@@ -262,16 +262,14 @@ async def test_total_rejection_does_not_teach_success(protocol: str) -> None:
     reject = True
 
     def reply(bodies: object):
-        return (
-            (400, {"message": "Rejected"}) if reject else (200, _events_for(protocol))
-        )
+        return (400, {"message": "Rejected"}) if reject else (200, events_for(protocol))
 
-    async with _harness(protocol, reply) as (send, bodies, _):
+    async with history_harness(protocol, reply) as (send, bodies, _):
         with pytest.raises(ExecutionFailure):
-            await _saved_reply(send("messages", readable_history()), "messages")
+            await saved_reply(send("messages", readable_history()), "messages")
         assert len(bodies) == 3
         reject = False
-        await _saved_reply(send("messages", readable_history()), "messages")
+        await saved_reply(send("messages", readable_history()), "messages")
         assert "Old" in json.dumps(bodies[-1])
 
 
@@ -279,13 +277,13 @@ async def test_total_rejection_does_not_teach_success(protocol: str) -> None:
 @pytest.mark.parametrize("protocol", ["chat", "responses", "messages"])
 async def test_equivalent_current_and_none_are_not_sent_twice(protocol: str) -> None:
     history = readable_history()[:3]
-    async with _harness(protocol, lambda _: (400, {"message": "Rejected"})) as (
+    async with history_harness(protocol, lambda _: (400, {"message": "Rejected"})) as (
         send,
         bodies,
         _,
     ):
         with pytest.raises(ExecutionFailure):
-            await _saved_reply(send("messages", history), "messages")
+            await saved_reply(send("messages", history), "messages")
         assert len(bodies) == 2
 
 
@@ -382,11 +380,11 @@ async def test_auth_refresh_uses_new_endpoint_mode_with_same_attempt_budget(
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            content=_sse(*_events()),
+            content=messages_sse(*messages_events()),
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-        adapter = _transport(client)
+        adapter = messages_transport(client)
         for endpoint, mode in [("old", HistoryMode.NONE), ("new", HistoryMode.ALL)]:
             adapter._history_cache.update(
                 ("test/messages", f"https://{endpoint}.test/v1", "messages", "route"),
@@ -402,9 +400,9 @@ async def test_auth_refresh_uses_new_endpoint_mode_with_same_attempt_budget(
         )
         if new_status == 400:
             with pytest.raises(ExecutionFailure):
-                await _saved_reply(stream, "messages")
+                await saved_reply(stream, "messages")
         else:
-            await _saved_reply(stream, "messages")
+            await saved_reply(stream, "messages")
             assert (
                 adapter._history_cache.read(
                     ("test/messages", "https://new.test/v1", "messages", "route")
@@ -546,7 +544,7 @@ async def test_native_messages_negotiates_stream_and_json_and_reuses_cache(
                     "usage": {"input_tokens": 1, "output_tokens": 1},
                 },
             )
-        events = _events_for("messages")
+        events = events_for("messages")
         raw = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, content=raw
@@ -684,11 +682,11 @@ async def test_scoped_native_correction_then_all_restores_only_readable_source()
                 "message": "Invalid cipher",
                 "param": "input[0]",
             }
-        return 200, _events_for("responses")
+        return 200, events_for("responses")
 
-    async with _harness("responses", reply) as (send, bodies, _):
-        await _saved_reply(send("responses", history), "responses")
-        await _saved_reply(send("responses", history), "responses")
+    async with history_harness("responses", reply) as (send, bodies, _):
+        await saved_reply(send("responses", history), "responses")
+        await saved_reply(send("responses", history), "responses")
         assert len(bodies) == 6
         assert "Old" in json.dumps(bodies[-1]) and "New" in json.dumps(bodies[-1])
         assert "cipher" not in json.dumps(bodies[-1])
@@ -713,14 +711,14 @@ async def test_first_in_band_error_neither_changes_mode_nor_teaches_acceptance(
                 },
             }
             return 200, [event]
-        return 200, _events_for(protocol)
+        return 200, events_for(protocol)
 
-    async with _harness(protocol, reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=2) as (send, bodies, _):
         with pytest.raises(ExecutionFailure):
-            await _saved_reply(send("messages", readable_history()), "messages")
+            await saved_reply(send("messages", readable_history()), "messages")
         assert all("Old" in json.dumps(body) for body in bodies)
         reject = False
-        await _saved_reply(send("messages", readable_history()), "messages")
+        await saved_reply(send("messages", readable_history()), "messages")
         assert "Old" in json.dumps(bodies[-1])
 
 
@@ -733,10 +731,10 @@ async def test_non_history_correction_survives_all_three_modes() -> None:
             }
         if len(bodies) < 4:
             return 400, {"message": "Rejected"}
-        return 200, _events_for("chat")
+        return 200, events_for("chat")
 
-    async with _harness("chat", reply) as (send, bodies, _):
-        await _saved_reply(send("messages", readable_history()), "messages")
+    async with history_harness("chat", reply) as (send, bodies, _):
+        await saved_reply(send("messages", readable_history()), "messages")
         assert len(bodies) == 4
         assert "Old" in json.dumps(bodies[1])
         assert "Old" not in json.dumps(bodies[2]) and "New" in json.dumps(bodies[2])

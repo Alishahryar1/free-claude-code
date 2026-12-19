@@ -26,7 +26,7 @@ from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_tool_call_buffer import _call, _frames, _response, _start
 from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.test_history_transports import _harness
+from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -128,7 +128,7 @@ async def test_continuation_preserves_call_completed_by_terminal_snapshot(
         ]
         return 200, [{**event, "sequence_number": i} for i, event in enumerate(events)]
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send(
                 "responses",
@@ -196,7 +196,7 @@ async def test_body_correction_depends_on_current_attempt_publication(
         },
         {"role": "user", "content": "greet"},
     ]
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send("responses", history), "responses")
     events = parse_sse_text(raw)
     assert len(bodies) == (2 if visible else 3)
@@ -303,7 +303,7 @@ async def test_terminal_only_text_uses_the_same_overlap_and_progress_rule(
         events = text_events("responses", text)
         return 200, [events[0], events[-1]]
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -345,7 +345,7 @@ async def test_final_only_native_state_is_checked_before_continuation_publicatio
         object_payload(events[-1]["response"])["output"] = [item]
         return 200, [events[0], events[-1]]
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -371,7 +371,7 @@ async def test_filtered_snapshot_does_not_change_overlap_target_identity() -> No
         events = [*text[:-1], {"type": call[0], **call[1]}, terminal]
         return 200, [{**event, "sequence_number": i} for i, event in enumerate(events)]
 
-    async with _harness("responses", reply, max_attempts=2) as (send, _, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, _, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -460,7 +460,7 @@ async def test_shared_correction_guard_uses_public_attempt_effects(
             return 200, events
         return 200, text_events(protocol, "world.")
 
-    async with _harness(protocol, reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "greet"}]), wire)
     events = parse_sse_text(raw)
     assert len(bodies) == (2 if visible else 3)

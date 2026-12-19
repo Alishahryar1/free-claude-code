@@ -24,7 +24,7 @@ from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
 from tests.api.test_response_streams import _serve
 from tests.api.test_tool_call_buffer import _response
 from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.test_history_transports import _chat_reasoning_events, _harness
+from tests.providers.history_support import chat_reasoning_events, history_harness
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -71,7 +71,7 @@ async def test_continuation_negotiates_all_modes_then_next_request_uses_cache() 
 
     original = history()
     before = deepcopy(original)
-    async with _harness("responses", reply, max_attempts=4) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=4) as (send, bodies, _):
         output = await delivered(send("messages", original), "messages")
         assert len(bodies) == 4
         assert_modes(bodies[1:])
@@ -107,8 +107,16 @@ async def test_fallback_restarts_modes_from_original_history_and_delivered_prefi
     original = history()
     before = deepcopy(original)
     async with (
-        _harness("responses", first_reply, max_attempts=4) as (first, first_bodies, _),
-        _harness(target, second_reply, max_attempts=3) as (second, second_bodies, _),
+        history_harness("responses", first_reply, max_attempts=4) as (
+            first,
+            first_bodies,
+            _,
+        ),
+        history_harness(target, second_reply, max_attempts=3) as (
+            second,
+            second_bodies,
+            _,
+        ),
     ):
         output = await delivered_candidates(
             [first, second], "messages", history=original
@@ -128,7 +136,7 @@ async def test_fallback_restarts_modes_from_original_history_and_delivered_prefi
 async def test_repeated_thinking_alone_does_not_complete_a_continuation(
     wire: WireProtocol, field: str
 ) -> None:
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (200, reasoning_events(field=field, closed=len(bodies) > 1)),
         max_attempts=2,
@@ -174,7 +182,7 @@ async def test_matched_thinking_releases_answer_before_upstream_completes(
         if b"world." in data:
             visible.set()
 
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (200, first if len(bodies) == 1 else gated),
         max_attempts=2,
@@ -213,7 +221,7 @@ async def test_second_cutoff_retains_answer_after_matched_thinking(
     wire: WireProtocol, field: str
 ) -> None:
     first = followed_by_text(reasoning_events(field=field, closed=False), "Hello ")
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -293,7 +301,7 @@ async def test_interleaved_thinking_continuation_keeps_new_part_and_answer(
             for sequence, event in enumerate(events)
         ]
 
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -355,7 +363,7 @@ async def test_followup_does_not_restore_thinking_removed_by_overlap(
             else text_events("responses", "Next")
         )
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "Think"}]), wire)
         events = parse_sse_text(raw)
         assert_completed(events, wire)
@@ -403,7 +411,7 @@ async def test_late_summary_alias_replays_only_thinking_delivered_after_overlap(
         if len(bodies) > 2:
             return 200, text_events("chat", "Next")
         text = "Plan" if len(bodies) == 1 else "PlanAct"
-        events = _chat_reasoning_events(
+        events = chat_reasoning_events(
             [
                 {"reasoning_content": text},
                 {
@@ -415,7 +423,7 @@ async def test_late_summary_alias_replays_only_thinking_delivered_after_overlap(
         )
         return 200, events[:-1] if len(bodies) == 1 else events
 
-    async with _harness("chat", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("chat", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "hello"}]), wire)
         events = parse_sse_text(raw)
         assert_completed(events, wire)
@@ -462,7 +470,7 @@ async def test_completed_alias_can_resume_as_typed_summary_without_repeating_it(
             {"type": "reasoning.summary", "summary": "Plan", "index": 0}
         ]
     }
-    first = _chat_reasoning_events(
+    first = chat_reasoning_events(
         [
             {"reasoning_content": "Plan"},
             summary,
@@ -470,9 +478,9 @@ async def test_completed_alias_can_resume_as_typed_summary_without_repeating_it(
             {"reasoning_content": "Extra"},
         ]
     )[:-1]
-    second = _chat_reasoning_events([summary])
+    second = chat_reasoning_events([summary])
     object_array(second[-1]["choices"])[0]["delta"] = {"content": "world."}
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda bodies: (200, first if len(bodies) == 1 else second),
         max_attempts=2,
@@ -512,10 +520,10 @@ async def test_equal_late_alias_records_held_by_tool_gate_keep_independent_range
 
     def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
-            return 200, _chat_reasoning_events([scalar, typed])[:-1]
+            return 200, chat_reasoning_events([scalar, typed])[:-1]
         if len(bodies) > 2:
             return 200, text_events("chat", "Next")
-        return 200, _chat_reasoning_events(
+        return 200, chat_reasoning_events(
             [
                 {
                     "tool_calls": [
@@ -537,7 +545,7 @@ async def test_equal_late_alias_records_held_by_tool_gate_keep_independent_range
             ]
         )
 
-    async with _harness("chat", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("chat", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send(wire, [{"role": "user", "content": "hello"}], tools=_tools(wire)),
             wire,
@@ -605,8 +613,8 @@ async def test_equal_late_alias_records_held_by_tool_gate_keep_independent_range
 async def test_signed_sibling_is_rejected_before_late_alias_metadata_is_published(
     wire: WireProtocol, fallback: bool
 ) -> None:
-    first = _chat_reasoning_events([{"reasoning_content": "Plan"}])[:-1]
-    second = _chat_reasoning_events(
+    first = chat_reasoning_events([{"reasoning_content": "Plan"}])[:-1]
+    second = chat_reasoning_events(
         [
             {"reasoning_content": "PlanAct"},
             {
@@ -623,12 +631,12 @@ async def test_signed_sibling_is_rejected_before_late_alias_metadata_is_publishe
         ]
     )
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda bodies: (200, first if len(bodies) == 1 else second),
             max_attempts=1 if fallback else 2,
         ) as (primary, first_bodies, _),
-        _harness("chat", lambda _: (200, second), max_attempts=1) as (
+        history_harness("chat", lambda _: (200, second), max_attempts=1) as (
             backup,
             backup_bodies,
             _,

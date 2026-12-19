@@ -34,6 +34,7 @@ from free_claude_code.providers.nvidia_nim.tool_schema import (
     NIM_TOOL_ARGUMENT_ALIASES_KEY,
 )
 from tests.provider_calls import provider_call
+from tests.providers.history_support import events_for, history_harness, saved_reply
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     REASONING_OFF,
@@ -44,7 +45,6 @@ from tests.providers.support import (
     reasoning_for,
     sdk_chat_chunk,
 )
-from tests.providers.test_history_transports import _events_for, _harness, _saved_reply
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -164,7 +164,7 @@ def _alias_request(
 
 
 def _alias_events():
-    template = _events_for("chat")[0]
+    template = events_for("chat")[0]
     return [
         {
             **template,
@@ -214,7 +214,9 @@ async def test_argument_aliases_survive_request_corrections(
             return 400, {"message": f"Unsupported field: {correction}"}
         return 200, _alias_events()
 
-    async with _harness("chat", responder, chat_provider_factory=_alias_provider) as (
+    async with history_harness(
+        "chat", responder, chat_provider_factory=_alias_provider
+    ) as (
         _,
         bodies,
         provider,
@@ -229,7 +231,7 @@ async def test_argument_aliases_survive_request_corrections(
                 request, provider_call(request.model, reasoning=reasoning)
             )
         )
-        saved = await _saved_reply(stream, wire)
+        saved = await saved_reply(stream, wire)
     if wire == "messages":
         call = next(
             block
@@ -288,12 +290,14 @@ async def test_argument_aliases_survive_shared_history_correction(
             return (200, [{"error": error}]) if early_sse else (400, error)
         return 200, _alias_events()
 
-    async with _harness("chat", responder, chat_provider_factory=provider_factory) as (
+    async with history_harness(
+        "chat", responder, chat_provider_factory=provider_factory
+    ) as (
         _,
         bodies,
         provider,
     ):
-        saved = await _saved_reply(
+        saved = await saved_reply(
             provider.stream_messages(request, provider_call(request.model)), "messages"
         )
     call = next(
@@ -541,12 +545,14 @@ async def test_reasoning_rejection_preserves_normal_output_allowance() -> None:
             return 400, {"message": "Reasoning is mandatory and cannot be disabled."}
         return 200, _alias_events()
 
-    async with _harness("chat", responder, chat_provider_factory=_alias_provider) as (
+    async with history_harness(
+        "chat", responder, chat_provider_factory=_alias_provider
+    ) as (
         _,
         bodies,
         provider,
     ):
-        await _saved_reply(
+        await saved_reply(
             provider.stream_messages(
                 request,
                 provider_call(request.model, reasoning=ReasoningPolicy.prefer_off()),
@@ -1042,7 +1048,7 @@ async def test_minimax_markup_is_not_a_tool_call(
     with_tools: bool,
     field: str,
 ) -> None:
-    template = _events_for("chat")[0]
+    template = events_for("chat")[0]
     upstream = [
         {
             **template,
@@ -1064,10 +1070,10 @@ async def test_minimax_markup_is_not_a_tool_call(
             ],
         }
     )
-    async with _harness(
+    async with history_harness(
         "chat", lambda _: (200, upstream), chat_provider_factory=_alias_provider
     ) as (send, bodies, _):
-        saved = await _saved_reply(
+        saved = await saved_reply(
             send(
                 wire,
                 [{"role": "user", "content": "Explain this syntax."}],
@@ -1139,7 +1145,7 @@ async def test_nim_structured_tool_arguments_are_preserved(
     wire: Literal["messages", "responses"],
 ) -> None:
     arguments = '{ "path": "README.md", "options": {"count": 2, "enabled": true}, "tags": ["a", "b"] }'
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (200, tool_events("chat", arguments)),
         chat_provider_factory=_alias_provider,

@@ -9,9 +9,9 @@ from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.groq import GroqProvider
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.provider_calls import provider_call
+from tests.providers.history_support import history_harness
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import make_provider_config
-from tests.providers.test_history_transports import _harness
 
 
 @pytest.mark.asyncio
@@ -30,7 +30,7 @@ async def test_allowed_model_override_uses_effective_wire_model_for_recovery() -
             return 200, text_events("chat", "worked")
         return 503, {"type": "server_error", "message": "Unavailable"}
 
-    async with _harness(
+    async with history_harness(
         "chat",
         reply,
         chat_provider_factory=lambda: GroqProvider(
@@ -66,7 +66,7 @@ async def test_allowed_model_override_uses_effective_wire_model_for_recovery() -
 async def test_invalid_override_keeps_existing_upstream_rejection(
     invalid_model: JsonValue,
 ) -> None:
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (400, {"type": "invalid_request_error", "message": "Invalid model"}),
         chat_provider_factory=lambda: GroqProvider(

@@ -14,6 +14,7 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.base import BaseProvider
 from tests.api.support import create_test_app
+from tests.providers.messages_support import Wire, messages_events, messages_sse
 from tests.providers.support import without_empty_reasoning
 from tests.providers.test_anthropic_fallback_reasoning import model_metadata
 from tests.providers.test_anthropic_provider import native_body, provider
@@ -145,11 +146,10 @@ def test_only_native_anthropic_relays_server_review_results(
 ) -> None:
     from free_claude_code.core.anthropic.sse import parse_sse_text
     from tests.api.test_four_protocol_matrix import matrix_app
-    from tests.providers.test_anthropic_messages_transport import _events, _sse
 
     beta = "dangerous-tool-use-2026-09-03"
     results = [{"type": "dangerous_tool_use", "tool_use_id": "tool_1"}]
-    events = _events()
+    events = messages_events()
     object_payload(events[0]["message"])["safeguard_results"] = results
     delta = next(event for event in events if event["type"] == "message_delta")
     delta["safeguard_results"] = results
@@ -159,7 +159,9 @@ def test_only_native_anthropic_relays_server_review_results(
         assert ("safeguards" in decode_object(request.content)) == native
         assert (beta in request.headers.get("anthropic-beta", "")) == native
         return httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=_sse(*events)
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=messages_sse(*events),
         )
 
     app = (
@@ -185,7 +187,7 @@ def test_only_native_anthropic_relays_server_review_results(
     assert response.status_code == 200, response.text
     assert "hello" in response.text
     if stream:
-        expected = events if native else _events()
+        expected = events if native else messages_events()
         object_payload(expected[0]["message"])["model"] = "public"
         assert [event.data for event in parse_sse_text(response.text)] == expected
     else:
@@ -284,7 +286,6 @@ def test_compatibility_ingress_still_rejects_unknown_blocks() -> None:
 
 def test_leading_pings_allow_exhausted_primary_to_reach_native_fallback() -> None:
     from free_claude_code.core.anthropic.sse import parse_sse_text
-    from tests.providers.test_anthropic_messages_transport import Wire, _events, _sse
 
     calls = []
     wires = []
@@ -295,9 +296,9 @@ def test_leading_pings_allow_exhausted_primary_to_reach_native_fallback() -> Non
         events: list[JsonObject] = (
             [{"type": "error", "error": {"type": "overloaded_error"}}]
             if model == "primary"
-            else _events()
+            else messages_events()
         )
-        wire = Wire([_sse({"type": "ping"}, *events)])
+        wire = Wire([messages_sse({"type": "ping"}, *events)])
         wires.append(wire)
         return httpx.Response(
             200, headers={"content-type": "text/event-stream"}, stream=wire
@@ -327,7 +328,6 @@ def test_leading_pings_allow_exhausted_primary_to_reach_native_fallback() -> Non
 
 def test_stream_failure_after_metadata_exhausts_then_uses_fallback() -> None:
     from free_claude_code.core.anthropic.sse import parse_sse_text
-    from tests.providers.test_anthropic_messages_transport import _events, _sse
 
     requests = []
 
@@ -336,8 +336,8 @@ def test_stream_failure_after_metadata_exhausts_then_uses_fallback() -> None:
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            content=_sse(
-                _events()[0],
+            content=messages_sse(
+                messages_events()[0],
                 {
                     "type": "error",
                     "error": {"type": "overloaded_error", "message": "late failure"},
@@ -439,7 +439,6 @@ def test_compatibility_primary_keeps_conversion_when_anthropic_is_fallback() -> 
         execution_failure,
     )
     from tests.providers.test_anthropic_discovery import metadata
-    from tests.providers.test_anthropic_messages_transport import _events, _sse
 
     sent = []
 
@@ -448,7 +447,9 @@ def test_compatibility_primary_keeps_conversion_when_anthropic_is_fallback() -> 
             return httpx.Response(200, json=metadata("backup", True))
         sent.append(decode_object(request.content))
         return httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=_sse(*_events())
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=messages_sse(*messages_events()),
         )
 
     primary = ControlledFallbackProvider(

@@ -20,7 +20,7 @@ from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_stream_delivery import drained
 from tests.api.test_tool_call_buffer import _response
-from tests.providers.test_history_transports import _harness
+from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -62,7 +62,7 @@ async def test_continuation_timeout_retains_delivered_output(
         return 200, TimedOutStream()
 
     with monkeypatch.context():
-        async with _harness(
+        async with history_harness(
             protocol,
             reply,
             max_attempts=3,

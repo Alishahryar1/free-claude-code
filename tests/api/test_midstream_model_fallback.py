@@ -27,12 +27,12 @@ from tests.api.test_response_streams import _serve
 from tests.api.test_tool_call_buffer import _response
 from tests.api.test_tool_call_buffer_transports import _tools
 from tests.application.test_execution import _routed_request, _target
+from tests.providers.history_support import HistorySend, events_for, history_harness
 from tests.providers.support import (
     assistant_history_text,
     make_provider_config,
     without_empty_reasoning,
 )
-from tests.providers.test_history_transports import _events_for, _harness, _Send
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -43,7 +43,7 @@ from tests.wire_payload import (
 
 
 async def delivered_candidates(
-    senders: Sequence[_Send],
+    senders: Sequence[HistorySend],
     wire: WireProtocol,
     *,
     tools: list[JsonObject] | None = None,
@@ -113,12 +113,12 @@ async def test_messages_fallback_accepts_partial_output_slots(
             first.extend(tail)
     first = [{**event, "sequence_number": index} for index, event in enumerate(first)]
     async with (
-        _harness("responses", lambda _: (200, first), max_attempts=1) as (
+        history_harness("responses", lambda _: (200, first), max_attempts=1) as (
             primary,
             _,
             _,
         ),
-        _harness(
+        history_harness(
             "messages",
             lambda _: (200, text_events("messages", "Recovered.")),
             max_attempts=1,
@@ -147,7 +147,7 @@ async def test_exhausted_model_continues_on_next_candidate(
     source: str, target: str, wire: WireProtocol
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             source,
             lambda bodies: (
                 200,
@@ -157,7 +157,7 @@ async def test_exhausted_model_continues_on_next_candidate(
             ),
             max_attempts=2,
         ) as (first, first_bodies, _),
-        _harness(
+        history_harness(
             target, lambda _: (200, text_events(target, "Hello there. Done."))
         ) as (second, second_bodies, _),
     ):
@@ -197,12 +197,12 @@ async def test_fallback_preserves_readable_reasoning_without_a_heading(
 ) -> None:
     interrupted = followed_by_text(reasoning_events(closed=False), "Hello ")
     async with (
-        _harness("responses", lambda _: (200, interrupted), max_attempts=1) as (
+        history_harness("responses", lambda _: (200, interrupted), max_attempts=1) as (
             first,
             _,
             _,
         ),
-        _harness(target, lambda _: (200, text_events(target, "world."))) as (
+        history_harness(target, lambda _: (200, text_events(target, "world."))) as (
             second,
             bodies,
             _,
@@ -232,12 +232,12 @@ async def test_normal_completion_never_opens_another_candidate(
     protocol: str, wire: WireProtocol
 ) -> None:
     async with (
-        _harness(protocol, lambda _: (200, text_events(protocol, "Done."))) as (
+        history_harness(protocol, lambda _: (200, text_events(protocol, "Done."))) as (
             first,
             first_bodies,
             _,
         ),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             second,
             second_bodies,
             _,
@@ -258,12 +258,12 @@ async def test_each_model_receives_the_latest_prefix_and_its_own_budget(
     wire: WireProtocol,
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda _: (200, text_events("chat", "One ", complete=False)),
             max_attempts=1,
         ) as (first, first_bodies, _),
-        _harness(
+        history_harness(
             "messages",
             lambda bodies: (
                 200,
@@ -273,7 +273,7 @@ async def test_each_model_receives_the_latest_prefix_and_its_own_budget(
             ),
             max_attempts=2,
         ) as (second, second_bodies, _),
-        _harness(
+        history_harness(
             "responses",
             lambda _: (200, text_events("responses", "One two three four.")),
             max_attempts=1,
@@ -316,17 +316,17 @@ async def test_permanent_rejection_advances_without_erasing_incoming_prefix(
     wire: WireProtocol, status: int, error: JsonObject
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda _: (200, text_events("chat", "Hello ", complete=False)),
             max_attempts=1,
         ) as (first, first_bodies, _),
-        _harness("responses", lambda _: (status, error), max_attempts=5) as (
+        history_harness("responses", lambda _: (status, error), max_attempts=5) as (
             second,
             second_bodies,
             _,
         ),
-        _harness(
+        history_harness(
             "messages",
             lambda _: (200, text_events("messages", "world.")),
             max_attempts=1,
@@ -354,12 +354,12 @@ async def test_abandoned_calls_never_cross_model_boundary(
     if visible:
         failed_events = after_text(protocol, failed_events)
     async with (
-        _harness(protocol, lambda _: (200, failed_events), max_attempts=1) as (
+        history_harness(protocol, lambda _: (200, failed_events), max_attempts=1) as (
             first,
             first_bodies,
             _,
         ),
-        _harness(
+        history_harness(
             "messages",
             lambda _: (200, tool_events("messages", '{"path":"winning"}')),
             max_attempts=1,
@@ -403,17 +403,19 @@ async def test_first_fallback_call_rejects_native_state_without_trying_next_mode
     protocol: str, wire: WireProtocol
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda _: (200, text_events("chat", "Hello ", complete=False)),
             max_attempts=1,
         ) as (first, _, _),
-        _harness(protocol, lambda _: (200, _events_for(protocol)), max_attempts=3) as (
+        history_harness(
+            protocol, lambda _: (200, events_for(protocol)), max_attempts=3
+        ) as (
             second,
             second_bodies,
             _,
         ),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             third,
             third_bodies,
             _,
@@ -435,15 +437,15 @@ async def test_first_fallback_call_cannot_complete_without_new_output(
     protocol: str, wire: WireProtocol, text: str
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda _: (200, text_events("chat", "Hello ", complete=False)),
             max_attempts=1,
         ) as (first, _, _),
-        _harness(
+        history_harness(
             protocol, lambda _: (200, text_events(protocol, text)), max_attempts=3
         ) as (second, second_bodies, _),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             third,
             third_bodies,
             _,
@@ -485,12 +487,12 @@ async def test_released_calls_handoff_only_for_retryable_failure(
             }
         )
     async with (
-        _harness(protocol, lambda _: (200, failed_events), max_attempts=1) as (
+        history_harness(protocol, lambda _: (200, failed_events), max_attempts=1) as (
             first,
             first_bodies,
             _,
         ),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             second,
             second_bodies,
             _,
@@ -520,10 +522,10 @@ async def test_source_native_state_prevents_model_fallback(
     protocol: str, wire: WireProtocol
 ) -> None:
     async with (
-        _harness(
-            protocol, lambda _: (200, _events_for(protocol)[:-1]), max_attempts=1
+        history_harness(
+            protocol, lambda _: (200, events_for(protocol)[:-1]), max_attempts=1
         ) as (first, first_bodies, _),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             second,
             second_bodies,
             _,
@@ -567,8 +569,8 @@ async def test_hidden_hosted_activity_remains_a_model_boundary_after_local_retry
         return 200, text_events("responses", "Done.")
 
     async with (
-        _harness("responses", reply, max_attempts=2) as (first, first_bodies, _),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("responses", reply, max_attempts=2) as (first, first_bodies, _),
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             second,
             second_bodies,
             _,
@@ -607,7 +609,11 @@ async def test_exhausted_model_allows_another_model_on_same_client(
         max_delay=60,
         jitter=0,
     )
-    async with _harness(protocol, reply, admission=controller) as (send, bodies, _):
+    async with history_harness(protocol, reply, admission=controller) as (
+        send,
+        bodies,
+        _,
+    ):
         raw = await delivered_candidates([send, send], wire)
         blocked = controller._episodes["provider-model"]
         assert blocked.terminal_until is not None
@@ -654,7 +660,7 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
         return 503, {"type": "server_error", "message": "Unavailable"}
 
     async with (
-        _harness(
+        history_harness(
             "chat",
             reply,
             chat_provider_factory=lambda: OpenRouterProvider(
@@ -662,7 +668,9 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
                 admission=shared,
             ),
         ) as (first, shared_bodies, _),
-        _harness("messages", lambda _: (200, text_events("messages", "world."))) as (
+        history_harness(
+            "messages", lambda _: (200, text_events("messages", "world."))
+        ) as (
             third,
             third_bodies,
             _,
