@@ -51,6 +51,7 @@ from free_claude_code.providers.openai_chat import (
 )
 from free_claude_code.providers.openai_chat.client import create_chat_client
 from free_claude_code.providers.opencode import OpenCodeProvider
+from tests.factories import capture_instances
 from tests.provider_calls import provider_call
 from tests.providers.admission_support import admission_controller
 from tests.wire_payload import (
@@ -159,20 +160,10 @@ def build_chat_provider[T: OpenAIChatProvider, **P](
     build: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
 ) -> tuple[T, AsyncOpenAI]:
     """Capture just the client created during this provider's construction."""
-    clients: list[AsyncOpenAI] = []
-
-    def capture[**C](factory: Callable[C, AsyncOpenAI]) -> Callable[C, AsyncOpenAI]:
-        def create(*args: C.args, **kwargs: C.kwargs) -> AsyncOpenAI:
-            client = factory(*args, **kwargs)
-            clients.append(client)
-            return client
-
-        return create
-
-    with patch(
+    with capture_instances(
         "free_claude_code.providers.openai_chat.provider.create_chat_client",
-        capture(create_chat_client),
-    ):
+        create_chat_client,
+    ) as clients:
         provider = build(*args, **kwargs)
     (client,) = clients
     return provider, client

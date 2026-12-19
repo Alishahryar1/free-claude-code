@@ -46,6 +46,7 @@ from tests.application.execution_support import (
     routed_responses_request,
 )
 from tests.assertions import cancel_and_assert_cancelled
+from tests.factories import capture_instances
 from tests.provider_calls import provider_call
 from tests.providers.admission_support import (
     admission_controller,
@@ -132,22 +133,21 @@ async def provider_with_http(
         timeout=17.0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
     )
-    budget = LMStudioContextBudget(client)
     with (
         patch(
             "free_claude_code.providers.openai_chat.provider.create_chat_client",
             return_value=client,
         ),
-        patch(
+        capture_instances(
             "free_claude_code.providers.lmstudio.client.LMStudioContextBudget",
-            return_value=budget,
-        ) as create_budget,
+            LMStudioContextBudget,
+        ) as budgets,
     ):
         provider = LMStudioProvider(
             config, admission=admission if admission is not None else http_admission()
         )
     try:
-        create_budget.assert_called_once_with(client)
+        (budget,) = budgets
         yield provider, client, budget
     finally:
         await provider.cleanup()

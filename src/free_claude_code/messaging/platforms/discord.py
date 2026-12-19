@@ -19,7 +19,7 @@ from .discord_inbound import (
     get_audio_attachment,
     parse_allowed_channels,
 )
-from .discord_io import DiscordLibrary, DiscordMessenger
+from .discord_io import DiscordMessenger
 from .ports import InboundMessageHandler
 from .voice_flow import VoiceNoteFlow
 
@@ -36,36 +36,29 @@ except ImportError:
     DISCORD_AVAILABLE = False
 
 
-def _get_discord() -> DiscordLibrary:
-    """Return the discord module or raise a setup error."""
-    if not DISCORD_AVAILABLE or _discord_module is None:
-        raise ImportError(
-            "discord.py is required. Install with: pip install discord.py"
-        )
-    return _discord_module
-
-
-if DISCORD_AVAILABLE and _discord_module is not None:
+if _discord_module is not None:
     _discord = _discord_module
 
-    class _DiscordClient(_discord.Client):
-        """Internal Discord client that forwards events to the runtime."""
+    class DiscordGateway(_discord.Client):
+        """Forward the SDK callbacks without depending on the runtime that owns us."""
 
         def __init__(
             self,
-            runtime: DiscordRuntime,
             intents: _discord.Intents,
+            ready: Callable[[], None],
+            message: Callable[[Message], Awaitable[None]],
         ) -> None:
             super().__init__(intents=intents)
-            self._runtime = runtime
+            self._ready_callback = ready
+            self._message_callback = message
 
         async def on_ready(self) -> None:
-            self._runtime._mark_connected()
+            self._ready_callback()
 
         async def on_message(self, message: Message) -> None:
-            await self._runtime._handle_client_message(message)
+            await self._message_callback(message)
 else:
-    _DiscordClient = None
+    DiscordGateway = None
 
 
 class DiscordRuntime:
@@ -83,7 +76,7 @@ class DiscordRuntime:
         log_raw_messaging_content: bool = False,
         log_api_error_tracebacks: bool = False,
     ) -> None:
-        if not DISCORD_AVAILABLE:
+        if not DISCORD_AVAILABLE or _discord_module is None or DiscordGateway is None:
             raise ImportError(
                 "discord.py is required. Install with: pip install discord.py"
             )
@@ -93,12 +86,13 @@ class DiscordRuntime:
         if self.bot_token in (None, ""):
             logger.warning("DISCORD_BOT_TOKEN not set")
 
-        discord = _get_discord()
+        discord = _discord_module
         intents = discord.Intents.default()
         intents.message_content = True
 
-        assert _DiscordClient is not None
-        self._client = _DiscordClient(self, intents)
+        self._client = DiscordGateway(
+            intents, self._mark_connected, self._handle_client_message
+        )
         self._message_handler: InboundMessageHandler | None = None
         self._connected = False
         self._accepting_messages = False
@@ -107,8 +101,8 @@ class DiscordRuntime:
         self._limiter = limiter
         self._start_task: asyncio.Task[None] | None = None
         self.outbound = DiscordMessenger(
-            get_client=lambda: self._client,
-            get_discord=_get_discord,
+            client=self._client,
+            discord=discord,
             limiter=limiter,
         )
         self._voice_flow = VoiceNoteFlow(
@@ -119,27 +113,23 @@ class DiscordRuntime:
         self._log_raw_messaging_content = log_raw_messaging_content
         self._log_api_error_tracebacks = log_api_error_tracebacks
 
+    def _mark_connected(self) -> None:
+        if self._accepting_messages:
+            self._connected = True
+            self._ready.set()
+            logger.info("Discord platform connected")
+
     async def _handle_client_message(self, message: Message) -> None:
-        """Adapter entry point used by the internal Discord client."""
         if not self._accepting_messages:
             return
         task = asyncio.current_task()
         if task is not None:
             self._inbound_tasks.add(task)
         try:
-            if self._accepting_messages:
-                await self._on_discord_message(message)
+            await self._on_discord_message(message)
         finally:
             if task is not None:
                 self._inbound_tasks.discard(task)
-
-    def _mark_connected(self) -> None:
-        """Publish Discord readiness while this runtime accepts ingress."""
-        if not self._accepting_messages:
-            return
-        self._connected = True
-        self._ready.set()
-        logger.info("Discord platform connected")
 
     async def cancel_pending_voice(
         self, scope: MessageScope, reply_id: str

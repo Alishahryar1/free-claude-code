@@ -174,14 +174,6 @@ class TestDiscordGetAudioAttachment:
 @pytest.mark.asyncio
 async def test_discord_voice_disabled_sends_reply() -> None:
     """When voice_note_enabled is False, reply with disabled message."""
-    platform = DiscordRuntime(
-        bot_token="token",
-        allowed_channel_ids="123",
-        limiter=MagicMock(),
-        transcriber=None,
-    )
-    platform._message_handler = None
-
     reply = AsyncMock()
     mock_message = MagicMock(
         author=MagicMock(bot=False),
@@ -191,7 +183,10 @@ async def test_discord_voice_disabled_sends_reply() -> None:
         attachments=[MagicMock(content_type="audio/ogg", filename="voice.ogg")],
     )
 
-    await platform._on_discord_message(mock_message)
+    from tests.messaging.discord_support import connected_discord
+
+    async with connected_discord() as (_, client):
+        await client.on_message(mock_message)
 
     reply.assert_awaited_once_with("Voice notes are disabled.")
 
