@@ -387,11 +387,11 @@ class ProviderRuntimeManager:
             and self._published_version
             != (generation.generation_id, self._catalog_revision)
         ):
-            self._request_publication()
+            _ = self._request_publication()
         if generation.refresh_task is not None and not generation.refresh_task.done():
             return generation.refresh_task
         for provider_id in generation.initial_ids:
-            self._catalog_task(generation, provider_id, refresh=refresh)
+            _ = self._catalog_task(generation, provider_id, refresh=refresh)
         generation.refresh_task = asyncio.create_task(self._finish_pass(generation))
         return generation.refresh_task
 
@@ -441,8 +441,8 @@ class ProviderRuntimeManager:
 
     def start_model_list_refresh(self) -> None:
         self._ensure_open()
-        self._ensure_encoder()
-        self._start_pass(self._current)
+        _ = self._ensure_encoder()
+        _ = self._start_pass(self._current)
 
     async def refresh_model_list_cache(self) -> ProviderModelRefreshResult:
         self._ensure_open()
@@ -577,7 +577,7 @@ class ProviderRuntimeManager:
         async with self._replace_lock, self._publication_lock:
             self._ensure_open()
             generation = self._current
-            self._start_pass(generation)
+            _ = self._start_pass(generation)
             generation.initial_ids = tuple(
                 p for p in generation.initial_ids if p != provider_id
             )
@@ -590,18 +590,18 @@ class ProviderRuntimeManager:
             if connected:
                 generation.cache.add_provider(provider_id)
                 generation.initial_ids += (provider_id,)
-                self._catalog_task(generation, provider_id)
+                _ = self._catalog_task(generation, provider_id)
             generation.initial_complete = False
             generation.file_state = "starting"
             self._catalog_revision += 1
-            self._start_pass(generation)
+            _ = self._start_pass(generation)
             self._catalog_updated()
         return ProviderModelRefreshResult()
 
     def _catalog_updated(self) -> None:
         if self._closing or not self._current.catalog_started:
             return
-        self._request_publication()
+        _ = self._request_publication()
         if self._catalog_changed is not None and not self._closing:
             self._catalog_changed()
 
@@ -705,7 +705,7 @@ class ProviderRuntimeManager:
                 self._retired[previous.generation_id] = previous
                 self._trace_published(candidate, previous=previous, reason=reason)
                 self._trace_retired(previous, reason=reason)
-                self._start_pass(candidate)
+                _ = self._start_pass(candidate)
             if previous.active_leases == 0:
                 await self._close_generation(previous)
             return candidate.generation_id

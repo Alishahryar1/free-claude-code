@@ -381,5 +381,5 @@ async def check_credentials(
 
     async with asyncio.TaskGroup() as group:
         for _ in range(min(MAX_CONCURRENCY, len(entries))):
-            group.create_task(run())
+            _ = group.create_task(run())
     return tuple(results)

@@ -129,7 +129,7 @@ def encode_replay(record: ReplayRecord) -> str:
     if associated:
         payload.update(group_id=record.group_id, part=record.part)
     payload = _json_copy(payload)
-    _validate_record(payload, associated=associated)
+    _ = _validate_record(payload, associated=associated)
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     prefix = _ASSOCIATED_PREFIX if associated else _PREFIX
     encoded = prefix + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")

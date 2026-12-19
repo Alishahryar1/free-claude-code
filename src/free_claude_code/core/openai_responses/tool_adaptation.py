@@ -117,7 +117,7 @@ class ResponsesToolAdapter:
                         "function_call",
                         "custom_tool_call",
                     ):
-                        self._wire_name(_call_identity(item))
+                        _ = self._wire_name(_call_identity(item))
                     elif (
                         isinstance(item, dict)
                         and item.get("type") == "tool_search_output"
@@ -174,7 +174,7 @@ class ResponsesToolAdapter:
                 self._register_tools(tool.get("tools"), _name(tool))
             elif tool.get("type") in ("function", "custom"):
                 identity = _definition_identity(tool, namespace)
-                self._wire_name(identity)
+                _ = self._wire_name(identity)
                 self._declared.add(identity)
 
     def _tools(

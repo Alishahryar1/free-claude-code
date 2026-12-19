@@ -49,7 +49,7 @@ def kill_pid_tree_best_effort(pid: int) -> None:
     if os.name == "nt":
         try:
             # /T kills child processes, /F forces termination.
-            subprocess.run(
+            _ = subprocess.run(
                 ["taskkill", "/PID", str(pid), "/T", "/F"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

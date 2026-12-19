@@ -197,7 +197,7 @@ class _GeminiAttempt(TransportAttempt):
         response = scope.retain(await self._client.send(self._request, stream=True))
         if not response.is_success:
             await response.aread()
-            response.raise_for_status()
+            _ = response.raise_for_status()
         content_type: str = response.headers.get("content-type", "")
         if "text/event-stream" not in content_type.lower():
             raise RetryableProviderProtocolError(

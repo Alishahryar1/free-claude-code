@@ -101,7 +101,7 @@ async def messages_status_error(response: httpx.Response) -> httpx.HTTPStatusErr
         if len(body) > limit:
             break
     try:
-        response.raise_for_status()
+        _ = response.raise_for_status()
     except httpx.HTTPStatusError as error:
         attach_upstream_error_body(
             error, bytes(body[:limit]), truncated=len(body) > limit

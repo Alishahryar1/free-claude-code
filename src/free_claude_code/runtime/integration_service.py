@@ -655,8 +655,8 @@ class IntegrationService:
                     "changed": claude_integration.refresh_connected(path, url, token)
                 }
             if action == "connect":
-                claude_integration.configure(path, url, token)
-                claude_onboarding.complete(claude_onboarding.state_path())
+                _ = claude_integration.configure(path, url, token)
+                _ = claude_onboarding.complete(claude_onboarding.state_path())
             result = claude_integration.configure(
                 path,
                 url,

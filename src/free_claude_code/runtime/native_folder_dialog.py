@@ -54,16 +54,14 @@ def _windows(initial: str | None) -> str | None:
     root = tkinter.Tk()
     root.withdraw()
     try:
-        root.attributes("-topmost", True)
-        return (
-            filedialog.askdirectory(
-                parent=root,
-                title=_TITLE,
-                initialdir=text_or(initial, ""),
-                mustexist=True,
-            )
-            or None
+        _ = root.attributes("-topmost", True)
+        selected = filedialog.askdirectory(
+            parent=root,
+            title=_TITLE,
+            initialdir=text_or(initial, ""),
+            mustexist=True,
         )
+        return selected if isinstance(selected, str) and selected != "" else None
     finally:
         root.destroy()
 

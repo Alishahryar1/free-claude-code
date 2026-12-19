@@ -200,7 +200,7 @@ class _Library:
 
     def ensure_default(self) -> JsonObject:
         self.validate_default()
-        _write(self.default_path, {})
+        _ = _write(self.default_path, {})
         return {"id": DEFAULT_ID, "name": "Default"}
 
 
@@ -233,7 +233,7 @@ def _load(root: Path) -> _Library:
             raise ValueError("Invalid Desktop active entry")
         library.entries = cast(list[JsonObject], entries)
     if library.profile is not None:
-        _headers(library.profile)
+        _ = _headers(library.profile)
         registered = any(entry["id"] == FCC_ID for entry in library.entries)
         if library.profile.get("inferenceProvider") != "gateway" or (
             not registered and not _owned(library.profile)
@@ -371,7 +371,9 @@ def _disconnect(library: _Library, path: Path, intent: bool | None) -> None:
     if library.selected:
         library.validate_default()
     return_to_sign_in = intent is True or library.selected
-    _write(path, {"root": str(library.root), "return_to_sign_in": return_to_sign_in})
+    _ = _write(
+        path, {"root": str(library.root), "return_to_sign_in": return_to_sign_in}
+    )
     if library.selected:
         default = library.ensure_default()
         entries = list(library.entries)
@@ -380,7 +382,7 @@ def _disconnect(library: _Library, path: Path, intent: bool | None) -> None:
         metadata = dict(library.metadata) if library.metadata is not None else {}
         metadata.update({"entries": entries, "appliedId": DEFAULT_ID})
         _ = metadata.pop("hybridPointer", None)
-        _write(library.metadata_path, metadata)
+        _ = _write(library.metadata_path, metadata)
         library = _load(library.root)
     if (
         return_to_sign_in
@@ -389,7 +391,7 @@ def _disconnect(library: _Library, path: Path, intent: bool | None) -> None:
         and not bool(library.metadata.get("hybridPointer"))
         and _empty_profile(library.default_path)
     ):
-        _write(library.mode_path, library.mode | {"deploymentMode": "1p"})
+        _ = _write(library.mode_path, library.mode | {"deploymentMode": "1p"})
     # Keep the registered ownership until unlink succeeds, even if its header
     # was changed. A retry after unlink safely accepts the missing profile.
     library.profile_path.unlink(missing_ok=True)
@@ -398,7 +400,7 @@ def _disconnect(library: _Library, path: Path, intent: bool | None) -> None:
     if len(entries) != len(library.entries):
         metadata = dict(library.metadata) if library.metadata is not None else {}
         metadata["entries"] = entries
-        _write(library.metadata_path, metadata)
+        _ = _write(library.metadata_path, metadata)
     remaining = _load(library.root)
     if remaining.profile is not None or any(
         entry["id"] == FCC_ID for entry in remaining.entries
@@ -440,14 +442,14 @@ def configure(
         if len(library.entries) == 0:
             library.validate_default()
             library.entries = [library.ensure_default()]
-        _update_profile(library, values, token_path)
+        _ = _update_profile(library, values, token_path)
         entries = [entry for entry in library.entries if entry["id"] != FCC_ID]
         entries.append({"id": FCC_ID, "name": "FCC"})
         metadata = dict(library.metadata) if library.metadata is not None else {}
         metadata.update({"entries": entries, "appliedId": FCC_ID})
         _ = metadata.pop("hybridPointer", None)
-        _write(library.metadata_path, metadata)
-        _write(library.mode_path, library.mode | {"deploymentMode": "3p"})
+        _ = _write(library.metadata_path, metadata)
+        _ = _write(library.mode_path, library.mode | {"deploymentMode": "3p"})
     elif connected is False:
         _disconnect(library, disconnect_path, intent)
         token_path.unlink(missing_ok=True)

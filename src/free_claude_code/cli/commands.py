@@ -293,7 +293,7 @@ class ServerSupervisor:
                 self._pending_admin = False
                 return True
 
-        _start_admin_browser(settings, eligible, instance_id=instance_id)
+        _ = _start_admin_browser(settings, eligible, instance_id=instance_id)
 
     def _run_once(
         self,
@@ -389,7 +389,7 @@ class ServerSupervisor:
         return restart_requested and not stop_requested and asgi_app.runtime.is_closed
 
     def _request_runtime_restart(self) -> None:
-        self.request_restart()
+        _ = self.request_restart()
 
 
 def load_server_settings() -> Settings:

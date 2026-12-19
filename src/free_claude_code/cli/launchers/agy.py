@@ -27,7 +27,7 @@ def _configure(
     ctx: LaunchContext, args: list[str], files: LaunchResources
 ) -> PreparedLaunch:
     catalog = ctx.require_catalog()
-    antigravity.cleanup_previous_connection(
+    _ = antigravity.cleanup_previous_connection(
         antigravity.config_path(), antigravity.state_path()
     )
     path = files.write_json(

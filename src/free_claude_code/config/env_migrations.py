@@ -197,7 +197,7 @@ def consolidate_managed_config(
             )
             if normalized == base_values:
                 return ConfigMigrationResult(changed=False)
-            atomic_write_managed_config(normalized, path=managed)
+            _ = atomic_write_managed_config(normalized, path=managed)
             _log_model_repairs(base_values, normalized)
             return ConfigMigrationResult(changed=True)
         if schema == "1":
@@ -206,7 +206,7 @@ def consolidate_managed_config(
             )
             normalized = _normalize_credential_lists(repaired, process)
             normalized[FCC_CONFIG_SCHEMA_ENV] = CONFIG_SCHEMA_VERSION
-            atomic_write_managed_config(normalized, path=managed)
+            _ = atomic_write_managed_config(normalized, path=managed)
             _log_model_repairs(base_values, repaired)
             return ConfigMigrationResult(changed=True)
         if schema not in {None, ""}:
@@ -246,7 +246,7 @@ def consolidate_managed_config(
         normalize_retired_model_settings(values, preserve_empty_overrides=False),
         process,
     )
-    atomic_write_managed_config(normalized, path=managed)
+    _ = atomic_write_managed_config(normalized, path=managed)
     _log_model_repairs(values, normalized)
     return ConfigMigrationResult(changed=True, imported_from=tuple(imported))
 
@@ -432,7 +432,7 @@ def _read_text(path: Path | None) -> str:
 
 
 def _read_required_text(path: Path) -> str:
-    dotenv_values_from_file(path)
+    _ = dotenv_values_from_file(path)
     try:
         return path.read_text(encoding="utf-8")
     except OSError as exc:

@@ -61,7 +61,7 @@ def _read(path: Path) -> TOMLDocument:
         raise ValueError("Invalid Codex TOML") from None
     providers = _child_table(document, "model_providers")
     provider = _child_table(providers, "fcc")
-    _child_table(provider, "auth")
+    _ = _child_table(provider, "auth")
     return document
 
 
@@ -144,7 +144,7 @@ def configure(
     catalog_path = catalog_path.resolve()
     document = _read(path)
     if connected is True:
-        _connect(path, document, catalog_path, proxy_root_url)
+        _ = _connect(path, document, catalog_path, proxy_root_url)
     elif connected is False:
         before = tomlkit.dumps(document)
         _disconnect(document, catalog_path)

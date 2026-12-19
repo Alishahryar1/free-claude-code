@@ -181,7 +181,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                     self.chunk({"role": "assistant", "content": scenario.marker})
                     if scenario.hold_release is not None:
                         scenario.hold_started.set()
-                        scenario.hold_release.wait(30)
+                        _ = scenario.hold_release.wait(30)
                     self.chunk({}, "stop")
                 _ = self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()

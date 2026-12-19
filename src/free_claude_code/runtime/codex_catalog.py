@@ -34,7 +34,7 @@ class CodexModelCatalogPublisher:
         models = catalog.get("models")
         if not isinstance(models, list) or len(models) == 0:
             raise ValueError("Codex model catalog contains no routable models.")
-        write_codex_model_catalog(catalog_path, catalog)
+        _ = write_codex_model_catalog(catalog_path, catalog)
 
     def _resolved_catalog_path(self) -> Path:
         return (

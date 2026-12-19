@@ -41,11 +41,8 @@ def _paths(home: Path) -> JsonObject:
 def _read(home: Path) -> tuple[CommentedSeq, CommentedMap]:
     for name in ("profiles/desktop/cordis.patch.yml", ".credentials.yaml"):
         dsh_files.regular_path(home / name, root=home)
-    rows = dsh_files.read_yaml(
-        home / "profiles/desktop/cordis.patch.yml", sequence=True
-    )
-    credentials = dsh_files.read_yaml(home / ".credentials.yaml")
-    assert isinstance(rows, CommentedSeq) and isinstance(credentials, CommentedMap)
+    rows = dsh_files.read_yaml(home / "profiles/desktop/cordis.patch.yml", CommentedSeq)
+    credentials = dsh_files.read_yaml(home / ".credentials.yaml", CommentedMap)
     return rows, credentials
 
 
@@ -91,7 +88,7 @@ def has_provider(home: Path) -> bool:
 @contextmanager
 def _locked(home: Path) -> Generator[None]:
     # Use DSH's locks so a native edit cannot lose unrelated settings during our write.
-    _read(home)
+    _ = _read(home)
     with ExitStack() as locks:
         if (home / "profiles/desktop").is_dir():
             locks.enter_context(
@@ -164,7 +161,7 @@ def configure(
                 _provider(catalog, proxy_root_url)
             )
             config["providers"] = providers
-        _configs(rows, "agent-default-model", create=True)
+        _ = _configs(rows, "agent-default-model", create=True)
         for row in _rows(rows, "agent-default-model"):
             if "config" in row:
                 row["config"] = CommentedMap(
@@ -204,11 +201,13 @@ def disconnect(home: Path) -> JsonObject:
                 del row["config"]
                 profile_changed = True
         if profile_changed:
-            dsh_files.write_yaml(home / "profiles/desktop/cordis.patch.yml", rows)
+            _ = dsh_files.write_yaml(home / "profiles/desktop/cordis.patch.yml", rows)
         refs = _section(credentials, "refs")
         if DSH_DESKTOP_API_KEY in refs:
             del refs[DSH_DESKTOP_API_KEY]
-            dsh_files.write_yaml(home / ".credentials.yaml", credentials, private=True)
+            _ = dsh_files.write_yaml(
+                home / ".credentials.yaml", credentials, private=True
+            )
     return {"connected": False, "paths": _paths(home)}
 
 

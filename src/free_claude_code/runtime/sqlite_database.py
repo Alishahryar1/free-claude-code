@@ -142,7 +142,7 @@ def _check_path(path: Path) -> None:
 
 def _relocate(source: Path, destination: Path) -> None:
     with closing(_connect(source, existing=True)) as connection:
-        _schema_version(connection)
+        _ = _schema_version(connection)
         if (
             mode := query_rows(connection, "PRAGMA journal_mode").fetchone()
         ) is not None and mode[0] == "wal":

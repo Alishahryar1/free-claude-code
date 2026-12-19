@@ -167,7 +167,7 @@ def configure(
     values = claude_ide_values(proxy_root_url, auth_token)
     document, entries = _read(path, set(values))
     if connected is True:
-        _connect(path, document, entries, values)
+        _ = _connect(path, document, entries, values)
     elif connected is False:
         _disconnect(path, document, entries, values)
     if connected is not None:

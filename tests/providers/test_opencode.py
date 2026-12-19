@@ -138,7 +138,7 @@ def test_client_identifies_as_first_party_opencode_user_agent(
         ) as mock_openai,
         patch("httpx.AsyncClient"),
     ):
-        create_opencode_provider(
+        _ = create_opencode_provider(
             opencode_config(),
             provider_id=provider_id,
             admission=immediate_admission(provider_name=provider_id),

@@ -336,7 +336,7 @@ async def test_init_uses_configurable_timeouts() -> None:
     with patch(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
     ) as mock_openai:
-        NvidiaNimProvider(config, admission=immediate_admission())
+        _ = NvidiaNimProvider(config, admission=immediate_admission())
         call_kwargs = mock_openai.call_args.kwargs
         timeout: object = call_kwargs["timeout"]
         assert isinstance(timeout, Timeout)
@@ -550,7 +550,9 @@ def test_startup_and_build_request_issue_206_post_tool_text(
             ),
         ],
     )
-    nim_provider.stream_messages(req, provider_call(req.model, reasoning=REASONING_OFF))
+    _ = nim_provider.stream_messages(
+        req, provider_call(req.model, reasoning=REASONING_OFF)
+    )
     body = messages_chat_body(nim_provider, req, reasoning=REASONING_OFF)
     assert "messages" in body
     assert any(

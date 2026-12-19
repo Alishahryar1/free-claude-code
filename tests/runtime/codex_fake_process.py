@@ -13,7 +13,7 @@ def emit(value: JsonValue) -> None:
     # Exercise framing across both large messages and UTF-8 boundaries.
     for start in range(0, len(encoded), 32767):
         _ = sys.stdout.buffer.write(encoded[start : start + 32767])
-        sys.stdout.buffer.flush()
+        _ = sys.stdout.buffer.flush()
 
 
 mode = sys.argv[1]
@@ -201,10 +201,10 @@ for line in sys.stdin.buffer:
         break
     elif method == "test/malformed":
         _ = sys.stdout.buffer.write(b"invalid-json\n")
-        sys.stdout.buffer.flush()
+        _ = sys.stdout.buffer.flush()
     elif method == "test/malformed-flood":
         _ = sys.stdout.buffer.write(b"invalid-json\n" + b"x" * 500_000 + b"\n")
-        sys.stdout.buffer.flush()
+        _ = sys.stdout.buffer.flush()
     else:
         emit({"id": request_id, "result": {}})
 

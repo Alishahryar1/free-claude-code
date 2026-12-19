@@ -528,7 +528,7 @@ class CodeService:
             )
             owner.state.accept_prompt(claimed)
             self._publish_prompt(owner, claimed)
-            self._job(self._deliver_answer(owner, claimed, response))
+            _ = self._job(self._deliver_answer(owner, claimed, response))
             return claimed
 
     async def delete_session(
@@ -704,7 +704,7 @@ class CodeService:
                 or not owner.state.busy
             ):
                 return
-            self._detach_connection_locked(owner)
+            _ = self._detach_connection_locked(owner)
         await connection.close()
         async with self._locked(owner):
             if (
@@ -868,7 +868,7 @@ class CodeService:
                         owner, "item.updated", item=item.model_dump(mode="json")
                     )
                 elif event.kind == "closed":
-                    self._detach_connection_locked(owner)
+                    _ = self._detach_connection_locked(owner)
                     if owner.state.busy:
                         await self._finish_locked(
                             owner,
@@ -882,7 +882,9 @@ class CodeService:
             if owner.state.run is not None and owner.state.busy:
                 # Teardown must not wait for this native event dispatcher from inside
                 # its own callback. A separate owned job closes the connection.
-                self._job(self._fail(owner, owner.state.run.id, _error_message(exc)))
+                _ = self._job(
+                    self._fail(owner, owner.state.run.id, _error_message(exc))
+                )
             else:
                 logger.warning(
                     "Code session event could not be saved: exc_type={}",
@@ -1171,7 +1173,7 @@ class CodeService:
         payload = self._summary(owner)
         for key, value in data.items():
             payload[key] = value
-        self._events.publish(event, payload)
+        _ = self._events.publish(event, payload)
 
     def _publish_prompt(self, owner: _SessionRuntime, prompt: CodePrompt) -> None:
         item = owner.state.items[prompt.id]

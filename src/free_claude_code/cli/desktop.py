@@ -89,7 +89,7 @@ class DesktopController:
         with self._thread_lock:
             thread = self._server_thread
         if thread is not None and thread.is_alive():
-            self._supervisor.request_restart()
+            _ = self._supervisor.request_restart()
             return
         self._start_server()
 
@@ -141,7 +141,7 @@ def launch_desktop(
         if not acquired:
             try:
                 if not auto_started:
-                    open_admin_when_ready(
+                    _ = open_admin_when_ready(
                         load_server_settings(), stop_event=supervisor.stop_event
                     )
             finally:

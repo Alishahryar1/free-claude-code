@@ -124,7 +124,7 @@ class ManagedConfigStore:
 
     def initialize(self, env: Mapping[str, str] | None = None) -> None:
         with self._storage_lock():
-            consolidate_managed_config(dict(os.environ if env is None else env))
+            _ = consolidate_managed_config(dict(os.environ if env is None else env))
 
     def _read_managed(self) -> dict[str, str]:
         if not self.path.is_file():
@@ -176,7 +176,7 @@ class ManagedConfigStore:
                 raise ConfigConflictError(
                     "Configuration changed while saving. Reopen the modal before saving again."
                 )
-            atomic_write_managed_config(values, path=self.path)
+            _ = atomic_write_managed_config(values, path=self.path)
 
     def repair_invalid_provider_proxies(
         self,
@@ -197,7 +197,7 @@ class ManagedConfigStore:
             if len(removed) > 0:
                 for key in removed:
                     del managed[key]
-                atomic_write_managed_config(managed, path=self.path)
+                _ = atomic_write_managed_config(managed, path=self.path)
             return removed
 
 

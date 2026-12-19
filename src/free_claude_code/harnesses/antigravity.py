@@ -174,7 +174,7 @@ def cleanup_previous_connection(path: Path, state: Path) -> bool:
             return False
         document = _read(path)
         models = _models(document)
-        _provider(document)
+        _ = _provider(document)
         retained = {
             key: value
             for key, value in models.items()

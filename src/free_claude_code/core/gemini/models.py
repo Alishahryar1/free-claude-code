@@ -42,7 +42,7 @@ class InlineData(GeminiModel):
 
     @model_validator(mode="after")
     def valid_image(self) -> Self:
-        portable_anthropic_image_url(self.source())
+        _ = portable_anthropic_image_url(self.source())
         return self
 
     def source(self) -> JsonObject:

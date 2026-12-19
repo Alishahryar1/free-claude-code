@@ -152,7 +152,7 @@ def disconnect_integrations(paths: IntegrationPaths | None = None) -> None:
     )
     for name, operation in operations:
         try:
-            operation()
+            _ = operation()
         except OSError, ValueError:
             raise IntegrationCleanupError(
                 f"Could not disconnect {name}. Check its local settings and permissions, "

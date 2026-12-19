@@ -869,7 +869,7 @@ class ProviderAdmissionController:
             case StartCooldown():
                 self._start_cooldown(execution, episode, error, transition, now)
             case OpenEpisode(ready_at=ready_at, delay=delay):
-                self._start_recovery_episode(
+                _ = self._start_recovery_episode(
                     model=execution.model,
                     leader=execution,
                     ready_at=ready_at,

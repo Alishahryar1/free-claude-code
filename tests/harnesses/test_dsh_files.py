@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import pytest
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from free_claude_code.harnesses import dsh_files
 
@@ -34,7 +35,7 @@ def test_yaml_errors_never_quote_credentials(tmp_path: Path) -> None:
     path = tmp_path / ".credentials.yaml"
     _ = path.write_text("refs: {KEY: super-secret, KEY: another-secret}")
     with pytest.raises(ValueError) as error:
-        _ = dsh_files.read_yaml(path)
+        _ = dsh_files.read_yaml(path, CommentedMap)
     assert "secret" not in str(error.value)
 
 
@@ -45,10 +46,21 @@ other: &keep
   expr: !!js "ctx.get('native')"
 copy: *keep
 """)
-    doc = dsh_files.mapping(dsh_files.read_yaml(path))
+    doc = dsh_files.read_yaml(path, CommentedMap)
     doc["added"] = "updated"
     assert dsh_files.write_yaml(path, doc) is True
     result = path.read_text()
     assert "# native comment" in result
     assert "&keep" in result and "*keep" in result
     assert "!!js" in result
+
+
+def test_empty_yaml_uses_the_requested_root_and_rejects_other_shapes(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "profile.yaml"
+    assert isinstance(dsh_files.read_yaml(path, CommentedSeq), CommentedSeq)
+    assert isinstance(dsh_files.read_yaml(path, CommentedMap), CommentedMap)
+    _ = path.write_text("settings: {}\n")
+    with pytest.raises(dsh_files.DshConfigError, match="Unexpected document structure"):
+        _ = dsh_files.read_yaml(path, CommentedSeq)

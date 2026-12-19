@@ -328,7 +328,7 @@ class CopilotAuthManager:
             self._last_error = "FCC could not save the disconnected state. Check state-directory permissions and retry Disconnect."
             return False
         finally:
-            self._schedule_cleanup()
+            _ = self._schedule_cleanup()
         return True
 
     async def _cancel_login(self) -> None:

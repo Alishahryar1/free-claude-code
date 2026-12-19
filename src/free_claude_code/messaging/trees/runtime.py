@@ -80,7 +80,7 @@ class MessageTree:
         async with self._lock:
             if self._active is not None and self._active.claim.claim_id == claim_id:
                 self._active = None
-                self._queue.drain()
+                _ = self._queue.drain()
 
     async def runnable_targets(self) -> tuple[NodeUiTarget, ...]:
         async with self._lock:
@@ -190,7 +190,7 @@ class MessageTree:
     ) -> QueueDecision:
         """Atomically add a reply and admit it to this tree."""
         async with self._lock:
-            self._graph.add_node(
+            _ = self._graph.add_node(
                 node_id=node_id,
                 scope=scope,
                 prompt=prompt,

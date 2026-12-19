@@ -276,7 +276,7 @@ class NativeMessagesRelay:
         return self._state.stop_reason
 
     def feed(self, event_type: str, payload: Mapping[str, JsonValue]) -> str:
-        self._state.accept(event_type, payload)
+        _ = self._state.accept(event_type, payload)
         body = self._indexes.project(event_type, payload)
         # Translated requests never ask this provider to review tool calls.
         _ = body.pop("safeguard_results", None)

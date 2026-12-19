@@ -12,6 +12,7 @@ from pathlib import Path
 
 import playwright
 import pytest
+from ruamel.yaml.comments import CommentedSeq
 
 from free_claude_code.application.model_catalog import CatalogModel, ModelCatalog
 from free_claude_code.harnesses import dsh_desktop_integration as desktop
@@ -67,7 +68,7 @@ def test_dsh_desktop_native_composition_e2e(
         "- id: llm-pi-ai\n  config:\n    providers:\n      native-user-provider:\n        api: openai-responses\n        baseURL: http://127.0.0.1:9999/v1\n        models: [{id: native-model}]\n",
         encoding="utf-8",
     )
-    rows = dsh_files.read_yaml(path, sequence=True)
+    rows = dsh_files.read_yaml(path, CommentedSeq)
     rows.append(copy.deepcopy(rows[0]) if copied_config else {"id": "llm-pi-ai"})
     assert dsh_files.write_yaml(path, rows) is True
     script = (
@@ -117,7 +118,7 @@ def test_dsh_desktop_native_composition_e2e(
         "provider": "free-claude-code",
         "model": "fixture/model",
     }
-    rows = dsh_files.read_yaml(path, sequence=True)
+    rows = dsh_files.read_yaml(path, CommentedSeq)
     rows.append(copy.deepcopy(rows[-1]))
     assert dsh_files.write_yaml(path, rows) is True
     assert desktop.disconnect(tmp_path / "home")["connected"] is False

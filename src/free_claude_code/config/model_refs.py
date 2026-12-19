@@ -42,7 +42,7 @@ class ModelFallback(BaseModel):
     @field_validator("model")
     @classmethod
     def validate_model(cls, value: str) -> str:
-        split_provider_model_ref(value)
+        _ = split_provider_model_ref(value)
         return value
 
 

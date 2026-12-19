@@ -57,7 +57,7 @@ def validate_google_extra_body(extra: JsonObject) -> None:
     google = _optional_object(literal_extra, "google", "extra_body.google")
     if google is None:
         return
-    _optional_object(
+    _ = _optional_object(
         google,
         "thinking_config",
         "extra_body.google.thinking_config",

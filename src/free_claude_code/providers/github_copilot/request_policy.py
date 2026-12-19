@@ -67,7 +67,7 @@ def non_messages_reasoning(
             can_disable="none" in model.advertised_efforts,
             normal_max_tokens=None,
         )
-        non_messages_reasoning(prepared, wire_policy, model)
+        _ = non_messages_reasoning(prepared, wire_policy, model)
         return policy
     raw_effort = (
         request.reasoning_effort

@@ -52,7 +52,7 @@ def test_provider_stream_constructor_calls_builder_and_preserves_policy() -> Non
         messages=[Message(role="user", content="hello")],
     )
 
-    provider.stream_messages(
+    _ = provider.stream_messages(
         request, provider_call(request.model, reasoning=ReasoningPolicy.off())
     )
 

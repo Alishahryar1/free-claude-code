@@ -91,10 +91,10 @@ class CopilotLease:
         if self._released:
             raise CopilotUnavailable("Copilot endpoint lease has already closed.")
         await self._broker.validate_identity()
-        self._broker.validate_model(self.model.info.model_id)
+        _ = self._broker.validate_model(self.model.info.model_id)
         snapshot = await self._owner.endpoint(force_refresh=force_refresh)
         identity = await self._broker.validate_identity()
-        self._broker.validate_model(self.model.info.model_id)
+        _ = self._broker.validate_model(self.model.info.model_id)
         if snapshot.egress is not self.egress:
             raise CopilotUnavailable(
                 "Copilot changed this model's upstream protocol. Retry the request to use its new endpoint."
@@ -212,7 +212,7 @@ class CopilotBroker:
             await self.validate_identity()
             endpoint = await owner.endpoint(force_refresh=False)
             await self.validate_identity()
-            self.validate_model(model_id)
+            _ = self.validate_model(model_id)
             lease = CopilotLease(self, owner, model, endpoint.egress)
             yield lease
         finally:

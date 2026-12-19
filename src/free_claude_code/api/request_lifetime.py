@@ -132,4 +132,4 @@ async def _wait_for_cleanup(
             await asyncio.shield(task)
         except asyncio.CancelledError:
             continue
-    task.result()
+    _ = task.result()

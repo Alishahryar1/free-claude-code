@@ -236,7 +236,9 @@ def configure(
     document = _read(path)
     agents, entry = _entry(document)
     if connected is True:
-        _connect(path, document, agents, entry if entry is not None else {}, url, token)
+        _ = _connect(
+            path, document, agents, entry if entry is not None else {}, url, token
+        )
     elif connected is False and entry is not None:
         del agents[_NAME]
         atomic_write_text(path, json.dumps(document, indent=2, allow_nan=False) + "\n")

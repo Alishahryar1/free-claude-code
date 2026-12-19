@@ -168,7 +168,7 @@ class CodexAppServer:
                 "sandbox",
             )
         }
-        _permission_settings("config", defaults)
+        _ = _permission_settings("config", defaults)
         return replace(self._protocol.history(response), permission_defaults=defaults)
 
     async def start_turn(

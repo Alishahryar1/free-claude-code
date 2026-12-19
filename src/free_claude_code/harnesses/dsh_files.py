@@ -61,7 +61,7 @@ def yaml_parser() -> YAML:
     return parser
 
 
-def read_yaml(path: Path, *, sequence: bool = False) -> CommentedMap | CommentedSeq:
+def read_yaml[T: (CommentedMap, CommentedSeq)](path: Path, expected: type[T]) -> T:
     try:
         source = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
@@ -74,8 +74,7 @@ def read_yaml(path: Path, *, sequence: bool = False) -> CommentedMap | Commented
             f"Invalid YAML in {path.name}. Correct it and retry."
         ) from None
     if document is None:
-        document = CommentedSeq() if sequence else CommentedMap()
-    expected = CommentedSeq if sequence else CommentedMap
+        return expected()
     if not isinstance(document, expected):
         raise DshConfigError(f"Unexpected document structure in {path.name}.")
     return document

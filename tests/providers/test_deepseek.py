@@ -959,7 +959,7 @@ def test_vision_model_strips_user_document() -> None:
         ),
         admission=immediate_admission(),
     )
-    provider.stream_messages(
+    _ = provider.stream_messages(
         request, provider_call(request.model, reasoning=REASONING_ON)
     )
     body = messages_chat_body(provider, request)
@@ -1048,7 +1048,7 @@ def test_startup_preserves_completed_server_tool_history() -> None:
         ),
         admission=immediate_admission(),
     )
-    provider.stream_messages(request, provider_call(request.model))
+    _ = provider.stream_messages(request, provider_call(request.model))
     body = messages_chat_body(provider, request, reasoning=DEFAULT_REASONING_POLICY)
     assert "[Earlier tool record]" in string_payload(
         object_array(body["messages"])[0]["content"]

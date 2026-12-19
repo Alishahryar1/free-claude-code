@@ -899,7 +899,7 @@ def test_dsh_cli_web_startup_e2e(
                     break
                 time.sleep(0.1)
             assert login is not None, "DSH did not print its authenticated browser URL"
-            page.goto(login[1])
+            _ = page.goto(login[1])
             page.get_by_role("button", name="Continue", exact=True).click(timeout=30000)
             page.get_by_text("Preview Notice", exact=True).wait_for(
                 state="hidden", timeout=30000
@@ -1600,7 +1600,7 @@ def _stop_attached_process(process: subprocess.Popen[str]) -> tuple[str, str]:
         return process.communicate(timeout=10)
     except subprocess.TimeoutExpired:
         if os.name == "nt":
-            subprocess.run(
+            _ = subprocess.run(
                 ["taskkill", "/PID", str(process.pid), "/T", "/F"],
                 check=False,
                 capture_output=True,

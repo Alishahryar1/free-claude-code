@@ -241,7 +241,7 @@ async def wait_for_device_grant(
                 code_verifier=verifier,
             )
         if response.status_code not in {403, 404}:
-            response.raise_for_status()
+            _ = response.raise_for_status()
         await asyncio.sleep(authorization.interval)
     raise OpenAILoginError("OpenAI device sign-in timed out.")
 

@@ -48,7 +48,7 @@ def validate_history(body: Mapping[str, JsonValue]) -> None:
                 for key in ("encrypted_content", "signature", "data"):
                     value = item.get(key)
                     if isinstance(value, str) and is_replay(value):
-                        decode_replay(value)
+                        _ = decode_replay(value)
     except HistoryReplayError as error:
         raise InvalidRequestError(str(error)) from error
 
