@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -145,6 +144,25 @@ class TestCLIParser:
 # --- CLI Session Tests ---
 
 
+class _Pipe:
+    def __init__(self, *chunks: bytes) -> None:
+        self.read = AsyncMock(side_effect=(*chunks, b""))
+
+
+class _CompletedProcess:
+    pid = 0
+
+    def __init__(
+        self, *stdout: bytes, stderr: bytes = b"", returncode: int = 0
+    ) -> None:
+        self.stdout = _Pipe(*stdout)
+        self.stderr = _Pipe(stderr)
+        self.returncode = returncode
+
+    async def wait(self) -> int:
+        return self.returncode
+
+
 class TestManagedClaudeSession:
     """Test ManagedClaudeSession."""
 
@@ -203,16 +221,9 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        # Mock subprocess
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [
-            b'{"type": "message", "content": "Hello"}\n',
-            b'{"session_id": "sess_1"}\n',
-            b"",  # EOF
-        ]
-        mock_process.stderr.read.return_value = b""  # No error
-        mock_process.wait.return_value = 0
-        mock_process.returncode = 0
+        mock_process = _CompletedProcess(
+            b'{"type": "message", "content": "Hello"}\n', b'{"session_id": "sess_1"}\n'
+        )
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -249,12 +260,7 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [
-            b"",
-        ]  # Immediate EOF
-        mock_process.stderr.read.return_value = b""
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess()
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -278,10 +284,7 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [b""]  # Immediate EOF
-        mock_process.stderr.read.return_value = b""
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess()
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -307,10 +310,7 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [b""]  # No stdout
-        mock_process.stderr.read.side_effect = [b"Fatal error", b""]
-        mock_process.wait.return_value = 1
+        mock_process = _CompletedProcess(stderr=b"Fatal error", returncode=1)
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -337,13 +337,9 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [
-            b'{"type": "message", "content": "Hi"}\n',
-            b"",
-        ]
-        mock_process.stderr.read.side_effect = [b"warning on stderr\n", b""]
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess(
+            b'{"type": "message", "content": "Hi"}\n', stderr=b"warning on stderr\n"
+        )
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -370,16 +366,10 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [
+        mock_process = _CompletedProcess(
             b'{"type": "message", "content": "Hi"}\n',
-            b"",
-        ]
-        mock_process.stderr.read.side_effect = [
-            b"claude.ai connectors are disabled in this environment\n",
-            b"",
-        ]
-        mock_process.wait.return_value = 0
+            stderr=b"claude.ai connectors are disabled in this environment\n",
+        )
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -400,13 +390,10 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [b""]
-        mock_process.stderr.read.side_effect = [
-            (b"claude.ai connectors are disabled in this environment\nFatal error\n"),
-            b"",
-        ]
-        mock_process.wait.return_value = 1
+        mock_process = _CompletedProcess(
+            stderr=b"claude.ai connectors are disabled in this environment\nFatal error\n",
+            returncode=1,
+        )
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -430,13 +417,10 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [b""]
-        mock_process.stderr.read.side_effect = [
-            b"claude.ai connectors are disabled in this environment\n",
-            b"",
-        ]
-        mock_process.wait.return_value = 1
+        mock_process = _CompletedProcess(
+            stderr=b"claude.ai connectors are disabled in this environment\n",
+            returncode=1,
+        )
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -456,26 +440,14 @@ class TestManagedClaudeSession:
         )
 
         total_len = _MAX_STDERR_CAPTURE_BYTES + 100_000
-        remaining: dict[str, int] = {"n": total_len}
-
-        class _FakeStderr:
-            async def read(self, n: int = 65536) -> bytes:
-                left = remaining["n"]
-                if left <= 0:
-                    return b""
-                take = min(n, left)
-                remaining["n"] = left - take
-                return b"y" * take
-
-        class _FakeProcess:
-            stderr = _FakeStderr()
-
-        out = await ManagedClaudeSession._drain_stderr_bounded(
-            cast(asyncio.subprocess.Process, _FakeProcess())
-        )
+        stderr = asyncio.StreamReader()
+        stderr.feed_data(b"y" * total_len)
+        stderr.feed_eof()
+        process = MagicMock(spec=asyncio.subprocess.Process, stderr=stderr)
+        out = await ManagedClaudeSession._drain_stderr_bounded(process)
         assert len(out) == _MAX_STDERR_CAPTURE_BYTES
         assert out == b"y" * _MAX_STDERR_CAPTURE_BYTES
-        assert remaining["n"] == 0
+        assert stderr.at_eof()
 
     @pytest.mark.asyncio
     async def test_stop_session(self) -> None:
@@ -486,12 +458,10 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = MagicMock()
-        mock_process.returncode = None  # Running
-        # Mock wait to simulate async finish
-        mock_process.wait = AsyncMock(return_value=0)
-
-        session.process = mock_process
+        wait = AsyncMock(return_value=0)
+        session.process = MagicMock(
+            spec=asyncio.subprocess.Process, pid=1234, returncode=None, wait=wait
+        )
 
         with patch(
             "free_claude_code.cli.managed.session.kill_pid_tree_best_effort"
@@ -499,8 +469,8 @@ class TestManagedClaudeSession:
             stopped = await session.stop()
 
         assert stopped is True
-        kill_tree.assert_called_once_with(mock_process.pid)
-        mock_process.wait.assert_called()
+        kill_tree.assert_called_once_with(1234)
+        wait.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_stop_session_timeout_force_kill(self) -> None:
@@ -511,19 +481,21 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = MagicMock()
-        mock_process.returncode = None
+        kill = MagicMock()
 
-        # First wait times out
         async def wait_side_effect() -> int:
-            if not mock_process.kill.called:
-                await asyncio.sleep(6)  # Should be > 5.0 timeout
+            if not kill.called:
+                raise TimeoutError
             return 0
 
-        # We can simulate timeout by raising TimeoutError directly on first call
-        mock_process.wait = AsyncMock(side_effect=[asyncio.TimeoutError, 0])
-
-        session.process = mock_process
+        wait = AsyncMock(side_effect=wait_side_effect)
+        session.process = MagicMock(
+            spec=asyncio.subprocess.Process,
+            pid=1234,
+            returncode=None,
+            wait=wait,
+            kill=kill,
+        )
 
         with patch(
             "free_claude_code.cli.managed.session.kill_pid_tree_best_effort"
@@ -531,8 +503,9 @@ class TestManagedClaudeSession:
             stopped = await session.stop()
 
         assert stopped is True
-        kill_tree.assert_called_once_with(mock_process.pid)
-        mock_process.kill.assert_called()
+        kill_tree.assert_called_once_with(1234)
+        kill.assert_called_once()
+        assert wait.await_count == 2
 
     @pytest.mark.asyncio
     async def test_start_task_split_buffer(self) -> None:
@@ -543,15 +516,9 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        # Split json: {"type": "mess... age"}
-        mock_process.stdout.read.side_effect = [
-            b'{"type": "mess',
-            b'age", "content": "Split"}\n',
-            b"",
-        ]
-        mock_process.stderr.read.return_value = b""
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess(
+            b'{"type": "mess', b'age", "content": "Split"}\n'
+        )
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -574,13 +541,7 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [
-            b'{"type": "message", "content": "Remnant"}',  # No newline
-            b"",
-        ]
-        mock_process.stderr.read.return_value = b""
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess(b'{"type": "message", "content": "Remnant"}')
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -603,10 +564,7 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [b""]
-        mock_process.stderr.read.return_value = b""
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess()
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -629,10 +587,7 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="proxy-token"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [b""]
-        mock_process.stderr.read.return_value = b""
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess()
 
         with (
             patch.dict(os.environ, {"ANTHROPIC_API_KEY": "official-key"}, clear=False),
@@ -663,10 +618,7 @@ class TestManagedClaudeSession:
             auth_token="freecc",
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [b""]
-        mock_process.stderr.read.return_value = b""
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess()
 
         with (
             patch.dict(os.environ, {"ANTHROPIC_AUTH_TOKEN": "stale"}, clear=False),
@@ -693,10 +645,7 @@ class TestManagedClaudeSession:
             auth_token="freecc",
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [b""]
-        mock_process.stderr.read.return_value = b""
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess()
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
@@ -719,10 +668,7 @@ class TestManagedClaudeSession:
             "/tmp", "http://localhost:8082", auth_token="freecc"
         )
 
-        mock_process = AsyncMock()
-        mock_process.stdout.read.side_effect = [b"Not valid json\n", b""]
-        mock_process.stderr.read.return_value = b""
-        mock_process.wait.return_value = 0
+        mock_process = _CompletedProcess(b"Not valid json\n")
 
         with patch(
             "asyncio.create_subprocess_exec", new_callable=AsyncMock
