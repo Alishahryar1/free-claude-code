@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 import httpx2
 import openai
 import pytest
+import pytest_asyncio
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import ProviderConfig
@@ -23,7 +23,9 @@ from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
+    immediate_admission,
     make_provider_config,
+    scripted_chat,
     sdk_chat_chunk,
 )
 
@@ -38,21 +40,6 @@ def _config(base_url: str) -> ProviderConfig:
         http_read_timeout=30.0,
         http_write_timeout=15.0,
         http_connect_timeout=5.0,
-    )
-
-
-def _admission(
-    *, max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT
-) -> ProviderAdmissionController:
-    return ProviderAdmissionController(
-        provider_name="nvidia_nim",
-        rate_limit=1_000_000,
-        rate_window=1.0,
-        max_concurrency=1_000,
-        max_attempts=max_attempts,
-        base_delay=0.0,
-        max_delay=0.0,
-        jitter=0.0,
     )
 
 
@@ -118,34 +105,32 @@ def _successful_stream(text: str = "Recovered") -> SDKStreamDouble[ChatCompletio
     return SDKStreamDouble(stream())
 
 
-def _nim(admission: ProviderAdmissionController) -> NvidiaNimProvider:
-    return NvidiaNimProvider(
-        _config("https://integrate.api.nvidia.com/v1"),
-        admission=admission,
-    )
+@pytest_asyncio.fixture
+async def degraded_chat() -> AsyncIterator[tuple[NvidiaNimProvider, AsyncMock]]:
+    config = _config("https://integrate.api.nvidia.com/v1")
+    async with scripted_chat(
+        lambda: NvidiaNimProvider(
+            config, admission=immediate_admission(provider_name="nvidia_nim")
+        )
+    ) as chat:
+        yield chat
 
 
 @pytest.mark.asyncio
-async def test_degraded_function_retries_unchanged_request_then_succeeds() -> None:
-    admission = _admission()
-    provider = _nim(admission)
+async def test_degraded_function_retries_unchanged_request_then_succeeds(
+    degraded_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, create = degraded_chat
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[_bad_request(), _successful_stream()],
-        ) as create,
-    ):
-        events = [
-            frame
-            async for event in provider.stream_messages(
-                make_messages_request(),
-                provider_call("test-model", request_id="req_recovered"),
-            )
-            for frame in event.frames
-        ]
+    create.side_effect = [_bad_request(), _successful_stream()]
+    events = [
+        frame
+        async for event in provider.stream_messages(
+            make_messages_request(),
+            provider_call("test-model", request_id="req_recovered"),
+        )
+        for frame in event.frames
+    ]
 
     assert create.await_count == 2
     assert create.call_args_list[0].kwargs == create.call_args_list[1].kwargs
@@ -156,9 +141,10 @@ async def test_degraded_function_retries_unchanged_request_then_succeeds() -> No
 
 
 @pytest.mark.asyncio
-async def test_degraded_function_exhaustion_is_detailed_redacted_overload() -> None:
-    admission = _admission()
-    provider = _nim(admission)
+async def test_degraded_function_exhaustion_is_detailed_redacted_overload(
+    degraded_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, create = degraded_chat
     error = _bad_request(
         body_extra={
             "authorization": "Bearer NIM_AUTH_SECRET",
@@ -166,13 +152,8 @@ async def test_degraded_function_exhaustion_is_detailed_redacted_overload() -> N
         }
     )
 
+    create.side_effect = error
     with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=error,
-        ) as create,
         patch("free_claude_code.providers.attempt_loop.loop.trace_event") as trace,
         pytest.raises(ExecutionFailure) as exc_info,
     ):
@@ -212,19 +193,13 @@ async def test_degraded_function_exhaustion_is_detailed_redacted_overload() -> N
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.asyncio
 async def test_negative_derived_max_tokens_is_context_window_failure(
+    degraded_chat: tuple[NvidiaNimProvider, AsyncMock],
     nested: bool,
 ) -> None:
-    provider = _nim(_admission())
+    provider, create = degraded_chat
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=_context_window_error(nested=nested),
-        ) as create,
-        pytest.raises(ExecutionFailure) as exc_info,
-    ):
+    create.side_effect = _context_window_error(nested=nested)
+    with pytest.raises(ExecutionFailure) as exc_info:
         [
             frame
             async for event in provider.stream_messages(
@@ -250,19 +225,13 @@ async def test_negative_derived_max_tokens_is_context_window_failure(
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.asyncio
 async def test_negative_derived_max_tokens_is_context_window_failure_on_500(
+    degraded_chat: tuple[NvidiaNimProvider, AsyncMock],
     nested: bool,
 ) -> None:
-    provider = _nim(_admission())
+    provider, create = degraded_chat
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=_context_window_error(nested=nested, status_code=500),
-        ) as create,
-        pytest.raises(ExecutionFailure) as exc_info,
-    ):
+    create.side_effect = _context_window_error(nested=nested, status_code=500)
+    with pytest.raises(ExecutionFailure) as exc_info:
         [
             frame
             async for event in provider.stream_messages(
@@ -295,20 +264,14 @@ async def test_negative_derived_max_tokens_is_context_window_failure_on_500(
 )
 @pytest.mark.asyncio
 async def test_other_nim_max_token_errors_remain_invalid_requests(
+    degraded_chat: tuple[NvidiaNimProvider, AsyncMock],
     message: str,
     param: str,
 ) -> None:
-    provider = _nim(_admission())
+    provider, create = degraded_chat
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=_context_window_error(message=message, param=param),
-        ) as create,
-        pytest.raises(ExecutionFailure) as exc_info,
-    ):
+    create.side_effect = _context_window_error(message=message, param=param)
+    with pytest.raises(ExecutionFailure) as exc_info:
         [
             frame
             async for event in provider.stream_messages(
@@ -333,19 +296,13 @@ async def test_other_nim_max_token_errors_remain_invalid_requests(
     ],
 )
 @pytest.mark.asyncio
-async def test_unrelated_nim_bad_request_is_not_retried(detail: str) -> None:
-    admission = _admission()
-    provider = _nim(admission)
+async def test_unrelated_nim_bad_request_is_not_retried(
+    degraded_chat: tuple[NvidiaNimProvider, AsyncMock], detail: str
+) -> None:
+    provider, create = degraded_chat
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=_bad_request(detail),
-        ) as create,
-        pytest.raises(ExecutionFailure) as exc_info,
-    ):
+    create.side_effect = _bad_request(detail)
+    with pytest.raises(ExecutionFailure) as exc_info:
         [
             frame
             async for event in provider.stream_messages(
@@ -362,30 +319,24 @@ async def test_unrelated_nim_bad_request_is_not_retried(detail: str) -> None:
 
 @pytest.mark.asyncio
 async def test_degraded_wording_remains_non_retryable_for_other_providers() -> None:
-    admission = _admission()
-    provider = OpenRouterProvider(
-        _config("https://openrouter.ai/api/v1"), admission=admission
-    )
+    config = _config("https://openrouter.ai/api/v1")
+    admission = immediate_admission(provider_name="nvidia_nim")
     error = _bad_request()
 
     assert classify(error).transient_status is None
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=error,
-        ) as create,
-        pytest.raises(ExecutionFailure) as exc_info,
-    ):
-        [
-            frame
-            async for event in provider.stream_messages(
-                make_messages_request(), provider_call("test-model")
-            )
-            for frame in event.frames
-        ]
+    async with scripted_chat(
+        lambda: OpenRouterProvider(config, admission=admission)
+    ) as (provider, create):
+        create.side_effect = error
+        with pytest.raises(ExecutionFailure) as exc_info:
+            [
+                frame
+                async for event in provider.stream_messages(
+                    make_messages_request(), provider_call("test-model")
+                )
+                for frame in event.frames
+            ]
 
     assert create.await_count == 1
     assert exc_info.value.kind is FailureKind.INVALID_REQUEST
@@ -394,7 +345,7 @@ async def test_degraded_wording_remains_non_retryable_for_other_providers() -> N
 
 @pytest.mark.asyncio
 async def test_admission_override_preserves_raw_exception_after_exhaustion() -> None:
-    admission = _admission(max_attempts=2)
+    admission = immediate_admission(provider_name="nvidia_nim", max_attempts=2)
     errors = (_bad_request(), _bad_request())
     attempts = 0
 
