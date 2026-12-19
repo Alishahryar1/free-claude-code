@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Literal, Self, overload, override
 from unittest.mock import patch
 
@@ -226,7 +226,6 @@ async def _harness(
         max_delay=0.0,
         jitter=0.0,
     )
-    retained_sdk_streams: list[AsyncStream[object]] = []
     endpoint = client.responses if kind == "responses" else client.chat.completions
 
     def retaining_streams[**P, Result](
@@ -235,12 +234,13 @@ async def _harness(
         async def retain(*args: P.args, **kwargs: P.kwargs) -> Result:
             stream = await create(*args, **kwargs)
             assert isinstance(stream, AsyncStream)
-            retained_sdk_streams.append(stream)
+            # Keep streams alive until the assertions have checked provider cleanup.
+            _ = streams.push_async_callback(stream.close)
             return stream
 
         return retain
 
-    try:
+    async with client, AsyncExitStack() as streams:
         with (
             patch.object(
                 endpoint, "create", side_effect=retaining_streams(endpoint.create)
@@ -268,11 +268,6 @@ async def _harness(
             else:
                 provider = profiled_provider("cerebras", config, admission=admission)
             yield provider, client, admission
-    finally:
-        # Keep references until after assertions; GC must not conceal missing cleanup.
-        for stream in retained_sdk_streams:
-            await stream.close()
-        await client.close()
 
 
 def _public_stream(

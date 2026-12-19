@@ -2,6 +2,7 @@ from copy import deepcopy
 
 import pytest
 from jsonschema import Draft202012Validator
+from jsonschema.protocols import Validator
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses.tool_search import (
@@ -49,7 +50,7 @@ def test_nested_search_arguments_keep_constraints_and_literal_data() -> None:
     normalized = normalize_tool_search(tool)
     schema = normalized["parameters"]
     assert isinstance(schema, dict)
-    validator = Draft202012Validator(schema)
+    validator: Validator = Draft202012Validator(schema)
     assert validator.is_valid({"query": "files", "filters": None})
     assert validator.is_valid(
         {"query": "files", "filters": [{"kind": "file", "count": None}]}

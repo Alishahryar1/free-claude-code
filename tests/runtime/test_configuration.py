@@ -1,17 +1,19 @@
 import asyncio
-import io
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import IO
 from unittest.mock import patch
 
 import pytest
 
 from free_claude_code.config import loader
 from free_claude_code.config.admin.persistence import prepare_admin_update
-from free_claude_code.config.env_files import FCC_CONFIG_SCHEMA_ENV
+from free_claude_code.config.env_files import (
+    FCC_CONFIG_SCHEMA_ENV,
+    dotenv_values_from_file,
+    dotenv_values_from_text,
+)
 from free_claude_code.config.env_migrations import CONFIG_SCHEMA_VERSION
 from free_claude_code.config.loader import ManagedConfigSnapshot, ManagedConfigStore
 from free_claude_code.config.paths import config_lock_path
@@ -134,33 +136,20 @@ def test_atomic_commit_waits_for_an_open_snapshot_reader(
     store.initialize()
     store.commit({"FCC_CONFIG_SCHEMA": "1", "PORT": "8123"})
     opened, release = threading.Event(), threading.Event()
-    original_open = io.open
-    reader_thread = None
 
-    def hold_reader(
-        path: Path,
-        mode: str = "r",
-        buffering: int = -1,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
-    ) -> IO[str] | IO[bytes]:
-        handle = original_open(path, mode, buffering, encoding, errors, newline)
-        if path == store.path and threading.current_thread() is reader_thread:
+    def hold_reader(path: Path) -> dict[str, str]:
+        if opened.is_set():
+            return dotenv_values_from_file(path)
+        assert path == store.path
+        with path.open(encoding="utf-8") as snapshot:
             opened.set()
             if not release.wait(5):
-                handle.close()
                 raise TimeoutError("snapshot reader was not released")
-        return handle
+            return dotenv_values_from_text(snapshot.read())
 
-    def read_snapshot() -> ManagedConfigSnapshot:
-        nonlocal reader_thread
-        reader_thread = threading.current_thread()
-        return store.read({})
-
-    monkeypatch.setattr(io, "open", hold_reader)
+    monkeypatch.setattr(loader, "dotenv_values_from_file", hold_reader)
     with ThreadPoolExecutor(max_workers=2) as executor:
-        reader = executor.submit(read_snapshot)
+        reader = executor.submit(store.read, {})
         writer = None
         try:
             assert opened.wait(5)

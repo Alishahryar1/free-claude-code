@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from http.client import RemoteDisconnected
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, Never
+from typing import Never
 from unittest.mock import MagicMock
 from urllib.error import URLError
 from urllib.request import Request
@@ -546,31 +546,17 @@ def test_startup_log_failure_does_not_block_or_reuse_stale_output(
     log_path = common.paths.server_startup_log_path()
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text("Previous attempt: stale startup error", encoding="utf-8")
-    mkdir, open_file = Path.mkdir, Path.open
 
-    def deny_mkdir(
-        path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
-    ) -> None:
-        if path == log_path.parent:
-            raise PermissionError("startup log access denied")
-        mkdir(path, mode=mode, parents=parents, exist_ok=exist_ok)
+    class StartupLogPath(Path):
+        """Limit the simulated permission error to the log and its parent."""
 
-    def deny_open(
-        path: Path,
-        mode: str = "r",
-        buffering: int = -1,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
-    ) -> IO[str] | IO[bytes]:
-        if path == log_path and mode == "wb":
-            raise PermissionError("startup log access denied")
-        return open_file(path, mode, buffering, encoding, errors, newline)
-
+    startup_log = StartupLogPath(log_path)
+    monkeypatch.setattr(common.paths, "server_startup_log_path", lambda: startup_log)
+    denied = MagicMock(side_effect=PermissionError("startup log access denied"))
     if failure == "directory":
-        monkeypatch.setattr(Path, "mkdir", deny_mkdir)
+        monkeypatch.setattr(StartupLogPath, "mkdir", denied)
     else:
-        monkeypatch.setattr(Path, "open", deny_open)
+        monkeypatch.setattr(StartupLogPath, "open", denied)
     if outcome == "timeout":
         monkeypatch.setattr(
             common, "open_local_request", MagicMock(side_effect=_refused())
@@ -590,6 +576,10 @@ def test_startup_log_failure_does_not_block_or_reuse_stale_output(
 
     message = common.ensure_proxy_available(URL, env={"FCC_OPEN_BROWSER": "0"})
 
+    if failure == "directory":
+        denied.assert_called_once_with(parents=True, exist_ok=True)
+    else:
+        denied.assert_called_once_with("wb")
     popen.assert_called_once()
     assert popen.call_args.kwargs["stdout"] is subprocess.DEVNULL
     assert popen.call_args.kwargs["stderr"] is subprocess.STDOUT

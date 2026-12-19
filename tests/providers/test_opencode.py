@@ -10,6 +10,7 @@ import httpx
 import httpx2
 import pytest
 from jsonschema import Draft202012Validator
+from jsonschema.protocols import Validator
 from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -758,7 +759,7 @@ async def test_responses_tool_search_accepts_optional_codex_arguments() -> None:
     assert len(wire_requests) == 1
     assert "hello" in body
     forwarded = decode_object(wire_requests[0].content)["tools"]
-    validator = Draft202012Validator(
+    validator: Validator = Draft202012Validator(
         object_payload(object_array(forwarded)[0]["parameters"])
     )
     assert validator.is_valid({"query": "files", "limit": None})
