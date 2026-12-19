@@ -76,7 +76,7 @@ def read_model_catalog(
                 + (" (no thinking)" if model.supports_reasoning is False else ""),
             )
 
-    def order(model: CatalogModel):
+    def order(model: CatalogModel) -> tuple[str, str, str, str, str]:
         provider_id, model_id = split_provider_model_ref(model.provider_model_ref)
         definition = settings.custom_provider(provider_id)
         name = definition.display_name if definition else provider_id

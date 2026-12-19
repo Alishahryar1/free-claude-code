@@ -1,6 +1,7 @@
 """Single production composition root for the FCC server."""
 
 import os
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -140,7 +141,7 @@ async def _create_transcriber(settings: Settings) -> Transcriber | None:
     if not settings.voice_note_enabled:
         return None
 
-    def load():
+    def load() -> Callable[[], Transcriber]:
         if settings.whisper_device == "nvidia_nim":
             from free_claude_code.providers.nvidia_nim.voice import NvidiaNimTranscriber
 

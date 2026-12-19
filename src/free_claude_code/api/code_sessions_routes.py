@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Mapping
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -80,7 +81,7 @@ def _code(services: ApiServices) -> CodeApplicationPort:
 
 @router.get("/admin/code", include_in_schema=False)
 @router.get("/admin/code/{session_id}", include_in_schema=False)
-def code_page(request: Request, session_id: str | None = None):
+def code_page(request: Request, session_id: str | None = None) -> HTMLResponse:
     return admin_page_response()
 
 

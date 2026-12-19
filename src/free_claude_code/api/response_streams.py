@@ -168,9 +168,9 @@ def _log_response_cleanup_failure(operation: str, exc: BaseException) -> None:
 
 
 async def bind_response_lifetime(
-    response: object,
+    response: Response,
     release: ReleaseResponseResource,
-) -> object:
+) -> Response:
     """Retain a runtime resource until a response body is fully consumed."""
     if isinstance(response, ManagedStreamingResponse):
         response.bind_release(release)

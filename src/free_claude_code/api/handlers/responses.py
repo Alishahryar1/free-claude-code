@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from fastapi import Response
 from fastapi.responses import JSONResponse
 
 from free_claude_code.api.request_errors import (
@@ -58,7 +59,7 @@ class ResponsesHandler:
 
     async def create(
         self, request_data: OpenAIResponsesRequest, *, request_id: str | None = None
-    ) -> object:
+    ) -> Response:
         """Create a streaming OpenAI Responses-compatible response."""
         request_id = request_id or new_request_id()
         if request_data.stream is False:

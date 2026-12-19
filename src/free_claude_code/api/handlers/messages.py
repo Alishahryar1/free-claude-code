@@ -91,7 +91,7 @@ class MessagesHandler:
 
     async def create_native(
         self, routed: RoutedNativeMessagesRequest, *, request_id: str
-    ) -> object:
+    ) -> Response:
         body = self._provider_executor.stream_native_messages(
             routed, request_id=request_id
         )
@@ -118,7 +118,7 @@ class MessagesHandler:
 
     async def create(
         self, request_data: MessagesRequest, *, request_id: str | None = None
-    ) -> object:
+    ) -> Response:
         """Create an Anthropic-compatible message response."""
         request_id = request_id or new_request_id()
         try:
@@ -163,7 +163,7 @@ class MessagesHandler:
         stream: bool,
         request_id: str,
         hide_reasoning: bool = False,
-    ) -> object:
+    ) -> Response:
         if not stream:
             # Non-streaming clients (e.g. Claude Code utility calls) need a
             # complete JSON Message; the internal pipeline is always SSE, so

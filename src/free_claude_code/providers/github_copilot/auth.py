@@ -38,7 +38,7 @@ LoginFlow = Callable[[Callable[[DeviceChallenge], None]], Awaitable[None]]
 
 
 async def _create_sdk_runtime() -> CopilotRuntime:
-    def load():
+    def load() -> type[CopilotRuntime]:
         from .sdk import SdkRuntime
 
         return SdkRuntime
