@@ -109,7 +109,7 @@ class PlatformOutbox:
         """Run and retain arbitrary outbound work until completion or shutdown."""
         future = asyncio.ensure_future(task)
         if self._closed:
-            future.cancel()
+            _ = future.cancel()
             raise RuntimeError("Platform outbox is closed.")
         self._background_tasks.add(future)
         future.add_done_callback(self._complete_background_task)
@@ -120,7 +120,7 @@ class PlatformOutbox:
             self._closed = True
         tasks = tuple(self._background_tasks)
         for task in tasks:
-            task.cancel()
+            _ = task.cancel()
         try:
             if len(tasks) > 0:
                 await asyncio.gather(*tasks, return_exceptions=True)

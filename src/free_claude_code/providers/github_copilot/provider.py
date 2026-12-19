@@ -384,7 +384,7 @@ async def _next_event(stream: AsyncIterator[StreamOutput]) -> StreamOutput:
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        task.cancel()
+        _ = task.cancel()
         with suppress(Exception, asyncio.CancelledError):
             await drain_owned(task)
         raise

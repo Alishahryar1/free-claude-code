@@ -337,7 +337,7 @@ class CopilotAuthManager:
         self._challenge = None
         self._expires_at = None
         if task is not None:
-            task.cancel()
+            _ = task.cancel()
             # The login owns its cleanup; cancellation waits for that finally block.
             await drain_owned(asyncio.create_task(_settle(task)))
         self._login_task = None

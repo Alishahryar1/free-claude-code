@@ -403,7 +403,7 @@ async def test_child_lookup_pipe_failure_delivers_queued_close(
         assert not detail.items[-1].complete
     finally:
         for _, future in native._pending.values():
-            future.cancel()
+            _ = future.cancel()
 
 
 @pytest.mark.asyncio

@@ -405,7 +405,7 @@ async def _exercise(
                         f"{mode}: command completed; manual approvals={approvals}; reviews={len(reviews)}"
                     )
             finally:
-                reading.cancel()
+                _ = reading.cancel()
                 await asyncio.gather(reading, return_exceptions=True)
         return string_payload(object_payload(session)["id"])
 
@@ -566,7 +566,7 @@ async def _exercise_child_review(
                     )
             finally:
                 release.set()
-                reading.cancel()
+                _ = reading.cancel()
                 await asyncio.gather(reading, return_exceptions=True)
         return session_id
 

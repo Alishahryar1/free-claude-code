@@ -10,10 +10,15 @@ import pytest
 from free_claude_code.core.json_types import is_wire_dict
 
 
+def cancel_pending[T](task: asyncio.Future[T], reason: object = None) -> None:
+    """Fail if the operation already finished before the test could cancel it."""
+    requested = task.cancel(reason)
+    assert requested, f"Expected pending work, got {task!r}"
+
+
 async def cancel_and_assert_cancelled[T](task: asyncio.Future[T]) -> None:
     """Check that pending work accepts cancellation and propagates it to the waiter."""
-    requested = task.cancel()
-    assert requested, f"Expected pending work, got {task!r}"
+    cancel_pending(task)
     with pytest.raises(asyncio.CancelledError):
         await task
 

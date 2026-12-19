@@ -244,10 +244,7 @@ class TreeQueueProcessor:
         task = slot.task
         if task is None or task.done():
             return None
-        if reason is None:
-            task.cancel()
-        else:
-            task.cancel(reason)
+        _ = task.cancel(reason)
 
         if slot.runner_started:
             return CancelledTask(task=task, runner_started=True)

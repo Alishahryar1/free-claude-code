@@ -506,7 +506,7 @@ async def test_cancelled_consumer_closes_response_before_releasing_admission() -
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         transport = messages_transport(client, admission)
         stream = messages_stream(transport, Endpoint(), responses=True)
-        assert await anext(stream)
+        assert len((await anext(stream)).frames) > 0
         close = asyncio.create_task(maybe_await_aclose(stream))
         next_endpoint = Endpoint()
         next_stream = messages_stream(transport, next_endpoint, responses=True)
@@ -517,7 +517,7 @@ async def test_cancelled_consumer_closes_response_before_releasing_admission() -
         assert next_endpoint.refreshes == [False]
         gate.set()
         await close
-        assert await next_request
+        assert len((await next_request).frames) > 0
         await maybe_await_aclose(next_stream)
     assert first.closed and calls == 2
 

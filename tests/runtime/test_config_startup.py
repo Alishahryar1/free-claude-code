@@ -13,6 +13,7 @@ from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.assertions import cancel_pending
 from tests.runtime.application_support import runtime_settings
 
 
@@ -55,9 +56,9 @@ async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool) -
         try:
             await asyncio.wait_for(wait_for_worker(), 5)
             if cancel:
-                start.cancel()
+                cancel_pending(start)
                 await asyncio.sleep(0)
-                start.cancel()
+                cancel_pending(start)
             close = asyncio.create_task(runtime.close())
             await asyncio.sleep(0)
             await asyncio.sleep(0)
@@ -89,7 +90,7 @@ async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool) -
         finally:
             release.set()
             await asyncio.gather(
-                start, *([close] if close else []), return_exceptions=True
+                start, *([close] if close is not None else []), return_exceptions=True
             )
             await runtime.close()
             loop.set_exception_handler(previous_handler)

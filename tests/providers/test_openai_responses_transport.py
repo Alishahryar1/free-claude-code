@@ -30,6 +30,7 @@ from free_claude_code.providers.openai_chat.stream_output import (
     ResponsesChatStreamOutput,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.assertions import cancel_pending
 from tests.core.openai_responses.discovery_tools import AGENTS, SEARCH
 from tests.provider_calls import provider_call
 from tests.providers.responses_support import (
@@ -1478,7 +1479,7 @@ async def test_cancellation_closes_the_sdk_stream() -> None:
     )
     task = asyncio.create_task(_collect(responses_transport(client)))
     await asyncio.wait_for(body.entered.wait(), timeout=5)
-    task.cancel()
+    cancel_pending(task)
     try:
         with pytest.raises(asyncio.CancelledError):
             await task

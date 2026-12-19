@@ -339,7 +339,7 @@ async def test_sdk_body_lifetime(
                 assert "x" * 100 in output
             else:
                 async with asyncio.timeout(2):
-                    assert await anext(stream)
+                    assert len((await anext(stream)).frames) > 0
                 await stream.aclose()
                 await stream.aclose()
             assert body.close_count == 1
@@ -351,7 +351,7 @@ async def test_sdk_body_lifetime(
             assert fresh.status_code == 200
         finally:
             if task is not None and not task.done():
-                task.cancel()
+                _ = task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
             body.read_release.set()
             await stream.aclose()
@@ -390,7 +390,7 @@ async def test_cancelled_normalizer_construction_cleanup_releases_admission() ->
                 body.close_release.set()
                 if task is not None:
                     if not task.done():
-                        task.cancel()
+                        _ = task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
 
 
@@ -442,7 +442,7 @@ async def test_cancelled_retry_cleanup_releases_recovery_ownership(
         finally:
             failed_body.close_release.set()
             if task is not None:
-                task.cancel()
+                _ = task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
 

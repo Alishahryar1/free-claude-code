@@ -12,6 +12,7 @@ import pytest
 
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.runtime.folder_picker import NativeFolderPicker
+from tests.assertions import cancel_pending
 
 
 async def _retained_handle_probe(directory: str, cancel: bool) -> None:
@@ -60,7 +61,7 @@ async def _retained_handle_probe(directory: str, cancel: bool) -> None:
             while not ready.exists() or ready.read_text() == "":
                 await asyncio.sleep(0.01)
         if cancel:
-            request.cancel()
+            cancel_pending(request)
         done, _ = await asyncio.wait({request}, timeout=1)
         assert len(done) > 0, (
             "Picker is waiting for output handles retained by a descendant"
@@ -169,7 +170,7 @@ async def _exec_identity_probe(directory: str, after_exec: bool) -> None:
                         await asyncio.sleep(0.01)
                     assert int(exec_ready.read_text()) == child.process.pid
                 assert int(helper_ready.read_text()) == child.process.pid
-            request.cancel()
+            cancel_pending(request)
             done, _ = await asyncio.wait({request}, timeout=1)
             assert len(done) > 0, "Picker cancellation did not reap its owned process"
             with pytest.raises(asyncio.CancelledError):
@@ -321,11 +322,11 @@ async def test_two_clicks_and_disconnect_during_spawn_keep_one_owned_child(
     request = asyncio.create_task(picker.pick_folder(None))
     try:
         await child.started.wait()
-        request.cancel()
+        cancel_pending(request)
         with pytest.raises(ApplicationUnavailableError, match="already open"):
             await picker.pick_folder(None)
         assert not request.done()
-        request.cancel()
+        cancel_pending(request)
         child.return_spawn.set()
         with pytest.raises(asyncio.CancelledError):
             await request
@@ -366,7 +367,7 @@ async def test_interrupted_close_still_waits_for_child_cleanup(
     closing = asyncio.create_task(picker.close())
     # The explicit stop signal acknowledges that close has started.
     await picker._stop.wait()
-    closing.cancel()
+    cancel_pending(closing)
     child.return_spawn.set()
     with pytest.raises(asyncio.CancelledError):
         await closing

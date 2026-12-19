@@ -30,6 +30,7 @@ from tests.api.test_hidden_stream_retries import (
     partial_tool,
 )
 from tests.api.tool_streams import read_tools, stream_response
+from tests.assertions import cancel_pending
 from tests.providers.history_support import events_for, history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import object_payload
@@ -108,7 +109,7 @@ async def test_initial_text_reaches_http_without_another_upstream_event(
             assert len(bodies) == 1
         finally:
             body.release.set()
-            wait_visible.cancel()
+            _ = wait_visible.cancel()
             await asyncio.gather(wait_visible, return_exceptions=True)
             await asyncio.wait_for(serving, 2)
 
@@ -175,7 +176,7 @@ async def test_cutoff_continues_already_released_text(
         finally:
             first.release.set()
             if not serving.done():
-                serving.cancel()
+                _ = serving.cancel()
             await asyncio.gather(serving, return_exceptions=True)
         assert len(bodies) == 2
         assert bodies[1] != bodies[0]
@@ -271,7 +272,7 @@ async def test_cancellation_drains_the_read_before_closing_its_http_body(
                 await asyncio.wait_for(visible.wait(), 2)
             else:
                 assert not visible.is_set()
-            serving.cancel()
+            cancel_pending(serving)
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(serving, 2)
             assert body.cancelled
@@ -280,7 +281,7 @@ async def test_cancellation_drains_the_read_before_closing_its_http_body(
         finally:
             body.release.set()
             if not serving.done():
-                serving.cancel()
+                _ = serving.cancel()
             await asyncio.gather(serving, return_exceptions=True)
 
 

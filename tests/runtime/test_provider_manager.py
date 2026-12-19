@@ -19,7 +19,7 @@ from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 from tests.mock_calls import keyword_arguments, positional_arguments
 from tests.providers.support import bound_controller
 from tests.runtime.catalog_support import (
@@ -571,7 +571,7 @@ async def test_cancelled_final_lease_release_keeps_owned_cleanup_running() -> No
 
     release_task = asyncio.create_task(lease.release())
     await cleanup_started.wait()
-    release_task.cancel()
+    cancel_pending(release_task)
 
     with pytest.raises(asyncio.CancelledError):
         await release_task
@@ -737,7 +737,7 @@ async def test_cancelled_candidate_cleanup_remains_owned_until_shutdown() -> Non
         )
     )
     await cleanup_started.wait()
-    replace_task.cancel()
+    cancel_pending(replace_task)
 
     with pytest.raises(asyncio.CancelledError):
         await replace_task

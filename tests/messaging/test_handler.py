@@ -28,6 +28,7 @@ from free_claude_code.messaging.trees import (
 from free_claude_code.messaging.trees.transitions import CancellationEffect
 from free_claude_code.messaging.voice import VoiceCancellationResult
 from free_claude_code.messaging.workflow import MessagingWorkflow
+from tests.assertions import cancel_pending
 from tests.fixture_types import IncomingMessageFactory, MessagingStoreFactory
 from tests.messaging.doubles import (
     MockCliManager,
@@ -552,8 +553,8 @@ async def test_cancelled_reply_stop_finishes_after_voice_join_and_lock_wait(
             stop_task = asyncio.create_task(handler.stop_reply(_SCOPE, "voice"))
             await voice_returned.wait()
             await asyncio.sleep(0)
-            stop_task.cancel()
-            stop_task.cancel()
+            cancel_pending(stop_task)
+            cancel_pending(stop_task)
             await asyncio.sleep(0)
 
             assert not stop_task.done()
@@ -590,7 +591,7 @@ async def test_cancelled_reply_stop_preserves_later_operation_failure(
             stop_task = asyncio.create_task(handler.stop_reply(_SCOPE, "voice"))
             await voice_returned.wait()
             await asyncio.sleep(0)
-            stop_task.cancel()
+            cancel_pending(stop_task)
             await asyncio.sleep(0)
 
             assert not stop_task.done()
@@ -948,8 +949,8 @@ async def test_stop_all_persists_committed_transition_before_cli_shutdown(
         stop_task = asyncio.create_task(handler.stop_all_tasks())
         await shutdown_started.wait()
 
-        stop_task.cancel()
-        stop_task.cancel()
+        cancel_pending(stop_task)
+        cancel_pending(stop_task)
         await asyncio.sleep(0)
         assert not stop_task.done()
         release_shutdown.set()
@@ -1397,7 +1398,7 @@ async def test_stop_cancellation_preserves_partial_transcript(
     ) as fail_claim:
         task = asyncio.create_task(handler.node_runner.process_node(claim))
         await started.wait()
-        task.cancel(CancellationReason.STOP)
+        cancel_pending(task, CancellationReason.STOP)
         await task
 
     fail_claim.assert_awaited_once_with(
@@ -1617,7 +1618,7 @@ async def test_startup_notice_publication_propagates_cancellation(
     task = asyncio.create_task(handler.publish_startup_notice(_startup_notice()))
     await send_started.wait()
 
-    task.cancel()
+    cancel_pending(task)
 
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -1666,7 +1667,7 @@ async def test_startup_notice_cancellation_after_receipt_finishes_compensation(
             await finalizer_started.wait()
         finally:
             handler._state_lock.release()
-        task.cancel()
+        cancel_pending(task)
 
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -1975,7 +1976,7 @@ async def test_cancelled_global_clear_finishes_owned_transaction_before_propagat
     ):
         clear_task = asyncio.create_task(handler.clear_chat("telegram", root.chat_id))
         await id_read_started.wait()
-        clear_task.cancel()
+        cancel_pending(clear_task)
         await asyncio.sleep(0)
         assert not clear_task.done()
         release_id_read.set()
@@ -2298,9 +2299,9 @@ async def test_global_clear_invalidates_inflight_prompt_without_waiting_for_stat
     finally:
         release_status_send.set()
         if not prompt_task.done():
-            prompt_task.cancel()
+            _ = prompt_task.cancel()
         if not clear_task.done():
-            clear_task.cancel()
+            _ = clear_task.cancel()
 
 
 @pytest.mark.asyncio
@@ -2469,7 +2470,7 @@ async def test_cancelled_reply_clear_finishes_voice_only_owner_after_lock_wait(
             clear_task = asyncio.create_task(handler.clear_reply(_SCOPE, "voice"))
             await voice_returned.wait()
             await asyncio.sleep(0)
-            clear_task.cancel()
+            cancel_pending(clear_task)
             await asyncio.sleep(0)
 
             assert not clear_task.done()

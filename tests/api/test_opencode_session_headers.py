@@ -382,7 +382,7 @@ async def test_concurrent_conversations_keep_their_session_ids_during_retry(
                 result = await first
                 assert result.status_code == 200, result.text
             finally:
-                first.cancel()
+                _ = first.cancel()
                 await asyncio.gather(first, return_exceptions=True)
         assert attempts == ["conversation-a", "conversation-b", "conversation-a"]
         assert len(requests) == 3

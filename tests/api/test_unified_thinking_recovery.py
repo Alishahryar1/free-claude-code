@@ -203,7 +203,7 @@ async def test_matched_thinking_releases_answer_before_upstream_completes(
             assert len(bodies) == 2
         finally:
             gated.release.set()
-            wait_visible.cancel()
+            _ = wait_visible.cancel()
             await asyncio.gather(wait_visible, return_exceptions=True)
             await asyncio.wait_for(serving, 2)
 

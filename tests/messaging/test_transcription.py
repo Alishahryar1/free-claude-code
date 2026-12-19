@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from free_claude_code.messaging.transcription import TranscriptionService
+from tests.assertions import cancel_pending
 
 
 def _service(*, api_key: str = "") -> TranscriptionService:
@@ -216,7 +217,7 @@ async def test_cancelled_transcription_keeps_ownership_until_thread_exits(
         transcribe_task = asyncio.create_task(service.transcribe(audio_path))
         try:
             assert await asyncio.to_thread(started.wait, 2)
-            transcribe_task.cancel()
+            cancel_pending(transcribe_task)
             await asyncio.sleep(0)
             close_task = asyncio.create_task(service.close())
             await asyncio.sleep(0)

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from free_claude_code.providers.github_copilot import login
+from tests.assertions import cancel_pending
 
 
 class Pipe(asyncio.StreamReader):
@@ -69,7 +70,7 @@ async def test_cancel_during_spawn_drains_pipes_before_waiting_for_child(
     monkeypatch.setattr(login.asyncio, "create_subprocess_exec", spawn)
     task = asyncio.create_task(login.device_login(lambda _challenge: None))
     await spawned.wait()
-    task.cancel()
+    cancel_pending(task)
     return_child.set()
     await child.wait_entered.wait()
     try:

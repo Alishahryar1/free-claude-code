@@ -25,6 +25,7 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from tests.api.asgi_support import http_scope, json_error, serve_response
 from tests.assertions import (
     cancel_and_assert_cancelled,
+    cancel_pending,
     record_extra,
     require_exception_info,
 )
@@ -440,10 +441,10 @@ async def test_repeated_cancellation_waits_for_close_and_release_completion() ->
     closing = asyncio.create_task(response.aclose())
     await close_started.wait()
 
-    closing.cancel()
+    cancel_pending(closing)
     allow_close.set()
     await release_started.wait()
-    closing.cancel()
+    cancel_pending(closing)
     allow_release.set()
 
     with pytest.raises(asyncio.CancelledError):
@@ -483,9 +484,9 @@ async def test_repeated_pre_start_cancellation_waits_for_body_close() -> None:
     )
     await iteration_started.wait()
 
-    response_task.cancel()
+    cancel_pending(response_task)
     await close_started.wait()
-    response_task.cancel()
+    cancel_pending(response_task)
     allow_close.set()
 
     with pytest.raises(asyncio.CancelledError):
@@ -521,7 +522,7 @@ async def test_cancellation_during_pre_start_error_cleanup_waits_for_close() -> 
     )
     await close_started.wait()
 
-    response_task.cancel()
+    cancel_pending(response_task)
     allow_close.set()
 
     with pytest.raises(asyncio.CancelledError):

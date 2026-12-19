@@ -175,7 +175,7 @@ class BrowserAuthorization:
             return
         self._closed = True
         if not self._result.done():
-            self._result.cancel()
+            _ = self._result.cancel()
         await self._runner.cleanup()
 
 

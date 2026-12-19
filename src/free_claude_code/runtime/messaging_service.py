@@ -99,7 +99,7 @@ class MessagingService:
     def cancel_background_tasks(self) -> None:
         for task in self._startup_tasks:
             if not task.done():
-                task.cancel()
+                _ = task.cancel()
 
     async def wait_background_tasks(self) -> None:
         results = await asyncio.gather(

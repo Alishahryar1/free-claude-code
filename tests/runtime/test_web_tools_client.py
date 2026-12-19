@@ -136,7 +136,7 @@ async def test_search_cancellation_closes_client_and_open_response(
         assert body.closed is cancel_during_body
     finally:
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 
@@ -207,7 +207,7 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
         assert len(connectors) == 1 and connectors[0].closed
     finally:
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 

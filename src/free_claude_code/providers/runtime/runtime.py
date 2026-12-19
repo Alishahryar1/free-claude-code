@@ -132,7 +132,7 @@ class ProviderRuntime:
         creations = tuple(self._creations.values())
         for task in creations:
             if not task.done():
-                task.cancel()
+                _ = task.cancel()
         await asyncio.gather(*creations, return_exceptions=True)
         self._creations.clear()
         errors: list[Exception] = []

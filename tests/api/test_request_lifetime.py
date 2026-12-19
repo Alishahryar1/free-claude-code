@@ -30,6 +30,7 @@ from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
 from tests.api.asgi_support import http_scope
 from tests.api.support import create_test_app
+from tests.assertions import cancel_pending
 
 
 async def _unused_send(_message: Message) -> None:
@@ -362,10 +363,10 @@ async def test_outer_cancellation_drains_both_owned_tasks() -> None:
     await app_started.wait()
     await receive_started.wait()
 
-    request.cancel()
+    cancel_pending(request)
     await app_cleanup_started.wait()
     await receive_cleanup_started.wait()
-    request.cancel()
+    cancel_pending(request)
     allow_cleanup.set()
     with pytest.raises(asyncio.CancelledError):
         await request

@@ -23,7 +23,7 @@ from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.codex_catalog import CodexModelCatalogPublisher
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 from tests.runtime.catalog_support import CatalogProvider, finish_discovery
 from tests.web_tools_support import StubWebToolsClient
 
@@ -272,7 +272,7 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
     finally:
         release.set()
         if waiting is not None:
-            waiting.cancel()
+            _ = waiting.cancel()
             await asyncio.gather(waiting, return_exceptions=True)
         await lease.release()
         await manager.close()
@@ -289,7 +289,7 @@ async def test_cancellation_drains_the_actual_worker() -> None:
     task = asyncio.create_task(run_sync_owned(worker))
     try:
         await asyncio.to_thread(entered.wait)
-        task.cancel()
+        cancel_pending(task)
         await asyncio.sleep(0)
         assert not task.done()
     finally:
@@ -344,7 +344,7 @@ async def test_late_retired_discovery_cannot_replace_current_metadata() -> None:
         release.set()
         await asyncio.gather(waiting, return_exceptions=True)
         await old.release()
-        if new:
+        if new is not None:
             await new.release()
         await manager.close()
 
@@ -451,7 +451,7 @@ async def test_catalog_wait_follows_replacement(
             assert lease.model_info("nvidia_nim", "old") is not None
     finally:
         release.set()
-        waiting.cancel()
+        _ = waiting.cancel()
         await asyncio.gather(waiting, return_exceptions=True)
         if request is not None:
             await asyncio.gather(request, return_exceptions=True)
@@ -506,7 +506,7 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
         assert snapshot.cached_model_info("nvidia_nim", "one") is not None
     finally:
         release.set()
-        waiting.cancel()
+        _ = waiting.cancel()
         await asyncio.gather(waiting, return_exceptions=True)
         await manager.close()
     assert asyncio.all_tasks() <= existing_tasks

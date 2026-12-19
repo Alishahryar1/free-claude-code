@@ -352,7 +352,7 @@ class FakePlatform:
     async def close(self) -> None:
         for task in self._tasks:
             if not task.done():
-                task.cancel()
+                _ = task.cancel()
         if len(self._tasks) > 0:
             await asyncio.gather(*self._tasks, return_exceptions=True)
 

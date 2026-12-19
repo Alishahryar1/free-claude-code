@@ -108,7 +108,7 @@ class IntegrationService:
     def cancel_background_tasks(self) -> None:
         for update in self._updates().values():
             if update.task is not None and not update.task.done():
-                update.task.cancel()
+                _ = update.task.cancel()
 
     async def wait_background_tasks(self) -> None:
         tasks = tuple(

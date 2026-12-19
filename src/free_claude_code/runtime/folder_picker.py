@@ -121,7 +121,7 @@ class NativeFolderPicker:
                         with suppress(ProcessLookupError):
                             process.kill()
                     await exited
-                    stopped.cancel()
+                    _ = stopped.cancel()
                     await asyncio.gather(stopped, return_exceptions=True)
         except Exception as exc:
             raise _unavailable(exc) from exc

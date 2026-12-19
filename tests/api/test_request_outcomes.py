@@ -292,7 +292,7 @@ async def test_disconnect_logs_cancellation_after_cleanup(
                 await frames.put({"type": "http.disconnect"})
                 await task
         finally:
-            task.cancel()
+            _ = task.cancel()
             await asyncio.gather(task, return_exceptions=True)
     assert len(outcomes) == 1
     fields = outcomes[0]["extra"]

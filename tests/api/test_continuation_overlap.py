@@ -509,7 +509,7 @@ async def test_cancellation_drops_ambiguous_replay_and_closes_the_source() -> No
         assert states[0].prefix.text == "Hello "
         await cancel_and_assert_cancelled(reader)
     finally:
-        reader.cancel()
+        _ = reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)
         await response.aclose()
     assert closed == [True]

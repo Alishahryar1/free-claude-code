@@ -24,7 +24,7 @@ from free_claude_code.runtime.sqlite_database import (
     query_rows,
     required_column,
 )
-from tests.assertions import require_present
+from tests.assertions import cancel_pending, require_present
 from tests.fixture_types import DatabaseFactory
 
 
@@ -94,7 +94,7 @@ async def test_queued_writers_leave_workers_available_and_drain_on_close(
         # Let each accepted call register its admission task before the probes.
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        writers[-1].cancel()
+        cancel_pending(writers[-1])
         readers = [
             asyncio.create_task(
                 database.run(
@@ -293,7 +293,7 @@ async def test_startup_failure_disposes_connections_before_releasing_owner(
     try:
         assert await asyncio.to_thread(entered.wait, 3)
         if cancel:
-            starting.cancel()
+            cancel_pending(starting)
         competing = sqlite_database.SQLiteDatabase(database.path, tmp_path / "fcc.lock")
         with pytest.raises(sqlite3.OperationalError, match="another FCC"):
             await competing.start()

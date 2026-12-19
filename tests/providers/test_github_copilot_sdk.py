@@ -21,7 +21,7 @@ from free_claude_code.providers.github_copilot.types import (
     CopilotEgress,
     CopilotUnavailable,
 )
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 
 
 class MockCopilotClient:
@@ -300,7 +300,7 @@ async def test_cancelled_shutdown_drains_stop_before_cancellation(
     client.stop.side_effect = stop
     task = asyncio.create_task(runtime.close())
     await stopping.wait()
-    task.cancel()
+    cancel_pending(task)
     await asyncio.sleep(0)
     assert not task.done()
     release.set()
@@ -545,9 +545,9 @@ async def test_cancelled_start_drains_partial_runtime_before_returning(
     runtime = sdk.SdkRuntime()
     task = asyncio.create_task(runtime.start())
     await starting.wait()
-    task.cancel()
+    cancel_pending(task)
     await stopping.wait()
-    task.cancel()
+    cancel_pending(task)
     await asyncio.sleep(0)
     assert not task.done()
     release.set()
@@ -593,7 +593,7 @@ async def test_cancelled_session_close_waits_for_record_deletion(
     session = await runtime.session("model")
     task = asyncio.create_task(session.close())
     await deleting.wait()
-    task.cancel()
+    cancel_pending(task)
     await asyncio.sleep(0)
     assert not task.done()
     release.set()
@@ -810,9 +810,9 @@ async def test_cancelled_cli_version_probe_drains_process_under_repeated_cancell
     )
     task = asyncio.create_task(native_cli.verified_cli_path({}))
     await started.wait()
-    task.cancel()
+    cancel_pending(task)
     await reaping.wait()
-    task.cancel()
+    cancel_pending(task)
     await asyncio.sleep(0)
     assert not task.done()
     kill.assert_called_once()

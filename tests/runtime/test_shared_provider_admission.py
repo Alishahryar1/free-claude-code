@@ -15,6 +15,7 @@ from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from tests.assertions import cancel_pending
 from tests.providers.admission_support import http_status_error, open_generation_attempt
 from tests.runtime.test_provider_manager import RuntimeFactory
 
@@ -78,7 +79,7 @@ async def test_replacement_cannot_bypass_existing_protection(protection: str) ->
             assert not pending.done(), f"replacement bypassed {protection}"
     finally:
         if pending is not None:
-            pending.cancel()
+            _ = pending.cancel()
             outcomes = await asyncio.gather(pending, return_exceptions=True)
             if not isinstance(outcomes[0], BaseException):
                 await outcomes[0].aclose()
@@ -116,7 +117,7 @@ async def test_limits_publish_only_with_successful_settings(outcome: str) -> Non
     await entered.wait()
     assert not pending.done()
     if outcome == "cancel":
-        replacement.cancel()
+        cancel_pending(replacement)
     else:
         release.set()
     results = await asyncio.gather(replacement, return_exceptions=True)
@@ -127,7 +128,7 @@ async def test_limits_publish_only_with_successful_settings(outcome: str) -> Non
         assert isinstance(results[0], BaseException)
         await asyncio.sleep(0)
         assert not pending.done()
-        pending.cancel()
+        cancel_pending(pending)
         await asyncio.gather(pending, return_exceptions=True)
     await first.aclose()
     await manager.close()
@@ -207,7 +208,7 @@ async def test_old_lazy_construction_uses_current_limits_and_survives_retirement
         )
         await asyncio.sleep(0)
         assert not blocked.done()
-        blocked.cancel()
+        cancel_pending(blocked)
         await asyncio.gather(blocked, return_exceptions=True)
         await first.aclose()
         await second.aclose()

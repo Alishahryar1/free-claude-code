@@ -17,7 +17,7 @@ from free_claude_code.providers.credential_validation import CredentialCheck
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 from tests.runtime.application_support import (
     TrackingFactory,
     prepared_update,
@@ -64,7 +64,7 @@ async def test_integration_write_finishes_before_configuration_publication(
     try:
         assert await asyncio.to_thread(entered.wait, 5)
         if cancel_writer:
-            writer.cancel()
+            cancel_pending(writer)
         apply = asyncio.create_task(apply_config())
         await asyncio.wait_for(apply_started.wait(), 5)
         configuration.prepare.assert_awaited_once()
@@ -116,7 +116,7 @@ async def test_credential_validation_does_not_block_integrations(
         assert not apply.done()
         configuration.commit.assert_not_awaited()
     finally:
-        apply.cancel()
+        _ = apply.cancel()
         await asyncio.gather(apply, return_exceptions=True)
         await runtime.close()
 
@@ -168,8 +168,8 @@ async def test_awaitable_restart_callback_is_not_executed_under_apply_lock(
             callback.assert_called_once_with()
         finally:
             for task in callback_tasks:
-                task.cancel()
-            apply.cancel()
+                _ = task.cancel()
+            _ = apply.cancel()
             await asyncio.gather(apply, return_exceptions=True)
             await runtime.close()
 
@@ -209,9 +209,9 @@ async def test_cancelled_commit_settles_before_shutdown(
     ):
         apply = asyncio.create_task(runtime.apply_admin_config({}))
         await asyncio.wait_for(entered.wait(), 5)
-        apply.cancel()
+        cancel_pending(apply)
         await asyncio.sleep(0)
-        apply.cancel()
+        cancel_pending(apply)
         close = asyncio.create_task(runtime.close())
         await asyncio.sleep(0)
         assert not apply.done()
@@ -263,7 +263,7 @@ async def test_cancellation_at_finalization_handoff_prevents_persistence(
         if previous_cancellation:
             caller = asyncio.current_task()
             assert caller is not None
-            caller.cancel()
+            cancel_pending(caller)
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.sleep(0)
         return await runtime.apply_admin_config(updates)
@@ -300,7 +300,7 @@ async def test_cancellation_at_finalization_handoff_prevents_persistence(
                 assert manager.current_generation_id == (1 if restart_required else 2)
                 assert restart.call_count == int(restart_required)
         finally:
-            apply.cancel()
+            _ = apply.cancel()
             await asyncio.gather(apply, return_exceptions=True)
             await runtime.close()
 
@@ -381,7 +381,7 @@ async def test_worker_commit_retains_ownership_against_queued_apply(
         second = None
         try:
             await asyncio.wait_for(wait_for_commit(), 5)
-            first.cancel()
+            cancel_pending(first)
             second = asyncio.create_task(
                 runtime.apply_admin_config({"LOG_LEVEL": "ERROR"})
             )
@@ -391,7 +391,7 @@ async def test_worker_commit_retains_ownership_against_queued_apply(
             assert writes == []
             if shutdown:
                 runtime.begin_shutdown()
-            first.cancel()
+            cancel_pending(first)
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(first, 5)

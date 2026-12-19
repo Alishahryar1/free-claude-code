@@ -65,5 +65,5 @@ async def test_admin_storage_wait_allows_health_and_authenticated_requests(
             await asyncio.wait_for(observer, 5)
         finally:
             release.set()
-            observer.cancel()
+            _ = observer.cancel()
             worker_limiter.total_tokens = original_tokens

@@ -77,7 +77,7 @@ async def device_login(on_challenge: Callable[[DeviceChallenge], None]) -> None:
         # Cancellation can arrive before normal readers are installed, or cancel
         # their gather. Pipe transports must finish before process.wait can settle.
         for reader in readers:
-            reader.cancel()
+            _ = reader.cancel()
         await asyncio.gather(*readers, return_exceptions=True)
 
         async def discard(stream: asyncio.StreamReader) -> None:

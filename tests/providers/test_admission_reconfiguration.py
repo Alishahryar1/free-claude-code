@@ -17,6 +17,7 @@ from free_claude_code.providers.admission import (
 )
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
+from tests.assertions import cancel_pending
 
 
 async def admit(controller: ProviderAdmissionController) -> ProviderAttempt:
@@ -75,7 +76,7 @@ async def test_waiting_for_concurrency_does_not_spend_rate_capacity(
     clock.now = 11
     pending = asyncio.create_task(admit(controller))
     await asyncio.sleep(0)
-    pending.cancel()
+    cancel_pending(pending)
     await asyncio.gather(pending, return_exceptions=True)
     await first.aclose()
     await asyncio.wait_for(completed(controller), 1)
@@ -97,7 +98,7 @@ async def test_rate_count_increase_wakes_waiter_without_clearing_history() -> No
     blocked = asyncio.create_task(admit(controller))
     await asyncio.sleep(0)
     assert not blocked.done()
-    blocked.cancel()
+    cancel_pending(blocked)
     await asyncio.gather(blocked, return_exceptions=True)
 
 

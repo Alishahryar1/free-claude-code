@@ -21,6 +21,7 @@ from free_claude_code.messaging.trees.transitions import (
     MessageSubtreeRemovalResult,
     NodeClaim,
 )
+from tests.assertions import cancel_pending
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
@@ -413,7 +414,7 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
     await runner_cancelled.wait()
 
     try:
-        clear_task.cancel()
+        cancel_pending(clear_task)
         cancellation_checkpoint = asyncio.Event()
         asyncio.get_running_loop().call_soon(cancellation_checkpoint.set)
         await cancellation_checkpoint.wait()
@@ -428,7 +429,7 @@ async def test_clear_all_returns_committed_result_after_caller_cancellation() ->
     finally:
         release_cleanup.set()
         if not clear_task.done():
-            clear_task.cancel()
+            _ = clear_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await clear_task
         await _wait_for_no_tasks(manager)

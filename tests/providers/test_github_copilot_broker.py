@@ -15,7 +15,7 @@ from free_claude_code.providers.github_copilot.types import (
     CopilotUnavailable,
 )
 from free_claude_code.providers.history_replay import replay_origin
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 from tests.providers.copilot_support import FakeRuntime, model
 
 
@@ -133,7 +133,7 @@ async def test_cancelled_close_waits_for_active_lease_and_released_lease_is_unus
     async with broker.lease("model") as lease:
         task = asyncio.create_task(broker.close())
         await asyncio.sleep(0)
-        task.cancel()
+        cancel_pending(task)
         await asyncio.sleep(0)
         assert not task.done() and runtime.close_calls == 0
     with pytest.raises(asyncio.CancelledError):

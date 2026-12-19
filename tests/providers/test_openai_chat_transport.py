@@ -212,5 +212,5 @@ async def test_cancelled_turn_closes_its_stream_and_releases_admission(
             async with asyncio.timeout(2):
                 assert "hello" in await consume_chat(transport, wire)
         finally:
-            task.cancel()
+            _ = task.cancel()
             await asyncio.gather(task, return_exceptions=True)

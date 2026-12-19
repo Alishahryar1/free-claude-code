@@ -25,7 +25,7 @@ from free_claude_code.application.code_sessions.models import (
 from free_claude_code.runtime import code_sessions_sqlite as code_store_module
 from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
 from free_claude_code.runtime.sqlite_database import SQLiteDatabase, query_rows
-from tests.assertions import require_present
+from tests.assertions import cancel_pending, require_present
 from tests.fixture_types import DatabaseFactory
 
 
@@ -97,7 +97,7 @@ async def test_cancelled_initialization_drains_thread_before_releasing_owner_loc
     store = SQLiteCodeStore(GatedDatabase(tmp_path / "code.db", tmp_path / "code.lock"))
     starting = asyncio.create_task(store.start())
     await asyncio.to_thread(entered.wait, 3)
-    starting.cancel()
+    cancel_pending(starting)
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await starting
@@ -362,7 +362,7 @@ async def test_cancelled_code_write_delivers_outcome_before_database_close(
     closing_task = None
     try:
         assert await asyncio.to_thread(entered.wait, 3)
-        writing.cancel()
+        cancel_pending(writing)
         closing_task = asyncio.create_task(close_database())
         await asyncio.wait_for(closing_started.wait(), 3)
         assert not closing_task.done()

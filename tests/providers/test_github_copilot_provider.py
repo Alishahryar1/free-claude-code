@@ -52,6 +52,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatTransport
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
+from tests.assertions import cancel_pending
 from tests.provider_calls import provider_call
 from tests.providers.copilot_support import FakeRuntime, FakeSession
 from tests.providers.messages_support import messages_events, messages_sse
@@ -732,7 +733,7 @@ async def test_cancelled_inference_keeps_sdk_lease_until_http_response_closes(
             await asyncio.sleep(0)
         wire = harness.wires[0]
         await wire.read_entered.wait()
-        operation.cancel()
+        cancel_pending(operation)
         await wire.close_entered.wait()
         disconnect = asyncio.create_task(harness.auth.disconnect())
         cleanup = asyncio.create_task(harness.provider.cleanup())
@@ -819,9 +820,9 @@ async def test_repeated_cancellation_drains_physical_response_before_account_rel
             await asyncio.sleep(0)
         wire = harness.wires[0]
         await wire.read_entered.wait()
-        operation.cancel()
+        cancel_pending(operation)
         await wire.close_entered.wait()
-        operation.cancel()
+        cancel_pending(operation)
         disconnect = asyncio.create_task(harness.auth.disconnect())
         for _ in range(8):
             await asyncio.sleep(0)

@@ -169,7 +169,7 @@ class CodeService:
     async def _close(self) -> None:
         if self._start_task is not None:
             if not self._start_task.done():
-                self._start_task.cancel()
+                _ = self._start_task.cancel()
             await asyncio.gather(self._start_task, return_exceptions=True)
         if len(self._commands) > 0:
             await asyncio.gather(*tuple(self._commands), return_exceptions=True)

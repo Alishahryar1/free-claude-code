@@ -77,7 +77,7 @@ class FolderPickerControl:
             await asyncio.wait((result, stopped), return_when=asyncio.FIRST_COMPLETED)
             return None if stop.is_set() else result.result()
         finally:
-            stopped.cancel()
+            _ = stopped.cancel()
             await asyncio.gather(stopped, return_exceptions=True)
             closed.set()
 

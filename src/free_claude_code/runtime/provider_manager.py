@@ -157,7 +157,7 @@ class ProviderGenerationLease:
             try:
                 provider = await self._wait.wait(waiting)
             finally:
-                waiting.cancel()
+                _ = waiting.cancel()
                 await asyncio.gather(waiting, return_exceptions=True)
         if provider_id not in self._model_infos:
             self._model_infos[provider_id] = {
@@ -511,8 +511,8 @@ class ProviderRuntimeManager:
                 await wait.wait(task)
         finally:
             # These waits belong to the caller; discovery belongs to its generation.
-            settled.cancel()
-            replaced.cancel()
+            _ = settled.cancel()
+            _ = replaced.cancel()
             await asyncio.gather(settled, replaced, return_exceptions=True)
 
     async def wait_for_catalog_file(self, wait: InitializationWait) -> tuple[int, int]:
@@ -583,7 +583,7 @@ class ProviderRuntimeManager:
             )
             task = generation.catalog_tasks.pop(provider_id, None)
             if task is not None and not task.done():
-                task.cancel()
+                _ = task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
             generation.initialized.discard(provider_id)
             generation.cache.remove_provider(provider_id)
@@ -714,9 +714,9 @@ class ProviderRuntimeManager:
         self._closing = True
         for generation in (self._current, *self._retired.values()):
             if generation.refresh_task is not None:
-                generation.refresh_task.cancel()
+                _ = generation.refresh_task.cancel()
             for task in generation.catalog_tasks.values():
-                task.cancel()
+                _ = task.cancel()
 
     async def _cancel_generation_work(self, generation: _ProviderGeneration) -> None:
         tasks = [*generation.catalog_tasks.values()]
@@ -724,7 +724,7 @@ class ProviderRuntimeManager:
             tasks.append(generation.refresh_task)
         for task in tasks:
             if not task.done():
-                task.cancel()
+                _ = task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def close(self) -> None:
@@ -745,7 +745,7 @@ class ProviderRuntimeManager:
             if self._publication_task is not None:
                 await asyncio.gather(self._publication_task, return_exceptions=True)
             if self._encoder_task is not None:
-                self._encoder_task.cancel()
+                _ = self._encoder_task.cancel()
                 await asyncio.gather(self._encoder_task, return_exceptions=True)
             await asyncio.gather(*(g.drained.wait() for g in generations))
             generation_results = await asyncio.gather(

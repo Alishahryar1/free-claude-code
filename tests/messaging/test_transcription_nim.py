@@ -13,6 +13,7 @@ from free_claude_code.providers.nvidia_nim.voice import (
     _NIM_ASR_MODEL_MAP,
     NvidiaNimTranscriber,
 )
+from tests.assertions import cancel_pending
 
 _RECOGNITION_CONFIG = object()
 
@@ -223,7 +224,7 @@ async def test_cancelled_nim_transcription_keeps_key_until_thread_exits(
         transcribe_task = asyncio.create_task(transcriber.transcribe(wav))
         try:
             assert await asyncio.to_thread(started.wait, 2)
-            transcribe_task.cancel()
+            cancel_pending(transcribe_task)
             await asyncio.sleep(0)
             close_task = asyncio.create_task(transcriber.close())
             await asyncio.sleep(0)

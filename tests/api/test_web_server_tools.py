@@ -75,7 +75,7 @@ from tests.api.search_support import (
     automatic_search_service,
     provider_text_events,
 )
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 from tests.mock_calls import positional_arguments
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.web_tools_support import StubWebToolsClient
@@ -1420,7 +1420,7 @@ async def test_automatic_web_search_bounds_parallel_local_searches(
         assert len(started) == 5
     finally:
         release.set()
-        pending.cancel()
+        _ = pending.cancel()
         await asyncio.gather(pending, return_exceptions=True)
 
 
@@ -1459,7 +1459,7 @@ async def test_automatic_web_search_cancellation_stops_parallel_searches(
         assert cancelled == {"selected", "extra-0"}
         assert provider.close_count == 1
     finally:
-        drain.cancel()
+        _ = drain.cancel()
         await asyncio.gather(drain, return_exceptions=True)
 
 
@@ -1733,7 +1733,7 @@ async def test_automatic_web_search_cancellation_closes_provider_stream() -> Non
     )
     await provider.started.wait()
 
-    task.cancel()
+    cancel_pending(task)
 
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -2531,7 +2531,7 @@ async def test_automatic_selection_stays_private_until_provider_finishes() -> No
     finally:
         release.set()
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 
@@ -2583,7 +2583,7 @@ async def test_local_tool_start_precedes_outbound_and_cancellation_closes_operat
         assert closed.is_set()
     finally:
         if pending is not None and not pending.done():
-            pending.cancel()
+            _ = pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
         await body.aclose()
 

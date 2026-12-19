@@ -61,7 +61,7 @@ async def test_models_and_credentials_share_capacity_and_limit_updates(
         await second_attempt.accept()
     finally:
         if pending is not None:
-            pending.cancel()
+            _ = pending.cancel()
             outcomes = await asyncio.gather(pending, return_exceptions=True)
             if not isinstance(outcomes[0], BaseException):
                 await outcomes[0].aclose()
@@ -156,7 +156,7 @@ async def test_recovery_follows_credentials_across_key_reorder_and_replacement(
         await healthy_attempt.accept()
     finally:
         if pending is not None:
-            pending.cancel()
+            _ = pending.cancel()
             outcomes = await asyncio.gather(pending, return_exceptions=True)
             if not isinstance(outcomes[0], BaseException):
                 await outcomes[0].aclose()

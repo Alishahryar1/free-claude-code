@@ -242,7 +242,7 @@ class DiscordRuntime:
                 await self._start_task
                 raise RuntimeError("Discord client stopped unexpectedly")
         finally:
-            ready_task.cancel()
+            _ = ready_task.cancel()
             await asyncio.gather(ready_task, return_exceptions=True)
 
         logger.info("Discord platform started")
@@ -302,7 +302,7 @@ class DiscordRuntime:
         if task is None:
             return
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
         try:
             await asyncio.gather(task, return_exceptions=True)
         finally:

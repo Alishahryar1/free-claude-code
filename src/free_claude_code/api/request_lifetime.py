@@ -111,7 +111,7 @@ async def _cancel_and_wait(
 ) -> tuple[BaseException | None, ...]:
     for task in tasks:
         if not task.done():
-            task.cancel()
+            _ = task.cancel()
 
     outcomes: list[BaseException | None] = []
     for task in tasks:

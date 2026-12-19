@@ -562,7 +562,7 @@ class OpenAIAuthManager:
         browser: BrowserAuthorization | None,
     ) -> None:
         if task is not None and not task.done():
-            task.cancel()
+            _ = task.cancel()
         if task is not None:
             await asyncio.gather(task, return_exceptions=True)
         if browser is not None:

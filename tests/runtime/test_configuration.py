@@ -208,4 +208,4 @@ async def test_storage_work_does_not_block_event_loop(operation: str) -> None:
         await asyncio.wait_for(observer, 5)
     finally:
         release.set()
-        observer.cancel()
+        _ = observer.cancel()

@@ -280,7 +280,7 @@ async def test_cancellation_during_heartbeats_closes_and_releases(egress: str) -
                 )
             await attempt.aclose()
         finally:
-            task.cancel()
+            _ = task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
 

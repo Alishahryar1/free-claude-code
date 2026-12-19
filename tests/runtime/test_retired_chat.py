@@ -305,7 +305,9 @@ async def test_startup_cancellation_waits_for_cleanup_and_lock_release(
         assert not probe.acquire()
     finally:
         release.set()
-        await asyncio.gather(*([shutdown] if shutdown else []), return_exceptions=True)
+        await asyncio.gather(
+            *([shutdown] if shutdown is not None else []), return_exceptions=True
+        )
         probe.release()
         await runtime.close()
     assert shutdown is not None and shutdown.result() is True

@@ -32,7 +32,11 @@ from free_claude_code.runtime.codex_app_server import (
     CodexAppServer,
     CodexHarnessFactory,
 )
-from tests.assertions import cancel_and_assert_cancelled, require_present
+from tests.assertions import (
+    cancel_and_assert_cancelled,
+    cancel_pending,
+    require_present,
+)
 from tests.code_sessions_support import FakeHarness, FakeSelection
 from tests.fixture_types import DatabaseFactory, ProgressChanges
 from tests.wire_payload import array_payload, decode_object, object_payload
@@ -197,13 +201,13 @@ async def test_factory_initialization_failure_reaps_before_catalog_cleanup(
     try:
         await asyncio.wait_for(initialized.wait(), 3)
         if failure == "cancel":
-            opening.cancel()
+            cancel_pending(opening)
         error = asyncio.CancelledError if failure == "cancel" else CodeConflictError
         with pytest.raises(error):
             await asyncio.wait_for(opening, 8)
     finally:
         if not opening.done():
-            opening.cancel()
+            _ = opening.cancel()
         await asyncio.gather(opening, return_exceptions=True)
     assert require_present(factory_peer.process).returncode == 0
     assert json.loads((tmp_path / "catalog-at-exit.json").read_text())["models"]
@@ -325,7 +329,7 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
     finally:
         for release in releases:
             release.touch()
-        observing.cancel()
+        _ = observing.cancel()
         await asyncio.gather(observing, return_exceptions=True)
         await service.close()
         await store.database.close()

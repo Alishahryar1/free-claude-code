@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from free_claude_code.core.async_rwlock import AsyncReadWriteLock
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 
 
 @pytest.mark.asyncio
@@ -119,9 +119,9 @@ async def test_repeated_cancellation_drains_contended_release(mode: str) -> None
     await entered.wait()
     # Hold admission bookkeeping so releasing access must await cleanup.
     async with lock._condition:
-        task.cancel()
+        cancel_pending(task)
         await asyncio.sleep(0)
-        task.cancel()
+        cancel_pending(task)
         await asyncio.sleep(0)
         assert not task.done()
     with pytest.raises(asyncio.CancelledError):

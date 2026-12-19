@@ -9,7 +9,7 @@ import pytest_asyncio
 
 from free_claude_code.messaging.delivery_failures import PlatformRateLimited
 from free_claude_code.messaging.limiter import MessagingRateLimiter
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 
 
 class _Limiters:
@@ -352,13 +352,13 @@ class TestMessagingRateLimiter:
         worker_task = limiter._worker_task
         assert worker_task is not None
         await asyncio.sleep(0)
-        worker_task.cancel()
+        cancel_pending(worker_task)
         await asyncio.gather(worker_task, return_exceptions=True)
         limiter._worker_task = asyncio.create_task(cancellation_resistant_worker())
         shutdown_task = asyncio.create_task(limiter.shutdown(timeout=1.0))
         await asyncio.sleep(0)
 
-        shutdown_task.cancel()
+        cancel_pending(shutdown_task)
         release.set()
 
         with pytest.raises(asyncio.CancelledError):

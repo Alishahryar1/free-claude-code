@@ -154,7 +154,7 @@ class PendingVoiceRegistry:
                 and (current.cancelling() > cancelling_before or not task.done())
             )
             if caller_cancelled:
-                task.cancel()
+                _ = task.cancel()
                 child_error: BaseException | None = None
                 try:
                     await self._drain((task,))
@@ -244,7 +244,7 @@ class PendingVoiceRegistry:
                 task for entry in entries if (task := entry.handoff_task) is not None
             )
             for task in tasks:
-                task.cancel()
+                _ = task.cancel()
             cancellation = await self._drain(tasks)
             if cancellation is not None:
                 raise cancellation
@@ -286,7 +286,7 @@ class PendingVoiceRegistry:
     ) -> asyncio.CancelledError | None:
         if task is None or task is asyncio.current_task():
             return None
-        task.cancel()
+        _ = task.cancel()
         return await PendingVoiceRegistry._drain((task,))
 
     @staticmethod

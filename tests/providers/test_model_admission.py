@@ -96,7 +96,7 @@ async def test_parallel_model_probes_do_not_resolve_each_others_waiters(
         await follower.aclose()
     finally:
         await probe.aclose()
-        waiting.cancel()
+        _ = waiting.cancel()
         results = await asyncio.gather(waiting, return_exceptions=True)
         if not isinstance(results[0], BaseException):
             await results[0].aclose()
@@ -121,7 +121,7 @@ async def test_another_models_recovery_does_not_invalidate_queued_capacity_permi
         await second.aclose()
     finally:
         await first.aclose()
-        queued.cancel()
+        _ = queued.cancel()
         results = await asyncio.gather(queued, return_exceptions=True)
         if not isinstance(results[0], BaseException):
             await results[0].aclose()

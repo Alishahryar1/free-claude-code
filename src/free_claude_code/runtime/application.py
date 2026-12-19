@@ -83,7 +83,7 @@ async def _await_owned_task[T](
             if cancellation is None:
                 cancellation = exc
                 if cancel_on_interrupt is not None and cancel_on_interrupt():
-                    task.cancel()
+                    _ = task.cancel()
     try:
         result = task.result()
     except BaseException as exc:
@@ -250,7 +250,7 @@ class ApplicationRuntime:
             self._messaging.cancel_background_tasks()
             for task in self._startup_tasks:
                 if not task.done():
-                    task.cancel()
+                    _ = task.cancel()
             await self._integrations.wait_background_tasks()
             await self._messaging.wait_background_tasks()
             results = await asyncio.gather(*self._startup_tasks, return_exceptions=True)

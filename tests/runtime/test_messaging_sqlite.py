@@ -25,7 +25,7 @@ from free_claude_code.runtime.sqlite_database import (
     query_rows,
     required_column,
 )
-from tests.assertions import require_present
+from tests.assertions import cancel_pending, require_present
 from tests.messaging.doubles import MockCliManager, MockPlatform
 from tests.wire_payload import object_payload
 
@@ -802,7 +802,7 @@ async def test_cancellation_during_commit_preserves_memory_and_database_agreemen
         admission = asyncio.create_task(manager.admit(incoming("new"), "status-new"))
         try:
             assert await asyncio.to_thread(entered.wait, 3)
-            admission.cancel()
+            cancel_pending(admission)
         finally:
             release.set()
         decision = await admission

@@ -14,6 +14,7 @@ from free_claude_code.harnesses import claude_integration as claude
 from free_claude_code.harnesses import claude_onboarding
 from free_claude_code.harnesses import vscode_chat_integration as vscode
 from free_claude_code.runtime.application import ApplicationRuntime
+from tests.assertions import cancel_pending
 from tests.runtime.catalog_support import finish_discovery
 from tests.runtime.test_integration_startup import runtime as runtime
 from tests.wire_payload import object_payload
@@ -142,9 +143,9 @@ async def test_cancelled_reader_drains_before_writer_enters(
     writer = None
     try:
         await asyncio.wait_for(entered.wait(), 5)
-        reader.cancel()
+        cancel_pending(reader)
         await asyncio.sleep(0)
-        reader.cancel()
+        cancel_pending(reader)
         writer = asyncio.create_task(runtime.integrations.connect_vscode_chat())
         await finish_discovery(runtime.provider_manager)
         await asyncio.sleep(0)
@@ -161,7 +162,7 @@ async def test_cancelled_reader_drains_before_writer_enters(
     finally:
         release.set()
         await asyncio.gather(
-            reader, *([writer] if writer else []), return_exceptions=True
+            reader, *([writer] if writer is not None else []), return_exceptions=True
         )
         await runtime.close()
 
@@ -198,7 +199,7 @@ async def test_status_cannot_observe_partial_multifile_write(
     finally:
         release.set()
         await asyncio.gather(
-            writer, *([reader] if reader else []), return_exceptions=True
+            writer, *([reader] if reader is not None else []), return_exceptions=True
         )
         await runtime.close()
 
@@ -254,8 +255,8 @@ async def test_connect_and_onboarding_share_write_ownership(
         release.set()
         await asyncio.gather(
             writer,
-            *([second] if second else []),
-            *([reader] if reader else []),
+            *([second] if second is not None else []),
+            *([reader] if reader is not None else []),
             return_exceptions=True,
         )
         await runtime.close()
@@ -279,7 +280,7 @@ async def test_cancelled_onboarding_write_is_drained_before_shutdown(
     close = None
     try:
         await asyncio.wait_for(entered.wait(), 5)
-        writer.cancel()
+        cancel_pending(writer)
         close = asyncio.create_task(runtime.close())
         await asyncio.sleep(0)
         assert not writer.done() and not close.done()
@@ -296,7 +297,7 @@ async def test_cancelled_onboarding_write_is_drained_before_shutdown(
     finally:
         release.set()
         await asyncio.gather(
-            writer, *([close] if close else []), return_exceptions=True
+            writer, *([close] if close is not None else []), return_exceptions=True
         )
         await runtime.close()
 

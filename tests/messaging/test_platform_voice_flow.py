@@ -18,7 +18,7 @@ from free_claude_code.messaging.trees import QueueDecision
 from free_claude_code.messaging.trees.runtime import MessageTree
 from free_claude_code.messaging.voice import PendingVoiceClaim, Transcriber
 from free_claude_code.messaging.workflow import MessagingWorkflow
-from tests.assertions import cancel_and_assert_cancelled
+from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 from tests.fixture_types import IncomingMessageFactory
 from tests.messaging.doubles import MockCliManager, MockMessagingStore, MockPlatform
 
@@ -637,7 +637,7 @@ async def test_voice_flow_caller_cancellation_drains_handoff_child() -> None:
         )
     )
     await asyncio.wait_for(handler_started.wait(), timeout=1)
-    handle_task.cancel()
+    cancel_pending(handle_task)
     await asyncio.wait_for(handler_cancelled.wait(), timeout=1)
 
     assert not handle_task.done()
@@ -680,7 +680,7 @@ async def test_voice_flow_task_cancellation_waits_then_cleans_pending_state() ->
     )
 
     await started.wait()
-    handle_task.cancel()
+    cancel_pending(handle_task)
     await cancellation_received.wait()
 
     assert not handle_task.done()
@@ -730,9 +730,9 @@ async def test_voice_flow_repeated_cancellation_cannot_interrupt_cleanup(
     )
 
     await asyncio.wait_for(transcription_started.wait(), timeout=1)
-    handle_task.cancel("first cancellation")
+    cancel_pending(handle_task, "first cancellation")
     await asyncio.wait_for(cleanup_started.wait(), timeout=1)
-    handle_task.cancel("second cancellation")
+    cancel_pending(handle_task, "second cancellation")
     await asyncio.sleep(0)
 
     assert not handle_task.done()

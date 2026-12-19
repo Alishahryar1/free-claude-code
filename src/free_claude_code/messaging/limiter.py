@@ -94,7 +94,7 @@ class MessagingRateLimiter:
                     except asyncio.CancelledError:
                         for f in futures:
                             if not f.done():
-                                f.cancel()
+                                _ = f.cancel()
                         worker = asyncio.current_task()
                         if self._shutdown.is_set() or (
                             worker is not None and worker.cancelling()
@@ -131,7 +131,7 @@ class MessagingRateLimiter:
             except asyncio.CancelledError:
                 for future in self._active_futures:
                     if not future.done():
-                        future.cancel()
+                        _ = future.cancel()
                 self._active_futures = []
                 if self._shutdown.is_set():
                     break
@@ -164,17 +164,17 @@ class MessagingRateLimiter:
             self._queue_map.clear()
             for future in queued_futures:
                 if not future.done():
-                    future.cancel()
+                    _ = future.cancel()
             for future in self._active_futures:
                 if not future.done():
-                    future.cancel()
+                    _ = future.cancel()
             self._condition.notify_all()
 
         cancellation: asyncio.CancelledError | None = None
         timeout_error: TimeoutError | None = None
         task = self._worker_task
         if task is not None and not task.done():
-            task.cancel()
+            _ = task.cancel()
             try:
                 drain = asyncio.gather(task, return_exceptions=True)
                 if timeout is None:
@@ -190,7 +190,7 @@ class MessagingRateLimiter:
 
         background_tasks = tuple(self._background_tasks)
         for background_task in background_tasks:
-            background_task.cancel()
+            _ = background_task.cancel()
         if len(background_tasks) > 0:
             try:
                 await asyncio.gather(*background_tasks, return_exceptions=True)
@@ -260,7 +260,7 @@ class MessagingRateLimiter:
         try:
             await self._enqueue_internal(func, future, dedup_key)
         except BaseException:
-            future.cancel()
+            _ = future.cancel()
             raise
         return await future
 
