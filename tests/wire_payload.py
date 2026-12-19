@@ -35,6 +35,13 @@ def decode_object(data: str | bytes | bytearray) -> JsonObject:
     return object_payload(load_json_value(data))
 
 
+def decode_event(frame: str) -> tuple[str, JsonObject]:
+    event, data = frame.rstrip("\r\n").split("\n")
+    assert event.startswith("event: ")
+    assert data.startswith("data: ")
+    return event.removeprefix("event: "), decode_object(data.removeprefix("data: "))
+
+
 def array_payload[T](value: JsonTree[T]) -> list[JsonTree[T]]:
     assert isinstance(value, list), f"Expected a JSON array, got {type(value).__name__}"
     return value

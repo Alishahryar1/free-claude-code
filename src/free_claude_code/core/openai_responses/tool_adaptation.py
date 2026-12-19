@@ -51,6 +51,12 @@ class _DefinitionEdit:
     namespace: str | None
     scope: str | None
 
+    def matching_fields(self, incoming: JsonObject) -> int:
+        return sum(
+            key in incoming and incoming[key] == value
+            for key, value in self.adapted.items()
+        )
+
 
 class ResponsesToolAdapter:
     """Prepare one request and retain only the information needed to undo edits."""
@@ -542,10 +548,7 @@ class ResponsesToolAdapter:
                         incoming = tool
                         edit = max(
                             edits,
-                            key=lambda edit: sum(
-                                key in incoming and incoming[key] == value
-                                for key, value in edit.adapted.items()
-                            ),
+                            key=lambda candidate: candidate.matching_fields(incoming),
                         )
                         tool = dict(tool)
                         for key in edit.original.keys() | edit.adapted.keys():

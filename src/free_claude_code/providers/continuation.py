@@ -43,7 +43,7 @@ class SourceRecoveryState:
         previous: SourceRecoveryState | None = None,
     ) -> None:
         self._execution = execution
-        self._prior_unsafe_reason = (
+        self._prior_unsafe_reason: str | None = (
             previous._attempt_unsafe_reason or previous._prior_unsafe_reason
             if previous is not None
             else None
