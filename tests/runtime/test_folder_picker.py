@@ -154,7 +154,8 @@ async def _exec_identity_probe(directory: str, after_exec: bool) -> None:
         f"pathlib.Path({str(helper_ready)!r}).write_text(str(os.getpid()))\n"
         f"while not pathlib.Path({str(proceed)!r}).exists(): time.sleep(0.01)\n"
         f"native.shutil.which = lambda _: {str(command)!r}\n"
-        "native._linux(None)\n"
+        "native.sys.platform = 'linux'\n"
+        "raise SystemExit(native.main())\n"
     )
     picker = NativeFolderPicker()
     with pytest.MonkeyPatch.context() as patcher:
@@ -207,18 +208,26 @@ def test_posix_exec_preserves_owned_pid_and_cancellation(
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def dialog_selection(path: str | None) -> DialogProcess:
+    if sys.platform.startswith("linux") and path is None:
+        script = "import sys; sys.exit(1)"
+    else:
+        output = (
+            json.dumps({"path": path})
+            if sys.platform == "win32"
+            else (path if path is not None else "")
+        )
+        script = f"print({output!r})"
+    return DialogProcess(script)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_selection_and_cancellation_return_after_child_exit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cancelled: bool
 ) -> None:
     path = None if cancelled else str(tmp_path / "project café with spaces")
-    if sys.platform.startswith("linux") and cancelled:
-        script = "import sys; sys.exit(1)"
-    else:
-        output = json.dumps({"path": path}) if sys.platform == "win32" else path or ""
-        script = f"print({output!r})"
-    child = DialogProcess(script)
+    child = dialog_selection(path)
     picker = NativeFolderPicker()
     monkeypatch.setattr(picker, "_spawn", child.spawn)
     assert await picker.pick_folder(None) == path
@@ -269,7 +278,11 @@ async def test_spawn_and_result_failures_close_captures_before_unregister(
     for capture in captures:
         with pytest.raises(OSError):
             _ = os.fstat(capture)
-    assert picker._active is None
+    # The picker can accept a new selection after either kind of failure.
+    spawn_fails = False
+    child = dialog_selection(None)
+    assert await picker.pick_folder(None) is None
+    assert registrations == []
     await picker.close()
 
 
