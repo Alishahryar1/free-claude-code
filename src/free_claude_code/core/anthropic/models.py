@@ -20,27 +20,27 @@ class ContentBlockText(_AnthropicBlockBase):
 
 class ContentBlockImage(_AnthropicBlockBase):
     type: Literal["image"]
-    source: dict[str, Any]
+    source: dict[str, object]
 
 
 class ContentBlockDocument(_AnthropicBlockBase):
     """Anthropic document block (e.g. PDF files via the Files API)."""
 
     type: Literal["document"]
-    source: dict[str, Any]
+    source: dict[str, object]
 
 
 class ContentBlockToolUse(_AnthropicBlockBase):
     type: Literal["tool_use"]
     id: str
     name: str
-    input: dict[str, Any]
+    input: dict[str, object]
 
 
 class ContentBlockToolResult(_AnthropicBlockBase):
     type: Literal["tool_result"]
     tool_use_id: str
-    content: str | list[Any] | dict[str, Any]
+    content: str | list[object] | dict[str, object]
 
 
 class ContentBlockThinking(_AnthropicBlockBase):
@@ -60,7 +60,7 @@ class ContentBlockServerToolUse(_AnthropicBlockBase):
     type: Literal["server_tool_use"]
     id: str
     name: str
-    input: dict[str, Any]
+    input: dict[str, object]
 
 
 class ContentBlockWebSearchToolResult(_AnthropicBlockBase):
@@ -134,9 +134,9 @@ class MessagesRequest(BaseModel):
     tools: list[Tool] | None = None
     tool_choice: JsonObject | None = None
     thinking: ThinkingConfig | None = None
-    context_management: dict[str, Any] | None = None
-    output_config: dict[str, Any] | None = None
-    mcp_servers: list[dict[str, Any]] | None = None
+    context_management: dict[str, object] | None = None
+    output_config: dict[str, object] | None = None
+    mcp_servers: list[dict[str, object]] | None = None
     extra_body: dict[str, Any] | None = None
     # Only native Anthropic passthrough can carry Claude Code's server review.
     safeguards: list[JsonObject] | None = Field(default=None, exclude=True)
@@ -161,9 +161,9 @@ class TokenCountRequest(BaseModel):
     tools: list[Tool] | None = None
     thinking: ThinkingConfig | None = None
     tool_choice: JsonObject | None = None
-    context_management: dict[str, Any] | None = None
-    output_config: dict[str, Any] | None = None
-    mcp_servers: list[dict[str, Any]] | None = None
+    context_management: dict[str, object] | None = None
+    output_config: dict[str, object] | None = None
+    mcp_servers: list[dict[str, object]] | None = None
     betas: list[str] | None = Field(default=None, exclude=True)
 
 
@@ -177,7 +177,7 @@ class NativeTokenCountMessage(BaseModel):
     model_config = ConfigDict(extra="allow", strict=True)
 
     role: str
-    content: str | list[dict[str, Any]]
+    content: str | list[dict[str, object]]
 
 
 class NativeTokenCountRequest(BaseModel):
@@ -187,8 +187,8 @@ class NativeTokenCountRequest(BaseModel):
 
     model: str = Field(min_length=1)
     messages: list[NativeTokenCountMessage]
-    system: str | list[dict[str, Any]] | None = None
-    tools: list[dict[str, Any]] | None = None
+    system: str | list[dict[str, object]] | None = None
+    tools: list[dict[str, object]] | None = None
 
 
 class Usage(BaseModel):
@@ -207,7 +207,7 @@ class MessagesResponse(BaseModel):
         | ContentBlockToolUse
         | ContentBlockThinking
         | ContentBlockRedactedThinking
-        | dict[str, Any]
+        | dict[str, object]
     ]
     type: Literal["message"] = "message"
     stop_reason: (

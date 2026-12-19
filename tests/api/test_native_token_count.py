@@ -10,11 +10,15 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from free_claude_code.application.routing import ModelRouter
+from free_claude_code.application.routing import ModelRouter, ResolvedModelRoute
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import get_token_count
-from free_claude_code.core.anthropic.tokens import CountMessages
+from free_claude_code.core.anthropic.tokens import (
+    CountMessages,
+    CountSystem,
+    CountTools,
+)
 from free_claude_code.core.json_types import JsonObject
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.wire_payload import (
@@ -175,8 +179,6 @@ def test_native_count_proxy_auth_and_local_estimator_failure_release() -> None:
 def test_native_count_estimator_receives_payload_without_mutation_and_traces_alias() -> (
     None
 ):
-    from free_claude_code.application.routing import ModelRouter
-
     body = count_body()
     object_array(body["tools"])[0]["api_key"] = "private-tool-option"
     original = deepcopy(body)
@@ -184,13 +186,11 @@ def test_native_count_estimator_receives_payload_without_mutation_and_traces_ali
     resolutions = []
     resolve = ModelRouter.resolve
 
-    def record_resolve(router: ModelRouter, model: str):
+    def record_resolve(router: ModelRouter, model: str) -> ResolvedModelRoute:
         resolutions.append(model)
         return resolve(router, model)
 
-    def count(
-        messages: CountMessages, system: list[JsonObject], tools: list[JsonObject]
-    ):
+    def count(messages: CountMessages, system: CountSystem, tools: CountTools) -> int:
         captured.append(
             (
                 [message.model_dump() for message in messages],

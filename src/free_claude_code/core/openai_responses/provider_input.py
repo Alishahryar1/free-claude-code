@@ -1,6 +1,7 @@
 """Convert Anthropic Messages into an upstream OpenAI Responses request."""
 
 import json
+from collections.abc import Mapping
 
 from free_claude_code.core.anthropic.content import get_block_attr
 from free_claude_code.core.anthropic.conversion import (
@@ -157,7 +158,7 @@ def _validate_supported_request(request: MessagesRequest) -> None:
 
 
 def _unsupported_output_config_paths(
-    output_config: JsonObject | None,
+    output_config: Mapping[str, object] | None,
 ) -> list[str]:
     if not output_config:
         return []

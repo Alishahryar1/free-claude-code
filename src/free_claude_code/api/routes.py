@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Mapping
-from typing import Annotated, Any, cast
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -72,7 +72,7 @@ def _unique_json_fields(pairs: list[tuple[str, JsonValue]]) -> JsonObject:
 async def create_gemini_response(
     resource: str,
     request: Request,
-    request_data: Annotated[dict[str, Any], Body()],
+    request_data: Annotated[dict[str, object], Body()],
     services: ApiServices = Depends(get_services),
     _auth=Depends(require_gemini_proxy_auth),
 ) -> Response:
@@ -287,7 +287,7 @@ def _probe_response(allow: str) -> Response:
 @router.post("/v1/messages")
 async def create_message(
     request: Request,
-    request_data: Annotated[dict[str, Any], Body()],
+    request_data: Annotated[dict[str, object], Body()],
     services: ApiServices = Depends(get_services),
     _auth=Depends(require_anthropic_proxy_auth),
 ) -> Response:
@@ -329,7 +329,7 @@ async def probe_responses(_auth=Depends(require_proxy_auth)) -> Response:
 @router.post("/v1/messages/count_tokens", response_model=None)
 async def count_tokens(
     request: Request,
-    request_data: Annotated[dict[str, Any], Body()],
+    request_data: Annotated[dict[str, object], Body()],
     services: ApiServices = Depends(get_services),
     _auth=Depends(require_anthropic_proxy_auth),
 ) -> TokenCountResponse:

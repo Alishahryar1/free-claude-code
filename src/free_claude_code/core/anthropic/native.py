@@ -70,7 +70,7 @@ class PreparedMessagesRequest:
     betas: tuple[str, ...] = ()
 
 
-def validate_messages_json(body: JsonObject) -> None:
+def validate_messages_json(body: Mapping[str, object]) -> None:
     """Reject values the HTTP JSON encoder cannot send before opening an attempt."""
 
     try:
