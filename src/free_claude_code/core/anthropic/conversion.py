@@ -31,6 +31,7 @@ from free_claude_code.core.openai_chat import (
     close_chat_tool_result_turns,
     image_tool_result_label,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.tool_schema_patterns import translate_tool_schema_patterns
 
 from .content import get_block_attr, get_block_type
@@ -685,7 +686,7 @@ class AnthropicToOpenAIConverter:
                 "type": "function",
                 "function": {
                     "name": tool.name,
-                    "description": tool.description or "",
+                    "description": text_or(tool.description, ""),
                     "parameters": translate_tool_schema_patterns(
                         _tool_input_schema(tool)
                     ),

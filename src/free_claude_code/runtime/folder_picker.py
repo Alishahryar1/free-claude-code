@@ -11,6 +11,7 @@ from loguru import logger
 
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.cli.process_registry import register_pid, unregister_pid
+from free_claude_code.core.text import text_or
 from free_claude_code.runtime.native_folder_dialog import decode_result
 
 _UNAVAILABLE = "Could not open the folder picker. Enter the path manually."
@@ -78,7 +79,7 @@ class NativeFolderPicker:
             sys.executable,
             "-m",
             "free_claude_code.runtime.native_folder_dialog",
-            initial_path or "",
+            text_or(initial_path, ""),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=stdout,
             stderr=stderr,

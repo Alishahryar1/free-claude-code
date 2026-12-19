@@ -47,6 +47,7 @@ from free_claude_code.core.stream_output import (
     StreamOutput,
     call_references,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 from free_claude_code.core.web_tools import WebSearchResult
 
@@ -579,7 +580,7 @@ def _protocol_failure(message: str, *, request_id: str) -> ExecutionFailure:
 
 
 def _safe_public_host_for_logs(url: str) -> str:
-    host = urlparse(url).hostname or ""
+    host = text_or(urlparse(url).hostname, "")
     return host[:253]
 
 

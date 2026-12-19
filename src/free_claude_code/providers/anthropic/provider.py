@@ -25,6 +25,7 @@ from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -115,7 +116,9 @@ class AnthropicProvider(BaseProvider):
         self._snapshot = HttpEndpoint(
             base_url=config.base_url,
             api_key=config.api_key,
-            headers=MappingProxyType(api_headers(config.api_key or "", workspace_id)),
+            headers=MappingProxyType(
+                api_headers(text_or(config.api_key, ""), workspace_id)
+            ),
         )
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(

@@ -115,7 +115,9 @@ def check(base: str, head: str, title: str) -> None:
     print("Release changes: " + (", ".join(release_paths(paths)) or "none"))
     kind = release_kind(title, paths)
     check_packaging(head)
-    print(f"Version policy passed: {kind or 'no release'}")
+    print(
+        f"Version policy passed: {(kind if kind not in (None, '') else 'no release')}"
+    )
 
 
 class _Arguments(argparse.Namespace):

@@ -30,6 +30,7 @@ from free_claude_code.cli.process_registry import register_pid, unregister_pid
 from free_claude_code.config.model_refs import split_provider_model_ref
 from free_claude_code.config.server_urls import local_proxy_root_url
 from free_claude_code.core.json_types import JsonObject, load_json_value
+from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 from free_claude_code.harnesses.codex import CODEX_INSTALL_HINT, prepare_codex_launch
 from free_claude_code.harnesses.codex_model_catalog import (
@@ -319,9 +320,9 @@ class CodexAppServer:
                 return
             if "error" in packet:
                 error = object_value(packet["error"])
-                message = (
-                    self._redact(string_value(error.get("message")))
-                    or "Codex rejected the request."
+                message = text_or(
+                    self._redact(string_value(error.get("message"))),
+                    "Codex rejected the request.",
                 )
                 if operation in {
                     "thread/read",
@@ -370,7 +371,9 @@ class CodexAppServer:
         request_id = packet.get("id")
         if isinstance(request_id, str | int) and not isinstance(request_id, bool):
             try:
-                thread_id = string_value(params.get("threadId")) or self.thread_id
+                thread_id = text_or(
+                    string_value(params.get("threadId")), self.thread_id
+                )
                 if thread_id not in (None, "") and thread_id not in self._owned_threads:
                     raise CodeValidationError(
                         "Codex requested input for a conversation outside this Code session."
@@ -694,7 +697,7 @@ class CodexHarnessFactory:
             raise CodeValidationError(
                 "This effort is unavailable. Choose another effort."
             )
-        effort = reasoning_effort or option.default_reasoning_effort
+        effort = text_or(reasoning_effort, option.default_reasoning_effort)
         fingerprints = {
             entry.model.provider_model_ref: _fingerprint(codex_model_entry(entry))
             for entry in projected
@@ -740,7 +743,7 @@ def _model_option(entry: CodexModel) -> CodeModel:
             "off" if effort == "none" else effort for effort in entry.reasoning_levels
         )
         or ("off",),
-        default_reasoning_effort=entry.default_reasoning_level or "off",
+        default_reasoning_effort=text_or(entry.default_reasoning_level, "off"),
         context_window_tokens=model.context_window_tokens,
     )
 

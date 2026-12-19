@@ -14,6 +14,7 @@ from free_claude_code.config.paths import (
 )
 from free_claude_code.config.server_urls import local_proxy_root_url
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.text import text_or
 from free_claude_code.harnesses import (
     antigravity,
     claude_desktop_integration,
@@ -117,13 +118,13 @@ def disconnect_integrations(paths: IntegrationPaths | None = None) -> None:
         (
             "Codex",
             lambda: codex_integration.configure(
-                paths.codex, paths.codex_catalog, url or "", False
+                paths.codex, paths.codex_catalog, text_or(url, ""), False
             ),
         ),
         (
             "JetBrains ACP",
             lambda: jetbrains_acp_integration.configure(
-                paths.jetbrains, url or "", token or "", False
+                paths.jetbrains, text_or(url, ""), text_or(token, ""), False
             ),
         ),
         (
@@ -131,8 +132,8 @@ def disconnect_integrations(paths: IntegrationPaths | None = None) -> None:
             lambda: (
                 claude_desktop_integration.configure(
                     paths.desktop,
-                    url or "",
-                    token or "",
+                    text_or(url, ""),
+                    text_or(token, ""),
                     False,
                     disconnect_path=paths.desktop_disconnect,
                 )

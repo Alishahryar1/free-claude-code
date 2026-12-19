@@ -48,7 +48,8 @@ class TokenCountHandler:
         resolved: ResolvedModelRoute | None = None,
     ) -> TokenCountResponse:
         """Count tokens for a request after applying configured model routing."""
-        request_id = request_id or new_request_id()
+        if request_id in (None, ""):
+            request_id = new_request_id()
         with logger.contextualize(request_id=request_id):
             try:
                 require_non_empty_messages(request_data.messages)

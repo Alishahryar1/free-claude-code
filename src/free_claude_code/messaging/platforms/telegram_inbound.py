@@ -6,6 +6,8 @@ from loguru import logger
 from telegram import Update
 from telegram.ext import ContextTypes
 
+from free_claude_code.core.text import text_or
+
 from ..models import IncomingMessage
 from ..rendering.markdown import TELEGRAM_MARKDOWN_V2
 from .voice_flow import VoiceNoteRequest, audio_suffix_from_metadata
@@ -49,7 +51,7 @@ def telegram_text_message_from_update(
         if getattr(message, "message_thread_id", None) is not None
         else None
     )
-    raw_text = message.text or ""
+    raw_text = text_or(message.text, "")
     if log_raw_messaging_content:
         text_preview = raw_text[:80]
         if len(raw_text) > 80:
@@ -132,7 +134,7 @@ def telegram_voice_request_from_update(
         user_id=user_id,
         message_id=message_id,
         raw_event=update,
-        content_type=voice.mime_type or "audio/ogg",
+        content_type=text_or(voice.mime_type, "audio/ogg"),
         temp_suffix=audio_suffix_from_metadata(content_type=voice.mime_type),
         status_text=TELEGRAM_MARKDOWN_V2.format_status(
             "⏳", "Transcribing voice note..."

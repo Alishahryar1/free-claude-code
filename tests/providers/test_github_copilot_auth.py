@@ -324,7 +324,9 @@ async def test_cancel_reports_and_retains_failed_runtime_cleanup(
     try:
         status = await cancellation
         assert status.state is ConnectedAccountState.ERROR
-        assert "cleanup" in (status.message or "").lower()
+        assert (
+            "cleanup" in (status.message if status.message is not None else "").lower()
+        )
         assert not status.connected
     finally:
         runtime.fail_close = False

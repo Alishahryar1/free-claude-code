@@ -14,6 +14,7 @@ from free_claude_code.core.json_types import (
     JsonObject,
     JsonValue,
 )
+from free_claude_code.core.text import text_or
 
 from .stream_output import ChatStreamOutput
 
@@ -367,12 +368,12 @@ def _reasoning_details(
 
 def _reasoning_detail_text(detail: Mapping[str, JsonValue]) -> str | None:
     if detail.get("type") == "reasoning.summary":
-        return (
+        return text_or(
             "".join(
                 text
                 for text, _ in readable_reasoning({"reasoning_details": [dict(detail)]})
-            )
-            or None
+            ),
+            None,
         )
     kind = str(detail.get("type", "")).lower()
     if "encrypted" in kind or "redacted" in kind:

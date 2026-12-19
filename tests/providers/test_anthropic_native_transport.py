@@ -42,7 +42,7 @@ async def collect(
         async for event in p.stream_native_messages(
             request,
             provider_call(
-                response_model or request.model,
+                response_model if response_model not in (None, "") else request.model,
                 request_id=request_id,
                 request_headers=request_headers,
             ),

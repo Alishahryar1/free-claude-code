@@ -67,7 +67,8 @@ class ResponsesHandler:
         self, request_data: OpenAIResponsesRequest, *, request_id: str | None = None
     ) -> Response:
         """Create a streaming OpenAI Responses-compatible response."""
-        request_id = request_id or new_request_id()
+        if request_id in (None, ""):
+            request_id = new_request_id()
         if request_data.stream is False:
             raise InvalidRequestError(
                 "FCC /v1/responses supports streaming only; omit stream or set stream=true."

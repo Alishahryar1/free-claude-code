@@ -185,7 +185,7 @@ def test_windows_destroys_hidden_parent_after_selection(
         filedialog=SimpleNamespace(askdirectory=callback_2),
     )
     monkeypatch.setitem(native.sys.modules, "tkinter", module)
-    assert native._windows(None) == (selection or None)
+    assert native._windows(None) == (selection if selection != "" else None)
     assert calls == ["scaling", "created", "hidden", "destroyed"]
 
 

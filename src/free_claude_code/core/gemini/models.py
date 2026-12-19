@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 from free_claude_code.core.json_types import is_wire_mapping
+from free_claude_code.core.text import text_or
 
 from ..anthropic.image_sources import portable_anthropic_image_url
 from ..json_types import JsonObject
@@ -27,7 +28,7 @@ class GeminiModel(BaseModel):
         if not is_wire_mapping(value):
             return value
         for name, field in cls.model_fields.items():
-            alias = field.alias or name
+            alias = text_or(field.alias, name)
             if alias != name and name in value and alias in value:
                 raise ValueError(f"Duplicate protocol field: {alias}")
         # ProtoJSON null means absent for protocol fields. Arbitrary JSON objects

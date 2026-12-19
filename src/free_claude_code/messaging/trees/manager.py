@@ -5,6 +5,8 @@ from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
+from free_claude_code.core.text import text_or
+
 if TYPE_CHECKING:
     from .ports import MessagingStore
 
@@ -172,7 +174,7 @@ class TreeQueueManager:
         """Publish one admission before its processor can begin."""
         node_id = incoming.message_id
         scope = incoming.scope
-        prompt = incoming.text or ""
+        prompt = text_or(incoming.text, "")
         async with self._transaction() as transaction:
             duplicate_tree = self._repository.get_tree_for_reference(scope, node_id)
             if duplicate_tree is None:

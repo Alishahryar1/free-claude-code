@@ -48,6 +48,7 @@ from free_claude_code.core.openai_responses import (
 from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput, completed_output
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
@@ -382,9 +383,8 @@ class OpenAIResponsesTransport:
 def _effective_error(error: Exception) -> Exception:
     if not isinstance(error, ResponsesStreamFailure):
         return error
-    message = (
-        extract_upstream_error_detail(error).exception_text
-        or "Provider response failed."
+    message = text_or(
+        extract_upstream_error_detail(error).exception_text, "Provider response failed."
     )
     if is_context_window_error_code(error.code):
         return context_window_exceeded_provider_failure()
@@ -398,7 +398,7 @@ def _effective_error(error: Exception) -> Exception:
             message,
             False,
         )
-    code = (error.code or "").lower()
+    code = text_or(error.code, "").lower()
     if "rate" in code or "429" in code:
         return ExecutionFailure(FailureKind.RATE_LIMIT, 429, message, True)
     if any(marker in code for marker in ("overload", "capacity", "529")):

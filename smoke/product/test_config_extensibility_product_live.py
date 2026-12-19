@@ -186,7 +186,8 @@ def test_provider_runtime_config_e2e() -> None:
         if descriptor.base_url_env is not None:
             env[descriptor.base_url_env] = (
                 descriptor.default_base_url
-                or f"https://{descriptor.provider_id}.example.invalid/v1"
+                if descriptor.default_base_url not in (None, "")
+                else f"https://{descriptor.provider_id}.example.invalid/v1"
             )
         for option in descriptor.options:
             if option.required:

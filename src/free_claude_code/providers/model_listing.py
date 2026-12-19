@@ -14,6 +14,7 @@ from free_claude_code.core.json_types import (
 )
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningCapability
+from free_claude_code.core.text import text_or
 
 type ModelListScalar = str | bool
 type RequiredPathValues = tuple[
@@ -68,7 +69,7 @@ def extract_openai_model_infos(
 ) -> frozenset[_ProviderModelInfo]:
     """Extract routable IDs from an OpenAI-compatible model-list response."""
     model_infos: dict[str, _ProviderModelInfo] = {}
-    item_location = collection_field or "root-array"
+    item_location = text_or(collection_field, "root-array")
     for item in model_list_items(
         payload,
         provider_name=provider_name,

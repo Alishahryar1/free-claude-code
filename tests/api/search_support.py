@@ -46,7 +46,11 @@ class FixedProviderModelRouter(ModelRouter):
     def resolve_messages_request(
         self, request: MessagesRequest
     ) -> RoutedMessagesRequest:
-        provider_model = self._fixed_provider_model or request.model
+        provider_model = (
+            self._fixed_provider_model
+            if self._fixed_provider_model not in (None, "")
+            else request.model
+        )
         target = ProviderModelTarget(
             provider_id=self._fixed_provider_id,
             provider_model=provider_model,

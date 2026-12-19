@@ -762,12 +762,16 @@ def _run_uninstaller_lifecycle(
     local_app_data = tmp_path / "local-app-data"
     root, _, _ = _managed_paths(local_app_data)
     managed_bin = root / "bin"
-    path_value = user_path or os.pathsep.join(
-        (
-            str(tmp_path / "one"),
-            str(managed_bin),
-            str(tmp_path / "two"),
-            str(managed_bin) + os.sep,
+    path_value = (
+        user_path
+        if user_path not in (None, "")
+        else os.pathsep.join(
+            (
+                str(tmp_path / "one"),
+                str(managed_bin),
+                str(tmp_path / "two"),
+                str(managed_bin) + os.sep,
+            )
         )
     )
     script_path = _repo_root() / "scripts" / "uninstall-muse.ps1"

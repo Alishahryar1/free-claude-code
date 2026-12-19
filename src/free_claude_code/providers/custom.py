@@ -25,6 +25,7 @@ from free_claude_code.core.reasoning import (
     ReasoningPolicy,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -157,7 +158,7 @@ class CustomProvider(BaseProvider):
         else:
 
             async def credential() -> str:
-                return config.api_key or ""
+                return text_or(config.api_key, "")
 
             self._sdk = create_chat_client(
                 config,

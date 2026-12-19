@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
+
 from ..models import IncomingMessage
 from ..rendering.markdown import DISCORD_MARKDOWN
 from .voice_flow import (
@@ -45,7 +47,7 @@ def discord_text_message_from_event(
         if message.reference is not None and message.reference.message_id
         else None
     )
-    raw_content = message.content or ""
+    raw_content = text_or(message.content, "")
     if log_raw_messaging_content:
         text_preview = raw_content[:80]
         if len(raw_content) > 80:
@@ -103,7 +105,7 @@ def discord_voice_request_from_event(
         user_id=str(message.author.id),
         message_id=message_id,
         raw_event=message,
-        content_type=attachment.content_type or "audio/ogg",
+        content_type=text_or(attachment.content_type, "audio/ogg"),
         temp_suffix=audio_suffix_from_metadata(
             filename=attachment.filename,
             content_type=attachment.content_type,

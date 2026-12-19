@@ -563,7 +563,11 @@ class FakeCLIManager:
         events = self.event_batches[min(index, len(self.event_batches) - 1)]
         session = FakeCLISession(events)
         self.sessions.append(session)
-        return session, session_id or f"pending_{index}", session_id is None
+        return (
+            session,
+            session_id if session_id not in (None, "") else f"pending_{index}",
+            session_id is None,
+        )
 
     async def register_real_session_id(
         self, temp_id: str, real_session_id: str
@@ -648,7 +652,9 @@ class FakePlatformDriver:
             text=text,
             chat_id=chat_id,
             user_id="user_1",
-            message_id=message_id or f"in_{uuid.uuid4().hex[:8]}",
+            message_id=message_id
+            if message_id not in (None, "")
+            else f"in_{uuid.uuid4().hex[:8]}",
             platform=self.platform_name,
             reply_to_message_id=reply_to,
         )

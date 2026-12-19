@@ -3,6 +3,8 @@
 from collections.abc import Mapping
 from uuid import uuid4
 
+from free_claude_code.core.text import text_or
+
 from ..anthropic.native_stream import NativeMessagesStreamState
 from ..history_replay import ReplayOrigin, ReplayRecord, encode_replay
 from ..json_types import JsonObject, JsonValue, json_object, json_text
@@ -116,7 +118,7 @@ class ChatMessagesStream:
                 "tool_use": "tool_calls",
                 "max_tokens": "length",
                 "refusal": "content_filter",
-            }.get(self._state.stop_reason or "")
+            }.get(text_or(self._state.stop_reason, ""))
             if reason is None:
                 raise chat_failure(
                     f"Chat cannot represent Messages stop reason {self._state.stop_reason}"

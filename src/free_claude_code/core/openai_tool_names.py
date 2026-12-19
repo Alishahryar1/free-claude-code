@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 
 from .anthropic.content import get_block_attr, get_block_type
 from .anthropic.models import MessagesRequest
@@ -140,9 +141,9 @@ def _request_tool_names(request: MessagesRequest) -> Iterable[str]:
 
 
 def _unique_alias(name: str, reserved: set[str]) -> str:
-    readable = _INVALID_TOOL_NAME_CHARACTERS.sub("_", name).strip("_-") or "tool"
+    readable = text_or(_INVALID_TOOL_NAME_CHARACTERS.sub("_", name).strip("_-"), "tool")
     max_readable_length = OPENAI_TOOL_NAME_MAX_LENGTH - _ALIAS_DIGEST_LENGTH - 1
-    readable = readable[:max_readable_length].rstrip("_-") or "tool"
+    readable = text_or(readable[:max_readable_length].rstrip("_-"), "tool")
     attempt = 0
     while True:
         digest_input = name if attempt == 0 else f"{name}\0{attempt}"

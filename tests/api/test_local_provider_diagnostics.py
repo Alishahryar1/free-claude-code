@@ -210,7 +210,7 @@ def test_missing_local_url_has_no_network_probe_or_elapsed_time(
         "provider_id": "lmstudio",
         "status": "missing_url",
         "label": "Missing URL",
-        "base_url": provider_url or "",
+        "base_url": provider_url if provider_url is not None else "",
         "probe_path": "/models",
         "latency_ms": None,
         "error_type": None,

@@ -29,6 +29,7 @@ from free_claude_code.core.stream_recovery import (
     StreamFailureContext,
     assess_recovery,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 
 from .admission import ProviderExecution
@@ -45,7 +46,7 @@ class SourceRecoveryState:
     ) -> None:
         self._execution = execution
         self._prior_unsafe_reason: str | None = (
-            previous._attempt_unsafe_reason or previous._prior_unsafe_reason
+            text_or(previous._attempt_unsafe_reason, previous._prior_unsafe_reason)
             if previous is not None
             else None
         )
@@ -60,8 +61,9 @@ class SourceRecoveryState:
     @property
     def _attempt_unsafe_reason(self) -> str | None:
         # The signature arrives last, so open thinking may still be signed.
-        return self.unsafe_reason or (
-            "open_thinking" if len(self._pending_reasoning) > 0 else None
+        return text_or(
+            self.unsafe_reason,
+            "open_thinking" if len(self._pending_reasoning) > 0 else None,
         )
 
     def snapshot(
@@ -75,8 +77,10 @@ class SourceRecoveryState:
         return SourceRecoverySnapshot(
             normal_stop_seen=normal_stop_seen,
             structured_output=_structured_output(body, protocol),
-            unsafe_reason=self._attempt_unsafe_reason
-            or (self._prior_unsafe_reason if for_model_fallback else None),
+            unsafe_reason=text_or(
+                self._attempt_unsafe_reason,
+                self._prior_unsafe_reason if for_model_fallback else None,
+            ),
             can_handoff=self.can_handoff,
         )
 
@@ -238,7 +242,7 @@ class SourceRecoveryState:
         ):
             self.unsafe_reason = "hosted_or_native_content"
             self._handoff_blocked = True
-        identity = optional_string(item.get("id")) or ""
+        identity = text_or(optional_string(item.get("id")), "")
         if item.get("encrypted_content"):
             self.unsafe_reason = "opaque_reasoning"
             if not completed:

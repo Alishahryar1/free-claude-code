@@ -138,7 +138,7 @@ def installer_entry(
                 "try { & '"
                 + str(script).replace("'", "''")
                 + "' "
-                + (invocation or "@args")
+                + (invocation if invocation not in (None, "") else "@args")
                 + " } finally { "
                 'Write-Output "restored:$env:FCC_INSTALL_VERSION|$env:_FCC_INSTALLER_RELEASE" }',
                 encoding="utf-8",

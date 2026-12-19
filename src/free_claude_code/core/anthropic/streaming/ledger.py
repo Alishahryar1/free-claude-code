@@ -59,7 +59,9 @@ class AnthropicStreamLedger:
         *,
         log_raw_events: bool = False,
     ) -> None:
-        self.message_id = message_id or f"msg_{uuid.uuid4()}"
+        self.message_id = (
+            message_id if message_id not in (None, "") else f"msg_{uuid.uuid4()}"
+        )
         self.model = model
         self.input_tokens = input_tokens
         self.blocks = StreamBlockLedger()

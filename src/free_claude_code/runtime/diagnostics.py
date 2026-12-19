@@ -18,6 +18,7 @@ from free_claude_code.config.provider_catalog import PROVIDER_CATALOG, ProviderA
 from free_claude_code.config.server_urls import local_proxy_root_url
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
+from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 from free_claude_code.harnesses import (
     claude_desktop_integration,
@@ -151,11 +152,11 @@ def settings_report(settings: Settings, accounts: dict[str, str]) -> JsonObject:
             configured = account == "connected" if account != "unavailable" else None
         row: JsonObject = {"configured": configured, "referenced": name in referenced}
         if descriptor.auth_kind is ProviderAuthKind.CONNECTED_ACCOUNT:
-            row["saved_connection"] = account or "unavailable"
+            row["saved_connection"] = text_or(account, "unavailable")
         provider = settings.providers[name]
         if descriptor.base_url_env not in (None, ""):
             row["base_url"] = _url_summary(
-                provider.base_url or descriptor.default_base_url
+                text_or(provider.base_url, descriptor.default_base_url)
             )
         if descriptor.proxy_env not in (None, ""):
             row["proxy"] = _url_summary(provider.proxy)

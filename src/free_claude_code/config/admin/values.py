@@ -9,6 +9,7 @@ from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import env_api_keys, env_setting
 from free_claude_code.core.json_types import JsonObject, is_list_or_tuple
+from free_claude_code.core.text import text_or
 
 from .credentials import credential_projection
 from .manifest import FIELDS, SECTIONS
@@ -76,10 +77,10 @@ def load_value_state(snapshot: ManagedConfigSnapshot) -> ValueState:
             value = normalize_for_env(setting, key=field.key)
             source = snapshot.sources[field.key].value
         elif field.key in snapshot.process:
-            value = snapshot.process[field.key].strip() or None
+            value = text_or(snapshot.process[field.key].strip(), None)
             source = ConfigSource.PROCESS.value
         elif field.key in managed:
-            value = managed[field.key].strip() or None
+            value = text_or(managed[field.key].strip(), None)
             source = ConfigSource.MANAGED.value
         else:
             value = field.resolved_default()

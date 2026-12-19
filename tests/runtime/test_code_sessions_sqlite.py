@@ -188,7 +188,7 @@ async def _admit(
     text: str = "message",
     sequence: int = 1,
 ) -> tuple[CodeSession, CodeRun]:
-    run_id = run_id or str(uuid.uuid4())
+    run_id = run_id if run_id not in (None, "") else str(uuid.uuid4())
     run = CodeRun(id=run_id, session_id=session.id, text=text, model=session.model)
     item = CodeItem(
         id=run_id,

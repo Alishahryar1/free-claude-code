@@ -19,6 +19,7 @@ from free_claude_code.config.model_refs import normalize_retired_model_settings
 from free_claude_code.config.provider_proxies import invalid_provider_proxy_keys
 from free_claude_code.config.settings import Settings, env_api_keys, env_setting
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 
 from .credentials import (
     CredentialEditError,
@@ -194,11 +195,11 @@ def prepare_admin_update(
         changes = dict(custom_provider.values)
         submitted = changes.pop("api_keys")
         definition = snapshot.settings.custom_provider(
-            custom_provider.provider_id or ""
+            text_or(custom_provider.provider_id, "")
         )
         try:
             custom_keys = resolve_credential_edit(
-                "custom:" + (custom_provider.provider_id or "new"),
+                "custom:" + text_or(custom_provider.provider_id, "new"),
                 definition.api_keys if definition is not None else (),
                 snapshot.sources["FCC_CUSTOM_PROVIDERS"].value,
                 submitted,

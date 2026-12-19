@@ -126,7 +126,8 @@ class MessagesHandler:
         self, request_data: MessagesRequest, *, request_id: str | None = None
     ) -> Response:
         """Create an Anthropic-compatible message response."""
-        request_id = request_id or new_request_id()
+        if request_id in (None, ""):
+            request_id = new_request_id()
         try:
             require_non_empty_messages(request_data.messages)
             if request_data.model.strip() == "":

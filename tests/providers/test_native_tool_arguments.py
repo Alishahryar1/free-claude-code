@@ -84,7 +84,7 @@ def tool_events(protocol: str, arguments: str) -> list[JsonObject]:
                     "index": 0,
                     "delta": {"type": "input_json_delta", "partial_json": part},
                 }
-                for part in arguments or [""]
+                for part in (arguments if arguments != "" else [""])
             ],
             {"type": "content_block_stop", "index": 0},
             {

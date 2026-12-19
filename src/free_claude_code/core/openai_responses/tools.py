@@ -13,6 +13,7 @@ from free_claude_code.core.json_types import (
     is_wire_mapping,
     load_json_value,
 )
+from free_claude_code.core.text import text_or
 
 from .errors import ResponsesConversionError
 from .ids import new_call_id
@@ -126,7 +127,7 @@ def custom_tool_description(source: Mapping[str, JsonValue]) -> str | None:
 
 def _tool_name_part(value: str) -> str:
     normalized = _INVALID_TOOL_NAME_CHARS.sub("_", value).strip("_")
-    return normalized or "tool"
+    return text_or(normalized, "tool")
 
 
 def _json_dumps(value: object) -> str:

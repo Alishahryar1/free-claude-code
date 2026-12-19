@@ -22,6 +22,7 @@ from free_claude_code.config.env_migrations import atomic_write_managed_config
 from free_claude_code.config.paths import managed_env_path
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 from smoke.lib.child_process import cmd_python_c
 from smoke.lib.claude_cli_matrix import run_claude_cli
 from smoke.lib.config import SmokeConfig
@@ -183,7 +184,7 @@ def test_pi_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None:
         )
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
 
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, text_or(result.stderr, result.stdout)
     assert "FCC_SMOKE_PI" in result.stdout
     assert "POST /v1/messages" in server_log
 
@@ -243,8 +244,10 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
                 stdout, stderr = process.communicate(
                     timeout=smoke_config.timeout_s + 15
                 )
-                assert process.returncode == 0, stderr or stdout
-                assert stdout.strip() != "", stderr or "OpenCode returned no output"
+                assert process.returncode == 0, stderr if stderr != "" else stdout
+                assert stdout.strip() != "", (
+                    stderr if stderr != "" else "OpenCode returned no output"
+                )
                 return stdout
             finally:
                 _stop_attached_process(process)
@@ -355,7 +358,7 @@ def test_aider_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
         )
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
 
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, text_or(result.stderr, result.stdout)
     assert "FCC_SMOKE_AIDER" in result.stdout
     assert "POST /v1/messages" in server_log
     assert "POST /v1/responses" not in server_log
@@ -417,7 +420,7 @@ def test_cline_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
         )
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
 
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, text_or(result.stderr, result.stdout)
     assert "FCC_SMOKE_CLINE" in result.stdout
     assert "POST /v1/responses" in server_log
     assert "POST /v1/chat/completions" not in server_log
@@ -522,7 +525,7 @@ def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
         )
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
 
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, text_or(result.stderr, result.stdout)
     assert result.stdout == f"{marker}\n"
     assert result.stderr == ""
     assert "GET /v1/models" in server_log
@@ -592,7 +595,7 @@ def test_dsh_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
         json.dumps(scenario.requests, indent=2), encoding="utf-8"
     )
     combined = f"{result.stdout}\n{result.stderr}"
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, text_or(result.stderr, result.stdout)
     assert result.stdout.strip() == marker
     assert auth_token not in combined
     assert "GET /v1/models" in server_log
@@ -1050,7 +1053,7 @@ def test_grok_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
 
     combined = f"{result.stdout}\n{result.stderr}"
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, text_or(result.stderr, result.stdout)
     assert marker in result.stdout
     assert auth_token not in combined
     assert "GET /v1/models?view=responses" in server_log
@@ -1152,7 +1155,7 @@ def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
 
     combined = f"{result.stdout}\n{result.stderr}"
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, text_or(result.stderr, result.stdout)
     assert marker in result.stdout
     assert auth_token not in combined
     assert "GET /v1/models?view=responses" in server_log
@@ -1211,7 +1214,7 @@ def test_claude_cli_adaptive_thinking_e2e(
         )
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
 
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, text_or(result.stderr, result.stdout)
     assert "POST /v1/messages" in server_log
     assert " 422 " not in server_log
     assert 'HTTP/1.1" 422' not in server_log

@@ -51,7 +51,11 @@ async def test_provider_discovery_call_and_result_round_trip(
 ) -> None:
     native = provider_id == "opencode_zen"
     requests: list[JsonObject] = []
-    client_name = tool_name or ("edit" if custom else "spawn_agent")
+    client_name = (
+        tool_name
+        if tool_name not in (None, "")
+        else ("edit" if custom else "spawn_agent")
+    )
     namespace = ("editor" if custom else "agents") if namespaced else None
     result_text = json.dumps([{"type": "function", "name": client_name}])
 

@@ -7,6 +7,8 @@ from typing import Protocol
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
+
 # NVIDIA NIM Whisper model mapping: (function_id, language_code)
 _NIM_ASR_MODEL_MAP: dict[str, tuple[str, str]] = {
     "nvidia/parakeet-ctc-0.6b-zh-tw": ("8473f56d-51ef-473c-bb26-efd4f5def2bf", "zh-TW"),
@@ -95,7 +97,7 @@ class NvidiaNimTranscriber:
             ) > 0:
                 transcript = results[0].alternatives[0].transcript
             logger.debug("NIM transcription: {} chars", len(transcript))
-            return transcript or "(no speech detected)"
+            return text_or(transcript, "(no speech detected)")
         finally:
             auth.channel.close()
 

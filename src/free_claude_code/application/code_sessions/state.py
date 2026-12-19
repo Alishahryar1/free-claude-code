@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Literal, get_args
 
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 
 from .models import (
     ACTIVE_RUN_STATUSES,
@@ -434,7 +435,7 @@ class SessionState:
                 mapped[turn.id].model_copy(
                     update={
                         "native_turn_id": turn.id,
-                        "error": mapped[turn.id].error or turn.error,
+                        "error": text_or(mapped[turn.id].error, turn.error),
                         "error_details": mapped[turn.id].error_details
                         or turn.error_details,
                     }
@@ -477,9 +478,15 @@ class SessionState:
         )
         text, detail = update.text, update.detail
         if historical and existing is not None:
-            text = (existing.text or text) if preserve else (text or existing.text)
+            text = (
+                text_or(existing.text, text)
+                if preserve
+                else text_or(text, existing.text)
+            )
             detail = (
-                (existing.detail or detail) if preserve else (detail or existing.detail)
+                text_or(existing.detail, detail)
+                if preserve
+                else text_or(detail, existing.detail)
             )
         item = CodeItem(
             id=existing.id if existing is not None else str(uuid.uuid4()),
@@ -489,7 +496,9 @@ class SessionState:
             native_turn_id=update.turn_id,
             native_item_id=update.item_id,
             kind=update.kind,
-            title=update.title or (existing.title if existing is not None else ""),
+            title=update.title
+            if update.title != ""
+            else (existing.title if existing is not None else ""),
             text=text,
             detail=detail,
             raw=raw,
@@ -622,7 +631,7 @@ class SessionState:
 
     def prepare_notice(self, event: HarnessEvent) -> CodeItem:
         assert self._run is not None
-        message = event.message or "Codex reported an error."
+        message = text_or(event.message, "Codex reported an error.")
         if event.kind == "error" and event.will_retry:
             message = f"Retrying… {message}"
         return CodeItem(

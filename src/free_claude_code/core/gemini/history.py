@@ -54,7 +54,11 @@ def normalized_history(request: GeminiRequest) -> tuple[GeminiTurn, ...]:
                     replay.append(bundle)
             call, response = part.function_call, part.function_response
             if call is not None:
-                call_id = call.id or f"call_gemini_{index}_{part_index}"
+                call_id = (
+                    call.id
+                    if call.id not in (None, "")
+                    else f"call_gemini_{index}_{part_index}"
+                )
                 if call_id in seen:
                     raise GeminiConversionError("Duplicate functionCall id")
                 seen.add(call_id)
@@ -68,7 +72,11 @@ def normalized_history(request: GeminiRequest) -> tuple[GeminiTurn, ...]:
                     for call_id, name in pending.items()
                     if name == response.name
                 ]
-                call_id = response.id or (matches[0] if len(matches) == 1 else None)
+                call_id = (
+                    response.id
+                    if response.id not in (None, "")
+                    else (matches[0] if len(matches) == 1 else None)
+                )
                 if call_id is None or pending.get(call_id) != response.name:
                     raise GeminiConversionError(
                         "Ambiguous, orphaned or duplicate functionResponse"

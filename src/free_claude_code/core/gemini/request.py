@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal, cast
 
+from free_claude_code.core.text import text_or
+
 from ..anthropic.native import NativeMessagesOptions
 from ..history_replay import (
     ReplayRecord,
@@ -145,7 +147,9 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
             else "user"
         )
         records = [record for bundle in turn.replay for record in bundle.records]
-        echoed = "".join(part.text or "" for part in content.parts if part.thought)
+        echoed = "".join(
+            text_or(part.text, "") for part in content.parts if part.thought
+        )
         spans: list[tuple[int, int]] = []
         if len(turn.replay) == 1:
             bundle = turn.replay[0]
@@ -306,7 +310,7 @@ def _build(request: GeminiRequest, destination: Destination) -> GeminiPreparedRe
         )
     if request.system_instruction is not None:
         system = "\n\n".join(
-            part.text or "" for part in request.system_instruction.parts
+            text_or(part.text, "") for part in request.system_instruction.parts
         )
         if destination == "chat":
             messages = cast(list[JsonValue], body["messages"])

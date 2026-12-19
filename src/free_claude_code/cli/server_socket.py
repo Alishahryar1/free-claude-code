@@ -4,6 +4,8 @@ import errno
 import os
 import socket
 
+from free_claude_code.core.text import text_or
+
 
 class ServerSockets:
     """Own the actual listeners, including before Uvicorn adopts them."""
@@ -18,7 +20,7 @@ class ServerSockets:
         try:
             addresses = dict.fromkeys(
                 socket.getaddrinfo(
-                    host or None,
+                    text_or(host, None),
                     port,
                     socket.AF_UNSPEC,
                     socket.SOCK_STREAM,

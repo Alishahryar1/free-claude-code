@@ -6,6 +6,8 @@ from typing import Protocol, TypedDict
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
+
 _MODEL_MAP: dict[str, str] = {
     "tiny": "openai/whisper-tiny",
     "base": "openai/whisper-base",
@@ -84,7 +86,7 @@ class TranscriptionService:
             text = " ".join(text) if len(text) > 0 else ""
         result_text = text.strip()
         logger.debug("Local transcription: {} chars", len(result_text))
-        return result_text or "(no speech detected)"
+        return text_or(result_text, "(no speech detected)")
 
     def _get_pipeline(self) -> _TranscriptionPipeline:
         if self._pipeline is not None:

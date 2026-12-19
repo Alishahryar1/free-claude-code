@@ -16,6 +16,7 @@ from free_claude_code.application.code_sessions.models import (
     RunStatus,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 
 
 def object_value(value: JsonValue) -> JsonObject:
@@ -52,7 +53,7 @@ class CodexProtocol:
         self._items.clear()
 
     def notification(self, method: str, params: JsonObject) -> HarnessEvent | None:
-        thread_id = string_value(params.get("threadId")) or None
+        thread_id = text_or(string_value(params.get("threadId")), None)
         turn = object_value(params.get("turn"))
         turn_id = (
             string_value(params.get("turnId")) or string_value(turn.get("id")) or None
@@ -94,8 +95,9 @@ class CodexProtocol:
                 "turn_started" if method == "turn/started" else "turn_completed",
                 turn_id=turn_id,
                 status=status,
-                message=string_value(object_value(turn.get("error")).get("message"))
-                or None,
+                message=text_or(
+                    string_value(object_value(turn.get("error")).get("message")), None
+                ),
                 error_details=object_value(turn.get("error")),
             )
         if method == "error":
@@ -254,7 +256,7 @@ class CodexProtocol:
                         turn_id,
                         tuple(items),
                         status,
-                        string_value(error.get("message")) or None,
+                        text_or(string_value(error.get("message")), None),
                         error,
                     )
                 )
@@ -276,7 +278,7 @@ class CodexProtocol:
             text = (
                 string_value(raw.get("text"))
                 if complete and "text" in raw
-                else item.text or string_value(raw.get("text"))
+                else (item.text if item.text != "" else string_value(raw.get("text")))
             )
             questions = array_value(raw.get("questions"))
             if len(questions) > 0:
@@ -294,8 +296,8 @@ class CodexProtocol:
                 content = [value for _, value in sorted(item.reasoning.items())]
             text = "\n\n".join(value for value in [*summary, *content] if value != "")
         elif native_kind == "commandExecution":
-            title = string_value(raw.get("command")) or "Command"
-            output = string_value(raw.get("aggregatedOutput")) or item.output
+            title = text_or(string_value(raw.get("command")), "Command")
+            output = text_or(string_value(raw.get("aggregatedOutput")), item.output)
             detail = "\n".join(
                 value
                 for value in [
@@ -320,7 +322,7 @@ class CodexProtocol:
                         ]
                     )
                 )
-            detail = "\n\n".join(changes) or item.output
+            detail = text_or("\n\n".join(changes), item.output)
         elif native_kind == "mcpToolCall":
             title = ".".join(
                 value
@@ -341,7 +343,7 @@ class CodexProtocol:
                 if value != ""
             )
         else:
-            title = native_kind or "Native item"
+            title = text_or(native_kind, "Native item")
             detail = pretty(raw)
         source: JsonObject = {
             "item": dict(raw),
@@ -365,7 +367,7 @@ class CodexProtocol:
             detail=detail,
             raw=source,
             complete=complete,
-            client_id=string_value(raw.get("clientId")) or None,
+            client_id=text_or(string_value(raw.get("clientId")), None),
         )
 
 
@@ -382,8 +384,8 @@ class NativePrompt:
             self.kind,
             self.form,
             dict(self.params),
-            string_value(self.params.get("turnId")) or None,
-            string_value(self.params.get("itemId")) or None,
+            text_or(string_value(self.params.get("turnId")), None),
+            text_or(string_value(self.params.get("itemId")), None),
         )
 
     def _form(self) -> tuple[str, JsonObject]:
@@ -478,7 +480,9 @@ class NativePrompt:
         if self.method == "mcpServer/elicitation/request":
             mode = params.get("mode")
             form: JsonObject = {
-                "title": string_value(params.get("serverName")) or "Tool question",
+                "title": text_or(
+                    string_value(params.get("serverName")), "Tool question"
+                ),
                 "detail": string_value(params.get("message")),
             }
             if mode == "url":

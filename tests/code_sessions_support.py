@@ -74,7 +74,11 @@ class CodexPackets:
         await self.native._dispatch()
 
     async def spawn(self, child: str = "child", parent: str | None = None) -> None:
-        self.parents[child] = parent or require_present(self.connection.thread_id)
+        self.parents[child] = (
+            parent
+            if parent not in (None, "")
+            else require_present(self.connection.thread_id)
+        )
         await self.send(
             "thread/started",
             {
@@ -84,7 +88,8 @@ class CodexPackets:
                         "subAgent": {
                             "thread_spawn": {
                                 "parent_thread_id": parent
-                                or require_present(self.connection.thread_id),
+                                if parent not in (None, "")
+                                else require_present(self.connection.thread_id),
                                 "depth": 1 if parent is None else 2,
                             }
                         }
@@ -198,7 +203,9 @@ class FakeHarness:
             model,
             self.configurations[model],
             dict(self.configurations),
-            reasoning_effort or self.default_effort,
+            reasoning_effort
+            if reasoning_effort not in (None, "")
+            else self.default_effort,
             mode,
         )
 
@@ -365,7 +372,7 @@ class FakeConnection:
     ) -> None:
         await self.sink(
             HarnessEvent(
-                generation or self.generation,
+                generation if generation not in (None, "") else self.generation,
                 self.thread_id if thread_id is None else thread_id,
                 "context_usage",
                 turn_id=turn_id,

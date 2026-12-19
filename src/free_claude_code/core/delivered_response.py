@@ -7,6 +7,8 @@ from typing import Literal
 
 import simplejson
 
+from free_claude_code.core.text import text_or
+
 from .chat_completions.response import ChatResponseAccumulator, chat_delta
 from .gemini.response import gemini_parts
 from .history_replay import (
@@ -359,7 +361,8 @@ class DeliveredResponse:
             self.closed.add(index)
 
     def _responses(self, kind: str, data: Mapping[str, DecimalJsonValue]) -> None:
-        self._text_constraint = self._text_constraint or responses_text_constraint(data)
+        if self._text_constraint in (None, ""):
+            self._text_constraint = responses_text_constraint(data)
         index = data.get("output_index")
         if not isinstance(index, int):
             if kind not in {
@@ -552,7 +555,7 @@ class DeliveredResponse:
                     )
                 )
 
-        unsafe_reason = self._text_constraint or self.unsafe_reason
+        unsafe_reason = text_or(self._text_constraint, self.unsafe_reason)
         return DeliveredPrefix(
             "".join(text),
             "".join(thinking),

@@ -92,7 +92,7 @@ def stream_provider_request(
     continuation: ContinuationSeed | None = None,
 ) -> AsyncIterator[StreamOutput]:
     call = provider_call(
-        response_model or request.model,
+        response_model if response_model not in (None, "") else request.model,
         request_id=request_id,
         reasoning=reasoning,
         continuation=continuation,

@@ -35,7 +35,7 @@ async def _add(
         f"prompt {node_id}",
         status_message_id,
         parent_id,
-        parent_reference_id or parent_id,
+        parent_reference_id if parent_reference_id not in (None, "") else parent_id,
     )
 
 

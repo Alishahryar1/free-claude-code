@@ -9,6 +9,7 @@ from free_claude_code.application.model_catalog import CatalogModel, ModelCatalo
 from free_claude_code.cli.local_http import open_local_request
 from free_claude_code.core.json_types import JsonValue, is_wire_list
 from free_claude_code.core.model_capabilities import ModelInputModality
+from free_claude_code.core.text import text_or
 
 CATALOG_TIMEOUT_SECONDS = 35.0
 
@@ -86,7 +87,9 @@ def _catalog_candidates(
             CatalogModel(
                 wire_slug=model_id,
                 provider_model_ref=provider_model_ref,
-                display_name=_nonempty_string(item.get("display_name")) or model_id,
+                display_name=text_or(
+                    _nonempty_string(item.get("display_name")), model_id
+                ),
                 supports_reasoning=_optional_boolean(item.get("supportsReasoning")),
                 input_modalities=_input_modalities(item.get("inputModalities")),
                 context_window_tokens=(

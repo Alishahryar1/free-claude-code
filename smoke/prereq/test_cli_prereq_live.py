@@ -54,7 +54,9 @@ def test_claude_cli_prompt_when_available(
             check=False,
         )
         server_log = server.log_path.read_text(encoding="utf-8", errors="replace")
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert result.returncode == 0, (
+        result.stderr if result.stderr != "" else result.stdout
+    )
     assert "GET /v1/models" in server_log, (
         "Claude CLI did not discover models from the local gateway"
     )

@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import TypeGuard
 
 from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.model_listing import ModelListResponseError
 
 
@@ -27,7 +28,7 @@ def extract_vertex_model_page(payload: JsonValue) -> tuple[frozenset[str], str |
     next_page_token = payload.get("nextPageToken")
     if next_page_token is not None and not isinstance(next_page_token, str):
         raise _malformed("expected nextPageToken to be a string")
-    return frozenset(model_ids), next_page_token or None
+    return frozenset(model_ids), text_or(next_page_token, None)
 
 
 def _openai_model_id(resource_name: str) -> str:

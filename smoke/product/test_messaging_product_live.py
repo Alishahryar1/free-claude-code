@@ -256,7 +256,11 @@ async def test_messaging_active_stop_uses_status_only_e2e(
     ) -> tuple[FakeCLISession, str, bool]:
         session = GatedActiveSession([])
         driver.cli_manager.sessions.append(session)
-        return session, session_id or "pending_0", session_id is None
+        return (
+            session,
+            session_id if session_id not in (None, "") else "pending_0",
+            session_id is None,
+        )
 
     monkeypatch.setattr(
         driver.cli_manager,
@@ -352,7 +356,11 @@ async def test_messaging_queued_scoped_cancel_e2e(
         events = default_cli_events(f"sess_{index}")
         session = GatedRootSession(events) if index == 0 else FakeCLISession(events)
         driver.cli_manager.sessions.append(session)
-        return session, session_id or f"pending_{index}", session_id is None
+        return (
+            session,
+            session_id if session_id not in (None, "") else f"pending_{index}",
+            session_id is None,
+        )
 
     monkeypatch.setattr(
         driver.cli_manager,

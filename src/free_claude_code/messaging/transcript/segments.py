@@ -4,6 +4,8 @@ import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
+from free_claude_code.core.text import text_or
+
 from .context import RenderCtx
 
 
@@ -37,7 +39,7 @@ class ThinkingSegment(Segment):
         return "".join(self._parts)
 
     def render(self, ctx: RenderCtx) -> str:
-        raw = self.text or ""
+        raw = self.text
         if ctx.thinking_tail_max is not None and len(raw) > ctx.thinking_tail_max:
             raw = "..." + raw[-(ctx.thinking_tail_max - 3) :]
         inner = ctx.escape_code(raw)
@@ -59,7 +61,7 @@ class TextSegment(Segment):
         return "".join(self._parts)
 
     def render(self, ctx: RenderCtx) -> str:
-        raw = self.text or ""
+        raw = self.text
         if ctx.text_tail_max is not None and len(raw) > ctx.text_tail_max:
             raw = "..." + raw[-(ctx.text_tail_max - 3) :]
         return ctx.render_markdown(raw)
@@ -74,8 +76,8 @@ class ToolCallSegment(Segment):
 
     def __init__(self, tool_use_id: str, name: str, *, indent_level: int = 0) -> None:
         super().__init__(kind="tool_call")
-        self.tool_use_id = tool_use_id or ""
-        self.name = name or "tool"
+        self.tool_use_id = tool_use_id
+        self.name = text_or(name, "tool")
         self.closed = False
         self.indent_level = max(0, indent_level)
 
@@ -101,7 +103,7 @@ class ToolResultSegment(Segment):
         is_error: bool = False,
     ) -> None:
         super().__init__(kind="tool_result")
-        self.tool_use_id = tool_use_id or ""
+        self.tool_use_id = tool_use_id
         self.name = name
         self.is_error = is_error
         self.content_text = (
@@ -109,7 +111,7 @@ class ToolResultSegment(Segment):
         )
 
     def render(self, ctx: RenderCtx) -> str:
-        raw = self.content_text or ""
+        raw = self.content_text
         if ctx.tool_output_tail_max is not None and len(raw) > ctx.tool_output_tail_max:
             raw = "..." + raw[-(ctx.tool_output_tail_max - 3) :]
         inner = ctx.escape_code(raw)
@@ -129,14 +131,13 @@ class SubagentSegment(Segment):
 
     def __init__(self, description: str) -> None:
         super().__init__(kind="subagent")
-        self.description = description or "Subagent"
+        self.description = text_or(description, "Subagent")
         self.tool_calls = 0
         self.tools_used = set()
         self.current_tool = None
 
     def set_current_tool_call(self, tool_use_id: str, name: str) -> ToolCallSegment:
-        tool_use_id = tool_use_id or ""
-        name = name or "tool"
+        name = text_or(name, "tool")
         self.tools_used.add(name)
         self.tool_calls += 1
         self.current_tool = ToolCallSegment(tool_use_id, name, indent_level=1)
@@ -173,7 +174,7 @@ class ErrorSegment(Segment):
 
     def __init__(self, message: str) -> None:
         super().__init__(kind="error")
-        self.message = message or "Unknown error"
+        self.message = text_or(message, "Unknown error")
 
     def render(self, ctx: RenderCtx) -> str:
         return f"⚠️ {ctx.bold('Error:')} {ctx.code_inline(self.message)}"

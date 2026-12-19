@@ -117,7 +117,7 @@ class RequestOutcomeMiddleware:
             reason = outcome.failure_reason
             if reason is not None or (status_code is not None and status_code >= 400):
                 result = "failure"
-                reason = reason or f"http_{status_code}"
+                reason = reason if reason not in (None, "") else f"http_{status_code}"
             elif (cancelled or disconnected) and not completed:
                 result = "cancelled"
             elif not completed:

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.text import text_or
 from free_claude_code.core.windows_dpi import enable_dpi_awareness
 
 _TITLE = "Choose a Code Session folder"
@@ -56,7 +57,10 @@ def _windows(initial: str | None) -> str | None:
         root.attributes("-topmost", True)
         return (
             filedialog.askdirectory(
-                parent=root, title=_TITLE, initialdir=initial or "", mustexist=True
+                parent=root,
+                title=_TITLE,
+                initialdir=text_or(initial, ""),
+                mustexist=True,
             )
             or None
         )
@@ -66,7 +70,8 @@ def _windows(initial: str | None) -> str | None:
 
 def _macos(initial: str | None) -> None:
     os.execv(
-        "/usr/bin/osascript", ["/usr/bin/osascript", "-e", _MAC_SCRIPT, initial or ""]
+        "/usr/bin/osascript",
+        ["/usr/bin/osascript", "-e", _MAC_SCRIPT, text_or(initial, "")],
     )
 
 
@@ -100,9 +105,9 @@ def decode_result(
             raise RuntimeError(diagnostic)
         if returncode == 1:
             return None
-        raise RuntimeError(diagnostic or "Folder picker returned no directory")
+        raise RuntimeError(text_or(diagnostic, "Folder picker returned no directory"))
     if returncode != 0:
-        raise RuntimeError(diagnostic or "Folder picker failed")
+        raise RuntimeError(text_or(diagnostic, "Folder picker failed"))
     if platform == "win32":
         result = load_json_value(stdout)
         if not isinstance(result, dict) or "path" not in result:
@@ -112,7 +117,7 @@ def decode_result(
             raise ValueError("Invalid folder selection")
         return path
     path = stdout.decode("utf-8").removesuffix("\n")
-    return path or None
+    return text_or(path, None)
 
 
 def main() -> int:

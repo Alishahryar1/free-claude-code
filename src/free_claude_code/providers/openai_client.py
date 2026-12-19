@@ -7,6 +7,7 @@ import httpx
 import httpx2
 from openai import AsyncOpenAI, Omit
 
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.endpoint_types import HttpEndpoint
 
 
@@ -63,7 +64,7 @@ class OpenAIRequestClient:
 
         async def credential() -> str:
             # A callable also overrides an inherited key with an empty credential.
-            return endpoint.api_key or ""
+            return text_or(endpoint.api_key, "")
 
         view = client.with_options(
             api_key=credential,

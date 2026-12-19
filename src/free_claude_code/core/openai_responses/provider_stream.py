@@ -11,6 +11,7 @@ from free_claude_code.core.history_replay import (
 )
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
+from free_claude_code.core.text import text_or
 
 
 class ResponsesStreamFailure(RuntimeError):
@@ -128,7 +129,7 @@ class ResponsesProviderStream:
         if item.get("type") == "function_call" and item_id != "":
             self._tools[item_id] = _ToolState(
                 tool_index=len(self._tools),
-                call_id=_string(item.get("call_id")) or item_id,
+                call_id=text_or(_string(item.get("call_id")), item_id),
                 name=self._tool_names.decode(_string(item.get("name"))),
             )
         if item.get("type") == "message" and self.ledger.blocks.text_started:
@@ -275,7 +276,7 @@ class ResponsesProviderStream:
             if state is None:
                 state = _ToolState(
                     tool_index=len(self._tools),
-                    call_id=_string(item.get("call_id")) or item_id,
+                    call_id=text_or(_string(item.get("call_id")), item_id),
                     name=self._tool_names.decode(_string(item.get("name"))),
                 )
                 self._tools[item_id] = state

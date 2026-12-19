@@ -6,6 +6,7 @@ import traceback
 from dataclasses import dataclass
 
 from free_claude_code.core.json_types import is_wire_dict, load_json_value
+from free_claude_code.core.text import text_or
 
 from .failures import ExecutionFailure
 
@@ -85,7 +86,7 @@ def safe_exception_message(
 ) -> str:
     """Return a redacted, non-empty exception message."""
     message = redact_sensitive_error_text(str(exc).strip())
-    return message or fallback
+    return text_or(message, fallback)
 
 
 def format_user_error_preview(exc: BaseException, *, max_len: int = 200) -> str:
@@ -135,7 +136,7 @@ def extract_upstream_error_detail(exc: Exception) -> UpstreamErrorDetail:
         body_text, capped = _cap_text_bytes(body_text)
         body_truncated = body_truncated or capped
 
-    exception_text = str(exc).strip() or None
+    exception_text = text_or(str(exc).strip(), None)
     if exception_text is not None:
         exception_text = redact_sensitive_error_text(exception_text)
         exception_text, _ = _cap_text_bytes(exception_text)
@@ -188,7 +189,7 @@ def format_execution_failure_message(
     if stable_message != "" and stable_message != lines[0]:
         lines.append(f"Mapped message: {stable_message}")
     lines.extend(("", "Upstream error:"))
-    lines.append(detail.body_text or "(empty upstream error body)")
+    lines.append(text_or(detail.body_text, "(empty upstream error body)"))
     if _body_truncation_line_needed(detail):
         lines.append(f"... [truncated after {ERROR_DETAIL_DISPLAY_CAP_BYTES} bytes]")
     _append_request_id_lines(lines, request_id)

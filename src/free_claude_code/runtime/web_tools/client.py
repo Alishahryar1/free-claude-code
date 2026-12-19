@@ -15,6 +15,7 @@ from free_claude_code.application.web_tools.ports import (
     WebFetchEgressPolicy,
     WebFetchEgressViolation,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.web_tools import WebFetchResult, WebSearchResult
 
 from . import constants
@@ -226,7 +227,7 @@ class HTTPWebToolsClient:
             addr_infos = await asyncio.to_thread(
                 get_validated_stream_addrinfos_for_egress, current_url, egress
             )
-            host = urlparse(current_url).hostname or ""
+            host = text_or(urlparse(current_url).hostname, "")
             results = getaddrinfo_rows_to_resolve_results(host, addr_infos)
             resolver = _PinnedEgressStaticResolver(results)
             connector = TCPConnector(
@@ -280,7 +281,7 @@ class HTTPWebToolsClient:
         if "html" in content_type.lower():
             parser = HTMLTextParser()
             parser.feed(text)
-            title = parser.title or final_url
+            title = text_or(parser.title, final_url)
             data = "\n".join(parser.text_parts)
         return WebFetchResult(
             url=final_url,

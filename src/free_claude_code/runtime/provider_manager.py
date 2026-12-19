@@ -23,6 +23,7 @@ from free_claude_code.config.provider_catalog import (
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 from free_claude_code.core.token_estimation import initialize_token_estimation
 from free_claude_code.core.trace import trace_event
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
@@ -52,9 +53,8 @@ LOCAL_DISCOVERY_TIMEOUT_SECONDS = 5.0
 
 def local_api_base(settings: Settings, descriptor: ProviderDescriptor) -> str | None:
     """Return the API base a local provider's adapter calls."""
-    url = (
-        settings.providers[descriptor.provider_id].base_url
-        or descriptor.default_base_url
+    url = text_or(
+        settings.providers[descriptor.provider_id].base_url, descriptor.default_base_url
     )
     return descriptor.api_base(url) if url is not None else None
 

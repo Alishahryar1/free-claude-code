@@ -200,7 +200,11 @@ class GeminiStream:
                         self._output.emit_complete_tool(
                             self._tool_index,
                             CompletedToolCall(
-                                call.id or f"call_{uuid4().hex}", call.name, arguments
+                                call.id
+                                if call.id not in (None, "")
+                                else f"call_{uuid4().hex}",
+                                call.name,
+                                arguments,
                             ),
                         )
                     )

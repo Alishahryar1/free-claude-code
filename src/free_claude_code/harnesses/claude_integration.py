@@ -8,6 +8,7 @@ from typing import cast
 
 from free_claude_code.config.server_urls import same_proxy_url
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
 from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
 
@@ -130,7 +131,7 @@ def disconnect_existing(
 ) -> bool:
     """Remove a recognized connection; stop cleanup when ownership is uncertain."""
     path = path.resolve()
-    values = claude_ide_values(proxy_root_url or "", auth_token or "")
+    values = claude_ide_values(text_or(proxy_root_url, ""), text_or(auth_token, ""))
     document, entries = _read(path, set(values))
     environment = {entry["name"]: entry["value"] for entry in entries}
     matching_url = proxy_root_url is not None and same_proxy_url(

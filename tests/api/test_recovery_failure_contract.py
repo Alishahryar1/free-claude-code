@@ -147,7 +147,7 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
         _observe_event(events[-1])
     finally:
         current_request_outcome.reset(token)
-    assert outcome.failure_reason == (code or error["type"])
+    assert outcome.failure_reason == (code if code not in (None, "") else error["type"])
     if limited:
         assert_unavailable_snapshot(events)
     else:

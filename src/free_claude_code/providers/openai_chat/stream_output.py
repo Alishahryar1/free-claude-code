@@ -401,7 +401,9 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
     ) -> None:
         super().__init__(input_tokens=input_tokens)
         self._request = tool_adapter.original
-        self._response_model = response_model or self._request.model
+        self._response_model = (
+            response_model if response_model not in (None, "") else self._request.model
+        )
         self._response_id = new_response_id()
         self._created_at = int(time.time())
         self._ledger = ResponsesOutputLedger()

@@ -135,7 +135,9 @@ class NativeResponsesRelay:
             else cast(
                 JsonObject,
                 {
-                    "id": self._response_id or f"resp_{uuid.uuid4().hex}",
+                    "id": self._response_id
+                    if self._response_id not in (None, "")
+                    else f"resp_{uuid.uuid4().hex}",
                     "object": "response",
                     "output": [],
                 },

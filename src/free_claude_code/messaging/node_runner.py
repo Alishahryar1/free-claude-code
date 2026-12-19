@@ -9,6 +9,7 @@ from free_claude_code.core.diagnostics import (
     format_user_error_preview,
     safe_exception_message,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 
 from .event_parser import parse_cli_event
@@ -378,7 +379,7 @@ class MessagingNodeRunner:
                 source=platform_nm,
                 chat_id=chat_id,
                 node_id=node_id,
-                claude_session_id=captured_session_id or temp_session_id,
+                claude_session_id=text_or(captured_session_id, temp_session_id),
             )
             try:
                 if captured_session_id not in (None, ""):

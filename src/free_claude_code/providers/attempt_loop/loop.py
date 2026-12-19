@@ -23,6 +23,7 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import close_stream_input, trace_event
 from free_claude_code.providers.admission import (
     ProviderAdmission,
@@ -412,7 +413,7 @@ class _Shell:
         logger.warning(
             "{}_STREAM: correcting the request after an upstream rejection: {} ({})",
             plan.provider_name,
-            note or step,
+            text_or(note, step),
             step,
         )
 

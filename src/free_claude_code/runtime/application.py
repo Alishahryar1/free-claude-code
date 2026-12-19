@@ -34,6 +34,7 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_rwlock import AsyncReadWriteLock
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 from free_claude_code.messaging.voice import Transcriber
 from free_claude_code.providers.credential_validation import (
@@ -61,7 +62,7 @@ _PROVIDER_CHECK_FAILURE_MESSAGE = (
 def startup_failure_message(settings: Settings, exc: Exception) -> str:
     """Return the existing concise ASGI startup failure message."""
     if isinstance(exc, ApplicationUnavailableError):
-        return exc.message.strip() or "Server startup failed."
+        return text_or(exc.message.strip(), "Server startup failed.")
     if settings.log_api_error_tracebacks:
         return f"{type(exc).__name__}: {exc}"
     return f"Server startup failed: exc_type={type(exc).__name__}"

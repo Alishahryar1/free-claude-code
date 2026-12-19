@@ -15,6 +15,7 @@ from free_claude_code.config.provider_catalog import CLOUDFLARE_AI_REST_ROOT
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.chat_completions.response import chat_failure
 from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -67,7 +68,7 @@ def _cloudflare_account_api_url(api_root: str | None, account_id: str) -> str:
         raise ApplicationUnavailableError(
             "CLOUDFLARE_ACCOUNT_ID is not set. Add it in the Admin UI."
         )
-    root = (api_root or CLOUDFLARE_AI_REST_ROOT).rstrip("/")
+    root = text_or(api_root, CLOUDFLARE_AI_REST_ROOT).rstrip("/")
     encoded_account = quote(stripped_account, safe="")
     return f"{root}/accounts/{encoded_account}"
 

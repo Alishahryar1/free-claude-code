@@ -172,7 +172,7 @@ def test_importing_runtime_does_not_eager_load_other_adapters() -> None:
         capture_output=True,
         text=True,
     )
-    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert proc.returncode == 0, proc.stderr if proc.stderr != "" else proc.stdout
 
 
 def test_provider_catalog_covers_advertised_provider_ids() -> None:

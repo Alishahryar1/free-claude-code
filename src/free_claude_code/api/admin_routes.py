@@ -30,6 +30,7 @@ from free_claude_code.config.provider_catalog import (
     ProviderAuthKind,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 
 from .admin_security import require_loopback_admin
@@ -170,7 +171,7 @@ async def local_provider_status(
         raise HTTPException(status_code=404, detail="Local provider not found")
     # Probe the endpoint model discovery calls, not the URL as typed.
     base_url = services.admin.local_api_base(provider_id)
-    return await _check_local_provider(provider_id, base_url or "")
+    return await _check_local_provider(provider_id, text_or(base_url, ""))
 
 
 @router.post("/admin/api/providers/{provider_id}/test", response_model=None)

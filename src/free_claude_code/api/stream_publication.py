@@ -25,6 +25,7 @@ from free_claude_code.core.json_types import (
 from free_claude_code.core.replay_finalization import finalize_replay
 from free_claude_code.core.stream_output import StreamOutput, call_references
 from free_claude_code.core.stream_recovery import DeliveredPrefix
+from free_claude_code.core.text import text_or
 
 from .classifier_projection import ClassifierProjection
 from .generation_paths import WireApi
@@ -120,7 +121,7 @@ class PacketPublication:
         )
         self._delivered.complete_calls(calls)
         self._pending_call_proofs.difference_update(call.identity for call in calls)
-        return "".join(published) or None, released
+        return text_or("".join(published), None), released
 
     def _finalize_frame(self, frame: str, *, transition_pending: bool) -> str:
         payload = frame_data(frame)

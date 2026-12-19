@@ -25,6 +25,7 @@ from free_claude_code.cli.process_registry import (
 from free_claude_code.config import paths
 from free_claude_code.config.paths import server_startup_lock_path
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
+from free_claude_code.core.text import text_or
 
 PROXY_PREFLIGHT_PATH = "/health"
 PROXY_PREFLIGHT_TIMEOUT_SECONDS = 1.5
@@ -81,7 +82,7 @@ def _probe_proxy(proxy_root_url: str, *, deadline: float) -> ProxyProbe:
             address = urlsplit(url)
             try:
                 with socket.create_connection(
-                    (address.hostname or "127.0.0.1", address.port or 80),
+                    (text_or(address.hostname, "127.0.0.1"), address.port or 80),
                     timeout=min(PROXY_PREFLIGHT_TIMEOUT_SECONDS, remaining),
                 ):
                     pass

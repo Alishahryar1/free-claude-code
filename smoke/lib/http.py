@@ -18,7 +18,10 @@ def conversation_headers(
     """Identify a smoke conversation while preserving explicit caller headers."""
     result = httpx.Headers(auth_headers() if headers is None else headers)
     _ = result.setdefault("user-agent", "fcc-smoke/1.0")
-    _ = result.setdefault("x-opencode-session", session_id or str(uuid.uuid4()))
+    _ = result.setdefault(
+        "x-opencode-session",
+        session_id if session_id not in (None, "") else str(uuid.uuid4()),
+    )
     return dict(result)
 
 

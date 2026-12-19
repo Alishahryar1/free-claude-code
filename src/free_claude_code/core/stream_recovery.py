@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
+from free_claude_code.core.text import text_or
+
 from .history_replay import readable_reasoning
 from .json_types import DecimalJsonValue, JsonObject
 
@@ -131,10 +133,12 @@ def assess_recovery(
     reason = (
         "structured_output"
         if source.structured_output
-        else source.unsafe_reason or prefix.unsafe_reason
+        else text_or(source.unsafe_reason, prefix.unsafe_reason)
     )
     if reason not in (None, "") or not prefix.eligible:
-        return RecoveryAssessment(RecoveryAction.STOP, reason=reason or "unsafe_prefix")
+        return RecoveryAssessment(
+            RecoveryAction.STOP, reason=text_or(reason, "unsafe_prefix")
+        )
     if not (prefix.text != "" or prefix.thinking != ""):
         return RecoveryAssessment(RecoveryAction.STOP, reason="empty_prefix")
     if prefix.continuation is None:

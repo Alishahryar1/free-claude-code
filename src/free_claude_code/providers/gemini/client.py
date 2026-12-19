@@ -35,6 +35,7 @@ from free_claude_code.core.reasoning import (
     ReasoningControl,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import (
     ProviderAdmission,
     ProviderOperationKind,
@@ -115,7 +116,7 @@ class GeminiProvider(BaseProvider):
             ) -> DecimalJsonObject:
                 response = await self._http.get(
                     f"{self._snapshot.base_url}/models",
-                    headers={"x-goog-api-key": self._snapshot.api_key or ""},
+                    headers={"x-goog-api-key": text_or(self._snapshot.api_key, "")},
                     params={"pageToken": page_token}
                     if page_token not in (None, "")
                     else {},

@@ -9,6 +9,7 @@ from free_claude_code.core.diagnostics import extract_upstream_error_detail
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import is_wire_mapping, load_json_value
 from free_claude_code.core.reasoning import ReasoningEffort
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.history_negotiation import HistoryModeCache
@@ -59,7 +60,7 @@ class OpenRouterChatBehavior(OpenAIChatBehavior):
         if detail.status_code not in {None, 200}:
             return False
         try:
-            payload = load_json_value(detail.body_text or "")
+            payload = load_json_value(text_or(detail.body_text, ""))
         except ValueError:
             return False
         if not isinstance(payload, dict):

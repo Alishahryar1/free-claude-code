@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from loguru import logger
 
 from free_claude_code.core.json_types import is_wire_dict, is_wire_list
+from free_claude_code.core.text import text_or
 from free_claude_code.core.token_estimation import (
     estimate_image_tokens,
     estimate_text_tokens,
@@ -129,7 +130,7 @@ def get_token_count(
                 json.dumps(tool)
                 if isinstance(tool, dict)
                 else tool.name
-                + (tool.description or "")
+                + text_or(tool.description, "")
                 + json.dumps(tool.input_schema)
             )
             total_tokens += estimate_text_tokens(tool_str)

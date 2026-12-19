@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from free_claude_code.core.text import text_or
+
 _BENIGN_STDERR_MARKERS = ("claude.ai connectors are disabled",)
 
 
@@ -15,7 +17,7 @@ class ManagedClaudeStderrDiagnostics:
     @property
     def fatal_text(self) -> str | None:
         text = "\n".join(self.fatal_lines).strip()
-        return text or None
+        return text_or(text, None)
 
     @property
     def has_benign(self) -> bool:

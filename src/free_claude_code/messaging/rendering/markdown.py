@@ -116,7 +116,7 @@ class MarkdownDialect:
                 # Telegram rejects unescaped reserved characters anywhere in it.
                 src = _attr(tok, "src")
                 url = self.escape(src) if self.escape_urls else src
-                alt = tok.content or ""
+                alt = tok.content
                 if alt != "":
                     out.append(
                         f"{self.escape(alt)} {self.escape('(')}{url}{self.escape(')')}"
@@ -124,7 +124,7 @@ class MarkdownDialect:
                 else:
                     out.append(url)
             else:
-                out.append(self.escape(tok.content or ""))
+                out.append(self.escape(tok.content))
             i += 1
         return "".join(out)
 

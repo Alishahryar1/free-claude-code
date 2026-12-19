@@ -5,6 +5,7 @@ from collections.abc import Coroutine
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 
 from .command_context import ReplyClearResult, StopOutcome
@@ -104,7 +105,7 @@ class MessagingWorkflow:
         log_raw_cli_diagnostics: bool = False,
         log_messaging_error_details: bool = False,
     ) -> None:
-        self.platform_name = platform_name or "messaging"
+        self.platform_name = text_or(platform_name, "messaging")
         self.outbound = outbound
         self.voice_cancellation = voice_cancellation
         self.cli_manager = cli_manager
@@ -352,7 +353,7 @@ class MessagingWorkflow:
             platform_message_id=incoming.message_id,
             reply_to_message_id=incoming.reply_to_message_id,
             thread_id=incoming.message_thread_id,
-            message_text=incoming.text or "",
+            message_text=text_or(incoming.text, ""),
         )
         with logger.contextualize(
             chat_id=incoming.chat_id,

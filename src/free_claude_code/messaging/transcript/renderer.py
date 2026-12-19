@@ -3,6 +3,8 @@
 from collections import deque
 from collections.abc import Iterable
 
+from free_claude_code.core.text import text_or
+
 from .context import RenderCtx
 from .segments import Segment
 
@@ -62,4 +64,4 @@ def render_segments(
         minimal = prefix_marker + status_text.lstrip("\n")
         if len(minimal) <= limit_chars:
             return minimal
-    return status or ""
+    return text_or(status, "")

@@ -5,6 +5,7 @@ from free_claude_code.config.api_keys import selected_api_key
 from free_claude_code.config.custom_providers import CustomProviderDefinition
 from free_claude_code.config.provider_catalog import ProviderDescriptor
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.base import ProviderConfig
 
 
@@ -33,7 +34,7 @@ def _resolves(descriptor: ProviderDescriptor, settings: Settings, env: str) -> b
     if env == descriptor.credential_env:
         return bool(provider_credential(descriptor, settings))
     if env == descriptor.base_url_env:
-        return bool(provider.base_url or descriptor.default_base_url)
+        return bool(text_or(provider.base_url, descriptor.default_base_url))
     return any(
         option.name in provider.options
         for option in descriptor.options
@@ -72,7 +73,7 @@ def build_provider_config(
     credential = provider_credential(descriptor, settings, api_key_number)
     require_provider_credential(descriptor, credential)
     provider = settings.providers[descriptor.provider_id]
-    base_url = provider.base_url or descriptor.default_base_url
+    base_url = text_or(provider.base_url, descriptor.default_base_url)
     if base_url in (None, ""):
         if descriptor.base_url_env is None:
             raise AssertionError(

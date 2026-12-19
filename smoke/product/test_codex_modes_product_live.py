@@ -292,7 +292,7 @@ async def _exercise(
     async with httpx.AsyncClient(base_url=base_url, timeout=timeout_s) as client:
         bootstrap = response_object(await client.get("/admin/api/code/bootstrap"))
         assert bootstrap["available"] is True, bootstrap
-        path = f"/admin/api/code/sessions/{session_id or uuid.uuid4()}"
+        path = f"/admin/api/code/sessions/{(session_id if session_id not in (None, '') else uuid.uuid4())}"
         prepared = (
             await client.get(path)
             if session_id not in (None, "")

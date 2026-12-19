@@ -516,7 +516,12 @@ class ResponsesToolAdapter:
                 else:
                     identity = (
                         self._identity(
-                            {**tool, "namespace": namespace or _namespace(tool)}
+                            {
+                                **tool,
+                                "namespace": namespace
+                                if namespace not in (None, "")
+                                else _namespace(tool),
+                            }
                         )
                         if self._policy.flatten_namespaces
                         and tool.get("type") in ("function", "custom")

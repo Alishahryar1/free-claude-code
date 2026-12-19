@@ -32,6 +32,7 @@ from free_claude_code.core.json_types import (
     json_object,
     load_json_value,
 )
+from free_claude_code.core.text import text_or
 
 from .endpoint_types import HttpEndpoint
 
@@ -147,7 +148,7 @@ def replay_origin(
         )
     )
     parsed = urlsplit(base_url)
-    host = parsed.hostname or ""
+    host = text_or(parsed.hostname, "")
     if ":" in host:
         host = f"[{host}]"
     if parsed.port:
@@ -178,10 +179,12 @@ def history_retry_body(
     if detail.status_code not in {None, 200, 400, 422}:
         return None
     try:
-        payload = load_json_value(detail.body_text or "")
+        payload = load_json_value(text_or(detail.body_text, ""))
     except ValueError:
         payload = {
-            "message": detail.exception_text or str(error),
+            "message": detail.exception_text
+            if detail.exception_text not in (None, "")
+            else str(error),
             "code": code
             if isinstance(code := getattr(error, "code", None), str)
             else None,

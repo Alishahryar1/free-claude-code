@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
 from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
 
@@ -32,7 +33,7 @@ def config_path() -> Path:
 
 
 def _env_root(name: str, fallback: Path) -> Path:
-    value = Path(os.environ.get(name) or fallback)
+    value = Path(text_or(os.environ.get(name), fallback))
     return value if value.is_absolute() else fallback
 
 

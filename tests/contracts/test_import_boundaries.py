@@ -891,7 +891,9 @@ def test_runtime_imports_without_loading_transcription_dependencies() -> None:
         text=True,
     )
 
-    assert completed.returncode == 0, completed.stderr or completed.stdout
+    assert completed.returncode == 0, (
+        completed.stderr if completed.stderr != "" else completed.stdout
+    )
 
 
 def test_supported_messaging_facade_is_explicit() -> None:

@@ -16,6 +16,7 @@ from free_claude_code.application.session_events import (
     EventSubscription,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import text_or
 
 from .models import (
     CodeCatalog,
@@ -236,7 +237,9 @@ class CodeService:
 
     def _require_available(self) -> None:
         if not self._accepting:
-            raise CodeUnavailableError(self._message or "Code sessions is unavailable.")
+            raise CodeUnavailableError(
+                text_or(self._message, "Code sessions is unavailable.")
+            )
 
     def _gate(self, session_id: str) -> _SessionGate:
         if session_id not in self._gates:
@@ -868,7 +871,7 @@ class CodeService:
                             "interrupted"
                             if run is not None and run.stop_requested
                             else "failed",
-                            event.message or "The Codex process ended.",
+                            text_or(event.message, "The Codex process ended."),
                         )
                     await self._expire_prompts_locked(owner)
         except Exception as exc:

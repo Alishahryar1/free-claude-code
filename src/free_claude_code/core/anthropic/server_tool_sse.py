@@ -4,6 +4,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 from free_claude_code.core.web_tools import WebFetchResult, WebSearchResult
 
 from .server_tool_types import (
@@ -167,7 +168,7 @@ def server_tool_finish_frames(
             "delta": {"stop_reason": stop_reason, "stop_sequence": None},
             "usage": _completion_usage(
                 context.input_tokens,
-                summary or "",
+                text_or(summary, ""),
                 context.provider_usage,
                 usage_key=f"{context.tool_name}_requests",
                 request_count=request_count,

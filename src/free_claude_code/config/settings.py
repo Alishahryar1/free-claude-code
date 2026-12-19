@@ -18,6 +18,8 @@ from pydantic import (
     model_validator,
 )
 
+from free_claude_code.core.text import text_or
+
 from .api_keys import ApiKeyList
 from .constants import (
     DEFAULT_MODEL,
@@ -594,7 +596,7 @@ def env_setting(settings: Settings, key: str) -> object:
         if key == descriptor.credential_env:
             return provider.api_keys
         if key == descriptor.base_url_env:
-            return provider.base_url or descriptor.default_base_url
+            return text_or(provider.base_url, descriptor.default_base_url)
         if key == descriptor.proxy_env:
             return provider.proxy
         for option in descriptor.options:

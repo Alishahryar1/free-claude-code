@@ -214,7 +214,9 @@ class ControlledFallbackProvider:
         self.stream_models.append(request.model)
         self.requests.append(request.model_copy(deep=True))
         self.reasoning_policies.append(call.reasoning)
-        public_model = call.response_model or request.model
+        public_model = (
+            call.response_model if call.response_model != "" else request.model
+        )
         self.response_models.append(public_model)
         try:
             for chunk in self._chunks_before_failure:
@@ -236,7 +238,9 @@ class ControlledFallbackProvider:
         self.stream_models.append(request.model)
         self.requests.append(request.model_copy(deep=True))
         self.reasoning_policies.append(call.reasoning)
-        public_model = call.response_model or request.model
+        public_model = (
+            call.response_model if call.response_model != "" else request.model
+        )
         self.response_models.append(public_model)
         try:
             for chunk in self._responses_chunks_before_failure:

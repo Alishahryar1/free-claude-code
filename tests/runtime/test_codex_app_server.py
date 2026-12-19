@@ -79,7 +79,7 @@ def factory_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FactoryPeer
             sys.executable,
             str(Path(__file__).with_name("codex_fake_process.py")),
             peer.mode,
-            path or "",
+            path if path is not None else "",
             str(tmp_path / "catalog-at-exit.json"),
             **kwargs,
         )

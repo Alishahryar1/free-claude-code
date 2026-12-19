@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from typing import override
 from urllib.parse import parse_qs, urlparse
 
+from free_claude_code.core.text import text_or
 from free_claude_code.core.web_tools import WebSearchResult
 
 
@@ -104,7 +105,7 @@ class MetaCharsetParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag != "meta" or self.charset is not None:
             return
-        values = {name: value or "" for name, value in attrs}
+        values = {name: text_or(value, "") for name, value in attrs}
         if values.get("charset", "").strip() != "":
             self.charset = values["charset"].strip()
         elif values.get("http-equiv", "").strip().lower() == "content-type":

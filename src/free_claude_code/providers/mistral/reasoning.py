@@ -21,6 +21,7 @@ from free_claude_code.core.json_types import (
     wire_field,
 )
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy
+from free_claude_code.core.text import text_or
 from free_claude_code.providers.http import close_provider_stream
 from free_claude_code.providers.openai_stream import chunk_choices
 
@@ -167,7 +168,7 @@ def _normalize_mistral_delta(delta: ChoiceDelta | None) -> ChoiceDelta | None:
         return delta
 
     return delta.model_copy(
-        update={"content": text, "reasoning_content": reasoning or None}
+        update={"content": text, "reasoning_content": text_or(reasoning, None)}
     )
 
 
@@ -215,8 +216,8 @@ def _split_mistral_content(content: object) -> tuple[str | None, str | None, boo
             text_parts.append(text)
 
     return (
-        "".join(text_parts) or None,
-        "".join(reasoning_parts) or None,
+        text_or("".join(text_parts), None),
+        text_or("".join(reasoning_parts), None),
         True,
     )
 
@@ -324,14 +325,14 @@ def _text_chunk(text: str) -> JsonObject:
 
 def _chunk_reasoning(chunk: object) -> str | None:
     if isinstance(chunk, str):
-        return chunk or None
+        return text_or(chunk, None)
     thinking = wire_field(chunk, "thinking")
     if thinking is not None:
         text = _chunk_text(thinking)
         if text != "":
             return text
     text = _chunk_text(chunk)
-    return text or None
+    return text_or(text, None)
 
 
 def _chunk_text(chunk: object) -> str:
