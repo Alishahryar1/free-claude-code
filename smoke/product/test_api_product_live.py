@@ -1,8 +1,7 @@
-from typing import Any
-
 import httpx
 import pytest
 
+from free_claude_code.core.json_types import JsonObject
 from smoke.lib.config import SmokeConfig
 from smoke.lib.e2e import (
     ConversationDriver,
@@ -40,7 +39,7 @@ def test_api_count_tokens_full_payload_e2e(
     smoke_config: SmokeConfig,
     smoke_headers: dict[str, str],
 ) -> None:
-    payload: dict[str, Any] = {
+    payload: JsonObject = {
         "model": "claude-3-5-sonnet-20241022",
         "messages": [
             {

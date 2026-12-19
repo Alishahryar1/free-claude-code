@@ -1,7 +1,5 @@
 """Native Google requests preserve Parts and do not parse text tags."""
 
-from typing import Any, cast
-
 import pytest
 
 from free_claude_code.core.chat_completions.request import ChatRequest
@@ -89,10 +87,14 @@ def test_messages_object_tool_result_retains_complete_value() -> None:
             },
         ],
     )
-    result = cast(dict[str, Any], messages_to_gemini(request))
-    assert result["contents"][-1]["parts"][0]["functionResponse"]["response"][
-        "output"
-    ] == {"count": 3, "nested": {"ok": True}}
+    result = messages_to_gemini(request)
+    turn = object_array(result["contents"])[-1]
+    part = object_array(turn["parts"])[0]
+    function = object_payload(part["functionResponse"])
+    assert object_payload(function["response"])["output"] == {
+        "count": 3,
+        "nested": {"ok": True},
+    }
 
 
 def test_messages_tool_result_and_followup_remain_distinct_turns() -> None:
@@ -154,9 +156,9 @@ def test_gemini_25_effort_uses_supported_numeric_budget() -> None:
 
     for model in ("gemini-2.5-flash", "models/gemini-2.5-pro", "gemini-2.5-flash-lite"):
         for effort in ReasoningEffort:
-            body: dict[str, Any] = {"model": model}
+            body: JsonObject = {"model": model}
             apply_reasoning(body, ReasoningPolicy.on(effort=effort))
-            assert body["generationConfig"]["thinkingConfig"] == {
+            assert object_payload(body["generationConfig"])["thinkingConfig"] == {
                 "includeThoughts": True,
                 "thinkingBudget": effort.budget_tokens,
             }

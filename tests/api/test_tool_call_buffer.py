@@ -3,7 +3,6 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
-from typing import Any
 
 import pytest
 
@@ -19,7 +18,7 @@ from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_response_streams import _json_error
 
 
-def _start(wire: str) -> tuple[str, dict[str, Any]]:
+def _start(wire: str) -> tuple[str, JsonObject]:
     if wire == "messages":
         return "message_start", {
             "message": {
@@ -40,7 +39,7 @@ def _start(wire: str) -> tuple[str, dict[str, Any]]:
     }
 
 
-def _item(index: int, arguments: str = '{"path":"x"}') -> dict[str, Any]:
+def _item(index: int, arguments: str = '{"path":"x"}') -> JsonObject:
     return {
         "id": f"fc_{index}",
         "type": "function_call",

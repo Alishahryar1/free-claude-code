@@ -3,7 +3,6 @@
 import json
 from copy import deepcopy
 from dataclasses import replace
-from typing import Any, cast
 
 import httpx
 import pytest
@@ -596,7 +595,7 @@ def test_precise_native_repair_keeps_other_records_in_same_carrier() -> None:
     carrier = encode_replay(
         ReplayRecord(origin, {"reasoning_details": [first, second]})
     )
-    source: dict[str, Any] = {
+    source: JsonObject = {
         "model": "model",
         "messages": [
             {
@@ -633,13 +632,11 @@ def test_precise_native_repair_keeps_other_records_in_same_carrier() -> None:
         )
     )
     assert isinstance(corrected, Correction)
-    retried = cast(
-        dict[str, Any],
-        history.prepare(corrected.body, origin, HistoryModeCache()),
-    )
-    assert retried["messages"][0]["reasoning_details"] == [second]
+    retried = history.prepare(corrected.body, origin, HistoryModeCache())
+    assert object_array(retried["messages"])[0]["reasoning_details"] == [second]
     assert "first-sig" not in json.dumps(retried)
-    assert source["messages"][0]["reasoning_details"][0]["data"] == carrier
+    original = object_array(source["messages"])[0]
+    assert object_array(original["reasoning_details"])[0]["data"] == carrier
 
 
 @pytest.mark.asyncio

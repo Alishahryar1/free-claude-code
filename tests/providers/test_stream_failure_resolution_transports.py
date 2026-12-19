@@ -8,7 +8,7 @@ structured traces.
 import json
 from collections.abc import AsyncIterator, Callable
 from types import ModuleType
-from typing import Any, override
+from typing import override
 
 import httpx
 import httpx2
@@ -33,6 +33,7 @@ from tests.providers.history_support import history_harness
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_gemini import _request as gemini_ingress_request
 from tests.providers.test_gemini import _sse as gemini_sse
+from tests.wire_payload import string_payload
 
 
 class _TimedOut(httpx.AsyncByteStream, httpx2.AsyncByteStream):
@@ -47,13 +48,13 @@ class _TimedOut(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         yield b""
 
 
-def _events(traces: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
+def _events(traces: list[JsonObject], name: str) -> list[JsonObject]:
     return [payload for payload in traces if payload["event"] == name]
 
 
-def _outcomes(traces: list[dict[str, Any]]) -> list[tuple[str, str]]:
+def _outcomes(traces: list[JsonObject]) -> list[tuple[str, str]]:
     return [
-        (payload["operation_kind"], payload["outcome"])
+        (string_payload(payload["operation_kind"]), string_payload(payload["outcome"]))
         for payload in _events(traces, "provider.attempt.resolved")
     ]
 
@@ -68,7 +69,7 @@ def _gemini(
     )
 
 
-def _gemini_payloads(*payloads: dict[str, Any]) -> httpx.Response:
+def _gemini_payloads(*payloads: JsonObject) -> httpx.Response:
     return httpx.Response(
         200,
         headers={"content-type": "text/event-stream"},
@@ -229,7 +230,7 @@ async def test_gemini_inband_authentication_failure_refreshes_once(
     assert keys == ["key", "fresh-key"]
 
 
-def _trace_shape(traces: list[dict[str, Any]]) -> dict[str, list[list[str]]]:
+def _trace_shape(traces: list[JsonObject]) -> dict[str, list[list[str]]]:
     return {
         name: [
             sorted(set(payload) - {"stage", "event", "source"})

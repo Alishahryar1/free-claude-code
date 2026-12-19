@@ -2,7 +2,7 @@
 
 import json
 from copy import deepcopy
-from typing import Any, Literal, cast
+from typing import Literal
 
 import pytest
 
@@ -58,13 +58,10 @@ def test_response_history_roundtrip_across_providers_and_restart() -> None:
     original = deepcopy(saved)
     foreign = prepare_history(saved, _origin("b"))
     assert foreign["input"] == saved["input"][1:]
-    restored = cast(
-        dict[str, Any],
-        prepare_history(
-            decode_object(json.dumps(saved)), _origin(model="completely-different")
-        ),
+    restored = prepare_history(
+        decode_object(json.dumps(saved)), _origin(model="completely-different")
     )
-    assert restored["input"][0] == native
+    assert object_array(restored["input"])[0] == native
     assert saved == original
     assert prepare_history(saved, _origin("b")) == foreign
 
@@ -148,8 +145,8 @@ def test_messages_native_blocks_are_exact_after_carrier_replay(
         else {"type": "redacted_thinking", "data": carrier}
     )
     saved = {"messages": [{"role": "assistant", "content": [public]}]}
-    result = cast(dict[str, Any], prepare_history(saved, origin))
-    assert result["messages"][0]["content"] == [block]
+    result = prepare_history(saved, origin)
+    assert object_array(result["messages"])[0]["content"] == [block]
 
 
 def test_native_replay_connection_is_scoped_but_model_name_is_not_a_rule() -> None:

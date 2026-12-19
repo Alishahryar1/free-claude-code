@@ -107,9 +107,8 @@ async def test_unicode_metadata_preserves_bytes_and_retry_eligibility(
     wire: str, separator: str, ending: str
 ) -> None:
     start = _start(wire)
-    start[1]["message" if wire == "messages" else "response"]["extension"] = (
-        "before" + separator + "after"
-    )
+    envelope = object_payload(start[1]["message" if wire == "messages" else "response"])
+    envelope["extension"] = "before" + separator + "after"
     raw = _frames(wire, [start])[0].replace("\n", ending)
     released = []
 

@@ -1,5 +1,5 @@
 from copy import deepcopy
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -128,9 +128,7 @@ def test_hosted_discovery_restores_definitions_and_replays_flat_names(
             },
         ],
     )
-    replay = cast(
-        list[dict[str, Any]], ResponsesToolAdapter(continuation, policy).request.input
-    )
+    replay = object_array(ResponsesToolAdapter(continuation, policy).request.input)
     assert public[0] == events[0].data["item"]
     assert public[0]["tools"] == [{**namespace, "tools": [definition]}]
     assert public[1]["name"] == "lookup"
@@ -170,22 +168,19 @@ def test_hosted_discovery_groups_mixed_flat_and_wrapped_definitions() -> None:
         "name": "other",
         "parameters": {"type": "object"},
     }
-    result = cast(
-        dict[str, Any],
-        adapter.restore_item(
-            {
-                "type": "tool_search_output",
-                "execution": "server",
-                "status": "completed",
-                "tools": [
-                    {**first, "name": "crm__lookup"},
-                    unrelated,
-                    {**namespace, "tools": [{**second, "name": "crm__update"}]},
-                ],
-            }
-        ),
+    result = adapter.restore_item(
+        {
+            "type": "tool_search_output",
+            "execution": "server",
+            "status": "completed",
+            "tools": [
+                {**first, "name": "crm__lookup"},
+                unrelated,
+                {**namespace, "tools": [{**second, "name": "crm__update"}]},
+            ],
+        }
     )
-    assert result["tools"] == [namespace, unrelated]
+    assert object_payload(result)["tools"] == [namespace, unrelated]
 
 
 def test_custom_tool_identity_and_history_preserve_namespaces() -> None:

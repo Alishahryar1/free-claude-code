@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Any, override
+from typing import override
 from unittest.mock import MagicMock, patch
 
 import httpx2
@@ -424,7 +424,7 @@ def test_sdk_stream_invalid_request_preserves_public_error_semantics(
     assert request_id in string_payload(object_payload(error)["message"])
 
 
-def _terminal_trace(trace_mock: MagicMock) -> dict[str, Any]:
+def _terminal_trace(trace_mock: MagicMock) -> JsonObject:
     return dict(
         next(
             call.kwargs

@@ -1,7 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Any, override
+from typing import override
 from unittest.mock import patch
 
 import httpx
@@ -68,9 +68,20 @@ class _CloseTrackingResponse(httpx2.Response):
         status_code: int,
         *,
         close_error: Exception | None = None,
-        **kwargs: Any,
+        request: httpx2.Request,
+        headers: dict[str, str] | None = None,
+        stream: httpx2.AsyncByteStream | None = None,
+        text: str | None = None,
+        json: JsonObject | None = None,
     ) -> None:
-        super().__init__(status_code, **kwargs)
+        super().__init__(
+            status_code,
+            request=request,
+            headers=headers,
+            stream=stream,
+            text=text,
+            json=json,
+        )
         self.close_calls = 0
         self._close_error = close_error
 
@@ -167,7 +178,7 @@ def _client_control_request() -> MessagesRequest:
     )
 
 
-def _sse(*events: tuple[str, dict[str, Any]]) -> str:
+def _sse(*events: tuple[str, JsonObject]) -> str:
     return "".join(
         f"event: {event_type}\ndata: {json.dumps(payload)}\n\n"
         for event_type, payload in events
@@ -642,7 +653,7 @@ async def test_provider_round_trips_portable_tool_name_alias() -> None:
             "tool_choice": {"type": "tool", "name": original},
         }
     )
-    payloads: list[dict[str, Any]] = []
+    payloads: list[JsonObject] = []
 
     def handler(http_request: httpx2.Request) -> httpx2.Response:
         payload = decode_object(http_request.content)

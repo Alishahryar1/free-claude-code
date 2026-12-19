@@ -5,35 +5,27 @@ see: upstream requests, admission outcomes, raised failures and traces.
 """
 
 import json
-from collections.abc import AsyncIterator, Iterator
-from typing import TYPE_CHECKING, Any, Never
+from collections.abc import AsyncIterator
+from typing import Never
 
 import httpx
 import pytest
-from loguru import logger
-
-from free_claude_code.core.json_types import JsonValue
-from tests.provider_calls import provider_call
-from tests.wire_payload import object_payload
-
-if TYPE_CHECKING:
-    from loguru import Message
 
 from free_claude_code.config.provider_catalog import GEMINI_DEFAULT_BASE
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
 )
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
 from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.gemini.transport import GeminiTransport
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
+from tests.provider_calls import provider_call
 from tests.providers.history_support import history_harness
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_gemini import _request as gemini_ingress_request
@@ -44,26 +36,10 @@ from tests.providers.test_stream_failure_resolution_transports import (
     _gemini,
     _outcomes,
 )
-from tests.wire_payload import decode_object
+from tests.wire_payload import decode_object, object_payload
 
 HISTORY = [{"role": "user", "content": "greet"}]
 HARNESSED = ["chat", "messages", "responses"]
-
-
-@pytest.fixture
-def traces() -> Iterator[list[dict[str, Any]]]:
-    payloads: list[dict[str, Any]] = []
-
-    def sink(message: Message) -> None:
-        payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
-        if isinstance(payload, dict):
-            payloads.append(payload)
-
-    handle = logger.add(sink, level="DEBUG")
-    try:
-        yield payloads
-    finally:
-        logger.remove(handle)
 
 
 _SENT_FIELDS = {
@@ -77,7 +53,7 @@ _SENT_FIELDS = {
 _COMPLETED_FIELDS = {"provider", "request_id", "transport"}
 
 
-def _lifecycle(payloads: list[dict[str, Any]]) -> tuple[int, int]:
+def _lifecycle(payloads: list[JsonObject]) -> tuple[int, int]:
     sent = _events(payloads, "provider.request.sent")
     completed = _events(payloads, "provider.response.completed")
     assert all(set(payload) >= _SENT_FIELDS for payload in sent)
@@ -269,7 +245,7 @@ async def test_continuation_still_drops_a_rejected_reasoning_control(
 
 @pytest.mark.asyncio
 async def test_gemini_continuation_drops_a_rejected_reasoning_control() -> None:
-    bodies: list[dict[str, Any]] = []
+    bodies: list[JsonObject] = []
 
     def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
@@ -309,7 +285,7 @@ async def test_gemini_continuation_drops_a_rejected_reasoning_control() -> None:
     finally:
         await provider.cleanup()
 
-    configs: list[JsonObject] = [body["generationConfig"] for body in bodies]
+    configs = [object_payload(body["generationConfig"]) for body in bodies]
     assert [
         "thinkingBudget" in object_payload(config.get("thinkingConfig", {}))
         for config in configs

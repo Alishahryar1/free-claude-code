@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from copy import deepcopy
-from typing import Any, cast
 
 import pytest
 
@@ -243,10 +242,12 @@ def test_refusal_history_keeps_its_text_across_other_protocols(
             {"role": "user", "content": "A different task"},
         ],
     )
-    result = cast(dict[str, Any], destination(request))
+    result = destination(request)
     if destination is chat_messages_body:
-        assert result["messages"][0]["content"] == [
+        assert object_array(result["messages"])[0]["content"] == [
             {"type": "text", "text": "I cannot do that."}
         ]
     else:
-        assert result["contents"][0]["parts"] == [{"text": "I cannot do that."}]
+        assert object_array(result["contents"])[0]["parts"] == [
+            {"text": "I cannot do that."}
+        ]

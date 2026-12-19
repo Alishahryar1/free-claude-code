@@ -3,7 +3,6 @@
 import json
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from typing import Any, cast
 
 import pytest
 
@@ -179,7 +178,7 @@ def test_opaque_details_stay_with_the_assistant_that_produced_them() -> None:
 
 
 def test_deepseek_tools_require_reasoning_on_earlier_plain_assistant_turns() -> None:
-    body: dict[str, Any] = {
+    body: JsonObject = {
         "messages": [
             {"role": "user", "content": "hello"},
             {"role": "assistant", "content": "hi"},
@@ -193,8 +192,8 @@ def test_deepseek_tools_require_reasoning_on_earlier_plain_assistant_turns() -> 
         ],
     }
     finalize_deepseek_chat_body(body, ReasoningPolicy.on())
-    assert body["extra_body"]["thinking"] == {"type": "enabled"}
-    assert body["messages"][1]["reasoning_content"] == ""
+    assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
+    assert object_array(body["messages"])[1]["reasoning_content"] == ""
 
 
 @pytest.mark.parametrize("wire", ["messages", "responses"])
@@ -270,12 +269,9 @@ def test_deepseek_off_to_on_preserves_effort_and_all_available_history(
             tools=[{"type": "function", "name": "lookup", "parameters": function}],
         )
         original = deepcopy(request.model_dump())
-        body = cast(
-            dict[str, Any],
-            provider._chat._build_responses_request_body(
-                request, reasoning=ReasoningPolicy.on()
-            ).body,
-        )
+        body = provider._chat._build_responses_request_body(
+            request, reasoning=ReasoningPolicy.on()
+        ).body
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
     assistants = [
         message

@@ -1,5 +1,4 @@
 from copy import deepcopy
-from typing import Any
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
@@ -78,7 +77,7 @@ def _body(
     request: MessagesRequest,
     *,
     postprocessors: tuple[OpenAIChatPostprocessor, ...] = (),
-) -> dict[str, Any]:
+) -> JsonObject:
     return build_openai_chat_request_body(
         request,
         reasoning=ReasoningPolicy.provider_default(),
@@ -94,8 +93,7 @@ def test_chat_request_uses_one_alias_in_definition_choice_and_history() -> None:
 
     body = _body(request)
 
-    tools: list[JsonObject] = body["tools"]
-    assert isinstance(tools, list)
+    tools = object_array(body["tools"])
     alias = string_payload(object_payload(tools[0]["function"])["name"])
     assert alias != original
     assert len(alias) <= 64
@@ -104,8 +102,7 @@ def test_chat_request_uses_one_alias_in_definition_choice_and_history() -> None:
         "type": "function",
         "function": {"name": alias},
     }
-    messages: list[JsonObject] = body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(body["messages"])
     assistant = next(message for message in messages if message["role"] == "assistant")
     assert object_array(assistant["tool_calls"])[0]["function"] == {
         "name": alias,
@@ -130,7 +127,8 @@ def test_chat_name_encoding_runs_after_provider_postprocessors() -> None:
     body = _body(request, postprocessors=(observe_names,))
 
     assert observed == [original]
-    assert body["tools"][0]["function"]["name"] != original
+    tool = object_array(body["tools"])[0]
+    assert object_payload(tool["function"])["name"] != original
 
 
 def test_chat_aliases_remain_stable_for_append_only_requests() -> None:
@@ -141,8 +139,11 @@ def test_chat_aliases_remain_stable_for_append_only_requests() -> None:
 
     assert continued_body["tools"] == prefix_body["tools"]
     assert continued_body["tool_choice"] == prefix_body["tool_choice"]
-    prefix_messages: list[JsonObject] = prefix_body["messages"]
-    assert continued_body["messages"][: len(prefix_messages)] == prefix_messages
+    prefix_messages = object_array(prefix_body["messages"])
+    assert (
+        object_array(continued_body["messages"])[: len(prefix_messages)]
+        == prefix_messages
+    )
 
 
 def test_chat_encoding_does_not_rewrite_unrelated_name_fields() -> None:

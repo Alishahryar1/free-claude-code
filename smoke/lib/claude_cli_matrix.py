@@ -8,8 +8,8 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
 
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.harnesses.claude import build_claude_proxy_env
 from smoke.lib.child_process import run_captured_text
 from smoke.lib.config import ProviderModel, SmokeConfig, redacted
@@ -59,7 +59,7 @@ class CliMatrixOutcome:
     classification: str
     duration_s: float
     cli_returncode: int | None
-    token_evidence: dict[str, Any]
+    token_evidence: JsonObject
     request_count: int
     log_path: str
     stdout_excerpt: str
@@ -240,7 +240,7 @@ def token_evidence(
     marker: str,
     run: ClaudeCliRun,
     log_delta: str,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Collect compact evidence for a CLI feature probe."""
     combined = f"{run.combined_output}\n{log_delta}"
     lower = combined.lower()

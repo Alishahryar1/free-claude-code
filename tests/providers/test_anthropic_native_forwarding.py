@@ -6,17 +6,10 @@ evidence reach the upstream or the client unchanged.
 """
 
 import json
-from collections.abc import Iterator, Mapping
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
 
 import httpx
 import pytest
-from loguru import logger
-
-from tests.provider_calls import provider_call
-
-if TYPE_CHECKING:
-    from loguru import Message
 
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
@@ -26,27 +19,11 @@ from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
 )
-from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
 from free_claude_code.providers.anthropic.provider import AnthropicProvider
+from tests.provider_calls import provider_call
 from tests.providers.messages_support import Wire, messages_events, messages_sse
 from tests.providers.test_anthropic_provider import native_body, provider
 from tests.wire_payload import object_payload
-
-
-@pytest.fixture
-def traces() -> Iterator[list[dict[str, Any]]]:
-    payloads: list[dict[str, Any]] = []
-
-    def sink(message: Message) -> None:
-        payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
-        if isinstance(payload, dict):
-            payloads.append(payload)
-
-    handle = logger.add(sink, level="DEBUG")
-    try:
-        yield payloads
-    finally:
-        logger.remove(handle)
 
 
 async def _forward(

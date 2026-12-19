@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
+from free_claude_code.core.json_types import JsonObject
 from smoke.lib.config import SmokeConfig
 from smoke.lib.server import RunningServer, start_server
 from tests.wire_payload import (
@@ -32,7 +33,7 @@ class FakeOpenAIUpstream:
         self.hold_stream = hold_stream
         self.chat_started = threading.Event()
         self.release_stream = threading.Event()
-        self.chat_requests: list[dict[str, Any]] = []
+        self.chat_requests: list[JsonObject] = []
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -167,7 +168,7 @@ class FakeOpenAIUpstream:
         handler.wfile.flush()
 
 
-def _message_payload(*, stream: bool) -> dict[str, Any]:
+def _message_payload(*, stream: bool) -> JsonObject:
     return {
         "model": "claude-sonnet-4-20250514",
         "max_tokens": 64,

@@ -1,7 +1,6 @@
 """Source ownership survives protocol conversion and targeted corrections."""
 
 from copy import deepcopy
-from typing import Any, cast
 
 import httpx
 import pytest
@@ -71,12 +70,11 @@ def test_messages_normalization_keeps_distinct_thoughts_but_not_aliases(
     converted = AnthropicToOpenAIConverter.convert_messages(
         normalized.messages, structured_reasoning_details=True
     )
-    wire = cast(dict[str, Any], prepare_history({"messages": converted}, origin()))
-    messages: list[JsonObject] = wire["messages"]
-    assert string_payload(messages[0]["reasoning_content"]).count(thought) == 1
-    assert (
-        "Independent thought" in wire["messages"][0]["reasoning_content"]
-    ) is separate
+    wire = prepare_history({"messages": converted}, origin())
+    messages = object_array(wire["messages"])
+    reasoning = string_payload(messages[0]["reasoning_content"])
+    assert reasoning.count(thought) == 1
+    assert ("Independent thought" in reasoning) is separate
     assert request.model_dump() == before
 
 
@@ -296,7 +294,7 @@ def test_sdk_carrier_aliases_preserve_records_across_history_modes(
         },
     }
     before = deepcopy(source)
-    resolved = cast(dict[str, Any], resolve_history_overrides(source))
+    resolved = resolve_history_overrides(source)
     wire = prepare_history(resolved, origin(), scope=mode)
     assert [
         m.get("reasoning_content")
@@ -307,7 +305,8 @@ def test_sdk_carrier_aliases_preserve_records_across_history_modes(
         expected if mode is not HistoryMode.NONE else None,
     ]
     assert (
-        resolved["messages"][1]["reasoning_details"] == assistant["reasoning_details"]
+        object_array(resolved["messages"])[1]["reasoning_details"]
+        == assistant["reasoning_details"]
     )
     assert wire["extra_body"] == {"temperature": 0.4}
     assert source == before

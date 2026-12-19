@@ -6,7 +6,6 @@ returned, never applied.
 """
 
 import json
-from typing import Any
 
 import httpx
 import pytest
@@ -58,7 +57,7 @@ def _step(
     return CorrectionStep(name, propose, once=once)
 
 
-def _readable_source() -> dict[str, Any]:
+def _readable_source() -> JsonObject:
     return {
         "model": "model",
         "messages": [

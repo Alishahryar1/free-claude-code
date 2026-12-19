@@ -1,7 +1,6 @@
 """Readable reasoning uses the same bounded replay comparison as answer text."""
 
 from copy import deepcopy
-from typing import Any
 
 import pytest
 
@@ -28,7 +27,7 @@ from tests.wire_payload import (
 def test_thinking_overlap_retains_only_new_characters(
     wire: str, parts: list[str]
 ) -> None:
-    source: list[dict[str, Any]]
+    source: list[JsonObject]
     overlap = ContinuationOverlap("Plan", channel="thinking")
     if wire == "messages":
         source = [

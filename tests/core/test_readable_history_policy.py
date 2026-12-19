@@ -1,7 +1,6 @@
 """Readable history remains reasoning until the destination accepts a scope."""
 
 from copy import deepcopy
-from typing import Any, cast
 
 import pytest
 
@@ -241,11 +240,9 @@ def test_native_records_stay_exact_in_all_modes(mode: str) -> None:
             {"role": "user", "content": "Next"},
         ]
     }
-    projected = cast(
-        dict[str, Any],
-        prepare_history(source, origin("messages"), scope=HistoryMode(mode)),
-    )
-    assert projected["messages"][0]["content"][0] == native
+    projected = prepare_history(source, origin("messages"), scope=HistoryMode(mode))
+    message = object_array(projected["messages"])[0]
+    assert object_array(message["content"])[0] == native
     assert ("Editable" in str(projected)) == (mode == "all")
 
 
@@ -271,7 +268,7 @@ def test_native_messages_readable_foreign_carrier_reaches_shared_projection() ->
     carrier = encode_replay(
         ReplayRecord(origin("chat"), {"reasoning_content": "Portable thought"})
     )
-    body: dict[str, Any] = {
+    body: JsonObject = {
         "messages": [
             {
                 "role": "assistant",
