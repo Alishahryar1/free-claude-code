@@ -134,6 +134,7 @@ async def test_awaitable_restart_callback_is_not_executed_under_apply_lock(
     configuration = MagicMock(spec_set=ConfigurationService)
     configuration.prepare = AsyncMock(return_value=prepared)
     configuration.commit = AsyncMock(return_value=prepared.applied_response())
+    configuration.admin_values = AsyncMock(return_value={})
     callback_tasks = []
 
     async def close_on_restart() -> None:
@@ -163,7 +164,7 @@ async def test_awaitable_restart_callback_is_not_executed_under_apply_lock(
             restart = result["restart"]
             assert isinstance(restart, dict)
             assert restart["automatic"] is False
-            assert runtime._pending_fields == ["PORT"]
+            assert (await runtime.admin_status())["pending_fields"] == ["PORT"]
             assert callback_tasks == []
             callback.assert_called_once_with()
         finally:
@@ -291,7 +292,7 @@ async def test_cancellation_at_finalization_handoff_prevents_persistence(
                 commit.assert_not_called()
                 assert initial.path.read_bytes() == original_bytes
                 assert manager.current_generation_id == 1
-                assert runtime._pending_fields == []
+                assert (await runtime.admin_status())["pending_fields"] == []
                 restart.assert_not_called()
                 assert all(item.cleanup_calls == 1 for item in factory.runtimes[1:])
             else:

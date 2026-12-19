@@ -1,8 +1,7 @@
 """Admission protections survive replacement of their provider clients."""
 
 import asyncio
-from typing import cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -13,14 +12,33 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.providers.admission import ProviderOperationKind
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
+from free_claude_code.providers.anthropic import AnthropicProvider
+from free_claude_code.providers.custom import CustomProvider
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
-from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+from free_claude_code.runtime.provider_manager import (
+    ProviderGenerationLease,
+    ProviderRuntimeManager,
+)
 from tests.assertions import cancel_pending
 from tests.providers.admission_support import http_status_error, open_generation_attempt
 from tests.runtime.test_provider_manager import RuntimeFactory
 
 
+async def resolve_nim(lease: ProviderGenerationLease) -> NvidiaNimProvider:
+    provider = await lease.resolve_provider("nvidia_nim")
+    assert isinstance(provider, NvidiaNimProvider)
+    return provider
+
+
+@pytest.fixture
+def offline_nim(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        NvidiaNimProvider, "list_model_infos", AsyncMock(return_value=frozenset())
+    )
+
+
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_nim")
 @pytest.mark.parametrize("protection", ["concurrency", "rate", "recovery"])
 async def test_replacement_cannot_bypass_existing_protection(protection: str) -> None:
     settings = settings_from_env(
@@ -33,13 +51,11 @@ async def test_replacement_cannot_bypass_existing_protection(protection: str) ->
     )
     manager = ProviderRuntimeManager(settings)
     old_lease = await manager.acquire()
+    new_lease = None
     pending = None
     old_attempt = None
     try:
-        old = cast(
-            NvidiaNimProvider,
-            await manager._current.runtime.resolve_provider("nvidia_nim"),
-        )
+        old = await resolve_nim(old_lease)
         old_attempt = await old._admission.start_execution(model="model").open_attempt(
             ProviderOperationKind.GENERATION
         )
@@ -59,24 +75,19 @@ async def test_replacement_cannot_bypass_existing_protection(protection: str) ->
         if protection != "concurrency":
             await old_attempt.aclose()
 
-        with patch.object(
-            NvidiaNimProvider, "list_model_infos", AsyncMock(return_value=frozenset())
-        ):
-            await manager.replace(
-                settings.model_copy(update={"log_raw_sse_events": True}),
-                commit=AsyncMock(),
+        await manager.replace(
+            settings.model_copy(update={"log_raw_sse_events": True}),
+            commit=AsyncMock(),
+        )
+        new_lease = await manager.acquire()
+        new = await resolve_nim(new_lease)
+        pending = asyncio.create_task(
+            new._admission.start_execution(model="model").open_attempt(
+                ProviderOperationKind.GENERATION
             )
-            new = cast(
-                NvidiaNimProvider,
-                await manager._current.runtime.resolve_provider("nvidia_nim"),
-            )
-            pending = asyncio.create_task(
-                new._admission.start_execution(model="model").open_attempt(
-                    ProviderOperationKind.GENERATION
-                )
-            )
-            await asyncio.sleep(0)
-            assert not pending.done(), f"replacement bypassed {protection}"
+        )
+        await asyncio.sleep(0)
+        assert not pending.done(), f"replacement bypassed {protection}"
     finally:
         if pending is not None:
             _ = pending.cancel()
@@ -86,6 +97,8 @@ async def test_replacement_cannot_bypass_existing_protection(protection: str) ->
         if old_attempt is not None:
             await old_attempt.aclose()
         await old_lease.release()
+        if new_lease is not None:
+            await new_lease.release()
         await manager.close()
 
 
@@ -93,8 +106,9 @@ async def test_replacement_cannot_bypass_existing_protection(protection: str) ->
 @pytest.mark.parametrize("outcome", ["success", "failure", "cancel"])
 async def test_limits_publish_only_with_successful_settings(outcome: str) -> None:
     settings = Settings(provider_rate_limit=1000, provider_max_concurrency=1)
-    manager = ProviderRuntimeManager(settings, runtime_factory=RuntimeFactory())
-    controller = manager._admission_registry.get("nvidia_nim")
+    factory = RuntimeFactory()
+    manager = ProviderRuntimeManager(settings, runtime_factory=factory)
+    controller = factory.registries[0].get("nvidia_nim")
     first = await controller.start_execution().open_attempt(
         ProviderOperationKind.GENERATION
     )
@@ -137,8 +151,9 @@ async def test_limits_publish_only_with_successful_settings(outcome: str) -> Non
 @pytest.mark.asyncio
 async def test_blocked_publication_keeps_old_limits_until_generation_switch() -> None:
     settings = Settings(provider_rate_limit=1000, provider_max_concurrency=1)
-    manager = ProviderRuntimeManager(settings, runtime_factory=RuntimeFactory())
-    controller = manager._admission_registry.get("nvidia_nim")
+    factory = RuntimeFactory()
+    manager = ProviderRuntimeManager(settings, runtime_factory=factory)
+    controller = factory.registries[0].get("nvidia_nim")
     first = await controller.start_execution().open_attempt(
         ProviderOperationKind.GENERATION
     )
@@ -150,16 +165,16 @@ async def test_blocked_publication_keeps_old_limits_until_generation_switch() ->
     async def commit() -> None:
         committed.set()
 
-    await manager._publication_lock.acquire()
-    replacement = asyncio.create_task(
-        manager.replace(
-            settings.model_copy(update={"provider_max_concurrency": 2}), commit=commit
+    async with manager._publication_lock:
+        replacement = asyncio.create_task(
+            manager.replace(
+                settings.model_copy(update={"provider_max_concurrency": 2}),
+                commit=commit,
+            )
         )
-    )
-    await committed.wait()
-    assert not pending.done()
-    assert manager.current_generation_id == 1
-    manager._publication_lock.release()
+        await committed.wait()
+        assert not pending.done()
+        assert manager.current_generation_id == 1
     await replacement
     await (await asyncio.wait_for(pending, 1)).aclose()
     await first.aclose()
@@ -167,6 +182,7 @@ async def test_blocked_publication_keeps_old_limits_until_generation_switch() ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_nim")
 async def test_old_lazy_construction_uses_current_limits_and_survives_retirement() -> (
     None
 ):
@@ -179,47 +195,42 @@ async def test_old_lazy_construction_uses_current_limits_and_survives_retirement
     )
     manager = ProviderRuntimeManager(settings)
     old_lease = await manager.acquire()
-    old_runtime = manager._current.runtime
-    with patch.object(
-        NvidiaNimProvider, "list_model_infos", AsyncMock(return_value=frozenset())
-    ):
-        await manager.replace(
-            settings.model_copy(update={"provider_max_concurrency": 2}),
-            commit=AsyncMock(),
-        )
-        old = cast(NvidiaNimProvider, await old_runtime.resolve_provider("nvidia_nim"))
-        new = cast(
-            NvidiaNimProvider,
-            await manager._current.runtime.resolve_provider("nvidia_nim"),
-        )
-        first = await old._admission.start_execution(model="model").open_attempt(
+    await manager.replace(
+        settings.model_copy(update={"provider_max_concurrency": 2}),
+        commit=AsyncMock(),
+    )
+    old = await resolve_nim(old_lease)
+    new_lease = await manager.acquire()
+    new = await resolve_nim(new_lease)
+    first = await old._admission.start_execution(model="model").open_attempt(
+        ProviderOperationKind.GENERATION
+    )
+    second = await asyncio.wait_for(
+        new._admission.start_execution(model="model").open_attempt(
+            ProviderOperationKind.GENERATION
+        ),
+        1,
+    )
+    blocked = asyncio.create_task(
+        new._admission.start_execution(model="model").open_attempt(
             ProviderOperationKind.GENERATION
         )
-        second = await asyncio.wait_for(
-            new._admission.start_execution(model="model").open_attempt(
-                ProviderOperationKind.GENERATION
-            ),
-            1,
-        )
-        blocked = asyncio.create_task(
-            new._admission.start_execution(model="model").open_attempt(
-                ProviderOperationKind.GENERATION
-            )
-        )
-        await asyncio.sleep(0)
-        assert not blocked.done()
-        cancel_pending(blocked)
-        await asyncio.gather(blocked, return_exceptions=True)
-        await first.aclose()
-        await second.aclose()
-        await old_lease.release()
-        await asyncio.wait_for(
-            new._admission.start_execution(model="model").run_call(
-                AsyncMock(return_value="ok"),
-                operation_kind=ProviderOperationKind.GENERATION,
-            ),
-            1,
-        )
+    )
+    await asyncio.sleep(0)
+    assert not blocked.done()
+    cancel_pending(blocked)
+    await asyncio.gather(blocked, return_exceptions=True)
+    await first.aclose()
+    await second.aclose()
+    await old_lease.release()
+    await asyncio.wait_for(
+        new._admission.start_execution(model="model").run_call(
+            AsyncMock(return_value="ok"),
+            operation_kind=ProviderOperationKind.GENERATION,
+        ),
+        1,
+    )
+    await new_lease.release()
     await manager.close()
 
 
@@ -264,7 +275,8 @@ async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succ
     factory = RuntimeFactory()
     manager = ProviderRuntimeManager(settings, runtime_factory=factory)
     lease = await manager.acquire()
-    controller = manager._admission_registry.get(custom_id)
+    registry = factory.registries[0]
+    controller = registry.get(custom_id)
     execution = controller.start_execution(model="model")
     attempt = await open_generation_attempt(execution)
     await attempt.fail(http_status_error(503, retry_after="60"))
@@ -275,22 +287,23 @@ async def test_custom_registry_entry_lives_until_retired_generation_cleanup_succ
     await manager.replace(
         settings.model_copy(update={"custom_providers": ()}), commit=AsyncMock()
     )
-    assert manager._admission_registry.get(custom_id) is controller
+    assert registry.get(custom_id) is controller
     factory.runtimes[0].cleanup_error = OSError("not closed yet")
     await lease.release()
-    assert manager._admission_registry.get(custom_id) is controller
+    assert registry.get(custom_id) is controller
     assert controller._expiry_timer is timer and not timer.cancelled()
     factory.runtimes[0].cleanup_error = None
     await manager._close_generation(manager._retired[1])
-    assert custom_id not in manager._admission_registry._controllers
+    assert registry.get(custom_id) is not controller
     assert timer.cancelled()
     assert controller._episodes == {}
     await manager.close()
     with pytest.raises(RuntimeError, match="closed"):
-        _ = manager._admission_registry.get("nvidia_nim")
+        _ = registry.get("nvidia_nim")
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_nim")
 async def test_history_cache_survives_settings_and_key_replacement_but_clears_on_close() -> (
     None
 ):
@@ -301,7 +314,8 @@ async def test_history_cache_survives_settings_and_key_replacement_but_clears_on
         {"NVIDIA_NIM_API_KEY": "first-key", "PROVIDER_RATE_LIMIT": 1000000}
     )
     manager = ProviderRuntimeManager(settings)
-    lease = await manager.acquire()
+    old_lease = await manager.acquire()
+    new_lease = None
     cache = manager._history_cache
     origin = ReplayOrigin(
         "NVIDIA_NIM", "chat", "https://provider.test/v1", "first-account", "model"
@@ -319,22 +333,14 @@ async def test_history_cache_survives_settings_and_key_replacement_but_clears_on
     _ = state.prepare(body, origin)
     state.accepted()
     try:
-        old = cast(
-            NvidiaNimProvider,
-            await manager._current.runtime.resolve_provider("nvidia_nim"),
-        )
+        old = await resolve_nim(old_lease)
         assert old._chat._history_cache is cache
-        with patch.object(
-            NvidiaNimProvider, "list_model_infos", AsyncMock(return_value=frozenset())
-        ):
-            replacement = settings_from_env(
-                {"NVIDIA_NIM_API_KEY": "second-key", "PROVIDER_RATE_LIMIT": 1000000}
-            )
-            await manager.replace(replacement, commit=AsyncMock())
-            new = cast(
-                NvidiaNimProvider,
-                await manager._current.runtime.resolve_provider("nvidia_nim"),
-            )
+        replacement = settings_from_env(
+            {"NVIDIA_NIM_API_KEY": "second-key", "PROVIDER_RATE_LIMIT": 1000000}
+        )
+        await manager.replace(replacement, commit=AsyncMock())
+        new_lease = await manager.acquire()
+        new = await resolve_nim(new_lease)
         assert old is not new
         assert new._chat._history_cache is cache
         assert (
@@ -342,7 +348,9 @@ async def test_history_cache_survives_settings_and_key_replacement_but_clears_on
             is HistoryMode.CURRENT
         )
     finally:
-        await lease.release()
+        await old_lease.release()
+        if new_lease is not None:
+            await new_lease.release()
         await manager.close()
     assert HistoryNegotiation(cache, origin).mode is HistoryMode.ALL
 
@@ -353,6 +361,7 @@ async def test_history_cache_survives_settings_and_key_replacement_but_clears_on
 )
 async def test_exceptional_factories_retain_history_cache_across_replacement(
     kind: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from free_claude_code.core.history_replay import HistoryMode
     from tests.config.test_custom_providers import definition
@@ -368,12 +377,17 @@ async def test_exceptional_factories_retain_history_cache_across_replacement(
     )
     provider_id = "anthropic" if kind == "anthropic" else custom.provider_id
     manager = ProviderRuntimeManager(settings)
-    lease = await manager.acquire()
+    old_lease = await manager.acquire()
+    new_lease = None
     cache = manager._history_cache
     key = (provider_id, "https://provider.test", "messages", "model")
     assert cache.update(key, 0, HistoryMode.NONE) is not None
     try:
-        old = await manager._current.runtime.resolve_provider(provider_id)
+        provider_type = AnthropicProvider if kind == "anthropic" else CustomProvider
+        monkeypatch.setattr(
+            provider_type, "list_model_infos", AsyncMock(return_value=frozenset())
+        )
+        old = await old_lease.resolve_provider(provider_id)
         assert old._history_cache is cache
         replacement = settings_from_env(
             {
@@ -385,15 +399,15 @@ async def test_exceptional_factories_retain_history_cache_across_replacement(
         )
         if kind != "anthropic":
             assert replacement.custom_providers[0].api_keys != custom.api_keys
-        with patch.object(
-            type(old), "list_model_infos", AsyncMock(return_value=frozenset())
-        ):
-            await manager.replace(replacement, commit=AsyncMock())
-            new = await manager._current.runtime.resolve_provider(provider_id)
+        await manager.replace(replacement, commit=AsyncMock())
+        new_lease = await manager.acquire()
+        new = await new_lease.resolve_provider(provider_id)
         assert new is not old
         assert new._history_cache is cache
         assert new._history_cache.read(key).mode is HistoryMode.NONE
     finally:
-        await lease.release()
+        await old_lease.release()
+        if new_lease is not None:
+            await new_lease.release()
         await manager.close()
     assert cache.read(key).mode is None

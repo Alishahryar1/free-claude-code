@@ -72,6 +72,7 @@ class FakeRuntime(ProviderRuntime):
 class RuntimeFactory:
     def __init__(self) -> None:
         self.runtimes: list[FakeRuntime] = []
+        self.registries: list[ProviderAdmissionRegistry] = []
         self.error: Exception | None = None
 
     def __call__(
@@ -84,6 +85,7 @@ class RuntimeFactory:
             raise self.error
         runtime = FakeRuntime(settings, admission_registry, history_cache)
         self.runtimes.append(runtime)
+        self.registries.append(admission_registry)
         return runtime
 
 
