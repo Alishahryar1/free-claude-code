@@ -2,13 +2,27 @@
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from unittest.mock import MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 from telegram import Chat, Message, PhotoSize, Update, User, Voice
 
 from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 from free_claude_code.messaging.voice import Transcriber
+
+
+class MockBot:
+    def __init__(self) -> None:
+        self.send_message = AsyncMock()
+        self.edit_message_text = AsyncMock()
+        self.delete_messages = AsyncMock()
+        self.delete_message = AsyncMock()
+
+
+def connected_bot(platform: TelegramRuntime) -> MockBot:
+    bot = MockBot()
+    platform._application = MagicMock(bot=bot)
+    return bot
 
 
 class MockApplicationBuilder:

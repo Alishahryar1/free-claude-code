@@ -10,23 +10,10 @@ from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 from free_claude_code.messaging.voice import Transcriber
 from tests.messaging.telegram_support import (
     MockApplicationBuilder,
+    connected_bot,
     telegram_runtime,
     telegram_update,
 )
-
-
-class MockBot:
-    def __init__(self) -> None:
-        self.send_message = AsyncMock()
-        self.edit_message_text = AsyncMock()
-        self.delete_messages = AsyncMock()
-        self.delete_message = AsyncMock()
-
-
-def connected_bot(platform: TelegramRuntime) -> MockBot:
-    bot = MockBot()
-    platform._application = MagicMock(bot=bot)
-    return bot
 
 
 @pytest.fixture

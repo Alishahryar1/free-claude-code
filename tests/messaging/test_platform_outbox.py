@@ -1,9 +1,10 @@
 import asyncio
 from collections.abc import Awaitable, Callable
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 
+from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.platforms.outbox import PlatformOutbox
 from tests.messaging.doubles import run_immediately
 
@@ -43,7 +44,7 @@ def _noop_outbox(
 
 @pytest.mark.asyncio
 async def test_queue_send_awaits_required_limiter() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
 
     limiter.enqueue = AsyncMock(side_effect=run_immediately)
     outbox = _noop_outbox(limiter=limiter)
@@ -63,7 +64,7 @@ async def test_queue_send_awaits_required_limiter() -> None:
 
 @pytest.mark.asyncio
 async def test_queue_edit_awaits_limiter_with_dedup_key() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
     limiter.enqueue = AsyncMock()
     outbox = _noop_outbox(limiter=limiter)
 
@@ -76,14 +77,15 @@ async def test_queue_edit_awaits_limiter_with_dedup_key() -> None:
     )
 
     limiter.enqueue.assert_awaited_once()
-    operation: Callable[[], Awaitable[str]] = limiter.enqueue.call_args.args[0]
+    operation: Callable[[], Awaitable[None]] = limiter.enqueue.call_args.args[0]
     assert limiter.enqueue.call_args.kwargs["dedup_key"] == "edit:chat:message"
     await operation()
 
 
 @pytest.mark.asyncio
 async def test_queue_delete_many_skips_empty_batches() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
+    limiter.fire_and_forget = Mock()
     outbox = _noop_outbox(limiter=limiter)
 
     await outbox.queue_delete_messages("chat", [], fire_and_forget=True)
@@ -93,7 +95,8 @@ async def test_queue_delete_many_skips_empty_batches() -> None:
 
 @pytest.mark.asyncio
 async def test_queue_delete_many_dedups_by_batch() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
+    limiter.fire_and_forget = Mock()
     outbox = _noop_outbox(limiter=limiter)
 
     await outbox.queue_delete_messages("chat", ["1", "2"], fire_and_forget=True)
@@ -107,7 +110,8 @@ async def test_queue_delete_many_dedups_by_batch() -> None:
 
 @pytest.mark.asyncio
 async def test_queue_delete_many_snapshots_ids_before_queueing() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
+    limiter.fire_and_forget = Mock()
     deleted: list[list[str]] = []
 
     async def delete_many(_chat_id: str, message_ids: list[str]) -> None:
@@ -118,7 +122,8 @@ async def test_queue_delete_many_snapshots_ids_before_queueing() -> None:
 
     await outbox.queue_delete_messages("chat", message_ids, fire_and_forget=True)
     message_ids.append("3")
-    operation = limiter.fire_and_forget.call_args.args[0]
+    limiter.fire_and_forget.assert_called_once()
+    operation: Callable[[], Awaitable[None]] = limiter.fire_and_forget.call_args.args[0]
     await operation()
 
     assert deleted == [["1", "2"]]
@@ -167,7 +172,8 @@ async def test_completed_background_failure_is_observed_and_released() -> None:
 
 @pytest.mark.asyncio
 async def test_close_rejects_all_later_work() -> None:
-    limiter = MagicMock()
+    limiter = MagicMock(spec_set=MessagingRateLimiter)
+    limiter.fire_and_forget = Mock()
     outbox = _noop_outbox(limiter=limiter)
     await outbox.close()
 

@@ -26,6 +26,7 @@ from free_claude_code.messaging.trees import (
 )
 from free_claude_code.messaging.trees.transitions import CancellationEffect
 from free_claude_code.messaging.workflow import MessagingWorkflow
+from tests.messaging.doubles import MockCliManager
 
 _SCOPE = MessageScope(platform="telegram", chat_id="c")
 
@@ -163,7 +164,7 @@ def test_render_markdown_to_mdv2_table_inside_list_keeps_bullet_prefix() -> None
 
 def test_get_initial_status_branches() -> None:
     platform = MagicMock()
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
 
@@ -198,7 +199,7 @@ async def test_update_queue_positions_renders_immutable_queue_entries() -> None:
     platform.queue_edit_message = AsyncMock()
     platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
 
@@ -229,9 +230,8 @@ async def test_node_runner_process_node_session_limit_marks_error_and_updates_ui
     platform.queue_edit_message = AsyncMock()
     platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     cli_manager.get_or_create_session = AsyncMock(side_effect=RuntimeError("limit"))
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -268,12 +268,10 @@ async def test_node_runner_cancellation_marks_error_and_saves_tree() -> None:
 
     mock_session = MagicMock()
     mock_session.start_task = _cancelled_start_task
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     cli_manager.get_or_create_session = AsyncMock(
         return_value=(mock_session, "s1", False)
     )
-    cli_manager.remove_session = AsyncMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -302,9 +300,7 @@ async def test_stop_all_tasks_saves_tree_for_cancelled_nodes() -> None:
     platform.queue_edit_message = AsyncMock()
     platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    cli_manager = MagicMock()
-    cli_manager.stop_all = AsyncMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
+    cli_manager = MockCliManager()
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -350,8 +346,7 @@ async def test_handle_message_unresolved_reply_is_admitted_as_new() -> None:
     platform.queue_send_message = AsyncMock(return_value="status_1")
     platform.queue_edit_message = AsyncMock()
 
-    cli_manager = MagicMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
+    cli_manager = MockCliManager()
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -389,7 +384,7 @@ async def test_update_ui_handles_transcript_render_exception() -> None:
     platform.queue_edit_message = AsyncMock()
     platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     session_store = MagicMock()
 
     async def _mock_start_task(
@@ -407,8 +402,6 @@ async def test_update_ui_handles_transcript_render_exception() -> None:
     cli_manager.get_or_create_session = AsyncMock(
         return_value=(mock_session, "s1", False)
     )
-    cli_manager.remove_session = AsyncMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
 
     handler = MessagingWorkflow(platform, cli_manager, session_store)
     claim = _claim()
@@ -441,8 +434,7 @@ async def test_handle_message_incoming_text_none_safe() -> None:
     platform.queue_send_message = AsyncMock(return_value="status_1")
     platform.queue_edit_message = AsyncMock()
 
-    cli_manager = MagicMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
+    cli_manager = MockCliManager()
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
@@ -474,7 +466,7 @@ async def test_process_parsed_event_malformed_content_continues() -> None:
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock()
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
 
@@ -507,7 +499,7 @@ async def test_process_parsed_event_failed_complete_does_not_mark_success() -> N
     platform = MagicMock()
     platform.queue_edit_message = AsyncMock()
 
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
 
@@ -550,7 +542,7 @@ async def test_terminal_status_waits_for_its_durable_outcome(
     entered, release = asyncio.Event(), asyncio.Event()
     ui = AsyncMock()
 
-    async def save(*_args) -> None:
+    async def save(*_args: str | None) -> None:
         entered.set()
         await release.wait()
         if save_fails:
@@ -610,12 +602,10 @@ async def test_handler_update_ui_edit_failure_does_not_crash() -> None:
 
     mock_session = MagicMock()
     mock_session.start_task = _mock_start_task
-    cli_manager = MagicMock()
+    cli_manager = MockCliManager()
     cli_manager.get_or_create_session = AsyncMock(
         return_value=(mock_session, "s1", False)
     )
-    cli_manager.remove_session = AsyncMock()
-    cli_manager.get_stats.return_value = {"active_sessions": 0}
 
     session_store = MagicMock()
     handler = MessagingWorkflow(platform, cli_manager, session_store)
