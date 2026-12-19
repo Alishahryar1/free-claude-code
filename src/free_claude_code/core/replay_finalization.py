@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 
 from .chat_completions.response import chat_delta
-from .continuation_request import ContinuationRequest
+from .continuation_request import gemini_continuation
 from .history_replay import (
     HistoryReplayError,
     decode_gemini_replay,
@@ -84,8 +84,8 @@ def finalize_replay(
                 "The public response cannot be retained for continuation replay."
             )
         # These calls are completed output. Their results arrive next turn.
-        history = ContinuationRequest("gemini").history(
-            seed, {"model": record.origin.model}, allow_pending_calls=True
+        history = gemini_continuation(
+            seed, record.origin.model, allow_pending_calls=True
         )
         if len(history) != 1:
             raise HistoryReplayError(

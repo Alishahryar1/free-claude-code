@@ -7,7 +7,10 @@ from dataclasses import replace
 import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.continuation_request import ContinuationRequest
+from free_claude_code.core.continuation_request import (
+    ContinuationRequest,
+    gemini_continuation,
+)
 from free_claude_code.core.history_replay import (
     HistoryMode,
     ReplayOrigin,
@@ -198,9 +201,7 @@ def test_gemini_history_resolves_empty_streamed_tool_arguments_to_start_input() 
             },
         ),
     )
-    history: list[JsonObject] = ContinuationRequest("gemini").history(
-        seed, {"model": "model"}, allow_pending_calls=True
-    )
+    history = gemini_continuation(seed, "model", allow_pending_calls=True)
     calls = [
         object_payload(part["functionCall"])
         for content in history

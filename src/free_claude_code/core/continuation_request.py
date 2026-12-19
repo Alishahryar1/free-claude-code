@@ -1,6 +1,6 @@
 """Convert the delivered native suffix without rewriting the client conversation."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import Any, Literal, cast
 
@@ -20,6 +20,8 @@ from .json_types import (
     JsonObject,
     JsonValue,
     json_array,
+    json_index,
+    json_objects,
     json_objects_or_empty,
     json_text,
     load_json_value,
@@ -44,8 +46,10 @@ class ContinuationRequest:
         self.protocol = protocol
         self._injected_rows = 0
 
-    def build(self, body: dict[str, Any], seed: ContinuationSeed) -> dict[str, Any]:
-        result = deepcopy(body)
+    def build(
+        self, body: Mapping[str, DecimalJsonValue], seed: ContinuationSeed
+    ) -> dict[str, Any]:
+        result = deepcopy(dict(body))
         field = (
             "input"
             if self.protocol == "responses"
@@ -63,7 +67,7 @@ class ContinuationRequest:
         if self._injected_rows != 0:
             # Targeted opaque-state corrections cannot delete this readable suffix.
             history = history[: -self._injected_rows]
-        tail = self.history(seed, result)
+        tail = list(self._history(seed, str(result.get("model", "continuation"))))
         instruction = (
             "The previous provider stream was interrupted. Continue the assistant "
             "response exactly where it stopped. Do not repeat thinking or text "
@@ -90,74 +94,22 @@ class ContinuationRequest:
         self._injected_rows = len(tail)
         return result
 
-    def history(
-        self,
-        seed: ContinuationSeed,
-        body: dict[str, Any],
-        *,
-        allow_pending_calls: bool = False,
-    ) -> list[Any]:
+    def _history(
+        self, seed: ContinuationSeed, model: str
+    ) -> Sequence[DecimalJsonValue]:
         """Project the delivered prefix into this upstream's history format."""
+        if self.protocol == "gemini":
+            return gemini_continuation(seed, model, allow_pending_calls=False)
         if len(seed.items) == 0:
-            return []
+            return ()
         items = [deepcopy(dict(item)) for item in seed.items]
-        raw_model: object = body.get("model", "continuation")
-        model = str(raw_model)
         if seed.wire_api == "chat":
             if self.protocol == "chat":
                 return items
             request = ChatRequest.model_validate({"model": model, "messages": items})
             if self.protocol == "messages":
                 return json_array(chat_messages_body(request)["messages"])
-            if self.protocol == "responses":
-                return json_array(chat_responses_body(request)["input"])
-            from .gemini.native_request import chat_to_gemini
-
-            return json_array(
-                chat_to_gemini(request, allow_pending_calls=allow_pending_calls)[
-                    "contents"
-                ]
-            )
-        if self.protocol == "gemini":
-            from .gemini.native_request import messages_to_gemini, responses_to_gemini
-
-            if seed.wire_api == "gemini":
-                # Public frame parsing retains Decimal; use the native JSON
-                # model's numeric representation before storing the echo.
-                content = Content.model_validate({"role": "model", "parts": items})
-                return [
-                    content.model_dump(mode="json", by_alias=True, exclude_none=True)
-                ]
-            if seed.wire_api == "messages":
-                # Completed public tool blocks retain their streamed JSON deltas.
-                for item in items:
-                    if item.get("type") == "tool_use" and "partial_json" in item:
-                        item["input"] = load_json_value(
-                            streamed_tool_arguments(
-                                json_text(item.pop("partial_json")), item.get("input")
-                            )
-                        )
-                return json_array(
-                    messages_to_gemini(
-                        MessagesRequest(
-                            model=model,
-                            messages=[
-                                Message.model_validate(
-                                    {"role": "assistant", "content": items}
-                                )
-                            ],
-                        ),
-                        allow_pending_calls=allow_pending_calls,
-                    )["contents"]
-                )
-            return json_array(
-                responses_to_gemini(
-                    OpenAIResponsesRequest.model_validate(
-                        {"model": model, "input": items}
-                    ),
-                    allow_pending_calls=allow_pending_calls,
-                )["contents"]
-            )
+            return json_array(chat_responses_body(request)["input"])
         if seed.wire_api == "messages":
             if self.protocol == "messages":
                 return [{"role": "assistant", "content": items}]
@@ -230,9 +182,57 @@ class ContinuationRequest:
         """Capture the injected Gemini suffix after accepted request corrections."""
         if self.protocol != "gemini" or self._injected_rows == 0:
             return None
-        start = len(cast(list[JsonObject], source["contents"])) - self._injected_rows
+        start = len(json_array(source["contents"])) - self._injected_rows
         return tuple(
             deepcopy(content)
-            for index, content in enumerate(cast(list[JsonObject], body["contents"]))
-            if cast(int, source_paths[("contents", index)][1]) >= start
+            for index, content in enumerate(json_objects(body["contents"]))
+            if json_index(source_paths[("contents", index)][1]) >= start
         )
+
+
+def gemini_continuation(
+    seed: ContinuationSeed, model: str, *, allow_pending_calls: bool
+) -> list[JsonObject]:
+    """Build Gemini turns for either a retry or the replay of completed tool calls."""
+    if len(seed.items) == 0:
+        return []
+    from .gemini.native_request import (
+        chat_to_gemini,
+        messages_to_gemini,
+        responses_to_gemini,
+    )
+
+    items = [deepcopy(dict(item)) for item in seed.items]
+    if seed.wire_api == "gemini":
+        # Use the native model's numbers when turning Decimal-bearing frames into an echo.
+        content = Content.model_validate({"role": "model", "parts": items})
+        return [content.model_dump(mode="json", by_alias=True, exclude_none=True)]
+    if seed.wire_api == "chat":
+        body = chat_to_gemini(
+            ChatRequest.model_validate({"model": model, "messages": items}),
+            allow_pending_calls=allow_pending_calls,
+        )
+    elif seed.wire_api == "messages":
+        # Completed public tool blocks retain their streamed JSON deltas.
+        for item in items:
+            if item.get("type") == "tool_use" and "partial_json" in item:
+                item["input"] = load_json_value(
+                    streamed_tool_arguments(
+                        json_text(item.pop("partial_json")), item.get("input")
+                    )
+                )
+        body = messages_to_gemini(
+            MessagesRequest(
+                model=model,
+                messages=[
+                    Message.model_validate({"role": "assistant", "content": items})
+                ],
+            ),
+            allow_pending_calls=allow_pending_calls,
+        )
+    else:
+        body = responses_to_gemini(
+            OpenAIResponsesRequest.model_validate({"model": model, "input": items}),
+            allow_pending_calls=allow_pending_calls,
+        )
+    return list(json_objects(body["contents"]))

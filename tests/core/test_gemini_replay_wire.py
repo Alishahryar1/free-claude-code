@@ -8,7 +8,9 @@ from typing import cast
 import pytest
 from pydantic import ValidationError
 
-from free_claude_code.core.continuation_request import ContinuationRequest
+from free_claude_code.core.continuation_request import (
+    gemini_continuation,
+)
 from free_claude_code.core.history_replay import (
     HistoryReplayError,
     decode_gemini_replay,
@@ -95,9 +97,7 @@ def test_public_echo_rejects_nonrepresentable_numbers(number: str) -> None:
         ),
     )
     with pytest.raises(ValidationError):
-        _ = ContinuationRequest("gemini").history(
-            seed, {"model": "model"}, allow_pending_calls=True
-        )
+        _ = gemini_continuation(seed, "model", allow_pending_calls=True)
 
 
 @pytest.mark.parametrize("edit", ["text", "origin", "draft"])
