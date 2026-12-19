@@ -1,5 +1,6 @@
 """Recovery must not fabricate structured items or misalign token metadata."""
 
+from collections.abc import AsyncIterator
 from copy import deepcopy
 
 import httpx
@@ -15,6 +16,7 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
@@ -48,7 +50,7 @@ class Answer(BaseModel):
     value: int
 
 
-def output_format(kind: str):
+def output_format(kind: str) -> JsonObject:
     if kind != "json_schema":
         return {"type": kind}
     return {
@@ -64,7 +66,7 @@ def responses_stream(
     | OpenAIChatProvider
     | OpenAIResponsesTransport,
     **fields: JsonValue,
-):
+) -> AsyncIterator[StreamOutput]:
     request = OpenAIResponsesRequest.model_validate(
         {
             "model": "requested",
@@ -283,7 +285,9 @@ async def test_messages_structured_request_does_not_resume_partial_json(
     assert events[-1].event == "error"
 
 
-def scored_events(text: str, location: str, *, value: JsonValue = True):
+def scored_events(
+    text: str, location: str, *, value: JsonValue = True
+) -> list[JsonObject]:
     events = [deepcopy(event) for event in text_events("responses", text)]
     scores = (
         [
@@ -324,7 +328,7 @@ def scored_events(text: str, location: str, *, value: JsonValue = True):
 async def test_preserved_logprobs_prevent_text_reconstruction(
     location: str, continuing: bool
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if continuing and len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = scored_events("Hello world." if continuing else "Hello ", location)
@@ -396,7 +400,7 @@ async def test_healthy_logprob_payloads_are_preserved() -> None:
     assert by_kind["response.output_text.delta"]["logprobs"] == source[3]["logprobs"]
     assert (
         object_payload(events[-1].data["response"])["output"]
-        == source[-1]["response"]["output"]
+        == object_payload(source[-1]["response"])["output"]
     )
 
 
@@ -405,7 +409,7 @@ async def test_healthy_logprob_payloads_are_preserved() -> None:
 async def test_echoed_structured_format_prevents_reconstruction(
     continuing: bool,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         events = text_events(
             "responses",
             "Hello " if len(bodies) == 1 else "world.",
@@ -466,7 +470,7 @@ async def test_complete_calls_do_not_bypass_unsupported_text_guard(
 async def test_metadata_already_omitted_by_projection_does_not_block_recovery(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if protocol == "responses":
             events = scored_events("Hello " if len(bodies) == 1 else "world.", "all")
             return 200, events[:4] if len(bodies) == 1 else events
@@ -498,16 +502,17 @@ async def test_metadata_already_omitted_by_projection_does_not_block_recovery(
 async def test_failed_snapshot_keeps_its_error_category_with_text_metadata(
     constraint: str,
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         failed = scored_events("unused", "terminal")[-1]
+        response = object_payload(failed["response"])
         if constraint == "structured":
-            failed["response"]["output"] = []
-            failed["response"]["text"] = {"format": output_format("json_schema")}
+            response["output"] = list[JsonObject]()
+            response["text"] = {"format": output_format("json_schema")}
         failed["type"] = "response.failed"
-        failed["response"]["status"] = "failed"
-        failed["response"]["error"] = {
+        response["status"] = "failed"
+        response["error"] = {
             "code": "context_length_exceeded",
             "message": "The context window is full.",
         }

@@ -8,7 +8,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import (
+    DecimalJsonObject,
+    DecimalJsonValue,
+    JsonObject,
+    JsonValue,
+)
 from tests.api.support import provider_manager_for_app
 from tests.api.test_four_protocol_matrix import (
     ingress_request,
@@ -18,13 +23,16 @@ from tests.api.test_four_protocol_matrix import (
 )
 from tests.wire_payload import (
     array_payload,
+    chat_message,
     decode_object,
+    gemini_content,
     object_array,
     object_payload,
+    response_text,
 )
 
 
-def native(text: str, finish: bool = False):
+def native(text: str, finish: bool = False) -> JsonObject:
     parts = [{"text": text}]
     candidate: JsonObject = {"index": 0, "content": {"role": "model", "parts": parts}}
     if finish:
@@ -34,8 +42,8 @@ def native(text: str, finish: bool = False):
 
 
 def body(
-    wire: str, history: Sequence[Mapping[str, JsonValue]]
-) -> tuple[str, JsonObject]:
+    wire: str, history: Sequence[Mapping[str, DecimalJsonValue]]
+) -> tuple[str, DecimalJsonObject]:
     if wire == "gemini":
         return "/v1beta/models/public:streamGenerateContent?alt=sse", {
             "contents": history
@@ -46,6 +54,27 @@ def body(
         "max_output_tokens" if wire == "responses" else "max_tokens": 200,
         "input" if wire == "responses" else "messages": history,
     }
+
+
+def followup_body(
+    wire: str, initial: Mapping[str, JsonValue], value: Mapping[str, DecimalJsonValue]
+) -> tuple[str, DecimalJsonObject]:
+    if wire == "gemini":
+        return body(
+            wire,
+            [
+                initial,
+                gemini_content(value),
+                {"role": "user", "parts": [{"text": "next"}]},
+            ],
+        )
+    if wire == "responses":
+        reply = object_array(value["output"])
+    elif wire == "chat":
+        reply = [chat_message(value)]
+    else:
+        reply = [{"role": "assistant", "content": value["content"]}]
+    return body(wire, [initial, *reply, {"role": "user", "content": "next"}])
 
 
 @pytest.mark.parametrize("wire", ["messages", "chat", "responses", "gemini"])
@@ -82,12 +111,12 @@ def test_recovered_signed_answer_replays_exact_history(
                 else ("is 42." if interruptions == 1 else "42."),
                 True,
             )
-            content = event["candidates"][0]["content"]
+            parts = object_array(gemini_content(event)["parts"])
             if signature_shape == "signature_only":
-                content["parts"][-1].pop("text")
+                del parts[-1]["text"]
             elif signature_shape == "on_text":
-                signature = content["parts"].pop()["thoughtSignature"]
-                content["parts"][0]["thoughtSignature"] = signature
+                signature = parts.pop()["thoughtSignature"]
+                parts[0]["thoughtSignature"] = signature
         else:
             assert (
                 array_payload(value["contents"])[:-2]
@@ -96,11 +125,11 @@ def test_recovered_signed_answer_replays_exact_history(
             assert array_payload(value["contents"])[-2] == final_native
             event = native("FOLLOWUP_OK", True)
         if thinking and (wire != "gemini" or thinking == "visible"):
-            event["candidates"][0]["content"]["parts"].insert(
+            object_array(gemini_content(event)["parts"]).insert(
                 0, {"text": f"Reasoning step {n}.", "thought": True}
             )
         if n == interruptions + 1:
-            final_native = deepcopy(event["candidates"][0]["content"])
+            final_native = deepcopy(gemini_content(event))
             if thinking == "hidden":
                 assert "Reasoning step" not in json.dumps(value["contents"])
         return httpx.Response(
@@ -136,31 +165,7 @@ def test_recovered_signed_answer_replays_exact_history(
     with TestClient(app) as client:
         first = client.post(path, json=request)
         value = response_value(first, wire, True)
-        if wire == "messages":
-            assistant = {"role": "assistant", "content": value["content"]}
-            text = "".join(b.get("text", "") for b in value["content"])
-            history = [initial, assistant, {"role": "user", "content": "next"}]
-        elif wire == "chat":
-            assistant = value["choices"][0]["message"]
-            text = assistant["content"]
-            history = [initial, assistant, {"role": "user", "content": "next"}]
-        elif wire == "responses":
-            text = "".join(
-                p.get("text", "")
-                for item in value["output"]
-                for p in item.get("content", [])
-            )
-            history = [initial, *value["output"], {"role": "user", "content": "next"}]
-        else:
-            assistant = value["candidates"][0]["content"]
-            text = "".join(
-                p.get("text", "") for p in assistant["parts"] if not p.get("thought")
-            )
-            history = [
-                initial,
-                assistant,
-                {"role": "user", "parts": [{"text": "next"}]},
-            ]
+        text = response_text(value, wire)
         assert (
             text == ("abcab" if interruptions == 1 else "abcdefde")
             if ambiguous
@@ -168,7 +173,7 @@ def test_recovered_signed_answer_replays_exact_history(
         )
         if thinking:
             assert ("Reasoning step" in json.dumps(value)) == (thinking == "visible")
-        _, request = body(wire, history)
+        _, request = followup_body(wire, initial, value)
         second = client.post(path, json=request)
         response_value(second, wire, True)
         assert "FOLLOWUP_OK" in second.text
@@ -221,11 +226,12 @@ def test_recovered_signed_tool_call_accepts_its_result(
         path, request = ingress_request(wire, True)
         value = response_value(client.post(path, json=request), wire, True)
         if wire == "gemini" and not native_id:
-            next(
-                p["functionCall"]
-                for p in value["candidates"][0]["content"]["parts"]
-                if "functionCall" in p
-            )["id"] = "client-generated"
+            call = next(
+                object_payload(part["functionCall"])
+                for part in object_array(gemini_content(value)["parts"])
+                if "functionCall" in part
+            )
+            call["id"] = "client-generated"
         path, request = ingress_request(wire, True, reply_history(value, wire))
         response = client.post(path, json=request)
         response_value(response, wire, True)

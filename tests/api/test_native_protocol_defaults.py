@@ -14,7 +14,7 @@ from tests.api.test_four_protocol_matrix import (
     response_value,
 )
 from tests.providers.test_gemini import _sse
-from tests.wire_payload import decode_object, object_array
+from tests.wire_payload import chat_message, decode_object, object_array
 
 
 @pytest.mark.parametrize("wire", ["chat", "messages", "responses"])
@@ -48,8 +48,8 @@ def test_signed_no_argument_call_can_be_echoed(
         first = response_value(client.post(path, json=body), wire, streaming)
         initial = {"role": "user", "content": "hello"}
         if wire == "chat":
-            message = first["choices"][0]["message"]
-            call = message["tool_calls"][0]
+            message = chat_message(first)
+            call = object_array(message["tool_calls"])[0]
             history = [
                 initial,
                 message,
@@ -57,7 +57,9 @@ def test_signed_no_argument_call_can_be_echoed(
             ]
         elif wire == "messages":
             call = next(
-                block for block in first["content"] if block["type"] == "tool_use"
+                block
+                for block in object_array(first["content"])
+                if block["type"] == "tool_use"
             )
             history = [
                 initial,
@@ -75,11 +77,13 @@ def test_signed_no_argument_call_can_be_echoed(
             ]
         else:
             call = next(
-                item for item in first["output"] if item["type"] == "function_call"
+                item
+                for item in object_array(first["output"])
+                if item["type"] == "function_call"
             )
             history = [
                 initial,
-                *first["output"],
+                *object_array(first["output"]),
                 {
                     "type": "function_call_output",
                     "call_id": call["call_id"],

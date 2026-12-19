@@ -33,7 +33,7 @@ from tests.providers.support import (
 from tests.wire_payload import array_payload, object_array, object_payload
 
 
-def _chat(items: Sequence[Mapping[str, JsonValue]]):
+def _chat(items: Sequence[Mapping[str, JsonValue]]) -> list[JsonObject]:
     messages = build_responses_chat_request(
         OpenAIResponsesRequest(model="synthetic", input=items),
         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
@@ -43,7 +43,7 @@ def _chat(items: Sequence[Mapping[str, JsonValue]]):
     return object_array(messages)
 
 
-def _reasoning(text: str, opaque: str):
+def _reasoning(text: str, opaque: str) -> JsonObject:
     return {
         "type": "reasoning",
         "content": [{"type": "reasoning_text", "text": text}],
@@ -51,7 +51,7 @@ def _reasoning(text: str, opaque: str):
     }
 
 
-def _call(call_id: str, arguments: str = "{}"):
+def _call(call_id: str, arguments: str = "{}") -> JsonObject:
     return {
         "type": "function_call",
         "call_id": call_id,

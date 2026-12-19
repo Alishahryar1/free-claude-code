@@ -16,7 +16,7 @@ from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.support import create_test_app
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_four_protocol_matrix import response_value
-from tests.api.test_gemini_continuation_replay import body, native
+from tests.api.test_gemini_continuation_replay import body, followup_body, native
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.wire_payload import decode_object
 
@@ -84,27 +84,7 @@ def test_fallback_into_gemini_and_followup(
         response = client.post(path, json=request)
         value = response_value(response, wire, True)
         assert [k for k, b in calls] == ["chat", "gemini"]
-        if wire == "messages":
-            history = [
-                first,
-                {"role": "assistant", "content": value["content"]},
-                {"role": "user", "content": "next"},
-            ]
-        elif wire == "chat":
-            history = [
-                first,
-                value["choices"][0]["message"],
-                {"role": "user", "content": "next"},
-            ]
-        elif wire == "responses":
-            history = [first, *value["output"], {"role": "user", "content": "next"}]
-        else:
-            history = [
-                first,
-                value["candidates"][0]["content"],
-                {"role": "user", "parts": [{"text": "next"}]},
-            ]
-        _, request = body(wire, history)
+        _, request = followup_body(wire, first, value)
         response = client.post(path, json=request)
         response_value(response, wire, True)
         assert "FOLLOWUP_OK" in response.text

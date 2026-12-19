@@ -15,7 +15,12 @@ from tests.api.test_four_protocol_matrix import (
     matrix_app,
     response_value,
 )
-from tests.wire_payload import decode_object, object_array
+from tests.wire_payload import (
+    decode_object,
+    gemini_content,
+    object_array,
+    response_text,
+)
 
 PAIRS = [(source, "chat") for source in ("chat", "messages", "responses", "gemini")] + [
     ("gemini", wire) for wire in ("messages", "responses", "gemini")
@@ -40,7 +45,9 @@ def test_truncated_text_continues_without_duplicate_output(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         bodies.append(decode_object(request.content))
         text = "The answer is " if len(bodies) == 1 else "The answer is forty-two."
         events = (
@@ -71,21 +78,11 @@ def test_truncated_text_continues_without_duplicate_output(
     assert len(bodies) == 2
     assert "The answer is " in json.dumps(bodies[1])
     if wire == "chat":
-        actual = value["choices"][0]["message"]["content"]
         assert response.text.count("data: [DONE]") == 1
-    elif wire == "messages":
-        actual = "".join(block.get("text", "") for block in value["content"])
-    elif wire == "responses":
-        actual = "".join(
-            part.get("text", "")
-            for item in value["output"]
-            for part in item.get("content", [])
-        )
-    else:
-        actual = "".join(
-            part.get("text", "") for part in value["candidates"][0]["content"]["parts"]
-        )
-    assert actual == "The answer is forty-two."
+    if wire == "gemini":
+        parts = object_array(gemini_content(value)["parts"])
+        assert all(not part.get("thought") for part in parts)
+    assert response_text(value, wire) == "The answer is forty-two."
 
 
 @pytest.mark.parametrize(

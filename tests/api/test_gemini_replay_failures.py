@@ -13,7 +13,12 @@ from free_claude_code.core.json_types import JsonValue
 from tests.api.support import provider_manager_for_app
 from tests.api.test_four_protocol_matrix import ingress_request, matrix_app
 from tests.api.test_gemini_continuation_replay import native
-from tests.wire_payload import array_payload, decode_object, object_payload
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_array,
+    object_payload,
+)
 
 
 @pytest.mark.parametrize("wire", ["messages", "chat", "responses", "gemini"])
@@ -46,13 +51,14 @@ def test_failed_signed_continuation_stops_and_releases_attempt(
             events = [native("prefix ")]
         else:
             event = native("suffix", True)
-            candidate = event["candidates"][0]
+            candidate = object_array(event["candidates"])[0]
+            parts = object_array(object_payload(candidate["content"])["parts"])
             if failure == "no_progress":
-                candidate["content"]["parts"][0]["text"] = "prefix "
+                parts[0]["text"] = "prefix "
             if failure in {"signed_eof", "signed_tool_eof"}:
-                candidate.pop("finishReason")
+                del candidate["finishReason"]
                 if failure == "signed_tool_eof":
-                    candidate["content"]["parts"][0] = {
+                    parts[0] = {
                         "functionCall": {"name": "read", "args": {"path": "file"}}
                     }
             if failure == "retention":

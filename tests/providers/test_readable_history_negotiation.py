@@ -16,7 +16,7 @@ from free_claude_code.core.history_replay import (
     ReplayRecord,
     encode_replay,
 )
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
@@ -45,7 +45,7 @@ from tests.wire_payload import (
 )
 
 
-def readable_history():
+def readable_history() -> list[JsonObject]:
     return [
         {"role": "user", "content": "First"},
         {
@@ -121,7 +121,7 @@ async def test_deepseek_tool_history_keeps_empty_reasoning_after_native_filterin
     )
     original = request.model_dump()
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         assistant = next(
             m
             for m in object_array(bodies[-1]["messages"])
@@ -173,7 +173,7 @@ async def test_deepseek_tool_history_keeps_empty_reasoning_after_native_filterin
 
 @pytest.mark.asyncio
 async def test_http_400_tries_all_current_none_without_changing_source() -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) < 3:
             return 400, {"type": "invalid_request_error", "message": "Rejected"}
         return 200, events_for("chat")
@@ -206,7 +206,7 @@ async def test_http_400_tries_all_current_none_without_changing_source() -> None
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["chat", "responses", "messages"])
 async def test_modes_are_shared_across_transports_and_cached(protocol: str) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) < 3:
             return 400, {"type": "invalid_request_error", "message": "Rejected"}
         return 200, events_for(protocol)
@@ -226,7 +226,7 @@ async def test_modes_are_shared_across_transports_and_cached(protocol: str) -> N
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["chat", "responses", "messages"])
 async def test_cached_none_rejection_restores_all(protocol: str) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) in {1, 2, 4}:
             return 400, {"message": "Rejected"}
         return 200, events_for(protocol)
@@ -244,7 +244,7 @@ async def test_cached_none_rejection_restores_all(protocol: str) -> None:
 @pytest.mark.parametrize("protocol", ["chat", "responses", "messages"])
 @pytest.mark.parametrize("status", [401, 403, 404, 422, 429, 500])
 async def test_non_400_does_not_change_mode(protocol: str, status: int) -> None:
-    def reply(bodies: object):
+    def reply(bodies: object) -> tuple[int, JsonValue]:
         return status, {"type": "invalid_request_error", "message": "Rejected"}
 
     async with history_harness(protocol, reply, max_attempts=3) as (send, bodies, _):
@@ -261,7 +261,7 @@ async def test_non_400_does_not_change_mode(protocol: str, status: int) -> None:
 async def test_total_rejection_does_not_teach_success(protocol: str) -> None:
     reject = True
 
-    def reply(bodies: object):
+    def reply(bodies: object) -> tuple[int, JsonValue]:
         return (400, {"message": "Rejected"}) if reject else (200, events_for(protocol))
 
     async with history_harness(protocol, reply) as (send, bodies, _):
@@ -293,7 +293,7 @@ def cache_origin() -> ReplayOrigin:
     )
 
 
-def cache_source():
+def cache_source() -> JsonObject:
     return {
         "model": "model",
         "messages": [
@@ -669,7 +669,7 @@ async def test_scoped_native_correction_then_all_restores_only_readable_source()
     ]
     original = deepcopy(history)
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) in {1, 2, 5}:
             return 400, {"message": "Rejected"}
         if len(bodies) == 4:
@@ -700,7 +700,7 @@ async def test_first_in_band_error_neither_changes_mode_nor_teaches_acceptance(
 ) -> None:
     reject = True
 
-    def reply(bodies: object):
+    def reply(bodies: object) -> tuple[int, JsonValue]:
         if reject:
             event = {
                 "type": "error",
@@ -724,7 +724,7 @@ async def test_first_in_band_error_neither_changes_mode_nor_teaches_acceptance(
 
 @pytest.mark.asyncio
 async def test_non_history_correction_survives_all_three_modes() -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 400, {
                 "message": "Unsupported parameter: stream_options.include_usage"

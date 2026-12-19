@@ -9,8 +9,13 @@ from fastapi.testclient import TestClient
 
 from tests.api.support import provider_manager_for_app
 from tests.api.test_four_protocol_matrix import matrix_app, response_value
-from tests.api.test_gemini_continuation_replay import body, native
-from tests.wire_payload import array_payload, decode_object, object_payload
+from tests.api.test_gemini_continuation_replay import body, followup_body, native
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    gemini_content,
+    object_payload,
+)
 
 
 @pytest.mark.parametrize("wire", ["messages", "chat", "responses", "gemini"])
@@ -58,7 +63,7 @@ def test_corrected_continuation_and_followup_preserve_actual_context(
             else:
                 event = native("done.", True)
                 completed_context = deepcopy(value["contents"])
-                completed_native = deepcopy(event["candidates"][0]["content"])
+                completed_native = deepcopy(gemini_content(event))
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -77,22 +82,7 @@ def test_corrected_continuation_and_followup_preserve_actual_context(
         value = response_value(response, wire, True)
         assert "Some thinking." in json.dumps(value)
         assert "done." in json.dumps(value)
-        if wire == "gemini":
-            history = [
-                initial,
-                value["candidates"][0]["content"],
-                {"role": "user", "parts": [{"text": "next"}]},
-            ]
-        elif wire == "responses":
-            history = [initial, *value["output"], {"role": "user", "content": "next"}]
-        else:
-            assistant = (
-                value["choices"][0]["message"]
-                if wire == "chat"
-                else {"role": "assistant", "content": value["content"]}
-            )
-            history = [initial, assistant, {"role": "user", "content": "next"}]
-        _, request = body(wire, history)
+        _, request = followup_body(wire, initial, value)
         followup = client.post(path, json=request)
         response_value(followup, wire, True)
         assert "FOLLOWUP_OK" in followup.text

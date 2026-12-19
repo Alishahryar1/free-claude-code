@@ -35,7 +35,7 @@ def _responses_events(
     streamed: bool = True,
     late: bool = False,
     signature: str | None = None,
-):
+) -> list[JsonObject]:
     source = deepcopy(events_for("responses"))
     reasoning: JsonObject = {
         **object_payload(source[3]["item"]),

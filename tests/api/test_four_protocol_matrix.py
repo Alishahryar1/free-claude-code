@@ -21,7 +21,12 @@ from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
 from free_claude_code.core.gemini.response import GeminiResponseAccumulator
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import (
+    DecimalJsonObject,
+    DecimalJsonValue,
+    JsonObject,
+    JsonValue,
+)
 from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.support import create_test_app, provider_manager_for_app
@@ -37,12 +42,13 @@ from tests.providers.test_custom_provider import definition, provider
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
+    chat_message,
     decode_object,
+    gemini_content,
     int_payload,
     object_array,
     object_payload,
     response_object,
-    response_payload,
     string_payload,
 )
 
@@ -236,8 +242,10 @@ def test_matrix_requires_the_handler_for_its_protocol(
 
 
 def ingress_request(
-    wire: str, streaming: bool, history: Sequence[Mapping[str, JsonValue]] | None = None
-) -> tuple[str, JsonObject]:
+    wire: str,
+    streaming: bool,
+    history: Sequence[Mapping[str, DecimalJsonValue]] | None = None,
+) -> tuple[str, DecimalJsonObject]:
     tools = (
         [{"name": "read", "input_schema": SCHEMA}]
         if wire == "messages"
@@ -260,7 +268,7 @@ def ingress_request(
             ],
             "generationConfig": {"thinkingConfig": {"includeThoughts": True}},
         }
-    body: JsonObject = {
+    body: DecimalJsonObject = {
         "model": "public",
         "stream": streaming,
         "tools": tools,
@@ -272,14 +280,16 @@ def ingress_request(
     return "/v1/chat/completions" if wire == "chat" else f"/v1/{wire}", body
 
 
-def response_value(response: httpx.Response, wire: str, streaming: bool):
+def response_value(
+    response: httpx.Response, wire: str, streaming: bool
+) -> Mapping[str, DecimalJsonValue]:
     assert response.status_code == 200, response.text
     if not streaming:
-        return response_payload(response)
+        return response_object(response)
     events = parse_sse_text(response.text)
     if wire == "responses":
         assert events[-1].event == "response.completed", response.text
-        return events[-1].data["response"]
+        return object_payload(events[-1].data["response"])
     if wire == "messages":
 
         async def stream() -> AsyncIterator[str]:
@@ -607,8 +617,10 @@ def test_messages_lifecycle_ignores_unused_block_index(
     assert "Hello" in json.dumps(result)
 
 
-def reply_history(value: JsonObject, wire: str) -> list[JsonObject]:
-    initial: JsonObject = {"role": "user", "content": "hello"}
+def reply_history(
+    value: Mapping[str, DecimalJsonValue], wire: str
+) -> list[DecimalJsonObject]:
+    initial: DecimalJsonObject = {"role": "user", "content": "hello"}
     if wire == "messages":
         call = next(
             block
@@ -647,7 +659,7 @@ def reply_history(value: JsonObject, wire: str) -> list[JsonObject]:
             },
         ]
     if wire == "chat":
-        message = object_payload(object_array(value["choices"])[0]["message"])
+        message = chat_message(value)
         call = object_array(message["tool_calls"])[0]
         assert json.loads(
             string_payload(object_payload(call["function"])["arguments"])
@@ -661,7 +673,7 @@ def reply_history(value: JsonObject, wire: str) -> list[JsonObject]:
                 "content": "tool-value",
             },
         ]
-    content = object_payload(object_array(value["candidates"])[0]["content"])
+    content = gemini_content(value)
     call = next(
         object_payload(part["functionCall"])
         for part in object_array(content["parts"])

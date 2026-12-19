@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping, Sequence
 
+import httpx
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
@@ -36,7 +37,7 @@ from tests.wire_payload import (
 )
 
 
-def chat_chunk(delta: JsonObject, finish: str | None = None):
+def chat_chunk(delta: JsonObject, finish: str | None = None) -> JsonObject:
     return {
         "id": "chat_identity",
         "object": "chat.completion.chunk",
@@ -53,8 +54,8 @@ def google_compat_api_response(
     streaming: bool,
     *,
     max_attempts: int = 2,
-):
-    sent = []
+) -> tuple[httpx.Response, list[JsonObject]]:
+    sent: list[JsonObject] = []
     upstream = (
         "".join(f"data: {json.dumps(event)}\n\n" for event in events)
         + "data: [DONE]\n\n"
@@ -73,7 +74,7 @@ def google_compat_api_response(
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     )
 
-    def callback(**_: object):
+    def callback(**_: object) -> AsyncOpenAI:
         return sdk
 
     monkeypatch.setattr(
@@ -341,7 +342,7 @@ def test_optional_metadata_does_not_prevent_tool_completion(
 
 def ambiguous_events(
     stop: str | None, *, incomplete: bool = False, fragment_index: int | None = 0
-):
+) -> list[JsonObject]:
     events = [
         chat_chunk(
             {

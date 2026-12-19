@@ -1,6 +1,6 @@
 """Model fallback continues the public response through real provider transports."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 
 import pytest
 
@@ -11,8 +11,12 @@ from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_delivery import current_stream_delivery
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import (
+    ProviderAdmissionController,
+    ProviderExecution,
+)
 from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.test_delivered_stream_recovery import (
@@ -48,7 +52,7 @@ async def delivered_candidates(
     *,
     tools: list[JsonObject] | None = None,
     history: Sequence[Mapping[str, JsonValue]] | None = None,
-):
+) -> str:
     if history is None:
         history = [{"role": "user", "content": "greet"}]
 
@@ -56,7 +60,7 @@ async def delivered_candidates(
         index: int,
         candidate: ProviderModelCandidate,
         continuation: ContinuationSeed | None = None,
-    ):
+    ) -> AsyncIterator[StreamOutput]:
         return senders[index](
             wire,
             history,
@@ -558,7 +562,7 @@ async def test_hidden_hosted_activity_remains_a_model_boundary_after_local_retry
         },
     ]
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 200, hidden
         if later_failure:
@@ -595,7 +599,7 @@ async def test_hidden_hosted_activity_remains_a_model_boundary_after_local_retry
 async def test_exhausted_model_allows_another_model_on_same_client(
     protocol: str, wire: WireProtocol, partial: bool
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if bodies[-1]["model"] == "model-1":
             return 200, text_events(protocol, "world.")
         if partial and len(bodies) == 1:
@@ -637,7 +641,7 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
         max_delay=60,
         jitter=0,
     )
-    executions = []
+    executions: list[ProviderExecution] = []
     start = shared.start_execution
 
     def capture(
@@ -645,7 +649,7 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
         request_id: str | None = None,
         model: str | None = None,
         api_key_number: int = 1,
-    ):
+    ) -> ProviderExecution:
         execution = start(
             request_id=request_id, model=model, api_key_number=api_key_number
         )
@@ -654,7 +658,7 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
 
     monkeypatch.setattr(shared, "start_execution", capture)
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 200, text_events("chat", "Hello ", complete=False)
         return 503, {"type": "server_error", "message": "Unavailable"}
@@ -686,7 +690,7 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
             continuation: ContinuationSeed | None = None,
             reasoning: ReasoningPolicy | None = None,
             endpoint_context: EndpointContext | None = None,
-        ):
+        ) -> AsyncIterator[StreamOutput]:
             return first(
                 wire,
                 history,

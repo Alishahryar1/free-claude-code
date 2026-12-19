@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from copy import deepcopy
 from itertools import pairwise
 from typing import Self, override
@@ -10,6 +10,7 @@ from typing import Self, override
 import httpx
 import pytest
 from openai.types.chat import ChatCompletionChunk
+from starlette.responses import Content
 
 from free_claude_code.api.response_streams import bind_response_lifetime
 from free_claude_code.application.model_fallback import stream_model_candidates
@@ -18,9 +19,10 @@ from free_claude_code.application.routing import ProviderModelCandidate
 from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
-from free_claude_code.core.json_types import JsonObject, load_json_value
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
 from free_claude_code.providers.openai_chat.presentation import ChatStreamPresenter
@@ -75,8 +77,14 @@ def partial_tool(protocol: str) -> list[JsonObject]:
     )
 
 
-def executed(body: AsyncIterator[StreamOutput], wire: WireProtocol):
-    async def open_candidate(_index, _target, _continuation):
+def executed(
+    body: AsyncIterator[StreamOutput], wire: WireProtocol
+) -> AsyncGenerator[StreamOutput]:
+    async def open_candidate(
+        _index: int,
+        _target: ProviderModelCandidate,
+        _continuation: ContinuationSeed | None,
+    ) -> AsyncIterator[StreamOutput]:
         return body
 
     return stream_model_candidates(
@@ -88,7 +96,7 @@ def executed(body: AsyncIterator[StreamOutput], wire: WireProtocol):
     )
 
 
-async def delivered(body: AsyncIterator[StreamOutput], wire: WireProtocol):
+async def delivered(body: AsyncIterator[StreamOutput], wire: WireProtocol) -> str:
     response = await _response(wire, executed(body, wire))
     messages = await _serve(response)
     return b"".join(message.get("body", b"") for message in messages).decode()
@@ -131,7 +139,7 @@ def assert_winning_tool(result: str, wire: WireProtocol) -> None:
 async def test_hidden_tool_cutoff_retries_identical_generation(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         return 200, (
             partial_tool(protocol)
             if len(bodies) == 1
@@ -245,7 +253,7 @@ class _FaultingNormalizedStream:
     def __aiter__(self) -> Self:
         return self
 
-    async def __anext__(self):
+    async def __anext__(self) -> ChatCompletionChunk:
         while True:
             chunk = await anext(self.source)
             if chunk.choices:
@@ -264,7 +272,7 @@ class _FaultingNormalizedStream:
 def failing_normalizer(monkeypatch: pytest.MonkeyPatch) -> None:
     def replace_normalize_stream(
         self: object, stream: OpenAIStreamAdapter[ChatCompletionChunk], body: object
-    ):
+    ) -> _FaultingNormalizedStream:
         return _FaultingNormalizedStream(stream)
 
     monkeypatch.setattr(
@@ -274,7 +282,7 @@ def failing_normalizer(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def _rejected_terminal(reason: str | None):
+def _rejected_terminal(reason: str | None) -> list[JsonObject]:
     first = deepcopy(events_for("chat")[0])
     object_array(first["choices"])[0]["delta"] = {"role": "assistant"}
     object_array(first["choices"])[0]["finish_reason"] = None
@@ -366,7 +374,7 @@ async def test_concurrent_normalized_requests_keep_stop_evidence_independent(
 ) -> None:
     attempts = {"stopped": 0, "retry": 0}
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         label = object_payload(array_payload(bodies[-1]["messages"])[-1])["content"]
         attempts[string_payload(label)] += 1
         if label == "retry" and attempts[label] > 1:
@@ -403,7 +411,7 @@ async def test_raw_stop_survives_normalization_and_later_null_and_empty_choices(
 ) -> None:
     def replace_normalize_stream(
         self: object, stream: OpenAIStreamAdapter[ChatCompletionChunk], body: object
-    ):
+    ) -> _FaultingNormalizedStream:
         return _FaultingNormalizedStream(stream, suppress_terminal=True)
 
     monkeypatch.setattr(
@@ -412,7 +420,7 @@ async def test_raw_stop_survives_normalization_and_later_null_and_empty_choices(
         replace_normalize_stream,
     )
     first, terminal = _rejected_terminal("stop")
-    terminal["choices"][0]["delta"] = {"content": ""}
+    object_array(terminal["choices"])[0]["delta"] = {"content": ""}
     usage: JsonObject = {**deepcopy(first), "choices": []}
     async with history_harness(
         "chat",
@@ -429,7 +437,7 @@ async def test_raw_stop_survives_normalization_and_later_null_and_empty_choices(
     )
 
 
-def overlapping_tools(protocol: str):
+def overlapping_tools(protocol: str) -> list[JsonValue]:
     complete = load_json_value(
         json.dumps(tool_events(protocol, '{"path":"oldA"}'))
         .replace("call_probe", "call_oldA")
@@ -518,7 +526,7 @@ async def test_hidden_failures_exhaust_one_budget_without_salvage(
 async def test_replacement_rejection_before_frames_uses_public_empty_envelope(
     protocol: str, wire: WireProtocol
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         return (
             (200, overlapping_tools(protocol))
             if len(bodies) == 1
@@ -609,7 +617,7 @@ async def test_normal_responses_stop_prevents_retry_when_adapter_raises(
         },
     ]
 
-    def adapter(kind: str, payload: JsonObject):
+    def adapter(kind: str, payload: JsonObject) -> JsonObject:
         if kind == terminal:
             raise RetryableProviderProtocolError("terminal adapter rejected snapshot")
         return payload
@@ -700,7 +708,9 @@ async def test_normal_chat_finish_survives_later_parser_failure(
 ) -> None:
     feed = ChatStreamPresenter.feed
 
-    def rejected_terminal(self: ChatStreamPresenter, chunk: ChatCompletionChunk):
+    def rejected_terminal(
+        self: ChatStreamPresenter, chunk: ChatCompletionChunk
+    ) -> Iterator[StreamOutput]:
         yield from feed(self, chunk)
         if chunk.choices and chunk.choices[0].finish_reason is not None:
             raise RetryableProviderProtocolError("terminal parsing failed")
@@ -838,7 +848,7 @@ async def test_raw_native_retry_uses_winning_initial_usage_and_final_overrides(
         )
         assert events[-2].data["usage"] == winner[-2]["usage"]
 
-        async def emitted():
+        async def emitted() -> AsyncIterator[str]:
             yield result
 
         message, error, complete = await aggregate_anthropic_sse_to_message(emitted())
@@ -901,7 +911,7 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
         if not before_first_read:
             iterator = aiter(response.body_iterator)
 
-            async def read():
+            async def read() -> list[Content]:
                 return [chunk async for chunk in iterator]
 
             task = asyncio.create_task(read())
@@ -918,7 +928,7 @@ async def test_raw_native_cancellation_closes_once_without_replacement(
 
 @pytest.mark.asyncio
 async def test_hidden_retry_keeps_correction_and_uses_its_remaining_budget() -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 400, {
                 "code": "invalid_value",

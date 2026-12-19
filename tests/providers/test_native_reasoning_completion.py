@@ -47,7 +47,9 @@ from tests.wire_payload import (
 )
 
 
-def _chunks(deltas: Sequence[tuple[Mapping[str, JsonValue], str | None]]):
+def _chunks(
+    deltas: Sequence[tuple[Mapping[str, JsonValue], str | None]],
+) -> list[JsonObject]:
     return [
         {
             "id": "chat_native_reasoning",
@@ -212,9 +214,9 @@ async def test_google_message_signature_round_trips_in_its_native_field(
         ]
     )
     if signature_first:
-        signature = upstream[1]["choices"][0]
+        signature = object_array(upstream[1]["choices"])[0]
         signature["finish_reason"] = None
-        upstream[0]["choices"][0]["finish_reason"] = "stop"
+        object_array(upstream[0]["choices"])[0]["finish_reason"] = "stop"
         upstream.reverse()
 
     def factory() -> GoogleOpenAIProvider:

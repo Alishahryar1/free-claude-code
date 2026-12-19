@@ -1,8 +1,10 @@
 """Shape assertions for JSON payloads used in wire contract tests."""
 
+from collections.abc import Mapping
 from typing import Protocol, TypeGuard
 
 from free_claude_code.core.json_types import (
+    DecimalJsonValue,
     JsonObject,
     JsonTree,
     JsonValue,
@@ -57,3 +59,33 @@ def int_payload(value: object) -> int:
         f"Expected a JSON integer, got {type(value).__name__}"
     )
     return value
+
+
+def chat_message[T](value: Mapping[str, JsonTree[T]]) -> dict[str, JsonTree[T]]:
+    choice = object_array(value["choices"])[0]
+    return object_payload(choice["message"])
+
+
+def gemini_content[T](value: Mapping[str, JsonTree[T]]) -> dict[str, JsonTree[T]]:
+    candidate = object_array(value["candidates"])[0]
+    return object_payload(candidate["content"])
+
+
+def response_text(value: Mapping[str, DecimalJsonValue], wire: str) -> str:
+    if wire == "chat":
+        return string_payload(chat_message(value)["content"])
+    if wire == "messages":
+        parts = object_array(value["content"])
+    elif wire == "responses":
+        parts = [
+            part
+            for item in object_array(value["output"])
+            for part in object_array(item.get("content", []))
+        ]
+    else:
+        parts = [
+            part
+            for part in object_array(gemini_content(value)["parts"])
+            if not part.get("thought")
+        ]
+    return "".join(string_payload(part.get("text", "")) for part in parts)

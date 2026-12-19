@@ -41,7 +41,7 @@ from tests.wire_payload import (
 )
 
 
-def failed_response(text: str, label: str):
+def failed_response(text: str, label: str) -> list[JsonObject]:
     events = text_events("responses", text)
     for event in events:
         if "response" in event:
@@ -193,7 +193,7 @@ async def test_zero_call_final_candidate_keeps_published_response_identity(
     )
 
 
-def failed_overlapping_calls():
+def failed_overlapping_calls() -> list[JsonObject]:
     template = tool_events("responses", '{"path":"finished"}')
     response = deepcopy(object_payload(template[-1]["response"]))
     finished = {

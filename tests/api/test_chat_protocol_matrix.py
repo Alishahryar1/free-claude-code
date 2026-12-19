@@ -13,6 +13,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_va
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.providers.test_custom_provider import completion, definition, provider
 from tests.wire_payload import (
+    chat_message,
     decode_object,
     object_array,
     object_payload,
@@ -237,7 +238,7 @@ def test_native_chat_null_tool_delta_preserves_text_and_later_calls(
             },
         )
         value = response_value(response, "chat", streaming)
-    message = value["choices"][0]["message"]
+    message = chat_message(value)
     assert message["content"] == "hello"
     assert message["tool_calls"] == (
         [{key: item for key, item in call.items() if key != "index"}]
@@ -369,7 +370,7 @@ def test_native_chat_nullable_fields_accumulate_later_values(
             },
         )
         value = response_value(response, "chat", streaming)
-    assert value["choices"][0]["message"][field] == expected
+    assert chat_message(value)[field] == expected
     if streaming:
         first = decode_object(response.text.splitlines()[0][6:])
         assert object_payload(object_array(first["choices"])[0]["delta"])[field] is None
@@ -586,7 +587,7 @@ def test_native_custom_tool_fragments_survive_public_chat_response(
             },
         )
         value = response_value(response, "chat", streaming)
-    assert value["choices"][0]["message"]["tool_calls"] == [
+    assert chat_message(value)["tool_calls"] == [
         {
             "id": "call_custom",
             "type": "custom",

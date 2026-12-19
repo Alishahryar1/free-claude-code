@@ -2,14 +2,13 @@
 
 import json
 from collections.abc import AsyncIterator
-from typing import Any
 
 import pytest
 
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_text
 from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import DecimalJsonObject, JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.anthropic_messages.transport import (
@@ -28,10 +27,16 @@ from tests.providers.history_support import (
 from tests.providers.messages_support import Endpoint, messages_events
 from tests.providers.responses_support import completed_response
 from tests.providers.test_native_tool_arguments import tool_events
-from tests.wire_payload import array_payload, object_array, object_payload
+from tests.wire_payload import (
+    array_payload,
+    chat_message,
+    object_array,
+    object_payload,
+    string_payload,
+)
 
 
-async def collect(stream: AsyncIterator[StreamOutput]):
+async def collect(stream: AsyncIterator[StreamOutput]) -> DecimalJsonObject:
     accumulator = ChatResponseAccumulator()
     chunks = [frame async for chunk in stream for frame in chunk.frames]
     for event in parse_sse_text("".join(chunks)):
@@ -48,7 +53,7 @@ def _stream_chat(
     | OpenAIResponsesTransport,
     request: ChatRequest,
     reasoning: ReasoningPolicy,
-):
+) -> AsyncIterator[StreamOutput]:
     if isinstance(transport, AnthropicMessagesTransport):
         return transport.stream_chat(
             request,
@@ -130,7 +135,7 @@ async def test_chat_round_trip_preserves_native_reasoning_once(protocol: str) ->
         )
         first = await collect(_stream_chat(transport, request, ReasoningPolicy()))
         assert first["model"] == "public"
-        message = first["choices"][0]["message"]
+        message = chat_message(first)
         assert "Find 17." in json.dumps(message)
         second = request.model_copy(
             update={
@@ -165,11 +170,11 @@ async def test_chat_explicit_off_keeps_protected_state_without_readable_echo(
             model="test", messages=[{"role": "user", "content": "hello"}]
         )
         result = await collect(_stream_chat(transport, request, ReasoningPolicy.off()))
-    message = result["choices"][0]["message"]
+    message = chat_message(result)
     assert "Find 17." not in json.dumps(message)
     assert any(
         detail["type"] == "reasoning.encrypted"
-        for detail in message["reasoning_details"]
+        for detail in object_array(message["reasoning_details"])
     )
 
 
@@ -203,10 +208,8 @@ async def test_completed_chat_tool_arguments_remain_opaque(
         result = await collect(_stream_chat(transport, request, ReasoningPolicy()))
     # A Messages zero-argument call streams one empty delta after input {}.
     expected = "{}" if protocol == "messages" and not arguments else arguments
-    assert (
-        result["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
-        == expected
-    )
+    call = object_array(chat_message(result)["tool_calls"])[0]
+    assert object_payload(call["function"])["arguments"] == expected
 
 
 @pytest.mark.asyncio
@@ -217,7 +220,7 @@ async def test_chat_round_trip_keeps_multiple_summary_parts() -> None:
         {"type": "summary_text", "text": "Then verify 19."}
     )
 
-    def reply(_):
+    def reply(_: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         events = events_for("responses")
         events[-2]["item"] = native
         object_payload(events[-1]["response"])["output"] = [native]
@@ -233,7 +236,7 @@ async def test_chat_round_trip_keeps_multiple_summary_parts() -> None:
             update={
                 "messages": [
                     *request.messages,
-                    first["choices"][0]["message"],
+                    chat_message(first),
                     {"role": "user", "content": "next"},
                 ]
             }
@@ -254,7 +257,7 @@ async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> Non
     }
     completed = completed_response(model="m")
     completed["output"] = [item]
-    events: list[dict[str, Any]] = [
+    events: list[JsonObject] = [
         {
             "type": "response.created",
             "sequence_number": 0,
@@ -278,8 +281,8 @@ async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> Non
         )
         call = provider_call("public", reasoning=ReasoningPolicy())
         first = await collect(transport.stream_chat(request, call))
-        message = first["choices"][0]["message"]
-        assert message["refusal"] == item["content"][0]["refusal"]
+        message = chat_message(first)
+        assert message["refusal"] == object_array(item["content"])[0]["refusal"]
         await collect(
             transport.stream_chat(
                 request.model_copy(
@@ -318,7 +321,7 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
         {"type": kind, "index": 0, "id": "readable", field: "the file."},
         *opaque,
     ]
-    events: list[dict[str, Any]] = [
+    events: list[JsonObject] = [
         {
             "id": "completion",
             "object": "chat.completion.chunk",
@@ -356,7 +359,7 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
         first = await collect(
             transport.stream_chat(request, provider_call(request.model))
         )
-        message = first["choices"][0]["message"]
+        message = chat_message(first)
         expected = [
             {"type": kind, "index": 0, "id": "readable", field: "Check the file."},
             *opaque,
@@ -379,17 +382,17 @@ async def test_native_chat_json_reassembles_readable_reasoning_but_keeps_opaque_
     assert object_array(bodies[-1]["messages"])[1]["reasoning_details"] == expected
 
 
-def _tool_names(event: SSEEvent):
+def _tool_names(event: SSEEvent) -> list[str]:
     data = event.data
     block = data.get("content_block")
     if isinstance(block, dict) and block.get("type") == "tool_use":
-        return [block["name"]]
+        return [string_payload(block["name"])]
     items = [data.get("item")]
     response = data.get("response")
     if isinstance(response, dict):
         items += array_payload(response.get("output") or [])
     return [
-        item["name"]
+        string_payload(item["name"])
         for item in items
         if isinstance(item, dict) and item.get("type") == "function_call"
     ]
