@@ -221,7 +221,7 @@ async def test_codex_wait_does_not_delay_http_or_claude(
     entered, release = asyncio.Event(), asyncio.Event()
     wait_for_catalog = runtime.provider_manager.wait_for_catalog_file
 
-    async def held(wait: InitializationWait):
+    async def held(wait: InitializationWait) -> tuple[int, int]:
         assert wait.remaining is None
         entered.set()
         await release.wait()
@@ -387,7 +387,7 @@ async def test_codex_refresh_rechecks_catalog_generation_before_writing(
     original = runtime.provider_manager.wait_for_catalog_file
     calls = 0
 
-    async def replace_after_wait(wait: InitializationWait):
+    async def replace_after_wait(wait: InitializationWait) -> tuple[int, int]:
         nonlocal calls
         generation = await original(wait)
         calls += 1

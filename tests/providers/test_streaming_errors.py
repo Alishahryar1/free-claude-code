@@ -102,7 +102,7 @@ class BlockingClosableAsyncStreamMock(SDKStreamDouble[None]):
         self._close_error = close_error
         super().__init__(self._aiter(), close=self.aclose)
 
-    async def _aiter(self):
+    async def _aiter(self) -> AsyncIterator[None]:
         self.entered.set()
         await asyncio.Event().wait()
         yield

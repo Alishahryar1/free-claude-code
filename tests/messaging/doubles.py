@@ -1,6 +1,7 @@
 """Messaging test doubles with independently observable calls."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, Mock
 
 from free_claude_code.messaging.trees import ConversationSnapshot
@@ -51,3 +52,9 @@ class MockMessagingStore:
         self.record_message_id = AsyncMock(return_value=None)
         self.get_tracked_message_ids_for_chat = AsyncMock(return_value=[])
         self.forget_tracked_message_ids = AsyncMock(return_value=None)
+
+
+async def run_immediately[T](
+    operation: Callable[[], Awaitable[T]], dedup_key: str | None = None
+) -> T:
+    return await operation()

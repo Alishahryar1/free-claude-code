@@ -17,6 +17,7 @@ from free_claude_code.core.gemini.replay import decode_bundle
 from free_claude_code.core.history_replay import (
     responses_reasoning_blocks,
 )
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.anthropic_messages.transport import (
@@ -49,7 +50,7 @@ from tests.wire_payload import (
 )
 
 
-def unsigned_events(protocol: str):
+def unsigned_events(protocol: str) -> list[JsonObject]:
     events = deepcopy(events_for(protocol))
     if protocol == "chat":
         object_array(events[0]["choices"])[0]["delta"] = {

@@ -176,7 +176,7 @@ def test_failed_smoke_start_cleans_private_state(
     captured: dict[str, str] = {}
     command = ["custom-command", "--custom-arg"]
 
-    def popen(args: list[str], **kwargs: object):
+    def popen(args: list[str], **kwargs: object) -> object:
         assert args == command
         env = kwargs["env"]
         assert isinstance(env, dict)

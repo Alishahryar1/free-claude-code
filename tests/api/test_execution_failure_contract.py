@@ -3,8 +3,9 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from contextlib import AbstractContextManager
 from typing import override
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
@@ -254,7 +255,7 @@ def _client_for(
     provider: CanonicalFailureProvider | ResponsesFailureProvider | OpenAIChatProvider,
     *,
     settings: Settings | None = None,
-):
+) -> tuple[AbstractContextManager[MagicMock | AsyncMock], TestClient]:
     app = create_test_app(settings)
     return (
         patch("free_claude_code.api.routes.resolve_provider", return_value=provider),

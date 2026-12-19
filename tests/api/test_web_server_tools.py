@@ -2050,7 +2050,9 @@ async def test_web_fetch_pins_validated_addresses_for_every_redirect(
     addresses = iter(["8.8.8.8", "1.1.1.1"])
     resolved_hosts = []
 
-    def resolve(host: str, port: int, **kwargs: object):
+    def resolve(
+        host: str, port: int, **kwargs: object
+    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
         resolved_hosts.append(host)
         return [
             (

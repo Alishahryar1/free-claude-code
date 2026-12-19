@@ -1,13 +1,18 @@
 import asyncio
-from collections.abc import AsyncIterator
-from unittest.mock import AsyncMock, MagicMock
+from collections.abc import AsyncIterator, Awaitable, Callable
+from unittest.mock import AsyncMock
 
 import pytest
 
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.messaging.workflow import MessagingWorkflow
 from tests.fixture_types import IncomingMessageFactory
-from tests.messaging.doubles import MockCliManager, MockMessagingStore, MockPlatform
+from tests.messaging.doubles import (
+    MockCliManager,
+    MockCliSession,
+    MockMessagingStore,
+    MockPlatform,
+)
 
 
 async def _wait_for_idle(handler: MessagingWorkflow) -> None:
@@ -18,9 +23,13 @@ async def _wait_for_idle(handler: MessagingWorkflow) -> None:
     raise AssertionError("messaging claims did not finish")
 
 
-def _session_factory(calls: list[tuple[str, str | None, bool]]):
-    async def get_or_create_session(session_id: str | None = None):
-        session = MagicMock()
+def _session_factory(
+    calls: list[tuple[str, str | None, bool]],
+) -> Callable[[str | None], Awaitable[tuple[MockCliSession, str, bool]]]:
+    async def get_or_create_session(
+        session_id: str | None = None,
+    ) -> tuple[MockCliSession, str, bool]:
+        session = MockCliSession()
 
         async def start_task(
             prompt: str, session_id: str | None = None, fork_session: bool = False
@@ -29,7 +38,7 @@ def _session_factory(calls: list[tuple[str, str | None, bool]]):
             yield {"type": "session_info", "session_id": f"sess_{prompt}"}
             yield {"type": "exit", "code": 0, "stderr": None}
 
-        session.start_task = start_task
+        session.start_task.side_effect = start_task
         return session, f"pending_{len(calls)}", True
 
     return get_or_create_session

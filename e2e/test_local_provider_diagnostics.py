@@ -8,6 +8,7 @@ from playwright.sync_api import Page, Route, expect
 
 from e2e.provider_support import close_provider, open_provider
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 
 
@@ -19,7 +20,7 @@ def admin_client_files(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def timeout_local(
         runtime: ProviderRuntime, provider_id: str, api_key_number: int = 1
-    ):
+    ) -> BaseProvider:
         if provider_id in {"lmstudio", "llamacpp", "ollama"}:
             raise httpx.ReadTimeout("private-provider-error")
         return await resolve(runtime, provider_id, api_key_number)

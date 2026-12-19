@@ -1,5 +1,6 @@
 import time
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 
 import httpx
 import pytest
@@ -693,7 +694,7 @@ def _scenario_disconnect(
 
 def _server_for_provider(
     smoke_config: SmokeConfig, provider_model: ProviderModel, name: str
-):
+) -> AbstractContextManager[RunningServer]:
     return SmokeServerDriver(
         smoke_config,
         name=f"product-provider-{provider_model.provider}-{name}",

@@ -14,7 +14,12 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.tool_call_buffer import RetentionBudget, ToolBufferLimitError
 from tests.core.test_chat_tool_buffer import call, event
-from tests.wire_payload import array_payload, object_array, object_payload
+from tests.wire_payload import (
+    array_payload,
+    object_array,
+    object_payload,
+    string_payload,
+)
 
 
 def terminal(reason: str = "stop", choice: int = 0) -> JsonObject:
@@ -40,7 +45,7 @@ def accounting(reason: str = "stop", choice: int = 0) -> JsonObject:
 
 def frames(
     outputs: Sequence[Mapping[str, JsonValue] | CompletedChatCall | CompletedChatBatch],
-):
+) -> list[JsonObject]:
     return [
         frame
         for item in outputs
@@ -150,7 +155,9 @@ def test_first_finish_with_usage_still_completes_a_call(native: bool) -> None:
     result = buffer.feed(first)
     if native:
         assert isinstance(result[0], CompletedChatBatch)
-        assert frames(result)[0]["choices"][0]["delta"]["tool_calls"][0]["id"] == "a"
+        choice = object_array(frames(result)[0]["choices"])[0]
+        delta = object_payload(choice["delta"])
+        assert object_array(delta["tool_calls"])[0]["id"] == "a"
     else:
         assert len([x for x in result if isinstance(x, CompletedChatCall)]) == 1
     assert any(frame.get("usage") == first["usage"] for frame in frames(result))
@@ -174,15 +181,17 @@ def test_mixed_accounting_and_active_tool_keeps_usage_and_source_order(
     result = buffer.feed(terminal("tool_calls", 1))
     output = frames(result)
     assert any(frame.get("usage") == mixed["usage"] for frame in output)
-    assert all(c["index"] == 1 for frame in output for c in frame["choices"])
+    choices = [choice for frame in output for choice in object_array(frame["choices"])]
+    assert all(choice["index"] == 1 for choice in choices)
     if native:
         fragments = [
-            t
-            for frame in output
-            for c in frame["choices"]
-            for t in c["delta"].get("tool_calls", [])
+            string_payload(object_payload(tool["function"])["arguments"])
+            for choice in choices
+            for tool in object_array(
+                object_payload(choice["delta"]).get("tool_calls", [])
+            )
         ]
-        assert "".join(t["function"]["arguments"] for t in fragments) == "{}"
+        assert "".join(fragments) == "{}"
     else:
         assert isinstance(result[0], CompletedChatCall)
         assert object_payload(result[0].body["function"])["arguments"] == "{}"

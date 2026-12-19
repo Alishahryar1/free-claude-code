@@ -1,7 +1,6 @@
 """Tests for Discord platform adapter."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -23,6 +22,7 @@ from free_claude_code.messaging.platforms.discord_io import (
     truncate_discord_message,
 )
 from free_claude_code.messaging.voice import Transcriber
+from tests.messaging.doubles import run_immediately
 
 
 def _limiter_mock() -> MagicMock:
@@ -213,12 +213,7 @@ class TestDiscordRuntime:
     ) -> None:
         platform = _discord_runtime(bot_token="token")
 
-        async def enqueue(
-            operation: Callable[[], Awaitable[object]], dedup_key: object = None
-        ):
-            return await operation()
-
-        mock_enqueue = AsyncMock(side_effect=enqueue)
+        mock_enqueue = AsyncMock(side_effect=run_immediately)
         monkeypatch.setattr(platform._limiter, "enqueue", mock_enqueue)
         platform._connected = True
         mock_channel = AsyncMock()
@@ -241,12 +236,7 @@ class TestDiscordRuntime:
     ) -> None:
         platform = _discord_runtime(bot_token="token")
 
-        async def enqueue(
-            operation: Callable[[], Awaitable[object]], dedup_key: object = None
-        ):
-            return await operation()
-
-        mock_enqueue_next = AsyncMock(side_effect=enqueue)
+        mock_enqueue_next = AsyncMock(side_effect=run_immediately)
         monkeypatch.setattr(platform._limiter, "enqueue", mock_enqueue_next)
         platform._connected = True
         mock_msg = AsyncMock()

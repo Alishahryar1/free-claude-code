@@ -889,7 +889,9 @@ CREATE TABLE code_prompts(
 """
 
 
-async def _legacy_prompt_database(store: SQLiteCodeStore, path: Path):
+async def _legacy_prompt_database(
+    store: SQLiteCodeStore, path: Path
+) -> tuple[CodeSession, CodeRun, CodeRun, tuple[CodeItem, ...], tuple[CodePrompt, ...]]:
     session, old = await _admit(store, await _session(store))
     await store.save_progress(
         session,

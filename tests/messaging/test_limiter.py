@@ -108,7 +108,7 @@ class TestMessagingRateLimiter:
             call_counts[mid] = call_counts.get(mid, 0) + 1
             return f"result_{content}"
 
-        async def task(i: int):
+        async def task(i: int) -> object:
             return await limiter.enqueue(
                 lambda i=i: mock_edit(msg_id, f"v{i}"), dedup_key=f"edit:{msg_id}"
             )

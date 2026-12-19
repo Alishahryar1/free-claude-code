@@ -199,10 +199,10 @@ def test_interrupted_record_removal_is_safe_to_retry(
     unlink = Path.unlink
     with monkeypatch.context() as patch:
 
-        def denied(target: Path, missing_ok: bool = False):
+        def denied(target: Path, missing_ok: bool = False) -> None:
             if target == state:
                 raise PermissionError("record locked")
-            return unlink(target, missing_ok=missing_ok)
+            unlink(target, missing_ok=missing_ok)
 
         patch.setattr(Path, "unlink", denied)
         with pytest.raises(PermissionError):

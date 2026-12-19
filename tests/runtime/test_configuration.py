@@ -4,6 +4,7 @@ import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import IO
 from unittest.mock import patch
 
 import pytest
@@ -143,7 +144,7 @@ def test_atomic_commit_waits_for_an_open_snapshot_reader(
         encoding: str | None = None,
         errors: str | None = None,
         newline: str | None = None,
-    ):
+    ) -> IO[str] | IO[bytes]:
         handle = original_open(path, mode, buffering, encoding, errors, newline)
         if path == store.path and threading.current_thread() is reader_thread:
             opened.set()
@@ -192,9 +193,9 @@ async def test_storage_work_does_not_block_event_loop(operation: str) -> None:
     method = {"admin_config": "read", "admin_values": "read", "prepare": "read"}.get(
         operation, operation
     )
-    original: Callable[..., object] = getattr(store, method)
+    original: Callable[..., ManagedConfigSnapshot | None] = getattr(store, method)
 
-    def blocked(*args: object, **kwargs: object):
+    def blocked(*args: object, **kwargs: object) -> ManagedConfigSnapshot | None:
         entered.set()
         assert release.wait(5), "event loop failed to release storage"
         assert heartbeat.is_set()

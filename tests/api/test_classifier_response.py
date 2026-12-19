@@ -179,7 +179,7 @@ async def test_cancellation_during_hidden_reasoning_closes_input() -> None:
     filtered = classifier_response(source())
     assert "message_start" in await anext(filtered)
 
-    async def advance():
+    async def advance() -> str:
         return await anext(filtered)
 
     pending = asyncio.create_task(advance())

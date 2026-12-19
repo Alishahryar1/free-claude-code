@@ -8,7 +8,7 @@ from typing import override
 
 import pytest
 import simplejson
-from starlette.responses import StreamingResponse
+from starlette.responses import Content, StreamingResponse
 
 from free_claude_code.api.response_streams import anthropic_sse_streaming_response
 from free_claude_code.application.ports import ProviderCall
@@ -303,10 +303,10 @@ async def test_prefetch_read_and_close_can_migrate_tasks_without_context_leak() 
     assert current_stream_delivery() is None
     iterator = aiter(response.body_iterator)
 
-    async def read():
+    async def read() -> Content:
         return await anext(iterator)
 
-    async def finish():
+    async def finish() -> list[Content]:
         return [chunk async for chunk in iterator]
 
     await asyncio.create_task(read())

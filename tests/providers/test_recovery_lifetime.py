@@ -26,7 +26,9 @@ class Payload:
     pass
 
 
-async def exhaust(controller: ProviderAdmissionController, model: str):
+async def exhaust(
+    controller: ProviderAdmissionController, model: str
+) -> weakref.ReferenceType[Payload]:
     payload = Payload()
 
     async def request() -> Never:

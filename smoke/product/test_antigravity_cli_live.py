@@ -18,6 +18,7 @@ import uvicorn
 from PIL import Image
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
+from starlette.responses import Response
 
 from free_claude_code.cli.process_registry import kill_pid_tree_best_effort
 from free_claude_code.config import env_migrations, paths
@@ -259,7 +260,7 @@ def test_native_launcher_session_tools_and_resume(
     )
 
     @app.middleware("http")
-    async def capture(request: Request, call_next: RequestResponseEndpoint):
+    async def capture(request: Request, call_next: RequestResponseEndpoint) -> Response:
         ingress.append(request.url.path)
         return await call_next(request)
 

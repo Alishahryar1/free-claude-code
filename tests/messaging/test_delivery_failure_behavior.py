@@ -39,7 +39,7 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 
 async def _run(
     outcomes: Sequence[object], *, parse_mode: str | None = None, suppress: bool = True
-):
+) -> tuple[object, list[str | None]]:
     """Call _with_retry against scripted outcomes; return the result and calls."""
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
@@ -48,7 +48,7 @@ async def _run(
     calls: list[str | None] = []
     script = iter(outcomes)
 
-    async def call(parse_mode: str | None = parse_mode):
+    async def call(parse_mode: str | None = parse_mode) -> object:
         calls.append(parse_mode)
         outcome = next(script)
         if isinstance(outcome, BaseException):

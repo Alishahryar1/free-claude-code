@@ -119,7 +119,7 @@ async def test_independent_provider_and_cancelled_waiter_share_initialization() 
         _admission_registry,
         _api_key_number,
         _history_cache=None,
-    ):
+    ) -> MagicMock:
         return slow if provider_id == "groq" else fast
 
     manager = ProviderRuntimeManager(

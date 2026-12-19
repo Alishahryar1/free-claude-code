@@ -251,7 +251,9 @@ async def test_messaging_active_stop_uses_status_only_e2e(
             finally:
                 self.is_busy = False
 
-    async def controlled_session(session_id: str | None = None):
+    async def controlled_session(
+        session_id: str | None = None,
+    ) -> tuple[FakeCLISession, str, bool]:
         session = GatedActiveSession([])
         driver.cli_manager.sessions.append(session)
         return session, session_id or "pending_0", session_id is None
@@ -343,7 +345,9 @@ async def test_messaging_queued_scoped_cancel_e2e(
             finally:
                 self.is_busy = False
 
-    async def controlled_session(session_id: str | None = None):
+    async def controlled_session(
+        session_id: str | None = None,
+    ) -> tuple[FakeCLISession, str, bool]:
         index = len(driver.cli_manager.sessions)
         events = default_cli_events(f"sess_{index}")
         session = GatedRootSession(events) if index == 0 else FakeCLISession(events)

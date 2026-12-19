@@ -3,10 +3,13 @@
 import json
 from pathlib import Path
 
+from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import decode_object, object_payload
 
 
-def write_previous_connection(path: Path, state: Path, model: str = "provider/model"):
+def write_previous_connection(
+    path: Path, state: Path, model: str = "provider/model"
+) -> JsonObject:
     original = decode_object(path.read_text()) if path.exists() else {}
     previous = {
         key: object_payload(original)[key]

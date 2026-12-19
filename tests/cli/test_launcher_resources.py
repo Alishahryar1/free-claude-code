@@ -118,11 +118,11 @@ def test_interrupt_kills_and_waits_for_registered_child_before_cleanup(
         assert list(launcher_temp_dir_path().glob("*/model-catalog.json"))
         events.append("kill")
 
-    def side_effect_2(pid: object):
-        return events.append("register")
+    def side_effect_2(pid: object) -> None:
+        events.append("register")
 
-    def side_effect_3(pid: object):
-        return events.append("unregister")
+    def side_effect_3(pid: object) -> None:
+        events.append("unregister")
 
     with (
         patch.object(common.subprocess, "Popen", return_value=process),

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from free_claude_code.messaging.platforms.outbox import PlatformOutbox
+from tests.messaging.doubles import run_immediately
 
 
 def _noop_outbox(
@@ -44,12 +45,7 @@ def _noop_outbox(
 async def test_queue_send_awaits_required_limiter() -> None:
     limiter = MagicMock()
 
-    async def enqueue(
-        operation: Callable[[], Awaitable[object]], dedup_key: object = None
-    ):
-        return await operation()
-
-    limiter.enqueue = AsyncMock(side_effect=enqueue)
+    limiter.enqueue = AsyncMock(side_effect=run_immediately)
     outbox = _noop_outbox(limiter=limiter)
 
     result = await outbox.queue_send_message(

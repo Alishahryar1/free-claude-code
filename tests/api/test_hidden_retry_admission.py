@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import override
 
@@ -21,6 +21,7 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.core.stream_output import StreamOutput
+from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from tests.api.test_response_streams import _json_error, _serve
 from tests.provider_calls import provider_call
@@ -54,7 +55,14 @@ async def _messages_path(
     respond: Callable[[int], tuple[int, Wire | JsonObject | list[JsonObject]]],
     *,
     max_attempts: int = 3,
-):
+) -> AsyncGenerator[
+    tuple[
+        Callable[[], AsyncIterator[StreamOutput]],
+        list[JsonObject],
+        list[Wire],
+        ProviderAdmissionController,
+    ]
+]:
     bodies = []
     wires = []
     admission = _controller(max_attempts=max_attempts, max_concurrency=2)

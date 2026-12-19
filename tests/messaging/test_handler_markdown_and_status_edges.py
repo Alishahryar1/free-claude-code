@@ -260,7 +260,9 @@ async def test_node_runner_cancellation_marks_error_and_saves_tree() -> None:
     platform.queue_edit_message = AsyncMock()
     platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    async def _cancelled_start_task(*args: object, **kwargs: object):
+    async def _cancelled_start_task(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         raise asyncio.CancelledError
         yield
 

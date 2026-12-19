@@ -500,12 +500,12 @@ async def test_import_outer_failure_rolls_back_released_units(
     transaction = storage.database._transaction
     inserted = []
 
-    def faulting_transaction(
+    def faulting_transaction[T](
         pool: QueuePool | None,
-        operation: Callable[[sqlite3.Connection], object],
+        operation: Callable[[sqlite3.Connection], T],
         *,
         write: bool,
-    ):
+    ) -> T:
         def authorize(
             action: int,
             arg1: str | None,
@@ -528,7 +528,7 @@ async def test_import_outer_failure_rolls_back_released_units(
 
         observed = []
 
-        def faulting(connection: sqlite3.Connection):
+        def faulting(connection: sqlite3.Connection) -> T:
             observed.append(connection)
             connection.set_authorizer(authorize)
             return operation(connection)
@@ -789,9 +789,9 @@ async def test_cancellation_during_commit_preserves_memory_and_database_agreemen
     entered, release = threading.Event(), threading.Event()
     execute = storage.database.execute
 
-    def blocked(
-        operation: Callable[[sqlite3.Connection], object], *, write: bool = True
-    ):
+    def blocked[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         entered.set()
         if not release.wait(5):
             raise TimeoutError("test commit barrier")
@@ -925,9 +925,9 @@ async def test_shutdown_drains_workers_even_when_interruption_cannot_be_saved(
     execute = storage.database.execute
     writes = 0
 
-    def broken(
-        operation: Callable[[sqlite3.Connection], object], *, write: bool = True
-    ):
+    def broken[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         nonlocal writes
         if write:
             writes += 1
@@ -974,9 +974,9 @@ async def test_persistent_failure_has_no_retries_and_failed_recovery_keeps_histo
     writes = 0
     execute = storage.database.execute
 
-    def broken(
-        operation: Callable[[sqlite3.Connection], object], *, write: bool = True
-    ):
+    def broken[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         nonlocal writes
         if write:
             writes += 1

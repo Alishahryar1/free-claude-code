@@ -2,6 +2,7 @@
 
 import copy
 import json
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import pytest
@@ -274,7 +275,7 @@ def test_connect_honors_native_profile_lock(
     lock.write_text("native writer")
     original = dsh_files.file_lock
 
-    def replace_file_lock(path: Path, **kwargs: object):
+    def replace_file_lock(path: Path, **kwargs: object) -> AbstractContextManager[None]:
         return original(path, wait=0)
 
     monkeypatch.setattr(dsh_files, "file_lock", replace_file_lock)

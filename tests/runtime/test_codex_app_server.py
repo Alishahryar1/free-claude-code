@@ -33,7 +33,7 @@ from free_claude_code.runtime.codex_app_server import (
     CodexHarnessFactory,
 )
 from tests.assertions import require_present
-from tests.code_sessions_support import FakeHarness, close_code_database
+from tests.code_sessions_support import FakeHarness, FakeSelection, close_code_database
 from tests.fixture_types import DatabaseFactory, ProgressChanges
 from tests.wire_payload import array_payload, decode_object, object_payload
 
@@ -242,7 +242,9 @@ async def test_child_warning_during_shutdown_allows_connection_replacement(
     releases = []
     warning = asyncio.Event()
 
-    async def selection_for(model: str, effort: str | None, mode: CodeMode):
+    async def selection_for(
+        model: str, effort: str | None, mode: CodeMode
+    ) -> FakeSelection:
         selection = await prepare(model, effort, mode)
 
         async def open_native(cwd: str, sink: EventSink) -> CodexAppServer:
@@ -516,7 +518,7 @@ async def test_terminal_storage_failure_drains_the_native_dispatcher(
     prepare = harness.prepare
     connections = []
 
-    async def select(model: str, effort: str | None, mode: CodeMode):
+    async def select(model: str, effort: str | None, mode: CodeMode) -> FakeSelection:
         selection = await prepare(model, effort, mode)
 
         async def open_native(cwd: str, sink: EventSink) -> CodexAppServer:

@@ -68,10 +68,9 @@ def test_partial_address_failure_closes_every_reserved_socket(
         (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 12345, 0, 0)),
     ]
 
-    def replace_getaddrinfo(*args: object):
-        return addresses
-
-    monkeypatch.setattr(server_socket.socket, "getaddrinfo", replace_getaddrinfo)
+    monkeypatch.setattr(
+        server_socket.socket, "getaddrinfo", MagicMock(return_value=addresses)
+    )
     monkeypatch.setattr(
         server_socket.socket, "socket", MagicMock(side_effect=listeners)
     )

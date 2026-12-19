@@ -13,7 +13,9 @@ from free_claude_code.core.json_types import JsonObject
 
 
 @pytest.fixture
-def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, dict[str, int | str | None]]:
     base = tmp_path / "managed python"
     library = base / "lib/libpython3.14.dylib"
     library.parent.mkdir(parents=True)
@@ -27,7 +29,11 @@ def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(macos_app.platform, "python_implementation", lambda: "CPython")
     monkeypatch.setattr(macos_app.platform, "python_version", lambda: "3.14.7")
     monkeypatch.setattr(macos_app.platform, "machine", lambda: "x86_64")
-    variables = {"LDLIBRARY": library.name, "Py_GIL_DISABLED": 0, "Py_DEBUG": 0}
+    variables: dict[str, int | str | None] = {
+        "LDLIBRARY": library.name,
+        "Py_GIL_DISABLED": 0,
+        "Py_DEBUG": 0,
+    }
     monkeypatch.setattr(macos_app.sysconfig, "get_config_var", variables.get)
 
     def replace_metadata(name: object) -> dict[str, str]:

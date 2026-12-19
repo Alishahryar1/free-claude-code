@@ -25,7 +25,12 @@ from free_claude_code.providers.openai_chat import (
 )
 from tests.api.support import create_test_app
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.wire_payload import array_payload, object_payload, response_object
+from tests.wire_payload import (
+    array_payload,
+    object_payload,
+    response_object,
+    string_payload,
+)
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -115,23 +120,24 @@ async def _mock_empty_stream(
         yield StreamOutput(("unreachable",))
 
 
-def _invalid_request_error(response: Response):
+def _invalid_request_error(response: Response) -> JsonObject:
     assert response.status_code == 400
     payload = response_object(response)
     assert payload["type"] == "error"
     assert payload["request_id"] == response.headers["request-id"]
-    assert object_payload(payload["error"])["type"] == "invalid_request_error"
-    return payload["error"]
+    error = object_payload(payload["error"])
+    assert error["type"] == "invalid_request_error"
+    return error
 
 
-def _terminal_json_error(response: Response, *, status_code: int):
+def _terminal_json_error(response: Response, *, status_code: int) -> JsonObject:
     assert response.status_code == status_code
     assert response.headers["content-type"].startswith("application/json")
     assert response.headers["x-should-retry"] == "false"
     request_id = response.headers["request-id"]
     payload = response_object(response)
     assert payload["request_id"] == request_id
-    return payload["error"]
+    return object_payload(payload["error"])
 
 
 mock_provider.stream_messages = _mock_stream_messages
@@ -399,8 +405,9 @@ def test_system_role_messages_are_rejected(
     )
 
     error = _invalid_request_error(response)
-    assert "top-level `system` field" in error["message"]
-    assert "run `claude update`" in error["message"]
+    message = string_payload(error["message"])
+    assert "top-level `system` field" in message
+    assert "run `claude update`" in message
     assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
     assert _stream_messages_calls == []
 
@@ -476,8 +483,9 @@ def test_count_tokens_rejects_system_role_messages_with_update_hint(
     )
 
     error = _invalid_request_error(response)
-    assert "Claude Code 2.1.288" in error["message"]
-    assert "Run `claude update`" in error["message"]
+    message = string_payload(error["message"])
+    assert "Claude Code 2.1.288" in message
+    assert "Run `claude update`" in message
     assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
 
 
@@ -555,9 +563,10 @@ def test_provider_execution_errors_preserve_status_and_type(
         response = client.post("/v1/messages", json=base_payload)
         error = _terminal_json_error(response, status_code=failure.status_code)
         assert error["type"] == expected_type
-        assert "SECRET" not in error["message"]
+        message = string_payload(error["message"])
+        assert "SECRET" not in message
         if expected_type == "invalid_request_error":
-            assert "useful detail" in error["message"]
+            assert "useful detail" in message
     finally:
         mock_provider.stream_messages = _mock_stream_messages
 

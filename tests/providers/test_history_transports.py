@@ -537,7 +537,9 @@ async def test_successful_fallback_preserves_raw_state_and_gets_unmodified_input
     routed = _routed_request(_target("open_router", "fallback-model"))
     original = routed.request.model_dump()
 
-    def resolve_provider(name: str, _api_key_number: int):
+    def resolve_provider(
+        name: str, _api_key_number: int
+    ) -> MutatingPrimary | OpenRouterProvider:
         return primary if name == "provider" else provider
 
     executor = ProviderExecutor(

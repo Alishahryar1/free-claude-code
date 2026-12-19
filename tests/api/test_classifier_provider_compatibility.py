@@ -305,7 +305,7 @@ async def test_classifier_mandatory_reasoning_still_returns_verdict(
         )
         request = request.model_copy(update={"model": "nvidia_nim/primary"})
 
-    async def upstream(**body: JsonValue):
+    async def upstream(**body: JsonValue) -> ClassifierStream:
         bodies.append(body)
         if (
             reject_off

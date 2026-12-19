@@ -26,10 +26,10 @@ def test_real_disconnect_failure_keeps_retry_after_reload(
     expect(opener).to_have_text("Disconnect")
     unlink = Path.unlink
 
-    def fail(path: Path, missing_ok: bool = False):
+    def fail(path: Path, missing_ok: bool = False) -> None:
         if path == profile:
             raise PermissionError("test")
-        return unlink(path, missing_ok=missing_ok)
+        unlink(path, missing_ok=missing_ok)
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", fail)

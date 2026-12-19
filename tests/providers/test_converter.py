@@ -31,15 +31,15 @@ class MockMessage:
 
 
 class MockBlock:
-    def __init__(self, **kwargs: object):
+    def __init__(self, **kwargs: JsonValue) -> None:
         for k, v in kwargs.items():
             setattr(self, k, v)
         self._data = kwargs
 
-    def model_dump(self, **kwargs: object):
+    def model_dump(self, **kwargs: object) -> JsonObject:
         return dict(self._data)
 
-    def get(self, key: str, default: JsonValue = None):
+    def get(self, key: str, default: JsonValue = None) -> JsonValue:
         return self._data.get(key, default)
 
 

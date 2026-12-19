@@ -4,7 +4,7 @@ import io
 import json
 import sys
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from copy import deepcopy
 from pathlib import Path
 from typing import Never, override
@@ -220,7 +220,7 @@ def test_json_and_archive_validation(
         timing.read_archive(archive(run.manifest("complete")))
 
 
-def records(run: timing.Run, baseline: int = 42):
+def records(run: timing.Run, baseline: int = 42) -> Iterator[dict[str, object]]:
     for (suite, system, shard), count in timing.expected_shards(run.matrices).items():
         yield run.manifest("shard") | {
             "input_artifact_id": baseline,

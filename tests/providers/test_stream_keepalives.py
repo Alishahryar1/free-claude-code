@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterable, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import override
 
@@ -78,7 +78,9 @@ async def upstream(
     *,
     timeout: float | int = READ_TIMEOUT,
     attempts: int = 1,
-):
+) -> AsyncGenerator[
+    tuple[Callable[[], AsyncIterator[StreamOutput]], ProviderAdmissionController]
+]:
     admission = ProviderAdmissionController(
         provider_name="TEST",
         rate_limit=10000,

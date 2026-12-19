@@ -9,6 +9,7 @@ from telegram.error import NetworkError, RetryAfter, TelegramError
 
 from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 from free_claude_code.messaging.voice import Transcriber
+from tests.messaging.doubles import run_immediately
 from tests.messaging.test_telegram import _mock_application_builder
 
 
@@ -363,12 +364,7 @@ async def test_queue_send_message_uses_required_limiter(
         platform._application.bot = AsyncMock()
         platform._application.bot.send_message = AsyncMock(return_value=mock_msg)
 
-        async def enqueue(
-            operation: Callable[[], Awaitable[object]], dedup_key: object = None
-        ):
-            return await operation()
-
-        mock_enqueue = AsyncMock(side_effect=enqueue)
+        mock_enqueue = AsyncMock(side_effect=run_immediately)
         monkeypatch.setattr(platform._limiter, "enqueue", mock_enqueue)
         assert (
             await platform.outbound.queue_send_message("c", "t", fire_and_forget=False)
@@ -390,12 +386,7 @@ async def test_queue_edit_message_uses_required_limiter(
         platform._application.bot = AsyncMock()
         platform._application.bot.edit_message_text = AsyncMock()
 
-        async def enqueue(
-            operation: Callable[[], Awaitable[object]], dedup_key: object = None
-        ):
-            return await operation()
-
-        mock_enqueue_next = AsyncMock(side_effect=enqueue)
+        mock_enqueue_next = AsyncMock(side_effect=run_immediately)
         monkeypatch.setattr(platform._limiter, "enqueue", mock_enqueue_next)
         await platform.outbound.queue_edit_message("c", "1", "t", fire_and_forget=False)
         mock_enqueue_next.assert_awaited_once()

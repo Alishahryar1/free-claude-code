@@ -26,6 +26,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
 )
+from free_claude_code.core.openai_responses.chat_request import ResponsesChatRequest
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
     ReasoningEffort,
@@ -384,7 +385,7 @@ async def test_startup_builds_before_context_budget_and_preserves_policy(
         request_arg: MessagesRequest | OpenAIResponsesRequest,
         *,
         reasoning: ReasoningPolicy,
-    ):
+    ) -> JsonObject | ResponsesChatRequest:
         assert request_arg is request
         calls.append(("build", reasoning))
         if isinstance(request_arg, MessagesRequest):

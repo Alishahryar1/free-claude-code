@@ -159,10 +159,10 @@ async def test_partial_deletion_releases_lock_and_retries(
     directory, owned = _history()
     unlink = Path.unlink
 
-    def denied_sidecar(path: Path, missing_ok: bool = False):
+    def denied_sidecar(path: Path, missing_ok: bool = False) -> None:
         if path == owned[1]:
             raise PermissionError("file in use")
-        return unlink(path, missing_ok=missing_ok)
+        unlink(path, missing_ok=missing_ok)
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", denied_sidecar)
@@ -193,7 +193,7 @@ async def test_inaccessible_history_does_not_block_startup(
         operation
     ]
 
-    def inaccessible(path: Path, *args: object, **kwargs: object):
+    def inaccessible(path: Path, *args: object, **kwargs: object) -> object:
         if path == denied:
             raise PermissionError("access denied")
         return original(path, *args, **kwargs)
@@ -243,7 +243,7 @@ def test_disappearing_files_are_safe_and_deletion_holds_the_lock(
     unlink = Path.unlink
     removed = []
 
-    def disappearing(path: Path, missing_ok: bool = False):
+    def disappearing(path: Path, missing_ok: bool = False) -> None:
         if path in owned:
             probe = InterprocessFileLock(directory / "chat.lock")
             try:
@@ -252,7 +252,7 @@ def test_disappearing_files_are_safe_and_deletion_holds_the_lock(
                 probe.release()
             removed.append(path)
             unlink(path)
-        return unlink(path, missing_ok=missing_ok)
+        unlink(path, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", disappearing)
     remove_retired_chat_history()
@@ -283,11 +283,11 @@ async def test_startup_cancellation_waits_for_cleanup_and_lock_release(
     entered, release = threading.Event(), threading.Event()
     unlink = Path.unlink
 
-    def held_unlink(path: Path, missing_ok: bool = False):
+    def held_unlink(path: Path, missing_ok: bool = False) -> None:
         if path == owned[0]:
             entered.set()
             assert release.wait(5), "cleanup worker was not released"
-        return unlink(path, missing_ok=missing_ok)
+        unlink(path, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", held_unlink)
     await runtime.start()

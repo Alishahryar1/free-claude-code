@@ -20,10 +20,12 @@ from free_claude_code.harnesses import (
 )
 from tests.fixture_parameters import fixture_parameter
 
+type NativeReader = tuple[Callable[[Path], JsonObject | list[JsonObject] | None], bool]
+
 
 @pytest.fixture(params=["claude", "vscode", "desktop", "jetbrains"])
-def native_reader(request: pytest.FixtureRequest):
-    def callback(path: Path):
+def native_reader(request: pytest.FixtureRequest) -> NativeReader:
+    def callback(path: Path) -> list[JsonObject]:
         return vscode._read(path)[0]
 
     readers = {
@@ -41,7 +43,7 @@ def source_for(source: str, array: bool) -> str:
 
 
 def test_standard_json_does_not_use_json5(
-    native_reader: tuple[Callable[[Path], JsonObject], bool],
+    native_reader: NativeReader,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -59,7 +61,7 @@ def test_standard_json_does_not_use_json5(
 
 
 def test_json5_native_syntax_still_works(
-    native_reader: tuple[Callable[[Path], JsonObject], bool], tmp_path: Path
+    native_reader: NativeReader, tmp_path: Path
 ) -> None:
     read, array = native_reader
     path = tmp_path / "native.json"
@@ -83,7 +85,7 @@ def test_json5_native_syntax_still_works(
     ],
 )
 def test_invalid_native_values_remain_errors(
-    native_reader: tuple[Callable[[Path], JsonObject], bool],
+    native_reader: NativeReader,
     tmp_path: Path,
     source: str,
 ) -> None:

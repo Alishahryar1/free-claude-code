@@ -1218,8 +1218,8 @@ async def test_composition_publishes_startup_notice_after_runtime_and_repair() -
         side_effect=lambda: events.append("workflow.repair")
     )
 
-    def side_effect_2(published: object):
-        return events.append("workflow.notice")
+    def side_effect_2(published: object) -> None:
+        events.append("workflow.notice")
 
     workflow.publish_startup_notice = AsyncMock(side_effect=side_effect_2)
     workflow.close = AsyncMock()

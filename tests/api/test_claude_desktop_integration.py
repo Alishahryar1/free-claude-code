@@ -33,10 +33,10 @@ def test_pending_disconnect_survives_runtime_restart(
     profile = root / "configLibrary" / f"{desktop.FCC_ID}.json"
     unlink = Path.unlink
 
-    def fail(path: Path, missing_ok: bool = False):
+    def fail(path: Path, missing_ok: bool = False) -> None:
         if path == profile:
             raise PermissionError("test")
-        return unlink(path, missing_ok=missing_ok)
+        unlink(path, missing_ok=missing_ok)
 
     with TestClient(
         create_test_app(settings),

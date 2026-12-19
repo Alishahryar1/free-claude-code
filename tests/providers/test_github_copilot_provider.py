@@ -103,7 +103,7 @@ async def test_conversion_runs_once_under_current_account_lease(
         | OpenAIResponsesTransport,
         *args: object,
         **kwargs: object,
-    ):
+    ) -> object:
         assert harness.runtime.session_calls == 1
         assert not harness.runtime.sessions[0].closed
         assert harness.provider._active == 1

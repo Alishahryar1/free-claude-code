@@ -22,7 +22,7 @@ class LocalProbe(Protocol):
 
 
 @pytest.fixture
-def local_probe(monkeypatch: pytest.MonkeyPatch):
+def local_probe(monkeypatch: pytest.MonkeyPatch) -> LocalProbe:
     requests: list[httpx.Request] = []
     async_client = httpx.AsyncClient
     clock = iter((10.0, 10.0125))

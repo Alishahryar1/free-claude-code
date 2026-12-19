@@ -42,7 +42,7 @@ class _SDKClientOptions(TypedDict, total=False, closed=True):
 @pytest.fixture(params=[403, 429], ids=["permission-rejection", "rate-limit"])
 def upstream(
     monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, tmp_path: Path
-):
+) -> tuple[list[tuple[str, JsonObject]], list[str], int]:
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing-ca.pem"))
     calls = []
     lookups: list[str] = []
@@ -77,9 +77,11 @@ def upstream(
     def payload(
         request: httpx.Request | httpx2.Request,
     ) -> tuple[int, JsonObject | bytes]:
-        token = request.headers.get("x-api-key") or request.headers.get(
-            "authorization", ""
-        ).removeprefix("Bearer ")
+        token = (
+            request.headers["x-api-key"]
+            if "x-api-key" in request.headers
+            else request.headers["authorization"].removeprefix("Bearer ")
+        )
         if request.method == "GET":
             lookups.append(token)
             return 200, {"id": "same-model", "data": []}

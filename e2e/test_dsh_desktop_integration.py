@@ -102,7 +102,7 @@ def test_superseded_connect_notice_matches_real_disconnect(
     async def held(
         service: IntegrationService,
         action: Literal["connect", "disconnect", "refresh", "status"],
-    ):
+    ) -> JsonObject:
         if action == "connect":
             write = service._dsh_update.access.write
             first = True

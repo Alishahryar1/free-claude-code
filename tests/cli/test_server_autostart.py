@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from http.client import RemoteDisconnected
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Never
+from typing import IO, Never
 from unittest.mock import MagicMock
 from urllib.error import URLError
 
@@ -345,8 +345,8 @@ def test_cancelled_start_stops_only_new_child(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(common, "_spawn_server", replace_spawn_server)
 
-    def replace_wait_for_server(*_a: object, **_k: object):
-        return (_ for _ in ()).throw(KeyboardInterrupt)
+    def replace_wait_for_server(*_a: object, **_k: object) -> Never:
+        raise KeyboardInterrupt
 
     monkeypatch.setattr(
         common,
@@ -549,10 +549,10 @@ def test_startup_log_failure_does_not_block_or_reuse_stale_output(
 
     def deny_mkdir(
         path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
-    ):
+    ) -> None:
         if path == log_path.parent:
             raise PermissionError("startup log access denied")
-        return mkdir(path, mode=mode, parents=parents, exist_ok=exist_ok)
+        mkdir(path, mode=mode, parents=parents, exist_ok=exist_ok)
 
     def deny_open(
         path: Path,
@@ -561,7 +561,7 @@ def test_startup_log_failure_does_not_block_or_reuse_stale_output(
         encoding: str | None = None,
         errors: str | None = None,
         newline: str | None = None,
-    ):
+    ) -> IO[str] | IO[bytes]:
         if path == log_path and mode == "wb":
             raise PermissionError("startup log access denied")
         return open_file(path, mode, buffering, encoding, errors, newline)
