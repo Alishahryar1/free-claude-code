@@ -1,11 +1,12 @@
 """HTTP helpers for live smoke requests."""
 
 import uuid
-from typing import Any
+from collections.abc import Mapping
 
 import httpx
 
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_lines
+from free_claude_code.core.json_types import JsonObject, JsonValue
 
 from .config import SmokeConfig, auth_headers, redacted
 from .server import RunningServer
@@ -26,9 +27,9 @@ def message_payload(
     *,
     model: str = "claude-3-5-sonnet-20241022",
     max_tokens: int = 128,
-    extra: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
+    extra: JsonObject | None = None,
+) -> JsonObject:
+    payload: JsonObject = {
         "model": model,
         "max_tokens": max_tokens,
         "messages": [{"role": "user", "content": text}],
@@ -41,7 +42,7 @@ def message_payload(
 def post_json(
     server: RunningServer,
     path: str,
-    payload: dict[str, Any],
+    payload: JsonObject,
     config: SmokeConfig,
     *,
     headers: dict[str, str] | None = None,
@@ -58,7 +59,7 @@ def post_json(
 
 def collect_message_stream(
     server: RunningServer,
-    payload: dict[str, Any],
+    payload: Mapping[str, JsonValue],
     config: SmokeConfig,
     *,
     headers: dict[str, str] | None = None,

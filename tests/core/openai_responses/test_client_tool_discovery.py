@@ -1,7 +1,6 @@
 import json
 from copy import deepcopy
 from decimal import Decimal
-from typing import Any, cast
 
 import pytest
 from openai import omit
@@ -54,9 +53,11 @@ def test_chat_exposes_client_search_as_a_callable_function() -> None:
     translated = build_responses_chat_request(
         request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
     )
-    functions = cast(list[dict[str, Any]], translated.body.get("tools", []))
+    functions = object_array(translated.body.get("tools", []))
     assert len(functions) == 1
-    assert functions[0]["function"]["parameters"] == SEARCH["parameters"]
+    assert (
+        object_payload(functions[0]["function"])["parameters"] == SEARCH["parameters"]
+    )
 
 
 def test_chat_discovery_preserves_pairing_and_activates_returned_tool() -> None:
@@ -106,15 +107,14 @@ def test_chat_discovery_preserves_pairing_and_activates_returned_tool() -> None:
 
 
 def test_unique_bare_tool_name_restores_declared_namespace() -> None:
-    item = cast(
-        dict[str, Any],
+    item = object_payload(
         _native_adapter([AGENTS]).restore_item(
             {
                 "type": "function_call",
                 "name": "spawn_agent",
                 "arguments": '{"message":"hello"}',
             }
-        ),
+        )
     )
     assert item["name"] == "spawn_agent"
     assert item["namespace"] == "agents"
@@ -158,7 +158,7 @@ def test_native_namespaced_argument_done_event_matches_completed_item() -> None:
     added = list(
         events.feed("response.output_item.added", {"item": item, "output_index": 0})
     )
-    assert cast(dict[str, Any], added[-1][1]["item"])["name"] == "spawn_agent"
+    assert object_payload(added[-1][1]["item"])["name"] == "spawn_agent"
     done = list(
         events.feed(
             "response.function_call_arguments.done",
@@ -191,8 +191,7 @@ def test_native_namespaced_argument_done_event_matches_completed_item() -> None:
     assert done_event["namespace"] == "agents"
 
     assert (
-        done_event["arguments"]
-        == cast(dict[str, Any], completed[-1][1]["item"])["arguments"]
+        done_event["arguments"] == object_payload(completed[-1][1]["item"])["arguments"]
     )
 
 
@@ -278,8 +277,8 @@ def test_native_search_buffers_partial_added_arguments() -> None:
             },
         )
     )
-    assert cast(dict[str, Any], added[-1][1]["item"])["type"] == "tool_search_call"
-    assert cast(dict[str, Any], added[-1][1]["item"])["arguments"] == {}
+    assert object_payload(added[-1][1]["item"])["type"] == "tool_search_call"
+    assert object_payload(added[-1][1]["item"])["arguments"] == {}
     assert (
         list(
             events.feed(
@@ -304,9 +303,7 @@ def test_native_search_buffers_partial_added_arguments() -> None:
             },
         )
     )
-    assert cast(dict[str, Any], completed[-1][1]["item"])["arguments"] == {
-        "query": "agent"
-    }
+    assert object_payload(completed[-1][1]["item"])["arguments"] == {"query": "agent"}
 
 
 def test_native_preserves_empty_completed_arguments_for_the_harness() -> None:
@@ -976,11 +973,10 @@ def test_real_unnamespaced_tool_wins_over_bare_namespace_alias() -> None:
         AGENTS,
         {"type": "function", "name": "spawn_agent", "parameters": {"type": "object"}},
     ]
-    item = cast(
-        dict[str, Any],
+    item = object_payload(
         _native_adapter(tools).restore_item(
             {"type": "function_call", "name": "spawn_agent", "arguments": "{}"}
-        ),
+        )
     )
     assert "namespace" not in item
 
@@ -1042,9 +1038,7 @@ def test_native_original_arguments_agree_across_the_stream(prefix: str) -> None:
         data for kind, data in events if kind == "response.function_call_arguments.done"
     )
     assert prefix + delta == done["arguments"] == completed["arguments"]
-    sdk: ResponseStreamState[Any] = ResponseStreamState(
-        input_tools=omit, text_format=omit
-    )
+    sdk = ResponseStreamState(input_tools=omit, text_format=omit)
     parser: TypeAdapter[ResponseStreamEvent] = TypeAdapter(ResponseStreamEvent)
     snapshots = [
         event.snapshot
@@ -1116,7 +1110,7 @@ def test_unspecified_tool_metadata_keeps_native_defaults() -> None:
             {"response": {"output": [], "tools": [], "tool_choice": "auto"}},
         )
     )
-    response = cast(dict[str, Any], result[-1][1]["response"])
+    response = object_payload(result[-1][1]["response"])
     assert response["tool_choice"] == "auto"
     assert response["tools"] == []
 
@@ -1504,9 +1498,7 @@ def test_search_name_reserves_ordinary_calls_from_history() -> None:
     helper = (adapter.request.tools or [])[0]
     replay = object_array(adapter.request.input)[0]
     assert helper["name"] != replay["name"]
-    restored = cast(
-        dict[str, Any], adapter.restore_item({**replay, "status": "completed"})
-    )
+    restored = object_payload(adapter.restore_item({**replay, "status": "completed"}))
     assert restored["type"] == "function_call"
 
 
@@ -1739,7 +1731,8 @@ def test_interleaved_tool_kinds_keep_arguments_and_terminal_output_consistent(
     fragments = [['{"query":', '"agent"}'], ['{"n":', "8.0}"], ["plain ", "patch"]]
     events: list[JsonObject]
     if native:
-        adapter = _native_adapter(cast(list[JsonObject], request.tools))
+        assert request.tools is not None
+        adapter = _native_adapter(request.tools)
         stream = adapter.event_adapter()
         assert stream is not None
         items: list[JsonObject] = [
@@ -2118,8 +2111,7 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
     adapter = ResponsesToolAdapter(request, policy)
     assert adapter.request.tools and len(adapter.request.tools) == 1
     assert adapter.request.tools[0]["name"] == "fcc_tool_search_2"
-    call = cast(
-        dict[str, Any],
+    call = object_payload(
         adapter.restore_item(
             {
                 "type": "function_call",
@@ -2129,12 +2121,11 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
                 "name": "fcc_tool_search",
                 "arguments": '{"input":"text"}' if custom else "{}",
             }
-        ),
+        )
     )
     assert call["type"] == ("custom_tool_call" if custom else "function_call")
     assert call["name"] == "fcc_tool_search"
-    search = cast(
-        dict[str, Any],
+    search = object_payload(
         adapter.restore_item(
             {
                 "type": "function_call",
@@ -2144,14 +2135,14 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
                 "name": "fcc_tool_search_2",
                 "arguments": '{"query":"lookup"}',
             }
-        ),
+        )
     )
     assert search["type"] == "tool_search_call"
     assert search["execution"] == "client"
     continuation = request.model_copy(
         update={
             "input": [
-                *cast(list[JsonObject], request.input),
+                *object_array(request.input),
                 call,
                 {
                     "type": "custom_tool_call_output"
@@ -2168,8 +2159,5 @@ def test_client_search_reserves_hosted_discovery_names_before_replay(
     assert (
         replay.request.tools and replay.request.tools[0]["name"] == "fcc_tool_search_2"
     )
-    assert (
-        cast(list[dict[str, Any]], replay.request.input)[-2]["name"]
-        == "fcc_tool_search"
-    )
+    assert object_array(replay.request.input)[-2]["name"] == "fcc_tool_search"
     assert request.model_dump() == original

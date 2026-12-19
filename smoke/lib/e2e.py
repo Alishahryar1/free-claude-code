@@ -7,11 +7,18 @@ import subprocess
 import time
 import uuid
 import wave
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterable
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Generator,
+    Iterable,
+    Mapping,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import httpx
 import pytest
@@ -36,15 +43,16 @@ from tests.stream_contracts import (
     has_tool_use,
     text_content,
 )
+from tests.wire_payload import response_object
 
 
 @dataclass(slots=True)
 class ConversationTurn:
-    request: dict[str, Any]
+    request: JsonObject
     events: list[SSEEvent]
 
     @property
-    def assistant_content(self) -> list[dict[str, Any]]:
+    def assistant_content(self) -> list[JsonObject]:
         return assistant_content_from_events(self.events)
 
     @property
@@ -88,7 +96,7 @@ class ConversationDriver:
     def __init__(self, server: RunningServer, config: SmokeConfig) -> None:
         self.server = server
         self.config = config
-        self.messages: list[dict[str, Any]] = []
+        self.messages: list[JsonObject] = []
         self.turns: list[ConversationTurn] = []
         self._session_id = str(uuid.uuid4())
 
@@ -98,12 +106,12 @@ class ConversationDriver:
         *,
         model: str = "fcc-smoke-default",
         max_tokens: int = 256,
-        extra: dict[str, Any] | None = None,
+        extra: JsonObject | None = None,
         headers: dict[str, str] | None = None,
         append_assistant: bool = True,
     ) -> ConversationTurn:
         self.messages.append({"role": "user", "content": text})
-        payload = {
+        payload: JsonObject = {
             "model": model,
             "max_tokens": max_tokens,
             "messages": list(self.messages),
@@ -119,7 +127,7 @@ class ConversationDriver:
 
     def stream(
         self,
-        payload: dict[str, Any],
+        payload: Mapping[str, JsonValue],
         *,
         headers: dict[str, str] | None = None,
     ) -> ConversationTurn:
@@ -145,10 +153,10 @@ class ConversationDriver:
 
     def stream_expect_http_error(
         self,
-        payload: dict[str, Any],
+        payload: JsonObject,
         *,
         expected_status: int,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         response = httpx.post(
             f"{self.server.base_url}/v1/messages",
             headers=conversation_headers(session_id=self._session_id),
@@ -156,8 +164,7 @@ class ConversationDriver:
             timeout=self.config.timeout_s,
         )
         assert response.status_code == expected_status, response.text
-        body: dict[str, Any] = response.json()
-        return body
+        return response_object(response)
 
 
 class ProviderMatrixDriver:
@@ -221,7 +228,7 @@ class ClientProtocolDriver:
         return headers
 
     @staticmethod
-    def adaptive_thinking_payload() -> dict[str, Any]:
+    def adaptive_thinking_payload() -> JsonObject:
         return {
             "model": "claude-opus-4-7",
             "max_tokens": 256,
@@ -241,7 +248,7 @@ class ClientProtocolDriver:
         }
 
     @staticmethod
-    def tool_result_payload() -> dict[str, Any]:
+    def tool_result_payload() -> JsonObject:
         return {
             "model": "claude-sonnet-4-5-20250929",
             "max_tokens": 256,
@@ -309,12 +316,15 @@ class ClientProtocolDriver:
         )
 
 
-class _SentMessage(TypedDict):
+class _EditedMessage(TypedDict):
     chat_id: str
     message_id: str
     text: str
-    reply_to: str | None
     parse_mode: str | None
+
+
+class _SentMessage(_EditedMessage):
+    reply_to: str | None
     message_thread_id: str | None
 
 
@@ -325,10 +335,10 @@ class FakePlatform:
         self.name = name
         self.handler: Callable[[IncomingMessage], Awaitable[None]] | None = None
         self.sent: list[_SentMessage] = []
-        self.edits: list[dict[str, Any]] = []
-        self.deletes: list[dict[str, Any]] = []
+        self.edits: list[_EditedMessage] = []
+        self.deletes: list[dict[str, str]] = []
         self._counter = 0
-        self._tasks: list[asyncio.Future[Any]] = []
+        self._tasks: list[asyncio.Future[object]] = []
         self._pending_voice: dict[
             tuple[MessageScope, str], VoiceCancellationResult
         ] = {}
@@ -361,7 +371,7 @@ class FakePlatform:
         assert self.handler is not None
         await self.handler(incoming)
 
-    def fire_and_forget(self, task: Awaitable[Any]) -> None:
+    def fire_and_forget(self, task: Awaitable[object]) -> None:
         self._tasks.append(asyncio.ensure_future(task))
 
     async def send_message(
@@ -518,14 +528,14 @@ class FakePlatform:
 
 
 class FakeCLISession:
-    def __init__(self, events: list[dict[str, Any]]) -> None:
+    def __init__(self, events: list[JsonObject]) -> None:
         self.events = events
-        self.calls: list[dict[str, Any]] = []
+        self.calls: list[JsonObject] = []
         self.is_busy = False
 
     async def start_task(
         self, prompt: str, session_id: str | None = None, fork_session: bool = False
-    ) -> AsyncGenerator[dict[str, Any]]:
+    ) -> AsyncGenerator[JsonObject]:
         self.calls.append(
             {"prompt": prompt, "session_id": session_id, "fork_session": fork_session}
         )
@@ -539,7 +549,7 @@ class FakeCLISession:
 
 
 class FakeCLIManager:
-    def __init__(self, event_batches: list[list[dict[str, Any]]] | None = None) -> None:
+    def __init__(self, event_batches: list[list[JsonObject]] | None = None) -> None:
         self.event_batches = event_batches or [default_cli_events("fake_session_1")]
         self.sessions: list[FakeCLISession] = []
         self.registered: list[tuple[str, str]] = []
@@ -576,7 +586,7 @@ class FakeCLIManager:
 class FakePlatformDriver:
     platform_name: str
     tmp_path: Path
-    event_batches: list[list[dict[str, Any]]] | None = None
+    event_batches: list[list[JsonObject]] | None = None
     platform: FakePlatform = field(init=False)
     cli_manager: FakeCLIManager = field(init=False)
     session_store: SQLiteMessagingStore = field(init=False)
@@ -684,7 +694,7 @@ class VoiceFixtureDriver:
             wav.writeframes(bytes(frames))
 
 
-def echo_tool_schema() -> dict[str, Any]:
+def echo_tool_schema() -> JsonObject:
     return {
         "name": "echo_smoke",
         "description": "Echo a test value.",
@@ -696,7 +706,7 @@ def echo_tool_schema() -> dict[str, Any]:
     }
 
 
-def assistant_content_from_events(events: list[SSEEvent]) -> list[dict[str, Any]]:
+def assistant_content_from_events(events: list[SSEEvent]) -> list[JsonObject]:
     blocks: dict[int, JsonObject] = {}
     block_order: list[int] = []
     for event in events:
@@ -725,7 +735,7 @@ def assistant_content_from_events(events: list[SSEEvent]) -> list[dict[str, Any]
                     delta.get("partial_json", "")
                 )
 
-    content: list[dict[str, Any]] = []
+    content: list[JsonObject] = []
     for index in block_order:
         block = blocks[index]
         if block.get("type") == "tool_use":
@@ -739,7 +749,7 @@ def assistant_content_from_events(events: list[SSEEvent]) -> list[dict[str, Any]
     return content
 
 
-def tool_use_blocks(events: list[SSEEvent]) -> list[dict[str, Any]]:
+def tool_use_blocks(events: list[SSEEvent]) -> list[JsonObject]:
     return [
         block
         for block in assistant_content_from_events(events)
@@ -747,7 +757,7 @@ def tool_use_blocks(events: list[SSEEvent]) -> list[dict[str, Any]]:
     ]
 
 
-def default_cli_events(session_id: str) -> list[dict[str, Any]]:
+def default_cli_events(session_id: str) -> list[JsonObject]:
     return [
         {"type": "session_info", "session_id": session_id},
         {

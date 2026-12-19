@@ -1,6 +1,5 @@
 import time
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
 
 import httpx
 import pytest
@@ -9,6 +8,7 @@ from free_claude_code.application.routing import ModelRouter
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.core.anthropic.sse import SSEEvent, parse_sse_lines
 from free_claude_code.core.history_replay import decode_replay, is_replay
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from smoke.lib.config import ProviderModel, SmokeConfig
 from smoke.lib.e2e import (
     ConversationDriver,
@@ -332,9 +332,7 @@ def _assert_provider_product_stream(events: list[SSEEvent]) -> None:
     assert_product_stream(events)
 
 
-def _tool_use_blocks_or_skip(
-    events: list[SSEEvent], message: str
-) -> list[dict[str, Any]]:
+def _tool_use_blocks_or_skip(events: list[SSEEvent], message: str) -> list[JsonObject]:
     skip_if_upstream_unavailable_events(events)
     blocks = tool_use_blocks(events)
     assert blocks, message
@@ -734,8 +732,8 @@ def _mistral_cached_reads_with_retry(
     server: RunningServer,
     smoke_config: SmokeConfig,
     headers: dict[str, str],
-    first_payload: dict[str, Any],
-    second_payload: dict[str, Any],
+    first_payload: Mapping[str, JsonValue],
+    second_payload: Mapping[str, JsonValue],
     *,
     read_pauses_s: tuple[float, ...] = (3, 3, 5, 8, 13, 21),
 ) -> int:

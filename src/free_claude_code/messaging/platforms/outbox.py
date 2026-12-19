@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 from loguru import logger
 
@@ -32,7 +31,7 @@ class PlatformOutbox:
         self._send = send
         self._edit = edit
         self._delete_many = delete_many
-        self._background_tasks: set[asyncio.Future[Any]] = set()
+        self._background_tasks: set[asyncio.Future[object]] = set()
         self._closed = False
 
     async def queue_send_message(
@@ -106,7 +105,7 @@ class PlatformOutbox:
         else:
             await self._limiter.enqueue(_delete_many, dedup_key=dedup_key)
 
-    def fire_and_forget(self, task: Awaitable[Any]) -> None:
+    def fire_and_forget(self, task: Awaitable[object]) -> None:
         """Run and retain arbitrary outbound work until completion or shutdown."""
         future = asyncio.ensure_future(task)
         if self._closed:
@@ -130,7 +129,7 @@ class PlatformOutbox:
                 task for task in tasks if task.done()
             )
 
-    def _complete_background_task(self, task: asyncio.Future[Any]) -> None:
+    def _complete_background_task(self, task: asyncio.Future[object]) -> None:
         self._background_tasks.discard(task)
         if task.cancelled():
             return

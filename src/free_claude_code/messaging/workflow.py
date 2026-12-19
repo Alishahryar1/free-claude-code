@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Coroutine
-from typing import Any
 
 from loguru import logger
 
@@ -38,7 +37,7 @@ from .voice import VoiceCancellationResult
 
 
 async def _finish_owned_operation[T](
-    operation: Coroutine[Any, Any, T],
+    operation: Coroutine[object, None, T],
     *,
     name: str,
 ) -> T:
@@ -269,7 +268,7 @@ class MessagingWorkflow:
         notice: MessagingStartupNotice,
         message_id: str,
         clear_generation: int,
-        publisher_task: asyncio.Task[Any] | None,
+        publisher_task: asyncio.Task[object] | None,
     ) -> None:
         """Commit one delivery receipt or compensate it outside the state lock."""
         async with self._state_lock:

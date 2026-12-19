@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .ports import MessagingStore
@@ -44,7 +44,7 @@ from .transitions import (
 CANCEL_TASK_DRAIN_TIMEOUT_S = 5.0
 
 
-async def _finish_transition[T](awaitable: Coroutine[Any, Any, T]) -> T:
+async def _finish_transition[T](awaitable: Coroutine[object, None, T]) -> T:
     """Deliver a transition result even if its caller is cancelled mid-commit."""
     task = asyncio.create_task(awaitable)
     current = asyncio.current_task()

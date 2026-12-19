@@ -1,11 +1,12 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
-from typing import Any, Protocol, override
+from typing import Protocol, override
 
 import pytest
 import pytest_asyncio
 
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.messaging.models import MessageScope
 from free_claude_code.messaging.platforms.ports import MessagingStartupNotice
 from free_claude_code.messaging.trees import MessageState, TreeIdentity
@@ -41,7 +42,7 @@ async def test_messaging_fake_full_flow_e2e(
 async def test_messaging_subagent_control_e2e(
     driver_factory: DriverFactory, platform_name: str, tmp_path: Path
 ) -> None:
-    task_events = [
+    task_events: list[JsonObject] = [
         {"type": "session_info", "session_id": "sess_task"},
         {
             "type": "assistant",
@@ -229,7 +230,7 @@ async def test_messaging_active_stop_uses_status_only_e2e(
             prompt: str,
             session_id: str | None = None,
             fork_session: bool = False,
-        ):
+        ) -> AsyncGenerator[JsonObject]:
             self.calls.append(
                 {
                     "prompt": prompt,
@@ -324,7 +325,7 @@ async def test_messaging_queued_scoped_cancel_e2e(
             prompt: str,
             session_id: str | None = None,
             fork_session: bool = False,
-        ):
+        ) -> AsyncGenerator[JsonObject]:
             self.calls.append(
                 {
                     "prompt": prompt,
@@ -510,7 +511,7 @@ class DriverFactory(Protocol):
         self,
         platform_name: str,
         tmp_path: Path,
-        event_batches: list[list[dict[str, Any]]] | None = None,
+        event_batches: list[list[JsonObject]] | None = None,
     ) -> FakePlatformDriver: ...
 
 
@@ -521,7 +522,7 @@ async def driver_factory() -> AsyncIterator[DriverFactory]:
     async def create(
         platform_name: str,
         tmp_path: Path,
-        event_batches: list[list[dict[str, Any]]] | None = None,
+        event_batches: list[list[JsonObject]] | None = None,
     ) -> FakePlatformDriver:
         driver = FakePlatformDriver(platform_name, tmp_path, event_batches)
         await driver.start()
