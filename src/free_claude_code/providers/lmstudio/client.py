@@ -13,7 +13,6 @@ OpenAI provider layers its own native tool-call assembly and think-tag parsing o
 import asyncio
 import time
 from collections.abc import Mapping
-from typing import Any
 
 import httpx2
 from loguru import logger
@@ -85,7 +84,7 @@ class LMStudioProvider(OpenAIChatProvider):
         self._loaded_context_cache: tuple[float, int | None] | None = None
         self._loaded_context_lock = asyncio.Lock()
 
-    async def _validate_context_budget(self, body: Mapping[str, Any]) -> None:
+    async def _validate_context_budget(self, body: Mapping[str, JsonValue]) -> None:
         loaded_context = await self._loaded_context_length()
         if loaded_context is None:
             return

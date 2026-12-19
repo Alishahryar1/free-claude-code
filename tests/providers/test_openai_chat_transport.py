@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from typing import override
 
 import httpx2
@@ -11,8 +11,9 @@ from openai import AsyncOpenAI
 
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.sse import parse_sse_text
+from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.failures import ExecutionFailure
-from free_claude_code.core.json_types import JsonObject, load_json_value
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.openai_chat import (
@@ -22,10 +23,12 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatRequestPolicy,
     OpenAIChatTransport,
 )
+from free_claude_code.providers.openai_chat.transport import PreparedBodyValidator
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
+from tests.providers.responses_support import responses_client
 from tests.providers.support import capture_openai_chat_wire_body
-from tests.wire_payload import object_payload, string_payload
+from tests.wire_payload import decode_object, object_payload, string_payload
 
 pytestmark = pytest.mark.asyncio
 
@@ -41,9 +44,12 @@ async def test_capture_rejects_stream_in_prepared_body() -> None:
         )
 
 
-def _transport(client: AsyncOpenAI) -> OpenAIChatTransport:
+def _transport(
+    client: AsyncOpenAI, *, validate: PreparedBodyValidator | None = None
+) -> OpenAIChatTransport:
     return OpenAIChatTransport(
         client=client,
+        validate_prepared_body=validate,
         admission=ProviderAdmissionController(
             provider_name="TEST",
             rate_limit=100,
@@ -88,6 +94,36 @@ def _success(
         headers={"content-type": "text/event-stream"},
         text=frames + "data: [DONE]\n\n",
     )
+
+
+async def test_chat_headers_stay_out_of_prepared_json() -> None:
+    prepared: list[Mapping[str, JsonValue]] = []
+
+    async def validate(body: Mapping[str, JsonValue]) -> None:
+        prepared.append(body)
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        assert request.headers["x-route"] == "transport"
+        assert decode_object(request.content)["extra_headers"] == {"x-route": "literal"}
+        return _success()
+
+    async with responses_client(reply) as client:
+        transport = _transport(client, validate=validate)
+        stream = transport.stream_chat(
+            ChatRequest.model_validate(
+                {
+                    "model": "model",
+                    "messages": [{"role": "user", "content": "hello"}],
+                    "extra_headers": {"x-route": "literal"},
+                }
+            ),
+            provider_call("model"),
+            extra_headers={"x-route": "transport"},
+        )
+        frames = [frame async for event in stream for frame in event.frames]
+    assert frames[-1] == "data: [DONE]\n\n"
+    assert len(prepared) == 1
+    assert "extra_headers" not in prepared[0]
 
 
 async def _consume(transport: OpenAIChatTransport, wire: str) -> str:
