@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import partial
-from typing import Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar
 
 from loguru import logger
 
@@ -135,14 +135,14 @@ class ProviderExecution:
 
     def __init__(
         self,
-        controller: ProviderAdmissionController,
+        gate: _RecoveryGate,
         *,
         max_attempts: int,
         request_id: str | None,
         model: str | None,
         api_key_number: int,
     ) -> None:
-        self._controller = controller
+        self._gate = gate
         self._execution_id = str(uuid.uuid4())
         self._max_attempts = max_attempts
         self._request_id = request_id
@@ -217,18 +217,50 @@ class ProviderExecution:
         operation_kind: ProviderOperationKind,
     ) -> ProviderAttempt:
         """Open the sole active physical call for this execution."""
-        if self._delivery is None and operation_kind in {
+        delivering = operation_kind in {
             ProviderOperationKind.GENERATION,
             ProviderOperationKind.CONTINUATION,
-        }:
+        }
+        if delivering and self._delivery is None:
             raise RuntimeError("Generation requires a response delivery context")
-        attempt = await self._controller._open_attempt(self, operation_kind)
-        if self._delivery is not None and operation_kind in {
-            ProviderOperationKind.GENERATION,
-            ProviderOperationKind.CONTINUATION,
-        }:
-            self._delivery.begin_attempt()
-        return attempt
+        if not isinstance(operation_kind, ProviderOperationKind):
+            raise TypeError("operation_kind must be a ProviderOperationKind")
+        self._check_can_attempt()
+        permit = await self._gate.acquire(self)
+        claim: _AttemptClaim | None = None
+        try:
+            # Another task may have claimed this execution while capacity was full.
+            self._check_can_attempt()
+            self._attempts_started += 1
+            claim = _AttemptClaim(
+                self._execution_id, self._attempts_started, operation_kind
+            )
+            self._active_claim = claim
+            attempt = ProviderAttempt(self._gate, self, permit, claim)
+            trace_event(
+                stage="provider",
+                event="provider.attempt.started",
+                source="provider",
+                provider=self._gate.provider_name,
+                api_key_number=self.api_key_number,
+                request_id=self.request_id,
+                model=self.model,
+                execution_id=self.execution_id,
+                operation_kind=operation_kind.value,
+                attempt=claim.ordinal,
+                max_attempts=self.max_attempts,
+                probe=permit.probe,
+                recovery_generation=permit.generation,
+            )
+            if delivering and self._delivery is not None:
+                self._delivery.begin_attempt()
+            return attempt
+        except BaseException:
+            if claim is not None:
+                self._close_attempt(claim)
+            self._gate.capacity.release()
+            await self._gate.abandon_probe(self, permit)
+            raise
 
     async def run_call(
         self,
@@ -283,43 +315,34 @@ class ProviderExecution:
         """Mark the complete logical provider operation successful."""
         if self._state is ProviderExecutionState.ACTIVE:
             self._state = ProviderExecutionState.SUCCEEDED
-            self._controller._execution_terminated(self)
+            self._gate.detach(self)
 
     def fail(self, error: Exception) -> None:
         """Mark the complete logical provider operation failed."""
         if self._state is ProviderExecutionState.ACTIVE:
             self._failure = error
             self._state = ProviderExecutionState.FAILED
-            self._controller._execution_terminated(self)
+            self._gate.detach(self)
 
     def abandon(self) -> None:
         """Mark an unfinished logical provider operation abandoned."""
         if self._state is ProviderExecutionState.ACTIVE:
             self._state = ProviderExecutionState.ABANDONED
-            self._controller._execution_terminated(self)
+            self._gate.detach(self)
 
-    def _claim_attempt(
-        self,
-        operation_kind: ProviderOperationKind,
-    ) -> _AttemptClaim:
+    def _check_can_attempt(self) -> None:
+        if (terminal_error := self.terminal_failure) is not None:
+            raise terminal_error
         if not self.can_attempt:
             raise RuntimeError("provider execution is terminal or exhausted")
         if self.has_active_attempt:
             raise RuntimeError("provider execution already has an active attempt")
-        self._attempts_started += 1
-        claim = _AttemptClaim(
-            execution_id=self._execution_id,
-            ordinal=self._attempts_started,
-            operation_kind=operation_kind,
-        )
-        self._active_claim = claim
-        return claim
 
     def _close_attempt(self, claim: _AttemptClaim) -> None:
         if self._active_claim == claim:
             self._active_claim = None
             if self._state is not ProviderExecutionState.ACTIVE:
-                self._controller._execution_terminated(self)
+                self._gate.detach(self)
 
     def _record_failure(self, error: Exception) -> None:
         if self._state is ProviderExecutionState.ACTIVE:
@@ -355,12 +378,12 @@ class ProviderAttempt:
 
     def __init__(
         self,
-        controller: ProviderAdmissionController,
+        gate: _RecoveryGate,
         execution: ProviderExecution,
         permit: _GatePermit,
         claim: _AttemptClaim,
     ) -> None:
-        self._controller = controller
+        self._gate = gate
         self._execution = execution
         self._permit = permit
         self._claim = claim
@@ -389,7 +412,7 @@ class ProviderAttempt:
         """Record a valid upstream response and close a recovery episode if probing."""
         if self._resolved or self._closed:
             return
-        await self._controller._attempt_accepted(self._execution, self._permit)
+        self._gate.finish_probe(self._execution, self._permit, outcome="success")
         self._resolve("accepted", accepted=True)
 
     async def correct(self, error: Exception) -> ProviderCorrectionAction:
@@ -399,10 +422,10 @@ class ProviderAttempt:
         self._execution._record_failure(error)
         status = reported_http_status(error)
         if self._execution.can_attempt:
-            await self._controller._attempt_corrected(self._execution, self._permit)
+            self._gate.correct_probe(self._execution, self._permit)
             self._resolve("corrected", status=status, error=error)
             return ProviderCorrectionAction.RETRY
-        await self._controller._attempt_rejected(self._execution, self._permit)
+        self._gate.finish_probe(self._execution, self._permit, outcome="rejected")
         self._execution.fail(error)
         self._resolve("rejected", status=status, error=error)
         return ProviderCorrectionAction.FINAL
@@ -428,11 +451,11 @@ class ProviderAttempt:
         retryable = verdict.retryable
         self._execution._record_failure(error)
         if not retryable:
-            await self._controller._attempt_rejected(self._execution, self._permit)
+            self._gate.finish_probe(self._execution, self._permit, outcome="rejected")
             self._execution.fail(error)
             self._resolve("rejected", status=status, error=effective_error)
             return ProviderFailureDecision(False, False, self._final_error(error))
-        await self._controller._attempt_failed(
+        self._gate.retryable_failure(
             self._execution,
             self._permit,
             error=error,
@@ -478,7 +501,7 @@ class ProviderAttempt:
             if not self._resolved:
                 try:
                     await asyncio.shield(
-                        self._controller._attempt_abandoned(
+                        self._gate.abandon_probe(
                             self._execution,
                             self._permit,
                         )
@@ -487,7 +510,7 @@ class ProviderAttempt:
                     self._resolve("abandoned")
         finally:
             self._execution._close_attempt(self._claim)
-            self._controller._release_concurrency()
+            self._gate.capacity.release()
 
     def _resolve(
         self,
@@ -506,7 +529,7 @@ class ProviderAttempt:
             stage="provider",
             event="provider.attempt.resolved",
             source="provider",
-            provider=self._controller.provider_name,
+            provider=self._gate.provider_name,
             api_key_number=self._execution.api_key_number,
             request_id=self._execution.request_id,
             model=self._execution.model,
@@ -548,19 +571,12 @@ class ProviderAdmissionController:
         limits = ProviderAdmissionLimits(
             rate_limit, rate_window, max_concurrency, max_attempts
         )
-        self._timing = RecoveryTiming(base_delay, max_delay, jitter)
-
-        self._provider_name = provider_name
         self._max_attempts = max_attempts
-        self._capacity = (
-            capacity if capacity is not None else ProviderCapacityLimiter(limits)
+        self._gate = _RecoveryGate(
+            provider_name,
+            capacity if capacity is not None else ProviderCapacityLimiter(limits),
+            RecoveryTiming(base_delay, max_delay, jitter),
         )
-        self._changed = asyncio.Event()
-        self._expiry_timer: asyncio.TimerHandle | None = None
-        self._expiry_deadline: float | None = None
-        self._closed = False
-        self._episodes: dict[str | None, _RecoveryEpisode] = {}
-        self._next_generation = 1
         logger.info(
             "Provider admission initialized for {} ({} req / {}s, "
             "max_concurrency={}, max_attempts={})",
@@ -573,7 +589,7 @@ class ProviderAdmissionController:
 
     @property
     def provider_name(self) -> str:
-        return self._provider_name
+        return self._gate.provider_name
 
     def for_key(self, api_key_number: int) -> ProviderAdmission:
         """Bind the client's slot while retaining this credential's recovery state."""
@@ -588,65 +604,57 @@ class ProviderAdmissionController:
     ) -> ProviderExecution:
         """Own one operation, with None reserved for model discovery recovery."""
         return ProviderExecution(
-            self,
+            self._gate,
             max_attempts=self._max_attempts,
             request_id=request_id,
             model=model,
             api_key_number=api_key_number,
         )
 
-    async def _open_attempt(
-        self,
-        execution: ProviderExecution,
-        operation_kind: ProviderOperationKind,
-    ) -> ProviderAttempt:
-        """Wait for provider admission and hold one active-operation slot."""
-        if not isinstance(operation_kind, ProviderOperationKind):
-            raise TypeError("operation_kind must be a ProviderOperationKind")
-        if (terminal_error := execution.terminal_failure) is not None:
-            raise terminal_error
-        if not execution.can_attempt:
-            raise RuntimeError("provider execution is terminal or exhausted")
-        if execution.has_active_attempt:
-            raise RuntimeError("provider execution already has an active attempt")
+    def close(self) -> None:
+        self._gate.close()
 
+    def reconfigure(self, limits: ProviderAdmissionLimits) -> None:
+        """Update limits without resetting occupancy, history, or recovery.
+
+        Executions already started keep the attempt budget they began with.
+        """
+        self._max_attempts = limits.max_attempts
+        self._gate.capacity.reconfigure(limits)
+
+
+class _RecoveryGate:
+    """Coordinate one credential's recovery and reserve shared provider capacity."""
+
+    def __init__(
+        self,
+        provider_name: str,
+        capacity: ProviderCapacityLimiter,
+        timing: RecoveryTiming,
+    ) -> None:
+        self.provider_name = provider_name
+        self.capacity = capacity
+        self._timing = timing
+        self._changed = asyncio.Event()
+        self._expiry_timer: asyncio.TimerHandle | None = None
+        self._expiry_deadline: float | None = None
+        self._closed = False
+        self._episodes: dict[str | None, _RecoveryEpisode] = {}
+        self._next_generation = 1
+
+    async def acquire(self, execution: ProviderExecution) -> _GatePermit:
+        """Only consume capacity for a permit that is still current."""
         while True:
             permit = await self._wait_for_gate(execution)
-            slot_acquired = False
-            claim: _AttemptClaim | None = None
             try:
-                admitted = await self._capacity.acquire(
+                if await self.capacity.acquire(
                     partial(self._permit_is_current, execution, permit)
-                )
-                if not admitted:
-                    await self._abandon_probe_permit(execution, permit)
-                    continue
-                slot_acquired = True
-                claim = execution._claim_attempt(operation_kind)
-                attempt = ProviderAttempt(self, execution, permit, claim)
-                trace_event(
-                    stage="provider",
-                    event="provider.attempt.started",
-                    source="provider",
-                    provider=self._provider_name,
-                    api_key_number=execution.api_key_number,
-                    request_id=execution.request_id,
-                    model=execution.model,
-                    execution_id=execution.execution_id,
-                    operation_kind=operation_kind.value,
-                    attempt=claim.ordinal,
-                    max_attempts=execution.max_attempts,
-                    probe=permit.probe,
-                    recovery_generation=permit.generation,
-                )
-                return attempt
+                ):
+                    return permit
             except BaseException:
-                if claim is not None:
-                    execution._close_attempt(claim)
-                if slot_acquired:
-                    self._release_concurrency()
-                await self._abandon_probe_permit(execution, permit)
+                await self.abandon_probe(execution, permit)
                 raise
+            await self.abandon_probe(execution, permit)
 
     async def _wait_for_gate(self, execution: ProviderExecution) -> _GatePermit:
         logged_episode: _RecoveryEpisode | None = None
@@ -677,7 +685,7 @@ class ProviderAdmissionController:
                     logged_episode = episode
                     _log_recovery(
                         "Provider {} recovery active, waiting {:.1f}s for one probe",
-                        self._provider_name,
+                        self.provider_name,
                         delay,
                     )
                 try:
@@ -727,7 +735,7 @@ class ProviderAdmissionController:
             stage="provider",
             event="provider.recovery.probe",
             source="provider",
-            provider=self._provider_name,
+            provider=self.provider_name,
             request_id=execution.request_id,
             model=execution.model,
             generation=episode.generation,
@@ -754,15 +762,14 @@ class ProviderAdmissionController:
             and episode.probe_active
         )
 
-    async def _attempt_accepted(
+    def finish_probe(
         self,
         execution: ProviderExecution,
         permit: _GatePermit,
+        *,
+        outcome: Literal["success", "rejected"],
     ) -> None:
-        if not permit.probe:
-            return
-        episode = self._matching_probe(execution, permit)
-        if episode is None:
+        if self._matching_probe(execution, permit) is None:
             return
         del self._episodes[execution.model]
         self._notify_recovery_waiters()
@@ -770,21 +777,19 @@ class ProviderAdmissionController:
             stage="provider",
             event="provider.recovery.closed",
             source="provider",
-            provider=self._provider_name,
+            provider=self.provider_name,
             request_id=execution.request_id,
             model=execution.model,
             generation=permit.generation,
             attempt=execution.attempts_started,
-            outcome="success",
+            outcome=outcome,
         )
 
-    async def _attempt_corrected(
+    def correct_probe(
         self,
         execution: ProviderExecution,
         permit: _GatePermit,
     ) -> None:
-        if not permit.probe:
-            return
         episode = self._matching_probe(execution, permit)
         if episode is None:
             return
@@ -792,38 +797,11 @@ class ProviderAdmissionController:
         episode.ready_at = time.monotonic()
         self._notify_recovery_waiters()
 
-    async def _attempt_rejected(
+    async def abandon_probe(
         self,
         execution: ProviderExecution,
         permit: _GatePermit,
     ) -> None:
-        """Close a probe episode when upstream responds with a final rejection."""
-        if not permit.probe:
-            return
-        episode = self._matching_probe(execution, permit)
-        if episode is None:
-            return
-        del self._episodes[execution.model]
-        self._notify_recovery_waiters()
-        trace_event(
-            stage="provider",
-            event="provider.recovery.closed",
-            source="provider",
-            provider=self._provider_name,
-            request_id=execution.request_id,
-            model=execution.model,
-            generation=permit.generation,
-            attempt=execution.attempts_started,
-            outcome="rejected",
-        )
-
-    async def _attempt_abandoned(
-        self,
-        execution: ProviderExecution,
-        permit: _GatePermit,
-    ) -> None:
-        if not permit.probe:
-            return
         episode = self._matching_probe(execution, permit)
         if episode is None:
             return
@@ -832,7 +810,7 @@ class ProviderAdmissionController:
         episode.ready_at = time.monotonic()
         self._notify_recovery_waiters()
 
-    async def _attempt_failed(
+    def retryable_failure(
         self,
         execution: ProviderExecution,
         permit: _GatePermit,
@@ -897,7 +875,7 @@ class ProviderAdmissionController:
                     stage="provider",
                     event="provider.retry.coalesced",
                     source="provider",
-                    provider=self._provider_name,
+                    provider=self.provider_name,
                     request_id=execution.request_id,
                     model=execution.model,
                     status_code=status,
@@ -952,7 +930,7 @@ class ProviderAdmissionController:
         execution.fail(episode.failure())
         _log_recovery(
             "Provider {} model {} deferred for {:.1f}s after Retry-After",
-            self._provider_name,
+            self.provider_name,
             execution.model,
             cooldown.until - now,
         )
@@ -960,7 +938,7 @@ class ProviderAdmissionController:
             stage="provider",
             event="provider.recovery.cooldown",
             source="provider",
-            provider=self._provider_name,
+            provider=self.provider_name,
             request_id=execution.request_id,
             model=execution.model,
             generation=episode.generation,
@@ -986,7 +964,7 @@ class ProviderAdmissionController:
             stage="provider",
             event="provider.retry.scheduled",
             source="provider",
-            provider=self._provider_name,
+            provider=self.provider_name,
             request_id=execution.request_id,
             model=execution.model,
             status_code=status,
@@ -1015,7 +993,7 @@ class ProviderAdmissionController:
             stage="provider",
             event="provider.retry.exhausted",
             source="provider",
-            provider=self._provider_name,
+            provider=self.provider_name,
             request_id=execution.request_id,
             model=execution.model,
             status_code=status,
@@ -1064,7 +1042,7 @@ class ProviderAdmissionController:
             stage="provider",
             event="provider.recovery.opened",
             source="provider",
-            provider=self._provider_name,
+            provider=self.provider_name,
             request_id=(leader.request_id if leader is not None else request_id),
             model=model,
             generation=episode.generation,
@@ -1076,10 +1054,11 @@ class ProviderAdmissionController:
         execution: ProviderExecution,
         permit: _GatePermit,
     ) -> _RecoveryEpisode | None:
+        if not permit.probe:
+            return None
         episode = self._episodes.get(execution.model)
         if (
-            not permit.probe
-            or episode is None
+            episode is None
             or episode.generation != permit.generation
             or episode.leader is not execution
             or not episode.probe_active
@@ -1087,22 +1066,7 @@ class ProviderAdmissionController:
             return None
         return episode
 
-    async def _abandon_probe_permit(
-        self,
-        execution: ProviderExecution,
-        permit: _GatePermit,
-    ) -> None:
-        if not permit.probe:
-            return
-        episode = self._matching_probe(execution, permit)
-        if episode is None:
-            return
-        episode.leader = None
-        episode.probe_active = False
-        episode.ready_at = time.monotonic()
-        self._notify_recovery_waiters()
-
-    def _execution_terminated(self, execution: ProviderExecution) -> None:
+    def detach(self, execution: ProviderExecution) -> None:
         episode = self._episodes.get(execution.model)
         if episode is not None:
             episode.waiters.discard(execution)
@@ -1168,14 +1132,6 @@ class ProviderAdmissionController:
         self._episodes.clear()
         self._wake_recovery_waiters()
 
-    def reconfigure(self, limits: ProviderAdmissionLimits) -> None:
-        """Update limits without resetting occupancy, history, or recovery.
-
-        Executions already started keep the attempt budget they began with.
-        """
-        self._max_attempts = limits.max_attempts
-        self._capacity.reconfigure(limits)
-
     def _notify_recovery_waiters(self) -> None:
         self._maintain_idle_episodes()
         self._wake_recovery_waiters()
@@ -1184,10 +1140,7 @@ class ProviderAdmissionController:
         changed = self._changed
         self._changed = asyncio.Event()
         changed.set()
-        self._capacity.wake_waiters()
-
-    def _release_concurrency(self) -> None:
-        self._capacity.release()
+        self.capacity.wake_waiters()
 
     @staticmethod
     def _failure_label(status: int | None, error: Exception) -> str:

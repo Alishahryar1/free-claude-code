@@ -19,6 +19,7 @@ from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers import failure_reporting
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
+    ProviderAttempt,
     ProviderCorrectionAction,
     ProviderExecutionState,
     ProviderOperationKind,
@@ -107,6 +108,38 @@ async def test_execution_allows_only_one_active_physical_attempt() -> None:
         await open_generation_attempt(execution)
 
     await attempt.aclose()
+
+
+@pytest.mark.asyncio
+async def test_queued_opens_cannot_claim_the_same_execution_twice() -> None:
+    controller = admission_controller(max_concurrency=2)
+    blockers = [
+        await open_generation_attempt(controller.start_execution()) for _ in range(2)
+    ]
+    execution = controller.start_execution()
+    pending = [
+        asyncio.create_task(open_generation_attempt(execution)) for _ in range(2)
+    ]
+    await asyncio.sleep(0)
+    assert all(not task.done() for task in pending)
+    for blocker in blockers:
+        await blocker.accept()
+        await blocker.aclose()
+
+    async with asyncio.timeout(1):
+        results = await asyncio.gather(*pending, return_exceptions=True)
+        errors = [result for result in results if isinstance(result, RuntimeError)]
+        assert len(errors) == 1 and "active attempt" in str(errors[0])
+        (attempt,) = [
+            result for result in results if isinstance(result, ProviderAttempt)
+        ]
+        assert execution.attempts_started == 1
+        assert execution.has_active_attempt
+        # The failed claim must have returned its slot without closing the winner.
+        await assert_single_slot_available(controller)
+        await attempt.accept()
+        await attempt.aclose()
+        assert not execution.has_active_attempt
 
 
 @pytest.mark.asyncio
