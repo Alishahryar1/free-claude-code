@@ -29,7 +29,9 @@ async def test_voice_local_backend_e2e(
     transcriber = TranscriptionService(
         model=smoke_config.settings.whisper_model,
         device=smoke_config.settings.whisper_device,
-        huggingface_api_key=first_api_key(smoke_config.settings.huggingface_api_keys),
+        huggingface_api_key=first_api_key(
+            smoke_config.settings.providers["huggingface"].api_keys
+        ),
     )
     try:
         text = await transcriber.transcribe(wav_path)
@@ -51,7 +53,7 @@ async def test_voice_nim_backend_e2e(smoke_config: SmokeConfig, tmp_path: Path) 
         pytest.skip("missing_env: set FCC_SMOKE_RUN_VOICE=1 to run voice product smoke")
     if smoke_config.settings.whisper_device != "nvidia_nim":
         pytest.skip("missing_env: WHISPER_DEVICE must be nvidia_nim")
-    api_key = first_api_key(smoke_config.settings.nvidia_nim_api_keys)
+    api_key = first_api_key(smoke_config.settings.providers["nvidia_nim"].api_keys)
     if api_key is None:
         pytest.skip("missing_env: NVIDIA_NIM_API_KEY is required")
 

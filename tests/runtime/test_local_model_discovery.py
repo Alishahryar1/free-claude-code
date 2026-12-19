@@ -10,7 +10,7 @@ import pytest
 
 from free_claude_code.application.model_catalog import read_model_catalog
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.config.loader import compose_settings_snapshot
+from free_claude_code.config.loader import compose_settings_snapshot, settings_from_env
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
@@ -26,6 +26,7 @@ from free_claude_code.runtime.provider_manager import (
     ModelCatalogPublisher,
     ProviderRuntimeManager,
 )
+from tests.assertions import require_present
 from tests.runtime.catalog_support import finish_discovery, finish_publication
 from tests.wire_payload import object_payload
 
@@ -188,9 +189,7 @@ async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_read
         return list_models
 
     providers = {name: provider(error=held(name)) for name in LOCAL_IDS}
-    manager = manager_for(
-        Settings.model_validate({"NVIDIA_NIM_API_KEY": "test"}), providers
-    )
+    manager = manager_for(settings_from_env({"NVIDIA_NIM_API_KEY": "test"}), providers)
     try:
         manager.start_model_list_refresh()
         await asyncio.wait_for(all_started.wait(), 1)
@@ -257,7 +256,7 @@ async def test_optional_absence_is_quiet_but_shared_manual_test_keeps_failure(
 )
 @pytest.mark.asyncio
 async def test_explicit_local_configuration_reports_failure(intent: str) -> None:
-    default_url = Settings().ollama_base_url
+    default_url = require_present(PROVIDER_CATALOG["ollama"].default_base_url)
     expected_provider = "lmstudio" if intent == "proxy" else "ollama"
     if intent == "managed_default":
         settings = compose_settings_snapshot(
@@ -269,14 +268,14 @@ async def test_explicit_local_configuration_reports_failure(intent: str) -> None
         ).settings
     else:
         changes = {
-            "url": {"ollama_base_url": "http://localhost:11435"},
-            "proxy": {"lmstudio_proxy": "http://localhost:8000"},
-            "model": {"model": "ollama/test-model"},
+            "url": {"OLLAMA_BASE_URL": "http://localhost:11435"},
+            "proxy": {"LMSTUDIO_PROXY": "http://localhost:8000"},
+            "model": {"MODEL": "ollama/test-model"},
             "fallback": {
-                "model_fallbacks": (ModelFallback(model="ollama/test-model"),)
+                "MODEL_FALLBACKS": (ModelFallback(model="ollama/test-model"),)
             },
         }
-        settings = Settings().model_copy(update=changes[intent])
+        settings = settings_from_env(changes[intent])
     providers = {name: provider(error=ConnectionError()) for name in LOCAL_IDS}
     manager = manager_for(settings, providers)
     try:
@@ -324,28 +323,26 @@ async def test_responding_or_broken_optional_provider_reports_real_errors(
 
 
 @pytest.mark.parametrize(
-    ("local_id", "attr"),
+    ("local_id", "key"),
     [
-        (name, attr)
+        (name, key)
         for name in LOCAL_IDS
-        for attr in (
-            PROVIDER_CATALOG[name].base_url_attr,
-            PROVIDER_CATALOG[name].proxy_attr,
+        for key in (
+            PROVIDER_CATALOG[name].base_url_env,
+            PROVIDER_CATALOG[name].proxy_env,
         )
-        if attr is not None
+        if key is not None
     ],
 )
 @pytest.mark.asyncio
 async def test_local_endpoint_change_discards_old_inventory_on_failed_rediscovery(
-    local_id: str, attr: str
+    local_id: str, key: str
 ) -> None:
     providers = {name: provider(error=ConnectionError()) for name in LOCAL_IDS}
     manager = manager_for(providers=providers)
     try:
         manager.cache_model_infos(local_id, {ProviderModelInfo("old-server-model")})
-        settings = manager.current_settings().model_copy(
-            update={attr: "http://localhost:9999"}
-        )
+        settings = settings_from_env({key: "http://localhost:9999"})
         await manager.replace(settings, commit=AsyncMock())
         await finish_discovery(manager)
         assert local_id not in manager.cached_model_ids()

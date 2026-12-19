@@ -10,7 +10,7 @@ from free_claude_code.application.errors import (
     ApplicationUnavailableError,
     UnknownProviderError,
 )
-from free_claude_code.config.api_keys import normalize_api_keys
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.provider_catalog import (
     AGNES_DEFAULT_BASE,
     ATLASCLOUD_DEFAULT_BASE,
@@ -47,6 +47,7 @@ from free_claude_code.config.provider_catalog import (
     ZAI_CODING_DEFAULT_BASE,
     ZENMUX_DEFAULT_BASE,
 )
+from free_claude_code.config.settings import Settings
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
@@ -76,152 +77,82 @@ from free_claude_code.providers.runtime import (
     create_provider,
 )
 from free_claude_code.providers.vertex import VertexProvider
+from tests.providers.support import bound_controller
+
+_BASE_ENV: dict[str, object] = {
+    "MODEL": "nvidia_nim/meta/llama3",
+    "OPENAI_API_KEY": "test_openai_api_key",
+    "AZURE_OPENAI_API_KEY": "test_azure_openai_key",
+    "AZURE_OPENAI_BASE_URL": "https://test-resource.openai.azure.com/openai/v1/",
+    "NVIDIA_NIM_API_KEY": "test_key",
+    "OPENROUTER_API_KEY": "test_openrouter_key",
+    "XAI_API_KEY": "test_xai_key",
+    "ANTHROPIC_API_KEY": "test_anthropic_key",
+    "ANTHROPIC_WORKSPACE_ID": "workspace",
+    "ALIBABA_CLOUD_API_KEY": "test_alibaba_key",
+    "QWENCLOUD_API_KEY": "test_qwencloud_key",
+    "QWENCLOUD_CODING_API_KEY": "test_qwencloud_coding_key",
+    "TOGETHER_API_KEY": "test_together_key",
+    "DEEPINFRA_API_KEY": "test_deepinfra_key",
+    "SILICONFLOW_API_KEY": "test_siliconflow_key",
+    "NEBIUS_API_KEY": "test_nebius_key",
+    "SCW_SECRET_KEY": "test_scw_key",
+    "OPPER_API_KEY": "test_opper_key",
+    "CHUTES_API_KEY": "test_chutes_key",
+    "FEATHERLESS_API_KEY": "test_featherless_key",
+    "MISTRAL_API_KEY": "test_mistral_key",
+    "CODESTRAL_API_KEY": "test_codestral_key",
+    "DEEPSEEK_API_KEY": "test_deepseek_key",
+    "WAFER_API_KEY": "test_wafer_key",
+    "MINIMAX_API_KEY": "test_minimax_key",
+    "OPENCODE_API_KEY": "test_opencode_key",
+    "AI_GATEWAY_API_KEY": "test_vercel_key",
+    "AWS_BEARER_TOKEN_BEDROCK": "test_bedrock_key",
+    "BEDROCK_BASE_URL": BEDROCK_DEFAULT_BASE,
+    "HUGGINGFACE_API_KEY": "test_huggingface_key",
+    "COHERE_API_KEY": "test_cohere_key",
+    "ZAI_API_KEY": "test_zai_key",
+    "TOKENROUTER_API_KEY": "test_tokenrouter_key",
+    "NARAROUTE_API_KEY": "test_nararoute_key",
+    "AGNES_API_KEY": "test_agnes_key",
+    "ZENMUX_API_KEY": "test_zenmux_key",
+    "WANDB_API_KEY": "test_wandb_key",
+    "LM_STUDIO_BASE_URL": "http://localhost:1234/v1",
+    "LLAMACPP_BASE_URL": "http://localhost:8080/v1",
+    "OLLAMA_BASE_URL": "http://localhost:11434",
+    "OLLAMA_API_KEY": "test_ollama_cloud_key",
+    "POOLSIDE_API_KEY": "test_poolside_key",
+    "LLM7_API_KEY": "test_llm7_key",
+    "LIGHTNING_API_KEY": "test_lightning_key",
+    "EXPLABS_API_KEY": "test_experiential_key",
+    "CHEAPER_INFERENCE_API_KEY": "test_cheaperinference_key",
+    "ORCAROUTER_API_KEY": "test_orcarouter_key",
+    "ATLASCLOUD_API_KEY": "test_atlascloud_key",
+    "MARTLLM_API_KEY": "test_martllm_key",
+    "XKIRO_API_KEY": "test_xkiro_key",
+    "KIMI_API_KEY": "test_kimi_key",
+    "KIMI_CODE_API_KEY": "test_kimi_code_key",
+    "FIREWORKS_API_KEY": "test_fireworks_key",
+    "NOVITA_API_KEY": "test_novita_key",
+    "CLOUDFLARE_API_TOKEN": "test_cloudflare_token",
+    "CLOUDFLARE_ACCOUNT_ID": "test_cloudflare_account",
+    "VERTEX_PROJECT_ID": "test-vertex-project",
+    "VERTEX_LOCATION": "global",
+    "KILO_API_KEY": "test_kilo_key",
+    "PROVIDER_RATE_LIMIT": 40,
+    "PROVIDER_RATE_WINDOW": 60,
+    "PROVIDER_MAX_CONCURRENCY": 5,
+    "PROVIDER_MAX_ATTEMPTS": 5,
+    "HTTP_READ_TIMEOUT": 300.0,
+    "HTTP_WRITE_TIMEOUT": 10.0,
+    "HTTP_CONNECT_TIMEOUT": 10.0,
+    "LOG_RAW_SSE_EVENTS": False,
+    "LOG_API_ERROR_TRACEBACKS": False,
+}
 
 
-def _make_settings(**overrides: object):
-    mock = MagicMock()
-    mock.model = "nvidia_nim/meta/llama3"
-    mock.model_fable = None
-    mock.model_opus = None
-    mock.model_sonnet = None
-    mock.model_haiku = None
-    mock.openai_api_keys = "test_openai_api_key"
-    mock.azure_openai_api_keys = "test_azure_openai_key"
-    mock.azure_openai_base_url = "https://test-resource.openai.azure.com/openai/v1/"
-    mock.nvidia_nim_api_keys = "test_key"
-    mock.open_router_api_keys = "test_openrouter_key"
-    mock.xai_api_keys = "test_xai_key"
-    mock.anthropic_api_keys = "test_anthropic_key"
-    mock.anthropic_workspace_id = "workspace"
-    mock.anthropic_proxy = None
-    mock.alibaba_cloud_api_keys = "test_alibaba_key"
-    mock.alibaba_cloud_base_url = None
-    mock.alibaba_cloud_proxy = None
-    mock.qwencloud_api_keys = "test_qwencloud_key"
-    mock.qwencloud_coding_api_keys = "test_qwencloud_coding_key"
-    mock.together_api_keys = "test_together_key"
-    mock.deepinfra_api_keys = "test_deepinfra_key"
-    mock.siliconflow_api_keys = "test_siliconflow_key"
-    mock.nebius_api_keys = "test_nebius_key"
-    mock.scw_secret_keys = "test_scw_key"
-    mock.opper_api_keys = "test_opper_key"
-    mock.chutes_api_keys = "test_chutes_key"
-    mock.featherless_api_keys = "test_featherless_key"
-    mock.mistral_api_keys = "test_mistral_key"
-    mock.codestral_api_keys = "test_codestral_key"
-    mock.deepseek_api_keys = "test_deepseek_key"
-    mock.wafer_api_keys = "test_wafer_key"
-    mock.minimax_api_keys = "test_minimax_key"
-    mock.opencode_api_keys = "test_opencode_key"
-    mock.vercel_ai_gateway_api_keys = "test_vercel_key"
-    mock.bedrock_api_keys = "test_bedrock_key"
-    mock.bedrock_base_url = BEDROCK_DEFAULT_BASE
-    mock.huggingface_api_keys = "test_huggingface_key"
-    mock.cohere_api_keys = "test_cohere_key"
-    mock.zai_api_keys = "test_zai_key"
-    mock.tokenrouter_api_keys = "test_tokenrouter_key"
-    mock.nararoute_api_keys = "test_nararoute_key"
-    mock.agnes_api_keys = "test_agnes_key"
-    mock.zenmux_api_keys = "test_zenmux_key"
-    mock.wandb_api_keys = "test_wandb_key"
-    mock.lm_studio_base_url = "http://localhost:1234/v1"
-    mock.llamacpp_base_url = "http://localhost:8080/v1"
-    mock.ollama_base_url = "http://localhost:11434"
-    mock.ollama_api_keys = "test_ollama_cloud_key"
-    mock.poolside_api_keys = "test_poolside_key"
-    mock.llm7_api_keys = "test_llm7_key"
-    mock.lightning_api_keys = "test_lightning_key"
-    mock.experiential_api_keys = "test_experiential_key"
-    mock.cheaperinference_api_keys = "test_cheaperinference_key"
-    mock.orcarouter_api_keys = "test_orcarouter_key"
-    mock.atlascloud_api_keys = "test_atlascloud_key"
-    mock.martllm_api_keys = "test_martllm_key"
-    mock.xkiro_api_keys = "test_xkiro_key"
-    mock.nvidia_nim_proxy = None
-    mock.open_router_proxy = None
-    mock.lmstudio_proxy = None
-    mock.llamacpp_proxy = None
-    mock.mistral_proxy = None
-    mock.codestral_proxy = None
-    mock.kimi_proxy = None
-    mock.kimi_api_keys = "test_kimi_key"
-    mock.kimi_code_proxy = None
-    mock.kimi_code_api_keys = "test_kimi_code_key"
-    mock.wafer_proxy = None
-    mock.minimax_proxy = None
-    mock.opencode_zen_proxy = None
-    mock.opencode_go_proxy = None
-    mock.vercel_ai_gateway_proxy = None
-    mock.bedrock_proxy = None
-    mock.huggingface_proxy = None
-    mock.cohere_proxy = None
-    mock.zai_proxy = None
-    mock.zai_api_proxy = None
-    mock.tokenrouter_proxy = None
-    mock.nararoute_proxy = None
-    mock.agnes_proxy = None
-    mock.zenmux_proxy = None
-    mock.wandb_proxy = None
-    mock.fireworks_proxy = None
-    mock.fireworks_api_keys = "test_fireworks_key"
-    mock.novita_proxy = None
-    mock.novita_api_keys = "test_novita_key"
-    mock.cloudflare_api_tokens = "test_cloudflare_token"
-    mock.cloudflare_account_id = "test_cloudflare_account"
-    mock.cloudflare_proxy = None
-    mock.gemini_api_keys = ""
-    mock.gemini_proxy = None
-    mock.vertex_project_id = "test-vertex-project"
-    mock.vertex_location = "global"
-    mock.vertex_proxy = None
-    mock.groq_api_keys = ""
-    mock.groq_proxy = None
-    mock.cline_api_keys = ""
-    mock.cline_pass_proxy = None
-    mock.cerebras_api_keys = ""
-    mock.cerebras_proxy = None
-    mock.ollama_cloud_proxy = None
-    mock.poolside_proxy = None
-    mock.llm7_proxy = None
-    mock.lightning_proxy = None
-    mock.experiential_proxy = None
-    mock.cheaperinference_proxy = None
-    mock.orcarouter_proxy = None
-    mock.atlascloud_proxy = None
-    mock.martllm_proxy = None
-    mock.xkiro_proxy = None
-    mock.kilo_api_keys = "test_kilo_key"
-    mock.kilo_proxy = None
-    mock.openai_proxy = None
-    mock.openai_api_proxy = None
-    mock.xai_proxy = None
-    mock.qwencloud_proxy = None
-    mock.qwencloud_coding_proxy = None
-    mock.together_proxy = None
-    mock.deepinfra_proxy = None
-    mock.siliconflow_proxy = None
-    mock.nebius_proxy = None
-    mock.scw_proxy = None
-    mock.opper_proxy = None
-    mock.chutes_proxy = None
-    mock.featherless_proxy = None
-    mock.azure_openai_proxy = None
-    mock.provider_rate_limit = 40
-    mock.provider_rate_window = 60
-    mock.provider_max_concurrency = 5
-    mock.provider_max_attempts = 5
-    mock.http_read_timeout = 300.0
-    mock.http_write_timeout = 10.0
-    mock.http_connect_timeout = 10.0
-    mock.log_raw_sse_events = False
-    mock.log_api_error_tracebacks = False
-    for key, value in overrides.items():
-        setattr(mock, key, value)
-    for attr in {
-        d.credential_attr for d in PROVIDER_CATALOG.values() if d.credential_attr
-    }:
-        setattr(mock, attr, normalize_api_keys(mock.__dict__.get(attr)))
-    return mock
+def _make_settings(**overrides: object) -> Settings:
+    return settings_from_env(_BASE_ENV | overrides)
 
 
 def test_importing_runtime_does_not_eager_load_other_adapters() -> None:
@@ -259,16 +190,15 @@ def test_ollama_cloud_descriptor_uses_direct_authenticated_endpoint() -> None:
 
     assert descriptor.default_base_url == OLLAMA_CLOUD_DEFAULT_BASE
     assert descriptor.credential_env == "OLLAMA_API_KEY"
-    assert descriptor.credential_attr == "ollama_api_keys"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert descriptor.local is False
 
 
 def test_ollama_cloud_provider_config_uses_key_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["ollama_cloud"]
     settings = _make_settings(
-        ollama_api_keys="ollama-cloud-token",
-        ollama_cloud_proxy="http://proxy.test:8080",
+        OLLAMA_API_KEY="ollama-cloud-token",
+        OLLAMA_CLOUD_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -282,8 +212,8 @@ def test_ollama_cloud_provider_config_uses_key_and_proxy() -> None:
 async def test_poolside_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["poolside"]
     settings = _make_settings(
-        poolside_api_keys="poolside-token",
-        poolside_proxy="http://proxy.test:8080",
+        POOLSIDE_API_KEY="poolside-token",
+        POOLSIDE_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -296,11 +226,10 @@ async def test_poolside_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "Poolside AI"
     assert descriptor.credential_env == "POOLSIDE_API_KEY"
-    assert descriptor.credential_attr == "poolside_api_keys"
     assert descriptor.credential_url == "https://platform.poolside.ai/"
     assert descriptor.default_base_url == POOLSIDE_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
-    assert descriptor.proxy_attr == "poolside_proxy"
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "POOLSIDE_PROXY"
     assert config.api_key == "poolside-token"
     assert config.base_url == POOLSIDE_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -311,8 +240,8 @@ async def test_poolside_provider_config_uses_key_base_and_proxy() -> None:
 async def test_llm7_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["llm7"]
     settings = _make_settings(
-        llm7_api_keys="llm7-token",
-        llm7_proxy="http://proxy.test:8080",
+        LLM7_API_KEY="llm7-token",
+        LLM7_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -325,11 +254,10 @@ async def test_llm7_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "LLM7.io"
     assert descriptor.credential_env == "LLM7_API_KEY"
-    assert descriptor.credential_attr == "llm7_api_keys"
     assert descriptor.credential_url == "https://dash.llm7.io/"
     assert descriptor.default_base_url == LLM7_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
-    assert descriptor.proxy_attr == "llm7_proxy"
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "LLM7_PROXY"
     assert config.api_key == "llm7-token"
     assert config.base_url == LLM7_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -340,8 +268,8 @@ async def test_llm7_provider_config_uses_key_base_and_proxy() -> None:
 async def test_experiential_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["experiential"]
     settings = _make_settings(
-        experiential_api_keys="experiential-token",
-        experiential_proxy="http://proxy.test:8080",
+        EXPLABS_API_KEY="experiential-token",
+        EXPLABS_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -354,14 +282,13 @@ async def test_experiential_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "Experiential Labs"
     assert descriptor.credential_env == "EXPLABS_API_KEY"
-    assert descriptor.credential_attr == "experiential_api_keys"
     assert (
         descriptor.credential_url
         == "https://platform.experientiallabs.ai/settings/api-keys"
     )
     assert descriptor.default_base_url == EXPERIENTIAL_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
-    assert descriptor.proxy_attr == "experiential_proxy"
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "EXPLABS_PROXY"
     assert config.api_key == "experiential-token"
     assert config.base_url == EXPERIENTIAL_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -372,8 +299,8 @@ async def test_experiential_provider_config_uses_key_base_and_proxy() -> None:
 async def test_cheaperinference_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["cheaperinference"]
     settings = _make_settings(
-        cheaperinference_api_keys="ci_live_token",
-        cheaperinference_proxy="http://proxy.test:8080",
+        CHEAPER_INFERENCE_API_KEY="ci_live_token",
+        CHEAPER_INFERENCE_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -386,11 +313,10 @@ async def test_cheaperinference_provider_config_uses_key_base_and_proxy() -> Non
 
     assert descriptor.display_name == "Cheaper Inference"
     assert descriptor.credential_env == "CHEAPER_INFERENCE_API_KEY"
-    assert descriptor.credential_attr == "cheaperinference_api_keys"
     assert descriptor.credential_url == "https://cheaperinference.com/signup"
     assert descriptor.default_base_url == CHEAPERINFERENCE_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
-    assert descriptor.proxy_attr == "cheaperinference_proxy"
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "CHEAPER_INFERENCE_PROXY"
     assert config.api_key == "ci_live_token"
     assert config.base_url == "https://api.cheaperinference.com/v1"
     assert config.proxy == "http://proxy.test:8080"
@@ -401,9 +327,9 @@ async def test_cheaperinference_provider_config_uses_key_base_and_proxy() -> Non
 async def test_orcarouter_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["orcarouter"]
     settings = _make_settings(
-        orcarouter_api_keys="orcarouter-token",
-        orcarouter_base_url="https://unused.example/v1",
-        orcarouter_proxy="http://proxy.test:8080",
+        ORCAROUTER_API_KEY="orcarouter-token",
+        ORCAROUTER_BASE_URL="https://unused.example/v1",
+        ORCAROUTER_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -416,11 +342,10 @@ async def test_orcarouter_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "OrcaRouter"
     assert descriptor.credential_env == "ORCAROUTER_API_KEY"
-    assert descriptor.credential_attr == "orcarouter_api_keys"
     assert descriptor.credential_url == "https://www.orcarouter.ai/console"
     assert descriptor.default_base_url == ORCAROUTER_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
-    assert descriptor.proxy_attr == "orcarouter_proxy"
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "ORCAROUTER_PROXY"
     assert config.api_key == "orcarouter-token"
     assert config.base_url == ORCAROUTER_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -431,9 +356,9 @@ async def test_orcarouter_provider_config_uses_key_base_and_proxy() -> None:
 async def test_atlascloud_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["atlascloud"]
     settings = _make_settings(
-        atlascloud_api_keys="atlascloud-token",
-        atlascloud_base_url="https://unused.example/v1",
-        atlascloud_proxy="http://proxy.test:8080",
+        ATLASCLOUD_API_KEY="atlascloud-token",
+        ATLASCLOUD_BASE_URL="https://unused.example/v1",
+        ATLASCLOUD_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -446,11 +371,10 @@ async def test_atlascloud_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "Atlas Cloud"
     assert descriptor.credential_env == "ATLASCLOUD_API_KEY"
-    assert descriptor.credential_attr == "atlascloud_api_keys"
     assert descriptor.credential_url == "https://console.atlascloud.ai/api-keys"
     assert descriptor.default_base_url == ATLASCLOUD_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
-    assert descriptor.proxy_attr == "atlascloud_proxy"
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "ATLASCLOUD_PROXY"
     assert config.api_key == "atlascloud-token"
     assert config.base_url == ATLASCLOUD_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -461,9 +385,9 @@ async def test_atlascloud_provider_config_uses_key_base_and_proxy() -> None:
 async def test_martllm_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["martllm"]
     settings = _make_settings(
-        martllm_api_keys="martllm-token",
-        martllm_base_url="https://unused.example/v1",
-        martllm_proxy="http://proxy.test:8080",
+        MARTLLM_API_KEY="martllm-token",
+        MARTLLM_BASE_URL="https://unused.example/v1",
+        MARTLLM_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -476,11 +400,10 @@ async def test_martllm_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "MartLLM"
     assert descriptor.credential_env == "MARTLLM_API_KEY"
-    assert descriptor.credential_attr == "martllm_api_keys"
     assert descriptor.credential_url == "https://martllm.com/signup"
     assert descriptor.default_base_url == MARTLLM_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
-    assert descriptor.proxy_attr == "martllm_proxy"
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "MARTLLM_PROXY"
     assert config.api_key == "martllm-token"
     assert config.base_url == MARTLLM_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -491,8 +414,8 @@ async def test_martllm_provider_config_uses_key_base_and_proxy() -> None:
 async def test_xai_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["xai"]
     settings = _make_settings(
-        xai_api_keys="xai-token",
-        xai_proxy="http://proxy.test:8080",
+        XAI_API_KEY="xai-token",
+        XAI_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -515,8 +438,8 @@ async def test_xai_provider_config_uses_key_base_and_proxy() -> None:
 async def test_qwencloud_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["qwencloud"]
     settings = _make_settings(
-        qwencloud_api_keys="qwencloud-token",
-        qwencloud_proxy="http://proxy.test:8080",
+        QWENCLOUD_API_KEY="qwencloud-token",
+        QWENCLOUD_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -539,8 +462,8 @@ async def test_qwencloud_provider_config_uses_key_base_and_proxy() -> None:
 async def test_cline_pass_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["cline_pass"]
     settings = _make_settings(
-        cline_api_keys="cline-programmatic-token",
-        cline_pass_proxy="http://proxy.test:8080",
+        CLINE_API_KEY="cline-programmatic-token",
+        CLINE_PASS_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -553,9 +476,8 @@ async def test_cline_pass_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "ClinePass"
     assert descriptor.credential_env == "CLINE_API_KEY"
-    assert descriptor.credential_attr == "cline_api_keys"
     assert descriptor.credential_url == "https://app.cline.bot"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "cline-programmatic-token"
     assert config.base_url == CLINE_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -567,8 +489,8 @@ async def test_cline_pass_provider_config_uses_key_base_and_proxy() -> None:
 async def test_qwencloud_coding_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["qwencloud_coding"]
     settings = _make_settings(
-        qwencloud_coding_api_keys="qwencloud-coding-token",
-        qwencloud_coding_proxy="http://proxy.test:8080",
+        QWENCLOUD_CODING_API_KEY="qwencloud-coding-token",
+        QWENCLOUD_CODING_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -591,8 +513,8 @@ async def test_qwencloud_coding_provider_config_uses_key_base_and_proxy() -> Non
 async def test_together_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["together"]
     settings = _make_settings(
-        together_api_keys="together-token",
-        together_proxy="http://proxy.test:8080",
+        TOGETHER_API_KEY="together-token",
+        TOGETHER_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -615,8 +537,8 @@ async def test_together_provider_config_uses_key_base_and_proxy() -> None:
 async def test_deepinfra_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["deepinfra"]
     settings = _make_settings(
-        deepinfra_api_keys="deepinfra-token",
-        deepinfra_proxy="http://proxy.test:8080",
+        DEEPINFRA_API_KEY="deepinfra-token",
+        DEEPINFRA_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -639,8 +561,8 @@ async def test_deepinfra_provider_config_uses_key_base_and_proxy() -> None:
 async def test_siliconflow_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["siliconflow"]
     settings = _make_settings(
-        siliconflow_api_keys="siliconflow-token",
-        siliconflow_proxy="http://proxy.test:8080",
+        SILICONFLOW_API_KEY="siliconflow-token",
+        SILICONFLOW_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -653,7 +575,7 @@ async def test_siliconflow_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "SiliconFlow"
     assert descriptor.credential_env == "SILICONFLOW_API_KEY"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "siliconflow-token"
     assert config.base_url == SILICONFLOW_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -664,8 +586,8 @@ async def test_siliconflow_provider_config_uses_key_base_and_proxy() -> None:
 async def test_nebius_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["nebius"]
     settings = _make_settings(
-        nebius_api_keys="nebius-token",
-        nebius_proxy="http://proxy.test:8080",
+        NEBIUS_API_KEY="nebius-token",
+        NEBIUS_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -681,7 +603,7 @@ async def test_nebius_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.credential_url == (
         "https://tokenfactory.nebius.com/project/api-keys"
     )
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "nebius-token"
     assert config.base_url == NEBIUS_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -692,8 +614,8 @@ async def test_nebius_provider_config_uses_key_base_and_proxy() -> None:
 async def test_scaleway_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["scaleway"]
     settings = _make_settings(
-        scw_secret_keys="scw-token",
-        scw_proxy="http://proxy.test:8080",
+        SCW_SECRET_KEY="scw-token",
+        SCW_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -707,7 +629,7 @@ async def test_scaleway_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.display_name == "Scaleway"
     assert descriptor.credential_env == "SCW_SECRET_KEY"
     assert descriptor.credential_url == "https://console.scaleway.com/iam/api-keys"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "scw-token"
     assert config.base_url == SCALEWAY_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -718,8 +640,8 @@ async def test_scaleway_provider_config_uses_key_base_and_proxy() -> None:
 async def test_opper_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["opper"]
     settings = _make_settings(
-        opper_api_keys="opper-token",
-        opper_proxy="http://proxy.test:8080",
+        OPPER_API_KEY="opper-token",
+        OPPER_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -733,7 +655,7 @@ async def test_opper_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.display_name == "Opper"
     assert descriptor.credential_env == "OPPER_API_KEY"
     assert descriptor.credential_url == "https://platform.opper.ai/"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "opper-token"
     assert config.base_url == OPPER_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -744,8 +666,8 @@ async def test_opper_provider_config_uses_key_base_and_proxy() -> None:
 async def test_chutes_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["chutes"]
     settings = _make_settings(
-        chutes_api_keys="chutes-token",
-        chutes_proxy="http://proxy.test:8080",
+        CHUTES_API_KEY="chutes-token",
+        CHUTES_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -761,7 +683,7 @@ async def test_chutes_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.credential_url == (
         "https://chutes.ai/docs/getting-started/authentication"
     )
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "chutes-token"
     assert config.base_url == CHUTES_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -772,8 +694,8 @@ async def test_chutes_provider_config_uses_key_base_and_proxy() -> None:
 async def test_featherless_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["featherless"]
     settings = _make_settings(
-        featherless_api_keys="featherless-token",
-        featherless_proxy="http://proxy.test:8080",
+        FEATHERLESS_API_KEY="featherless-token",
+        FEATHERLESS_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -787,7 +709,7 @@ async def test_featherless_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.display_name == "Featherless AI"
     assert descriptor.credential_env == "FEATHERLESS_API_KEY"
     assert descriptor.credential_url == "https://featherless.ai/account/api-keys"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "featherless-token"
     assert config.base_url == FEATHERLESS_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -798,8 +720,8 @@ async def test_featherless_provider_config_uses_key_base_and_proxy() -> None:
 async def test_agnes_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["agnes"]
     settings = _make_settings(
-        agnes_api_keys="agnes-token",
-        agnes_proxy="http://proxy.test:8080",
+        AGNES_API_KEY="agnes-token",
+        AGNES_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -812,7 +734,7 @@ async def test_agnes_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "Agnes AI"
     assert descriptor.credential_env == "AGNES_API_KEY"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "agnes-token"
     assert config.base_url == AGNES_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -823,8 +745,8 @@ async def test_agnes_provider_config_uses_key_base_and_proxy() -> None:
 async def test_zenmux_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["zenmux"]
     settings = _make_settings(
-        zenmux_api_keys="zenmux-token",
-        zenmux_proxy="http://proxy.test:8080",
+        ZENMUX_API_KEY="zenmux-token",
+        ZENMUX_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -837,7 +759,7 @@ async def test_zenmux_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "ZenMux"
     assert descriptor.credential_env == "ZENMUX_API_KEY"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "zenmux-token"
     assert config.base_url == ZENMUX_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -848,8 +770,8 @@ async def test_zenmux_provider_config_uses_key_base_and_proxy() -> None:
 async def test_wandb_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["wandb"]
     settings = _make_settings(
-        wandb_api_keys="wandb-token",
-        wandb_proxy="http://proxy.test:8080",
+        WANDB_API_KEY="wandb-token",
+        WANDB_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -863,7 +785,7 @@ async def test_wandb_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.display_name == "W&B Inference"
     assert descriptor.credential_env == "WANDB_API_KEY"
     assert descriptor.credential_url == "https://wandb.ai/settings"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
     assert config.api_key == "wandb-token"
     assert config.base_url == WANDB_INFERENCE_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -873,9 +795,9 @@ async def test_wandb_provider_config_uses_key_base_and_proxy() -> None:
 def test_bedrock_provider_config_uses_regional_base_key_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["bedrock"]
     settings = _make_settings(
-        bedrock_api_keys="bedrock-token",
-        bedrock_base_url="https://bedrock-mantle.eu-west-1.api.aws/v1",
-        bedrock_proxy="http://proxy.test:8080",
+        AWS_BEARER_TOKEN_BEDROCK="bedrock-token",
+        BEDROCK_BASE_URL="https://bedrock-mantle.eu-west-1.api.aws/v1",
+        BEDROCK_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -890,17 +812,17 @@ def test_bedrock_provider_config_uses_regional_base_key_and_proxy() -> None:
 def test_azure_openai_provider_config_uses_resource_base_key_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["azure_openai"]
     settings = _make_settings(
-        azure_openai_api_keys="azure-token",
-        azure_openai_base_url=("https://resource.openai.azure.com/openai/v1/"),
-        azure_openai_proxy="http://proxy.test:8080",
+        AZURE_OPENAI_API_KEY="azure-token",
+        AZURE_OPENAI_BASE_URL=("https://resource.openai.azure.com/openai/v1/"),
+        AZURE_OPENAI_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
 
     assert descriptor.default_base_url is None
-    assert descriptor.configuration_attrs() == (
-        "azure_openai_api_keys",
-        "azure_openai_base_url",
+    assert descriptor.configuration_envs() == (
+        "AZURE_OPENAI_API_KEY",
+        "AZURE_OPENAI_BASE_URL",
     )
     assert config.api_key == "azure-token"
     assert config.base_url == "https://resource.openai.azure.com/openai/v1/"
@@ -917,8 +839,8 @@ def test_azure_openai_provider_config_reports_missing_resource_url() -> None:
         build_provider_config(
             descriptor,
             _make_settings(
-                azure_openai_api_keys="azure-token",
-                azure_openai_base_url="",
+                AZURE_OPENAI_API_KEY="azure-token",
+                AZURE_OPENAI_BASE_URL="",
             ),
         )
 
@@ -957,7 +879,7 @@ def test_zai_coding_descriptor_uses_fixed_cloud_base_url() -> None:
 
     assert descriptor.display_name == "Z.ai Coding Plan"
     assert descriptor.default_base_url == ZAI_CODING_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
 
 
 def test_zai_provider_config_ignores_stale_base_url_setting() -> None:
@@ -965,7 +887,7 @@ def test_zai_provider_config_ignores_stale_base_url_setting() -> None:
 
     config = build_provider_config(
         descriptor,
-        _make_settings(zai_base_url="https://custom.zai.invalid/v1"),
+        _make_settings(ZAI_BASE_URL="https://custom.zai.invalid/v1"),
     )
 
     assert config.base_url == ZAI_CODING_DEFAULT_BASE
@@ -977,8 +899,8 @@ async def test_zai_api_provider_config_uses_shared_key_general_base_and_own_prox
 ):
     descriptor = PROVIDER_CATALOG["zai_api"]
     settings = _make_settings(
-        zai_api_keys="shared-zai-key",
-        zai_api_proxy="http://proxy.test:8080",
+        ZAI_API_KEY="shared-zai-key",
+        ZAI_API_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -991,10 +913,9 @@ async def test_zai_api_provider_config_uses_shared_key_general_base_and_own_prox
 
     assert descriptor.display_name == "Z.ai API"
     assert descriptor.credential_env == "ZAI_API_KEY"
-    assert descriptor.credential_attr == "zai_api_keys"
     assert descriptor.default_base_url == ZAI_API_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
-    assert descriptor.proxy_attr == "zai_api_proxy"
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "ZAI_API_PROXY"
     assert config.api_key == "shared-zai-key"
     assert config.base_url == ZAI_API_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -1012,8 +933,8 @@ def test_minimax_descriptor_uses_expected_endpoint_and_credential() -> None:
 def test_kimi_code_provider_config_uses_subscription_key_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["kimi_code"]
     settings = _make_settings(
-        kimi_code_api_keys="subscription-token",
-        kimi_code_proxy="http://proxy.test:8080",
+        KIMI_CODE_API_KEY="subscription-token",
+        KIMI_CODE_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -1028,14 +949,14 @@ def test_cloudflare_descriptor_uses_api_root_not_account_url() -> None:
     descriptor = PROVIDER_CATALOG["cloudflare"]
 
     assert descriptor.default_base_url == "https://api.cloudflare.com/client/v4"
-    assert descriptor.base_url_attr is None
+    assert descriptor.base_url_env is None
 
 
 @pytest.mark.asyncio
 async def test_create_cloudflare_provider_uses_account_scoped_base_url() -> None:
     settings = _make_settings(
-        cloudflare_api_tokens="test_cloudflare_token",
-        cloudflare_account_id="test-account",
+        CLOUDFLARE_API_TOKEN="test_cloudflare_token",
+        CLOUDFLARE_ACCOUNT_ID="test-account",
     )
 
     with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
@@ -1091,12 +1012,11 @@ def test_opencode_go_catalog_uses_opencode_api_key() -> None:
     desc = PROVIDER_CATALOG["opencode_go"]
 
     assert desc.credential_env == "OPENCODE_API_KEY"
-    assert desc.credential_attr == "opencode_api_keys"
 
 
 def test_build_provider_config_opencode_go_uses_opencode_api_key() -> None:
     descriptor = PROVIDER_CATALOG["opencode_go"]
-    settings = _make_settings(opencode_api_keys="shared-opencode-token")
+    settings = _make_settings(OPENCODE_API_KEY="shared-opencode-token")
 
     config = build_provider_config(descriptor, settings)
 
@@ -1108,7 +1028,7 @@ def test_vercel_descriptor_uses_openai_chat_gateway() -> None:
 
     assert descriptor.default_base_url == VERCEL_AI_GATEWAY_DEFAULT_BASE
     assert descriptor.credential_env == "AI_GATEWAY_API_KEY"
-    assert descriptor.proxy_attr == "vercel_ai_gateway_proxy"
+    assert descriptor.proxy_env == "VERCEL_AI_GATEWAY_PROXY"
 
 
 def test_huggingface_descriptor_uses_openai_chat_router() -> None:
@@ -1116,7 +1036,7 @@ def test_huggingface_descriptor_uses_openai_chat_router() -> None:
 
     assert descriptor.default_base_url == HUGGINGFACE_DEFAULT_BASE
     assert descriptor.credential_env == "HUGGINGFACE_API_KEY"
-    assert descriptor.proxy_attr == "huggingface_proxy"
+    assert descriptor.proxy_env == "HUGGINGFACE_PROXY"
 
 
 def test_cohere_descriptor_uses_openai_chat_compatibility_api() -> None:
@@ -1124,14 +1044,14 @@ def test_cohere_descriptor_uses_openai_chat_compatibility_api() -> None:
 
     assert descriptor.default_base_url == COHERE_DEFAULT_BASE
     assert descriptor.credential_env == "COHERE_API_KEY"
-    assert descriptor.proxy_attr == "cohere_proxy"
+    assert descriptor.proxy_env == "COHERE_PROXY"
 
 
 def test_build_provider_config_vercel_uses_gateway_key_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["vercel"]
     settings = _make_settings(
-        vercel_ai_gateway_api_keys="vercel-token",
-        vercel_ai_gateway_proxy="http://proxy.test:8080",
+        AI_GATEWAY_API_KEY="vercel-token",
+        VERCEL_AI_GATEWAY_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -1143,8 +1063,8 @@ def test_build_provider_config_vercel_uses_gateway_key_and_proxy() -> None:
 def test_build_provider_config_huggingface_uses_api_key_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["huggingface"]
     settings = _make_settings(
-        huggingface_api_keys="hf-token",
-        huggingface_proxy="http://proxy.test:8080",
+        HUGGINGFACE_API_KEY="hf-token",
+        HUGGINGFACE_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -1156,8 +1076,8 @@ def test_build_provider_config_huggingface_uses_api_key_and_proxy() -> None:
 def test_build_provider_config_cohere_uses_api_key_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["cohere"]
     settings = _make_settings(
-        cohere_api_keys="cohere-token",
-        cohere_proxy="http://proxy.test:8080",
+        COHERE_API_KEY="cohere-token",
+        COHERE_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -1183,26 +1103,26 @@ async def test_create_provider_uses_openai_chat_openrouter_by_default() -> None:
 @pytest.mark.asyncio
 async def test_create_provider_instantiates_each_builtin() -> None:
     settings = _make_settings(
-        gemini_api_keys="test_gemini_key",
-        vertex_project_id="test-vertex-project",
-        groq_api_keys="test_groq_key",
-        cline_api_keys="test_cline_key",
-        cerebras_api_keys="test_cerebras_key",
-        fireworks_api_keys="test_fireworks_key",
-        novita_api_keys="test_novita_key",
-        cloudflare_api_tokens="test_cloudflare_token",
-        cloudflare_account_id="test_cloudflare_account",
-        vercel_ai_gateway_api_keys="test_vercel_key",
-        bedrock_api_keys="test_bedrock_key",
-        huggingface_api_keys="test_huggingface_key",
-        cohere_api_keys="test_cohere_key",
-        kimi_api_keys="test_kimi_key",
-        kimi_code_api_keys="test_kimi_code_key",
-        provider_rate_limit=7,
-        provider_rate_window=11,
-        provider_max_concurrency=3,
-        provider_max_attempts=4,
-        sambanova_api_keys="test_sambanova_key",
+        GEMINI_API_KEY="test_gemini_key",
+        VERTEX_PROJECT_ID="test-vertex-project",
+        GROQ_API_KEY="test_groq_key",
+        CLINE_API_KEY="test_cline_key",
+        CEREBRAS_API_KEY="test_cerebras_key",
+        FIREWORKS_API_KEY="test_fireworks_key",
+        NOVITA_API_KEY="test_novita_key",
+        CLOUDFLARE_API_TOKEN="test_cloudflare_token",
+        CLOUDFLARE_ACCOUNT_ID="test_cloudflare_account",
+        AI_GATEWAY_API_KEY="test_vercel_key",
+        AWS_BEARER_TOKEN_BEDROCK="test_bedrock_key",
+        HUGGINGFACE_API_KEY="test_huggingface_key",
+        COHERE_API_KEY="test_cohere_key",
+        KIMI_API_KEY="test_kimi_key",
+        KIMI_CODE_API_KEY="test_kimi_code_key",
+        PROVIDER_RATE_LIMIT=7,
+        PROVIDER_RATE_WINDOW=11,
+        PROVIDER_MAX_CONCURRENCY=3,
+        PROVIDER_MAX_ATTEMPTS=4,
+        SAMBANOVA_API_KEY="test_sambanova_key",
     )
     cases = {
         "nvidia_nim": NvidiaNimProvider,
@@ -1317,11 +1237,13 @@ async def test_create_provider_instantiates_each_builtin() -> None:
             )
 
             assert isinstance(provider, provider_cls)
+            sentinel_admission.for_key.assert_called_once_with(1)
+            binding = sentinel_admission.for_key.return_value
             if isinstance(provider, OpenCodeProvider):
-                assert provider._chat._admission is sentinel_admission
-                assert provider._responses._admission is sentinel_admission
+                assert provider._chat._admission is binding
+                assert provider._responses._admission is binding
             else:
-                assert provider._admission is sentinel_admission
+                assert provider._admission is binding
             admission_factory.assert_called_once_with(
                 provider_name=provider_id,
                 rate_limit=7,
@@ -1625,7 +1547,7 @@ async def test_separate_provider_runtimes_never_share_admission_controllers() ->
     assert isinstance(first, NvidiaNimProvider)
     assert isinstance(second, NvidiaNimProvider)
     assert first is not second
-    assert first._admission is not second._admission
+    assert bound_controller(first._admission) is not bound_controller(second._admission)
 
 
 @pytest.mark.asyncio
@@ -1643,7 +1565,9 @@ async def test_different_providers_have_independent_admission_controllers() -> N
 
     assert isinstance(nim, NvidiaNimProvider)
     assert isinstance(open_router, OpenRouterProvider)
-    assert nim._admission is not open_router._admission
+    assert bound_controller(nim._admission) is not bound_controller(
+        open_router._admission
+    )
 
 
 @pytest.mark.asyncio
@@ -1774,9 +1698,9 @@ async def test_provider_runtime_cleanup_exceptiongroup_on_multiple_failures() ->
 async def test_xkiro_provider_config_uses_key_base_and_proxy() -> None:
     descriptor = PROVIDER_CATALOG["xkiro"]
     settings = _make_settings(
-        xkiro_api_keys="xkiro-token",
-        xkiro_base_url="https://unused.example/v1",
-        xkiro_proxy="http://proxy.test:8080",
+        XKIRO_API_KEY="xkiro-token",
+        XKIRO_BASE_URL="https://unused.example/v1",
+        XKIRO_PROXY="http://proxy.test:8080",
     )
 
     config = build_provider_config(descriptor, settings)
@@ -1789,11 +1713,10 @@ async def test_xkiro_provider_config_uses_key_base_and_proxy() -> None:
 
     assert descriptor.display_name == "xKiro"
     assert descriptor.credential_env == "XKIRO_API_KEY"
-    assert descriptor.credential_attr == "xkiro_api_keys"
     assert descriptor.credential_url == "https://xkiro.com/dashboard/api/keys"
     assert descriptor.default_base_url == XKIRO_DEFAULT_BASE
-    assert descriptor.base_url_attr is None
-    assert descriptor.proxy_attr == "xkiro_proxy"
+    assert descriptor.base_url_env is None
+    assert descriptor.proxy_env == "XKIRO_PROXY"
     assert config.api_key == "xkiro-token"
     assert config.base_url == XKIRO_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
@@ -1803,5 +1726,5 @@ async def test_xkiro_provider_config_uses_key_base_and_proxy() -> None:
 def test_xkiro_requires_key_despite_public_catalog() -> None:
     with pytest.raises(ApplicationUnavailableError, match="XKIRO_API_KEY is not set"):
         build_provider_config(
-            PROVIDER_CATALOG["xkiro"], _make_settings(xkiro_api_keys=None)
+            PROVIDER_CATALOG["xkiro"], _make_settings(XKIRO_API_KEY=None)
         )

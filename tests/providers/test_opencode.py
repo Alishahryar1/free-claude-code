@@ -518,7 +518,9 @@ def test_catalog_rejects_duplicate_normalized_selectors() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cold_catalog_load_is_coalesced_and_never_sends_api_key() -> None:
+async def test_cold_catalog_load_is_coalesced_and_never_sends_api_key(
+    traces: list[JsonObject],
+) -> None:
     requests: list[httpx.Request] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
@@ -531,7 +533,7 @@ async def test_cold_catalog_load_is_coalesced_and_never_sends_api_key() -> None:
         _config(),
         provider_key="opencode",
         provider_name="OPENCODE_ZEN",
-        admission=immediate_admission(provider_name="opencode_zen"),
+        admission=immediate_admission(provider_name="opencode_zen").for_key(2),
         client=client,
     )
     try:
@@ -545,6 +547,8 @@ async def test_cold_catalog_load_is_coalesced_and_never_sends_api_key() -> None:
     assert requests[0].headers["user-agent"] == "opencode"
     assert "authorization" not in requests[0].headers
     assert "test_opencode_key" not in repr(requests[0].headers)
+    for event in ("provider.attempt.started", "provider.attempt.resolved"):
+        assert [row["api_key_number"] for row in traces if row["event"] == event] == [2]
 
 
 @pytest.mark.asyncio

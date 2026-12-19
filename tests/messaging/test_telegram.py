@@ -350,3 +350,34 @@ async def test_on_telegram_message_unauthorized(
     await telegram_platform._on_telegram_message(mock_update, MagicMock())
 
     handler.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed_user_id", [None, "", "   ", "12345"])
+@pytest.mark.parametrize("transcriber", [None, MagicMock(spec=Transcriber)])
+async def test_telegram_ignores_everyone_but_the_allowed_user(
+    allowed_user_id: str | None, transcriber: Transcriber | None
+) -> None:
+    platform = _telegram_runtime(
+        bot_token="test_token",
+        allowed_user_id=allowed_user_id,
+        transcriber=transcriber,
+    )
+    handler = AsyncMock()
+    platform.on_message(handler)
+    update = MagicMock()
+    update.message.text = "/start"
+    update.message.reply_text = AsyncMock()
+    update.effective_user.id = 99999
+    update.effective_chat.id = 99999
+
+    with patch.object(
+        platform._voice_flow, "handle", new_callable=AsyncMock
+    ) as handle_voice:
+        await platform._on_telegram_message(update, MagicMock())
+        await platform._on_start_command(update, MagicMock())
+        await platform._on_telegram_voice(update, MagicMock())
+
+    handler.assert_not_awaited()
+    handle_voice.assert_not_awaited()
+    update.message.reply_text.assert_not_awaited()

@@ -219,6 +219,18 @@ def chat_to_gemini(
     contents: list[JsonObject] = []
     system: list[JsonObject] = []
     calls: dict[str, str] = {}
+    results: dict[str, JsonObject] = {}
+
+    def flush_results() -> None:
+        if not results:
+            return
+        # Signed Gemini calls can lack IDs. Restore call order before replay
+        # removes the temporary Chat IDs that pair each result with its call.
+        _append(contents, "user", [results[key] for key in calls if key in results])
+        for key in results:
+            del calls[key]
+        results.clear()
+
     for message in json_objects(body["messages"]):
         validate_message_fields(message)
         role = json_text(message["role"])
@@ -230,14 +242,17 @@ def chat_to_gemini(
             continue
         if role == "tool":
             call_id = message.get("tool_call_id")
-            if not isinstance(call_id, str) or call_id not in calls:
+            if (
+                not isinstance(call_id, str)
+                or call_id not in calls
+                or call_id in results
+            ):
                 raise GeminiConversionError("Orphaned tool response")
-            _append(
-                contents,
-                "user",
-                [_function_result(call_id, calls.pop(call_id), message.get("content"))],
+            results[call_id] = _function_result(
+                call_id, calls[call_id], message.get("content")
             )
             continue
+        flush_results()
         parts = []
         if role == "assistant":
             reasoning = {
@@ -273,6 +288,7 @@ def chat_to_gemini(
                 }
             )
         _append(contents, "model" if role == "assistant" else "user", parts)
+    flush_results()
     if calls and not allow_pending_calls:
         raise GeminiConversionError("Unresolved tool calls in history")
     config: JsonObject = {}

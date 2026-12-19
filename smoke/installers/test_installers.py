@@ -2869,7 +2869,11 @@ Add-Content -LiteralPath $env:CALL_LOG -Value "pi-install"
 param(
     [switch] $NonInteractive
 )
-$bin = Join-Path $env:LOCALAPPDATA "hermes\hermes-agent\bin"
+$bin = if ($env:HERMES_HOME) {
+    Join-Path $env:HERMES_HOME "bin"
+} else {
+    Join-Path $env:LOCALAPPDATA "hermes\bin"
+}
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 Copy-Item (Join-Path $env:FAKE_FIXTURES "hermes-command.cmd") (Join-Path $bin "hermes.cmd") -Force
 if ($env:FAIL_STEP -eq "hermes-install") {
@@ -2937,6 +2941,9 @@ elseif ($env:XDG_DATA_HOME) {
 }
 else {
     Join-Path $env:USERPROFILE ".local\bin"
+}
+if ($env:FCC_FAKE_LOG_LAUNCH) {
+    Add-Content -LiteralPath $env:CALL_LOG -Value "launched:$([Environment]::CommandLine)"
 }
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 Copy-Item (Join-Path $env:FAKE_FIXTURES "uv-command.cmd") (Join-Path $bin "uv.cmd") -Force
@@ -3204,6 +3211,7 @@ $installer = [scriptblock]::Create($installerSource)
     env.pop("UV_TOOL_BIN_DIR", None)
     env.pop("CARGO_HOME", None)
     env.pop("GROK_BIN_DIR", None)
+    env.pop("HERMES_HOME", None)
     return PowerShellHarness(
         tmp_path, bin_dir, fixtures, tool_bin, log, env, powershell, wrapper
     )
@@ -4159,14 +4167,52 @@ def test_install_ps1_stops_when_selected_dsh_install_fails(
     _assert_uv_ready_without_fcc_install(powershell_harness.calls())
 
 
+@pytest.mark.parametrize("custom_home", (False, True), ids=("default", "custom"))
 def test_install_ps1_installs_hermes_noninteractively(
     powershell_harness: PowerShellHarness,
+    custom_home: bool,
 ) -> None:
-    result = powershell_harness.run_functions("Ensure-Hermes")
+    if custom_home:
+        powershell_harness.env["HERMES_HOME"] = str(powershell_harness.root / "tools")
+
+    result = powershell_harness.run_functions("Add-KnownBinDirectories\nEnsure-Hermes")
 
     assert result.returncode == 0, result.stderr
     calls = powershell_harness.calls()
     assert calls.index("hermes-install:True") < calls.index("hermes:--version")
+
+
+@pytest.mark.parametrize("layout", ("default", "custom", "legacy"))
+def test_install_ps1_reuses_existing_hermes(
+    powershell_harness: PowerShellHarness, layout: str
+) -> None:
+    home = Path(powershell_harness.env["LOCALAPPDATA"]) / "hermes"
+    if layout == "custom":
+        home = powershell_harness.root / "tools"
+        powershell_harness.env["HERMES_HOME"] = str(home)
+    elif layout == "legacy":
+        home = home / "hermes-agent"
+    _write_executable(home / "bin" / "hermes.cmd", _batch_client("hermes"))
+
+    result = powershell_harness.run_functions("Add-KnownBinDirectories\nEnsure-Hermes")
+
+    assert result.returncode == 0, result.stderr
+    assert powershell_harness.calls() == ["hermes:--version"]
+
+
+def test_install_ps1_verifies_new_hermes_over_stale_user_path(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    old_bin = powershell_harness.root / "old-hermes" / "bin"
+    _write_executable(old_bin / "hermes.cmd", _batch_client("old-hermes"))
+    powershell_harness.env["FCC_TEST_USER_PATH"] = str(old_bin)
+
+    result = powershell_harness.run_functions("Add-KnownBinDirectories\nEnsure-Hermes")
+
+    assert result.returncode == 0, result.stderr
+    calls = powershell_harness.calls()
+    assert "hermes:--version" in calls
+    assert "old-hermes:--version" not in calls
 
 
 def test_install_ps1_rejects_unsupported_hermes_architecture_before_download(
@@ -4526,6 +4572,23 @@ def test_install_ps1_replaces_obsolete_uv(
         "uv:--version",
     ]
     assert f"uv {uv_version} does not satisfy stable >={UV_MINIMUM}" in result.stdout
+
+
+def test_install_ps1_runs_uv_installer_with_policy_bypass(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    # Astral's installer refuses to run under a Restricted execution policy; only
+    # this vendor gets a Bypass so a default Windows client can still upgrade uv.
+    powershell_harness.env["FCC_FAKE_LOG_LAUNCH"] = "1"
+    powershell_harness.add_uv("0.12.12")
+
+    result = powershell_harness.run_functions("Add-KnownBinDirectories\nEnsure-Uv")
+
+    assert result.returncode == 0, result.stderr
+    launched = next(
+        call for call in powershell_harness.calls() if call.startswith("launched:")
+    )
+    assert "-ExecutionPolicy Bypass" in launched
 
 
 def test_install_ps1_prioritizes_replacement_uv_from_custom_install_directory(

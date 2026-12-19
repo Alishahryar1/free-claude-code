@@ -15,7 +15,6 @@ from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.admission import ProviderAdmissionController
 from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.open_router import OpenRouterProvider
-from free_claude_code.providers.recovery_policy import RecoveryTiming
 from tests.api.test_delivered_stream_recovery import (
     after_text,
     assert_completed,
@@ -601,16 +600,16 @@ async def test_exhausted_model_allows_another_model_on_same_client(
             return 200, text_events(protocol, "Hello ", complete=False)
         return 503, {"type": "server_error", "message": "Unavailable"}
 
-    async with _harness(protocol, reply, max_attempts=2 if partial else 1) as (
-        send,
-        bodies,
-        provider,
-    ):
-        provider._admission._timing = RecoveryTiming(
-            base_delay=60, max_delay=60, jitter=0
-        )
+    controller = ProviderAdmissionController(
+        provider_name="shared",
+        max_attempts=2 if partial else 1,
+        base_delay=60,
+        max_delay=60,
+        jitter=0,
+    )
+    async with _harness(protocol, reply, admission=controller) as (send, bodies, _):
         raw = await delivered_candidates([send, send], wire)
-        blocked = provider._admission._episodes["provider-model"]
+        blocked = controller._episodes["provider-model"]
         assert blocked.terminal_until is not None
     expected_models = ["provider-model"] * (2 if partial else 1) + ["model-1"]
     assert [body["model"] for body in bodies] == expected_models
@@ -622,7 +621,7 @@ async def test_exhausted_model_allows_another_model_on_same_client(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
-    monkeypatch: pytest.MonkeyPatch, wire: WireProtocol
+    monkeypatch: pytest.MonkeyPatch, wire: WireProtocol, traces: list[JsonObject]
 ) -> None:
     shared = ProviderAdmissionController(
         provider_name="shared",
@@ -635,8 +634,15 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
     executions = []
     start = shared.start_execution
 
-    def capture(*, request_id: str | None = None, model: str | None = None):
-        execution = start(request_id=request_id, model=model)
+    def capture(
+        *,
+        request_id: str | None = None,
+        model: str | None = None,
+        api_key_number: int = 1,
+    ):
+        execution = start(
+            request_id=request_id, model=model, api_key_number=api_key_number
+        )
         executions.append(execution)
         return execution
 
@@ -683,6 +689,11 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
 
         raw = await delivered_candidates([first, same_model, third], wire)
     assert [execution.attempts_started for execution in executions] == [2, 0]
+    assert all(
+        row["execution_id"] != executions[1].execution_id
+        for row in traces
+        if row["event"] in ("provider.attempt.started", "provider.attempt.resolved")
+    )
     assert len(shared_bodies) == 2 and len(third_bodies) == 1
     assert "Hello " in str(array_payload(third_bodies[0]["messages"])[-2])
     assert_completed(parse_sse_text(raw), wire)

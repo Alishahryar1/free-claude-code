@@ -26,7 +26,7 @@ from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.core.trace import close_stream_input, trace_event
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderAttempt,
     ProviderCorrectionAction,
     ProviderExecution,
@@ -82,7 +82,7 @@ class AttemptPlan:
     """Everything one provider request's attempts need."""
 
     body: JsonObject
-    admission: ProviderAdmissionController
+    admission: ProviderAdmission
     request_id: str | None
     corrector: Callable[[], RequestCorrector]
     start: Callable[[AttemptContext], TransportAttempt]

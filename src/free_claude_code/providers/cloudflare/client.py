@@ -16,7 +16,7 @@ from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.chat_completions.response import chat_failure
 from free_claude_code.core.json_types import JsonValue, wire_field
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import ProviderConfig
@@ -116,7 +116,7 @@ class CloudflareProvider(OpenAIChatProvider):
         config: ProviderConfig,
         *,
         account_id: str,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ):
         base_url = cloudflare_ai_base_url(config.base_url, account_id)

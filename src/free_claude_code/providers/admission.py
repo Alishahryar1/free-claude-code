@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import partial
-from typing import TypeVar
+from typing import Protocol, TypeVar
 
 from loguru import logger
 
@@ -106,6 +106,29 @@ class _AttemptClaim:
     operation_kind: ProviderOperationKind
 
 
+class ProviderAdmission(Protocol):
+    """The operations a provider client can start on its selected key."""
+
+    def start_execution(
+        self, *, request_id: str | None = None, model: str | None = None
+    ) -> ProviderExecution: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _ClientAdmission:
+    """A credential can occupy different slots in overlapping settings generations."""
+
+    _controller: ProviderAdmissionController
+    _api_key_number: int
+
+    def start_execution(
+        self, *, request_id: str | None = None, model: str | None = None
+    ) -> ProviderExecution:
+        return self._controller.start_execution(
+            request_id=request_id, model=model, api_key_number=self._api_key_number
+        )
+
+
 class ProviderExecution:
     """Own one logical provider operation and its physical-attempt budget."""
 
@@ -116,12 +139,14 @@ class ProviderExecution:
         max_attempts: int,
         request_id: str | None,
         model: str | None,
+        api_key_number: int,
     ) -> None:
         self._controller = controller
         self._execution_id = str(uuid.uuid4())
         self._max_attempts = max_attempts
         self._request_id = request_id
         self._model = model
+        self._api_key_number = api_key_number
         self._attempts_started = 0
         self._active_claim: _AttemptClaim | None = None
         self._failure: Exception | None = None
@@ -147,6 +172,10 @@ class ProviderExecution:
     @property
     def model(self) -> str | None:
         return self._model
+
+    @property
+    def api_key_number(self) -> int:
+        return self._api_key_number
 
     @property
     def attempts_started(self) -> int:
@@ -476,6 +505,7 @@ class ProviderAttempt:
             event="provider.attempt.resolved",
             source="provider",
             provider=self._controller._provider_name,
+            api_key_number=self._execution.api_key_number,
             request_id=self._execution.request_id,
             model=self._execution.model,
             execution_id=self._execution.execution_id,
@@ -537,11 +567,16 @@ class ProviderAdmissionController:
             max_attempts,
         )
 
+    def for_key(self, api_key_number: int) -> ProviderAdmission:
+        """Bind the client's slot while retaining this credential's recovery state."""
+        return _ClientAdmission(self, api_key_number)
+
     def start_execution(
         self,
         *,
         request_id: str | None = None,
         model: str | None = None,
+        api_key_number: int = 1,
     ) -> ProviderExecution:
         """Own one operation, with None reserved for model discovery recovery."""
         return ProviderExecution(
@@ -549,6 +584,7 @@ class ProviderAdmissionController:
             max_attempts=self._max_attempts,
             request_id=request_id,
             model=model,
+            api_key_number=api_key_number,
         )
 
     async def _open_attempt(
@@ -585,6 +621,7 @@ class ProviderAdmissionController:
                     event="provider.attempt.started",
                     source="provider",
                     provider=self._provider_name,
+                    api_key_number=execution.api_key_number,
                     request_id=execution.request_id,
                     model=execution.model,
                     execution_id=execution.execution_id,

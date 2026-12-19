@@ -11,7 +11,7 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.mistral import MistralProvider
 from tests.api.support import create_test_app, provider_manager_for_app
@@ -65,10 +65,12 @@ async def mistral_wire(
             admission=immediate_admission(provider_name="mistral"),
         )
     app = create_test_app(
-        Settings(
-            model="mistral/mistral-large-latest",
-            mistral_api_keys="test-mistral-key",
-            proxy_auth_enabled=False,
+        settings_from_env(
+            {
+                "MODEL": "mistral/mistral-large-latest",
+                "MISTRAL_API_KEY": "test-mistral-key",
+                "PROXY_AUTH_ENABLED": False,
+            }
         ),
         providers={"mistral": provider},
     )

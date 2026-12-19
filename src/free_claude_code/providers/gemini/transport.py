@@ -15,7 +15,7 @@ from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecode
 from free_claude_code.core.history_replay import HistoryReplayError
 from free_claude_code.core.json_types import JsonObject, normalize_empty_array_field
 from free_claude_code.core.stream_output import StreamOutput, completed_output
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.attempt_loop import (
     AttemptContext,
     AttemptPlan,
@@ -28,7 +28,10 @@ from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.history_replay import ReplayOrigin, replay_origin
 from free_claude_code.providers.http import ProviderAttemptScope, maybe_await_aclose
-from free_claude_code.providers.openai_chat import ChatStreamOutput
+from free_claude_code.providers.openai_chat import (
+    ChatStreamOutput,
+    NativeChatStreamOutput,
+)
 from free_claude_code.providers.reasoning_compatibility import ReasoningCorrection
 from free_claude_code.providers.recovery_errors import RetryableProviderProtocolError
 from free_claude_code.providers.request_correction import (
@@ -77,7 +80,7 @@ class GeminiTransport:
     def __init__(
         self,
         client: httpx.AsyncClient,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache,
         *,
         read_timeout: float,
@@ -226,10 +229,12 @@ class _GeminiAttempt(TransportAttempt):
                     )
                     if isinstance(schema, dict) and "default" in schema
                 }
+        writer = self._output_factory()
+        translated_chat = isinstance(writer, NativeChatStreamOutput)
         presenter = self._presenter = GeminiStream(
             model=self._response_model,
             origin=self._origin,
-            output=self._output_factory(),
+            output=writer,
             tool_names=frozenset(tool_defaults),
             tool_defaults=tool_defaults,
             include_thoughts=self._include_thoughts,
@@ -250,7 +255,7 @@ class _GeminiAttempt(TransportAttempt):
                 if not scope.attempt.accepted:
                     await scope.attempt.accept()
                 if output:
-                    yield completed_output(output)
+                    yield completed_output(output, translated_chat=translated_chat)
         finally:
             await maybe_await_aclose(upstream)
         if not presenter.normal_stop_seen:
@@ -258,4 +263,4 @@ class _GeminiAttempt(TransportAttempt):
                 "Gemini stream ended without finishReason"
             )
         for event in presenter.finish():
-            yield StreamOutput((event,))
+            yield StreamOutput((event,), translated_chat=translated_chat)

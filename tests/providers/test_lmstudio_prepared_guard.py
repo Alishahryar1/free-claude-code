@@ -32,6 +32,7 @@ from tests.providers.test_gemini_transport import chat_response, gemini_request
 from tests.providers.test_google_cache_provenance import history_request
 from tests.providers.test_lmstudio import (
     completion_response,
+    http_admission,
     metadata_response,
     provider_with_http,
     stream_request,
@@ -96,7 +97,8 @@ async def test_budget_counts_readable_projection_but_not_opaque_carriers(
         sent.append(decode_object(request.content))
         return completion_response()
 
-    async with provider_with_http(reply) as provider:
+    admission = http_admission()
+    async with provider_with_http(reply, admission=admission) as provider:
         origin = replay_origin("LMSTUDIO", "chat", "model", client=provider._client)
         native: JsonObject = {"reasoning_content": "replay reasoning " * 6000}
         if source != "same":
@@ -127,7 +129,7 @@ async def test_budget_counts_readable_projection_but_not_opaque_carriers(
             assert caught.value.kind == FailureKind.CONTEXT_WINDOW_EXCEEDED
             assert not sent
         assert request.model_dump(mode="json") == original
-        assert provider._admission._capacity._active_attempts == 0
+        assert admission._capacity._active_attempts == 0
 
 
 @pytest.mark.asyncio
@@ -191,8 +193,8 @@ async def test_local_rejection_abandons_probe_without_upstream_rejection(
             503, json={"error": {"message": "temporarily unavailable"}}
         )
 
-    async with provider_with_http(reply) as provider:
-        admission = provider._admission
+    admission = http_admission()
+    async with provider_with_http(reply, admission=admission) as provider:
         provider._client.max_retries = 0
         admission._timing = RecoveryTiming(base_delay=0, max_delay=0, jitter=0)
         original_check = provider._chat._validate_prepared_body
@@ -241,7 +243,8 @@ async def test_internal_continuation_is_rechecked_before_another_inference() -> 
         inference += 1
         return chat_response([{"content": "prefix " * 20000}], finish=None)
 
-    async with provider_with_http(reply) as provider:
+    admission = http_admission()
+    async with provider_with_http(reply, admission=admission) as provider:
         original_check = provider._chat._validate_prepared_body
         assert original_check is not None
 
@@ -264,7 +267,7 @@ async def test_internal_continuation_is_rechecked_before_another_inference() -> 
         assert len(checked) == 2
         assert "prefix " in json.dumps(checked[1])
         assert inference == 1
-        assert provider._admission._capacity._active_attempts == 0
+        assert admission._capacity._active_attempts == 0
 
 
 @pytest.mark.asyncio

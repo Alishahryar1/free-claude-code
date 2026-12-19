@@ -336,6 +336,41 @@ def test_build_responses_provider_request_materializes_auto_tool_choice() -> Non
     assert body["tool_choice"] == "auto"
 
 
+@pytest.mark.parametrize("disable", [True, False])
+def test_build_responses_provider_request_forwards_disable_parallel_tool_use(
+    disable: bool,
+) -> None:
+    request = MessagesRequest.model_validate(
+        {
+            "model": "gpt-test",
+            "messages": [{"role": "user", "content": "Use the echo tool."}],
+            "tools": [
+                {
+                    "name": "echo",
+                    "description": "Echo a value.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                        "required": ["value"],
+                    },
+                }
+            ],
+            "tool_choice": {"type": "auto", "disable_parallel_tool_use": disable},
+        }
+    )
+
+    body: JsonObject = build_responses_provider_request(
+        request,
+        reasoning=ReasoningPolicy.off(),
+    )
+
+    assert body["tool_choice"] == "auto"
+    if disable:
+        assert body["parallel_tool_calls"] is False
+    else:
+        assert "parallel_tool_calls" not in body
+
+
 def test_build_responses_provider_request_omits_choice_without_tools() -> None:
     request = MessagesRequest.model_validate(
         {

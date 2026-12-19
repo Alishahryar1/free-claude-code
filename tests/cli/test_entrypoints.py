@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.config.settings import Settings
 
 
@@ -190,7 +191,7 @@ def test_server_startup_repairs_invalid_managed_provider_proxy(
         commands.ServerSupervisor().run(open_admin_browser=False)
 
     assert len(handed_off_settings) == 1
-    assert handed_off_settings[0].openai_proxy is None
+    assert handed_off_settings[0].providers["openai"].proxy is None
     assert "OPENAI_PROXY" not in dotenv_values_from_file(managed)
     assert "OPENAI_PROXY" in caplog.text
     assert invalid_proxy not in caplog.text
@@ -229,7 +230,7 @@ def test_load_server_settings_reloads_once_and_warns_after_repair(
     from free_claude_code.config.paths import managed_env_path
 
     invalid_proxy = "invalid://user:leaked-secret@proxy.example:8080"
-    stale = Settings(openai_proxy=invalid_proxy)
+    stale = settings_from_env({"OPENAI_PROXY": invalid_proxy})
     repaired = Settings()
     get_settings = MagicMock(side_effect=(stale, repaired))
 
@@ -279,7 +280,7 @@ def test_load_server_settings_leaves_process_owned_invalid_proxy_explicit(
     with caplog.at_level("WARNING"):
         settings = commands.load_server_settings()
 
-    assert settings.openai_proxy == process_proxy
+    assert settings.providers["openai"].proxy == process_proxy
     assert managed.read_bytes() == baseline
     assert "Removed invalid managed provider proxy settings" not in caplog.text
 
@@ -453,7 +454,8 @@ def test_serve_handles_keyboard_interrupt_without_traceback() -> None:
     kill_all.assert_not_called()
 
 
-def test_claude_child_env_targets_current_proxy_config() -> None:
+@pytest.mark.parametrize("auto_mode_server", ["0", "1"])
+def test_claude_child_env_targets_current_proxy_config(auto_mode_server: str) -> None:
     from free_claude_code.harnesses.claude import build_claude_proxy_env
 
     env = build_claude_proxy_env(
@@ -466,7 +468,7 @@ def test_claude_child_env_targets_current_proxy_config() -> None:
             "ANTHROPIC_AUTH_TOKEN": "old-token",
             "ANTHROPIC_API_KEY": "official-key",
             "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "0",
-            "CLAUDE_CODE_AUTO_MODE_SERVER": "1",
+            "CLAUDE_CODE_AUTO_MODE_SERVER": auto_mode_server,
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_AUTOUPDATER": "0",
             "DISABLE_FEEDBACK_COMMAND": "0",
@@ -479,7 +481,7 @@ def test_claude_child_env_targets_current_proxy_config() -> None:
     assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:9090"
     assert env["ANTHROPIC_AUTH_TOKEN"] == "proxy-token"
     assert env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"
-    assert env["CLAUDE_CODE_AUTO_MODE_SERVER"] == "0"
+    assert env["CLAUDE_CODE_AUTO_MODE_SERVER"] == auto_mode_server
     assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "190000"
     assert env["DISABLE_AUTOUPDATER"] == "0"
     assert env["DISABLE_FEEDBACK_COMMAND"] == "1"
