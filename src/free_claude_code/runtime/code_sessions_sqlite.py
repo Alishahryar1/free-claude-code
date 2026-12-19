@@ -80,7 +80,7 @@ def _insert(connection: sqlite3.Connection, table: str, record: Record) -> None:
     connection.execute(
         f"INSERT INTO {table} ({','.join(values)}) VALUES ({','.join('?' for _ in values)})",
         tuple(values.values()),
-    )
+    ).close()
 
 
 def _update(
@@ -447,10 +447,10 @@ class SQLiteCodeStore:
                 now_ms(),
                 "FCC restarted before this turn finished. Its input was not resent.",
             ),
-        )
+        ).close()
         connection.execute(
             "UPDATE code_prompts SET status = 'expired' WHERE status IN ('pending','answering')"
-        )
+        ).close()
 
     async def create(self, session: CodeSession) -> CodeSession:
         def operation(connection: sqlite3.Connection) -> CodeSession:
@@ -872,7 +872,9 @@ class SQLiteCodeStore:
         def operation(connection: sqlite3.Connection) -> None:
             connection.execute(
                 "INSERT OR IGNORE INTO code_deleted(id) VALUES (?)", (session_id,)
-            )
-            connection.execute("DELETE FROM code_sessions WHERE id = ?", (session_id,))
+            ).close()
+            connection.execute(
+                "DELETE FROM code_sessions WHERE id = ?", (session_id,)
+            ).close()
 
         await self._run(operation, write=True)

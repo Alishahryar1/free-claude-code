@@ -6,6 +6,7 @@ import httpx
 import pytest
 from playwright.sync_api import Page, Route, expect
 
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import close_provider, open_provider
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.base import BaseProvider
@@ -47,7 +48,7 @@ def test_optional_local_absence_is_neutral_and_manual_test_reports_error(
         f"**/admin/api/providers/{provider_id}/local-status",
         lambda route: route.fulfill(json=timeout_probe(provider_id)),
     )
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     primary = page.locator(f'[data-provider-check-result="{provider_id}"]')
     detail = page.locator(f'[data-provider-availability-result="{provider_id}"]')
     expect(primary).to_have_text("Local server unavailable")
@@ -83,7 +84,7 @@ def test_selected_local_provider_keeps_endpoint_diagnostics_and_manual_ownership
         f"**/admin/api/providers/{provider_id}/local-status",
         lambda route: route.fulfill(json=timeout_probe(provider_id)),
     )
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     primary = page.locator(f'[data-provider-check-result="{provider_id}"]')
     detail = page.locator(f'[data-provider-availability-result="{provider_id}"]')
     expect(primary).to_contain_text("timed out")
@@ -107,7 +108,7 @@ def test_selected_local_provider_keeps_endpoint_diagnostics_and_manual_ownership
     expect(dialog.locator("#providerDialogAvailability")).to_be_hidden()
     manual.pop().fulfill(json={"ok": True, "models": ["local-model"]})
     expect(primary).to_have_text("1 model available")
-    page.wait_for_function("!state.startupRequest")
+    page.wait_for_function("!state.startupRequest").dispose()
     expect(detail).to_be_hidden()
 
 
@@ -121,7 +122,7 @@ def test_availability_detail_clears_on_dialog_switch_and_configuration_reload(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: route.fulfill(json=timeout_probe("lmstudio")),
     )
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     detail = page.locator('[data-provider-availability-result="lmstudio"]')
     expect(detail).to_contain_text("1500 ms")
     dialog = open_provider(page, "lmstudio")

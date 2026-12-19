@@ -209,7 +209,7 @@ def initialize_database(path: Path, legacy_path: Path | None = None) -> None:
         for next_version, upgrade in MIGRATIONS:
             if next_version <= version:
                 continue
-            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("BEGIN IMMEDIATE").close()
             try:
                 upgrade(connection)
                 if (
@@ -219,11 +219,11 @@ def initialize_database(path: Path, legacy_path: Path | None = None) -> None:
                     raise sqlite3.DatabaseError(
                         "FCC database has an invalid record link."
                     )
-                connection.execute(f"PRAGMA user_version={next_version}")
-                connection.execute("COMMIT")
+                connection.execute(f"PRAGMA user_version={next_version}").close()
+                connection.execute("COMMIT").close()
             except BaseException:
                 if connection.in_transaction:
-                    connection.execute("ROLLBACK")
+                    connection.execute("ROLLBACK").close()
                 raise
 
 
@@ -339,14 +339,14 @@ class SQLiteDatabase:
             lease.close()
             raise
         try:
-            connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            connection.execute("BEGIN IMMEDIATE" if write else "BEGIN").close()
             result = operation(connection)
-            connection.execute("COMMIT")
+            connection.execute("COMMIT").close()
             return result
         except BaseException as exc:
             try:
                 if connection.in_transaction:
-                    connection.execute("ROLLBACK")
+                    connection.execute("ROLLBACK").close()
                 if connection.in_transaction:
                     raise sqlite3.OperationalError(
                         "FCC storage rollback did not finish"

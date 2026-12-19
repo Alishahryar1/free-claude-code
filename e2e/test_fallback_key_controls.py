@@ -5,6 +5,8 @@ import json
 import pytest
 from playwright.sync_api import Page, expect
 
+from e2e.form_support import select_value
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import fallbacks, open_models, open_provider
 from e2e.test_api_key_lists import add_key
 
@@ -28,12 +30,12 @@ def test_numbered_rows_edit_reorder_save_and_reopen(
     for number, reasoning in ((2, "low"), (3, "high")):
         model.fill("groq/model-a")
         expect(key.locator("option")).to_have_text(["Key 1", "Key 2", "Key 3"])
-        key.select_option(str(number))
-        effort.select_option(reasoning)
+        select_value(key, str(number))
+        select_value(effort, reasoning)
         editor.get_by_role("button", name="Add fallback", exact=True).click()
         expect(key).to_have_value("1")
     model.fill("groq/model-a")
-    key.select_option("2")
+    select_value(key, "2")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
     expect(editor.locator(".model-list-row")).to_have_count(2)
     expect(page.locator("#messageArea")).not_to_have_text("")
@@ -62,7 +64,7 @@ def test_numbered_rows_edit_reorder_save_and_reopen(
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
     expect(page.locator("#dirtyState")).to_have_text("No changes")
-    page.reload()
+    assert_page_loaded(page.reload())
     page.get_by_role("button", name="Model Config", exact=True).click()
     assert fallbacks(editor) == expected
     expect(editor.get_by_label("API key for groq/model-a", exact=True)).to_have_value(
@@ -134,8 +136,8 @@ def test_changed_provider_resets_key_without_resetting_reasoning(
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     add = editor.locator("#field-MODEL_FALLBACKS-add")
     add.fill("groq/model")
-    editor.get_by_label("Fallback API key", exact=True).select_option("2")
-    editor.get_by_label("Fallback reasoning effort", exact=True).select_option("max")
+    select_value(editor.get_by_label("Fallback API key", exact=True), "2")
+    select_value(editor.get_by_label("Fallback reasoning effort", exact=True), "max")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
     model = editor.get_by_role("combobox", name="Fallback model 1", exact=True)
     model.fill("open_router/other")
@@ -147,7 +149,7 @@ def test_changed_provider_resets_key_without_resetting_reasoning(
         editor.get_by_label("API key for open_router/other", exact=True)
     ).to_have_value("1")
     add.fill("groq/model")
-    editor.get_by_label("Fallback API key", exact=True).select_option("2")
+    select_value(editor.get_by_label("Fallback API key", exact=True), "2")
     add.fill("lmstudio/local")
     expect(editor.get_by_label("Fallback API key", exact=True)).to_have_value("1")
 
@@ -188,7 +190,7 @@ def test_provider_reload_keeps_draft_and_marks_removed_number_unavailable(
     page.get_by_role("button", name="Model Config", exact=True).click()
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     editor.locator("#field-MODEL_FALLBACKS-add").fill("nvidia_nim/draft")
-    editor.get_by_label("Fallback API key", exact=True).select_option("3")
+    select_value(editor.get_by_label("Fallback API key", exact=True), "3")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
     page.locator("#field-MODEL_SONNET").fill("groq/unsaved")
     page.get_by_role("button", name="Providers", exact=True).click()
@@ -205,7 +207,7 @@ def test_provider_reload_keeps_draft_and_marks_removed_number_unavailable(
         ["Key 1", "Key 2", "Key 3 (unavailable)"]
     )
     assert fallbacks(editor)[0]["api_key_number"] == 3
-    key.select_option("2")
+    select_value(key, "2")
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True

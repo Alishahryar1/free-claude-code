@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, Route, expect
 
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, close_provider, open_provider
 from e2e.test_code_sessions import create_session
 from free_claude_code.core.json_types import JsonValue
@@ -40,7 +41,7 @@ def test_discovery_error_is_visible_in_provider_card_and_refresh_result(
             json={"provider_id": "nvidia_nim", "ok": False, "message": http_message}
         ),
     )
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     card = page.locator('[data-provider-check-result="nvidia_nim"]')
     expect(card).to_have_text(proxy_message)
     dialog = open_provider(page, "nvidia_nim")
@@ -80,7 +81,7 @@ def test_provider_and_messaging_progress_preserve_settings(
         route.fulfill(json=data)
 
     page.route("**/admin/api/status", status)
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     dialog = open_provider(page, "open_router")
     test = dialog.get_by_role("button", name="Refresh models", exact=True)
     expect(test).to_be_disabled()
@@ -100,7 +101,9 @@ def test_provider_and_messaging_progress_preserve_settings(
     key = api_key_input(page, "NVIDIA_NIM_API_KEY")
     key.fill("unsaved-key")
     starting = False
-    page.wait_for_function("state.startup?.startup?.providers?.open_router === 'ready'")
+    page.wait_for_function(
+        "state.startup?.startup?.providers?.open_router === 'ready'"
+    ).dispose()
     expect(key).to_have_value("unsaved-key")
     close_provider(page)
     dialog = open_provider(page, "open_router")
@@ -134,10 +137,12 @@ def test_codex_connect_waits_for_catalog_and_recovers_from_publication_error(
         ) as claude_status,
         page.expect_response("**/admin/api/integrations/codex") as codex_status,
     ):
-        page.goto(f"{admin_base_url}/admin/integrations")
+        assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     claude_status.value.finished()
     codex_status.value.finished()
-    page.wait_for_function("state.startup?.startup?.catalog_file === 'starting'")
+    page.wait_for_function(
+        "state.startup?.startup?.catalog_file === 'starting'"
+    ).dispose()
     connect = page.locator("#openCodexIntegration")
     expect(connect).to_be_disabled()
     expect(connect).to_have_attribute("aria-busy", "true")
@@ -222,7 +227,7 @@ def test_code_catalog_cannot_roll_back_after_a_newer_startup_status(
     composer = page.locator("#codeComposer")
     composer.fill("Preserve my selected model")
     expect(page.locator("#codeSend")).to_be_enabled()
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
+    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     data = response_object(
         page.request.get(f"{admin_base_url}/admin/api/code/bootstrap")
     )
@@ -252,7 +257,7 @@ def test_code_catalog_coalesces_notifications_and_catches_up_to_latest_version(
     page: Page, admin_base_url: str, tmp_path: Path
 ) -> None:
     create_session(page, admin_base_url, tmp_path)
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
+    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     assert page.evaluate("window.CodeSessions.refresh()") is True
     data = response_object(
         page.request.get(f"{admin_base_url}/admin/api/code/bootstrap")
@@ -287,7 +292,7 @@ def test_code_catalog_coalesces_notifications_and_catches_up_to_latest_version(
 
     page.route("**/admin/api/code/bootstrap", bootstrap)
     page.evaluate("status => { void window.CodeSessions.refresh(status); }", status)
-    page.wait_for_function("window.heldCatalogVersion === true")
+    page.wait_for_function("window.heldCatalogVersion === true").dispose()
     for revision in range(2, 6):
         object_payload(status["startup"])["catalog_revision"] = revision
         page.evaluate("status => { void window.CodeSessions.refresh(status); }", status)

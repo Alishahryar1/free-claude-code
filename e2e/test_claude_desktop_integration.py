@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, Route, expect
 
+from e2e.navigation import assert_page_loaded
 from free_claude_code.harnesses import claude_desktop_integration as desktop
 from tests.wire_payload import object_payload, response_object
 
@@ -17,7 +18,7 @@ def test_real_disconnect_failure_keeps_retry_after_reload(
     status_failure: str,
 ) -> None:
     profile = tmp_path / "Claude-3p/configLibrary" / f"{desktop.FCC_ID}.json"
-    page.goto(admin_base_url + "/admin/integrations")
+    assert_page_loaded(page.goto(admin_base_url + "/admin/integrations"))
     opener = page.locator("#openClaudeDesktopIntegration")
     expect(opener).to_have_text("Connect")
     opener.click()
@@ -77,7 +78,7 @@ def test_real_disconnect_failure_keeps_retry_after_reload(
         assert profile.exists()
         if status_failure == "read":
             page.unroute(endpoint)
-        page.reload()
+        assert_page_loaded(page.reload())
         expect(opener).to_have_text("Retry disconnect")
         expect(opener).to_be_enabled()
     opener.click()
@@ -92,7 +93,7 @@ def test_desktop_connect_disconnect_and_retry(
     page: Page, admin_base_url: str, tmp_path: Path
 ) -> None:
     page.set_viewport_size({"width": 1440, "height": 1000})
-    page.goto(admin_base_url + "/admin/integrations")
+    assert_page_loaded(page.goto(admin_base_url + "/admin/integrations"))
     opener = page.locator("#openClaudeDesktopIntegration")
     expect(opener).to_have_text("Connect")
     expect(opener).to_be_enabled()
@@ -123,7 +124,7 @@ def test_desktop_connect_disconnect_and_retry(
     expect(opener).to_have_text("Disconnect")
     expect(opener).to_have_css("color", "rgb(239, 68, 68)")
     assert json.loads(profile.read_text())["inferenceProvider"] == "gateway"
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(opener).to_have_text("Disconnect")
     page.screenshot(path=str(tmp_path / "claude-desktop-connected.png"))
     opener.click()

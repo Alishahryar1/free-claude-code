@@ -4,6 +4,8 @@ import json
 
 from playwright.sync_api import Locator, Page, expect
 
+from e2e.navigation import assert_page_loaded
+
 
 def open_provider(page: Page, provider_id: str) -> Locator:
     page.locator(f'[data-provider="{provider_id}"] [data-provider-settings]').click()
@@ -27,7 +29,7 @@ def api_key_input(page: Page, key: str, index: int = 0) -> Locator:
 
 def open_models(page: Page, admin_base_url: str) -> None:
     page.emulate_media(reduced_motion="reduce")
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.get_by_role("button", name="Model Config", exact=True).click()
 

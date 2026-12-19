@@ -109,14 +109,14 @@ async def import_legacy(database: SQLiteDatabase, path: Path) -> str | None:
 
 def _try_import(connection: sqlite3.Connection, write: Callable[[], object]) -> bool:
     """Reject one damaged unit without publishing part of a tree or its references."""
-    connection.execute("SAVEPOINT legacy_record")
+    connection.execute("SAVEPOINT legacy_record").close()
     try:
         write()
     except sqlite3.IntegrityError, UnicodeEncodeError:
-        connection.execute("ROLLBACK TO legacy_record")
-        connection.execute("RELEASE legacy_record")
+        connection.execute("ROLLBACK TO legacy_record").close()
+        connection.execute("RELEASE legacy_record").close()
         return False
-    connection.execute("RELEASE legacy_record")
+    connection.execute("RELEASE legacy_record").close()
     return True
 
 
@@ -172,7 +172,7 @@ def _import_legacy(database: SQLiteDatabase, path: Path) -> str | None:
                     data.skipped,
                     int(complete),
                 ),
-            )
+            ).close()
             return complete
 
         complete = database.execute(commit)

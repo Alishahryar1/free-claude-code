@@ -79,8 +79,10 @@ def _history() -> tuple[Path, list[Path]]:
             "chat_generation_segments",
             "chat_compactions",
         ):
-            connection.execute(f"CREATE TABLE {name} (saved TEXT)")
-            connection.execute(f"INSERT INTO {name} VALUES (?)", ("old private data",))
+            connection.execute(f"CREATE TABLE {name} (saved TEXT)").close()
+            connection.execute(
+                f"INSERT INTO {name} VALUES (?)", ("old private data",)
+            ).close()
     owned = [database]
     for suffix in ("-wal", "-shm", "-journal"):
         sidecar = directory / f"chat.db{suffix}"

@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import Page, Route, expect
 
 from e2e.layout import visible_bounds
+from e2e.navigation import assert_page_loaded
 from free_claude_code.harnesses import claude_integration, claude_onboarding
 from tests.wire_payload import (
     array_payload,
@@ -36,7 +37,7 @@ def test_connection_check_uses_disabled_loading_button(
         page.evaluate("window.integrationChecks = (window.integrationChecks || 0) + 1")
 
     page.route(f"**/admin/api/integrations/{integration}", hold_check)
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator(f"#{button_id}")
     for visit in range(2):
         if visit != 0:
@@ -55,7 +56,7 @@ def test_connection_check_uses_disabled_loading_button(
         expect(page.locator("#view-integrations .status-pill")).to_have_count(0)
         page.wait_for_function(
             "count => window.integrationChecks >= count", arg=visit + 1
-        )
+        ).dispose()
         assert len(pending) == 1
         pending.pop().fulfill(
             json={
@@ -74,7 +75,7 @@ def test_codex_connect_disconnect_and_modal_paths(
     page: Page, admin_base_url: str, tmp_path: Path, width: int
 ) -> None:
     page.set_viewport_size({"width": width, "height": 900})
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     expect(page.locator("#openClaudeIntegration")).to_be_enabled()
     expect(page.locator("#messageArea")).to_have_text("")
     cards = page.locator("#view-integrations > article")
@@ -146,7 +147,7 @@ def test_codex_connect_disconnect_and_modal_paths(
     )
     assert tomllib.loads(path.read_text())["model"] == "my-choice"
     assert "# Keep this" in path.read_text()
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(opener).to_have_text("Disconnect")
     opener.click()
     expect(page.locator("#confirmCodexIntegration")).to_have_text("Disconnect")
@@ -170,7 +171,7 @@ def test_modal_shows_files_for_the_selected_action(
     page: Page, admin_base_url: str, tmp_path: Path, width: int
 ) -> None:
     page.set_viewport_size({"width": width, "height": 900})
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     page.locator("#openClaudeIntegration").click()
     dialog = page.locator("#claudeIntegrationDialog")
     paths = dialog.locator("#claudeIntegrationFiles li")
@@ -193,7 +194,7 @@ def test_connect_disconnect_and_modal_dismissal(
     page: Page, admin_base_url: str, tmp_path: Path
 ) -> None:
     path = tmp_path / "vscode" / "settings.json"
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     card_button = page.locator("#openClaudeIntegration")
     dialog = page.locator("#claudeIntegrationDialog")
     action = page.locator("#confirmClaudeIntegration")
@@ -221,7 +222,7 @@ def test_connect_disconnect_and_modal_dismissal(
     state_path = tmp_path / ".claude.json"
     assert json.loads(state_path.read_text())["hasCompletedOnboarding"] is True
     expect(page.locator("#openClaudeOnboarding")).to_have_text("Completed")
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(card_button).to_have_text("Disconnect")
     card_button.click()
     expect(action).to_have_text("Disconnect")
@@ -250,10 +251,10 @@ def test_manual_setup_and_revisit_read_the_file(
         True,
     )
     claude_onboarding.complete(tmp_path / ".claude.json")
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
     (tmp_path / ".claude.json").unlink()
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(page.locator("#openClaudeIntegration")).to_have_text("Disconnect")
     page.locator("#openClaudeOnboarding").click()
     page.locator("#confirmClaudeOnboarding").click()
@@ -270,7 +271,7 @@ def test_invalid_settings_error_can_be_retried_and_does_not_break_admin(
     path = tmp_path / "vscode" / "settings.json"
     path.parent.mkdir()
     path.write_text("{invalid}")
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     expect(page.locator("#claudeIntegrationMessage")).to_contain_text("Check the JSON")
     expect(page.locator("#openClaudeIntegration")).to_have_text("Retry")
     expect(page.locator("#openClaudeIntegration")).to_have_attribute(
@@ -288,7 +289,7 @@ def test_invalid_settings_error_can_be_retried_and_does_not_break_admin(
 def test_save_pending_and_failure_stay_in_modal(
     page: Page, admin_base_url: str
 ) -> None:
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     page.locator("#openClaudeIntegration").click()
     requests = []
 
@@ -304,7 +305,7 @@ def test_save_pending_and_failure_stay_in_modal(
     action.click()
     expect(action).to_be_disabled()
     expect(action).to_have_text("Saving…")
-    page.wait_for_function("window.integrationSaveIntercepted === true")
+    page.wait_for_function("window.integrationSaveIntercepted === true").dispose()
     requests[0].fulfill(status=503, json={"detail": "Could not save settings."})
     expect(action).to_be_enabled()
     expect(page.locator("#claudeIntegrationDialog")).to_be_visible()
@@ -320,7 +321,7 @@ def test_codex_existing_setup_revisit_and_invalid_config_retry(
     assert page.request.post(
         f"{admin_base_url}/admin/api/integrations/codex/connect"
     ).ok
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     opener = page.locator("#openCodexIntegration")
     expect(opener).to_have_text("Disconnect")
     page.get_by_role("button", name="Providers", exact=True).click()
@@ -336,7 +337,7 @@ def test_codex_existing_setup_revisit_and_invalid_config_retry(
 def test_codex_save_pending_and_failure_stay_in_modal(
     page: Page, admin_base_url: str, tmp_path: Path
 ) -> None:
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     page.locator("#openCodexIntegration").click()
     action = page.locator("#confirmCodexIntegration")
 
@@ -390,7 +391,7 @@ def test_background_update_spinner_failure_retry_and_completion(
     page.route("**/admin/api/status", startup)
     page.route(f"**/admin/api/integrations/{integration}", status)
     page.route(f"**/admin/api/integrations/{integration}/refresh", retry)
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator(f"#open{prefix}Integration")
     confirm = page.locator(f"#confirm{prefix}Integration")
     message = page.locator(f"#{prefix.lower()}IntegrationMessage")
@@ -414,7 +415,7 @@ def test_background_update_spinner_failure_retry_and_completion(
     page.wait_for_function(
         "id => state.startup?.startup?.integrations[id]?.state === 'starting'",
         arg=integration,
-    )
+    ).dispose()
     progress.update(state="ready", changed=True)
     expect(button).to_have_text("Disconnect")
     expect(button).to_be_enabled()
@@ -455,10 +456,10 @@ def admin_client_files(request: pytest.FixtureRequest, tmp_path: Path) -> Path |
 def test_startup_updates_before_opening_integrations(
     admin_client_files: Path, admin_base_url: str, page: Page, tmp_path: Path
 ) -> None:
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     page.wait_for_function(
         "state.startup?.startup?.integrations['claude-vscode']?.state === 'ready'"
-    )
+    ).dispose()
     page.get_by_role("button", name="Integrations", exact=True).click()
     button = page.locator("#openClaudeIntegration")
     expect(button).to_have_text("Disconnect")
@@ -475,7 +476,7 @@ def test_startup_updates_before_opening_integrations(
     button.click()
     page.locator("#confirmClaudeIntegration").click()
     expect(button).to_have_text("Connect")
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(button).to_have_text("Connect")
     expect(page.locator("#claudeIntegrationMessage")).to_be_hidden()
 
@@ -485,7 +486,7 @@ def test_independent_onboarding_modal_and_completion(
 ) -> None:
     state = tmp_path / ".claude.json"
     settings = tmp_path / "vscode" / "settings.json"
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openClaudeOnboarding")
     dialog = page.locator("#claudeOnboardingDialog")
     expect(button).to_have_text("Complete onboarding")
@@ -529,7 +530,7 @@ def test_onboarding_status_uses_loading_and_completed_button(
         page.evaluate("window.onboardingStatusIntercepted = true")
 
     page.route("**/admin/api/integrations/claude-onboarding", hold)
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openClaudeOnboarding")
     expect(button).to_have_text("Loading…")
     expect(button).to_be_disabled()
@@ -541,7 +542,7 @@ def test_onboarding_status_uses_loading_and_completed_button(
         )
         == "integration-spinner"
     )
-    page.wait_for_function("window.onboardingStatusIntercepted === true")
+    page.wait_for_function("window.onboardingStatusIntercepted === true").dispose()
     pending.pop().fulfill(
         json={
             "completed": completed,
@@ -565,7 +566,7 @@ def test_onboarding_errors_retry_independently(
     ).ok
     state = tmp_path / ".claude.json"
     state.write_text('{"secret-state":invalid}')
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openClaudeOnboarding")
     expect(button).to_have_text("Retry")
     expect(page.locator("#claudeOnboardingMessage")).to_contain_text(".claude.json")
@@ -606,7 +607,7 @@ def test_failed_connect_updates_independent_onboarding_card(
         write(path, content)
 
     monkeypatch.setattr(claude_integration, "atomic_write_text", fail_settings)
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     expect(page.locator("#openClaudeOnboarding")).to_have_text("Complete onboarding")
     page.locator("#openClaudeIntegration").click()
     page.locator("#confirmClaudeIntegration").click()
@@ -638,7 +639,7 @@ def test_late_onboarding_status_cannot_undo_connect_result(
 
     endpoint = "**/admin/api/integrations/claude-onboarding"
     page.route(endpoint, hold_first)
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openClaudeOnboarding")
     expect(button).to_have_text("Loading…")
     page.locator("#openClaudeIntegration").click()
@@ -672,7 +673,7 @@ def test_connect_reconciles_after_pending_onboarding_save(
 
     endpoint = "**/admin/api/integrations/claude-onboarding/complete"
     page.route(endpoint, hold)
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openClaudeOnboarding")
     expect(button).to_have_text("Complete onboarding")
     button.click()

@@ -8,6 +8,7 @@ from playwright.sync_api import Error, Page, Request, expect
 
 from e2e.form_support import assert_autofill_opt_out
 from e2e.layout import visible_bounds
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, open_provider
 from free_claude_code.core.version import package_version
 
@@ -25,12 +26,12 @@ def test_admin_page_spacing_matches_visible_action_bar(
     page: Page, admin_base_url: str, width: int
 ) -> None:
     page.set_viewport_size({"width": width, "height": 720})
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
 
     def assert_spacing() -> None:
         page.wait_for_function("""() => !document.querySelector('.action-bar')
-          .getAnimations({subtree: true}).some(animation => animation.playState === 'running')""")
+          .getAnimations({subtree: true}).some(animation => animation.playState === 'running')""").dispose()
         # Wait for layout/ResizeObserver delivery, then inspect rendered geometry.
         page.evaluate(
             "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
@@ -92,7 +93,7 @@ def test_admin_page_spacing_matches_visible_action_bar(
 def test_settings_text_fields_opt_out_of_autofill(
     page: Page, admin_base_url: str
 ) -> None:
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     for title in ("Providers", "Model Config", "Messaging", "Integrations"):
         page.get_by_role("button", name=title, exact=True).click()
@@ -115,7 +116,7 @@ def test_settings_text_fields_opt_out_of_autofill(
 def test_selected_admin_tab_survives_refresh_and_browser_navigation(
     page: Page, admin_base_url: str
 ) -> None:
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     for title, path in (
         ("Model Config", "/admin/model_config"),
         ("Messaging", "/admin/messaging"),
@@ -124,7 +125,7 @@ def test_selected_admin_tab_survives_refresh_and_browser_navigation(
     ):
         page.get_by_role("button", name=title, exact=True).click()
         expect(page).to_have_url(f"{admin_base_url}{path}")
-        page.reload()
+        assert_page_loaded(page.reload())
         expect(page.locator("#pageTitle")).to_have_text(title)
         expect(page.get_by_role("button", name=title, exact=True)).to_have_attribute(
             "aria-current", "page"
@@ -148,7 +149,7 @@ def test_admin_removes_chat_drafts_and_preserves_other_storage(
       sessionStorage.setItem('fcc.chat.draftWithoutDot', 'keep unrelated key');
       sessionStorage.setItem('other-admin-state', 'keep admin state');
     })();""")
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
     assert page.evaluate("Object.fromEntries(Object.entries(sessionStorage))") == {
         **{f"fcc.code.{index}": f"keep code draft {index}" for index in range(16)},
@@ -183,7 +184,7 @@ def test_admin_storage_denial_keeps_admin_usable(
     page.add_init_script("""Object.defineProperty(window, 'sessionStorage', {
       get() { throw new DOMException('Storage is denied', 'SecurityError'); }
     });""")
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
     page.get_by_role("button", name="Code sessions", exact=True).click()
     expect(
@@ -208,7 +209,7 @@ def test_admin_loads_current_release_assets_before_rendering_dynamic_content(
 
     page.on("request", record_request)
     page.on("pageerror", record_page_error)
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
 
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
     expect(page.locator(".brand p")).to_have_text(

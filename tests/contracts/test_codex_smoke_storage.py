@@ -23,13 +23,17 @@ def test_child_review_smoke_reads_canonical_database_without_creating_files(
     database_path = home / FCC_DATABASE_FILENAME
     if database_exists:
         with closing(sqlite3.connect(database_path)) as connection, connection:
-            connection.execute("CREATE TABLE code_sessions(id, native_thread_id)")
-            connection.execute("INSERT INTO code_sessions VALUES ('session','parent')")
-            connection.execute("CREATE TABLE code_items(session_id,kind,raw)")
+            connection.execute(
+                "CREATE TABLE code_sessions(id, native_thread_id)"
+            ).close()
+            connection.execute(
+                "INSERT INTO code_sessions VALUES ('session','parent')"
+            ).close()
+            connection.execute("CREATE TABLE code_items(session_id,kind,raw)").close()
             connection.execute(
                 "INSERT INTO code_items VALUES ('session','subagent_auto_review',?)",
                 ('{"threadId":"child"}',),
-            )
+            ).close()
     (tmp_path / "codex-home").mkdir()
     (tmp_path / "child-marker.txt").write_text("smoke")
 

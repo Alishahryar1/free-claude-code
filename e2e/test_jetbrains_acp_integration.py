@@ -5,6 +5,7 @@ from collections.abc import Sequence
 import pytest
 from playwright.sync_api import Page, expect
 
+from e2e.navigation import assert_page_loaded
 from free_claude_code.harnesses import jetbrains_acp_integration as jb
 from tests.harnesses.test_jetbrains_acp_integration import install
 
@@ -12,7 +13,7 @@ from tests.harnesses.test_jetbrains_acp_integration import install
 def test_connect_retry_disconnect_and_modal_dismissal(
     page: Page, admin_base_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     opener = page.locator("#openJetBrainsIntegration")
     dialog = page.locator("#jetBrainsIntegrationDialog")
     action = page.locator("#confirmJetBrainsIntegration")
@@ -55,14 +56,14 @@ def test_connect_retry_disconnect_and_modal_dismissal(
     assert (
         "Claude Code (FCC)" in json.loads(jb.config_path().read_text())["agent_servers"]
     )
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(opener).to_have_text("Disconnect")
     expect(opener).to_have_css("color", "rgb(239, 68, 68)")
     jb.registry_path().unlink()
     assert page.request.post(
         f"{admin_base_url}/admin/api/integrations/jetbrains-acp/refresh"
     ).ok
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(page.locator("#jetBrainsIntegrationMessage")).to_be_visible()
     expect(opener).to_have_text("Disconnect")
     expect(opener).to_be_enabled()
@@ -76,7 +77,7 @@ def test_unreadable_config_can_be_retried(page: Page, admin_base_url: str) -> No
     path = jb.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{")
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     opener = page.locator("#openJetBrainsIntegration")
     expect(opener).to_have_text("Retry")
     expect(page.locator("#jetBrainsIntegrationMessage")).to_be_visible()

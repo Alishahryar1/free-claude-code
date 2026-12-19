@@ -5,6 +5,8 @@ from typing import cast
 import pytest
 from playwright.sync_api import Page, Route, expect
 
+from e2e.form_support import select_value
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import close_provider, fallbacks, open_models, open_provider
 from free_claude_code.core.json_types import load_json_value
 from tests.wire_payload import (
@@ -65,16 +67,16 @@ def test_model_routing_saves_independent_model_and_effort_choices(
     page: Page, admin_base_url: str
 ) -> None:
     open_models(page, admin_base_url)
-    page.locator("#field-REASONING_POLICY").select_option("medium")
+    select_value(page.locator("#field-REASONING_POLICY"), "medium")
     opus = page.get_by_role("group", name="Opus model and effort", exact=True)
     expect(opus.locator("#field-MODEL_OPUS")).to_have_value("None")
-    opus.locator("#field-REASONING_OPUS").select_option("high")
+    select_value(opus.locator("#field-REASONING_OPUS"), "high")
     sonnet = page.get_by_role("group", name="Sonnet model and effort", exact=True)
     sonnet.locator("#field-MODEL_SONNET").fill("open_router/vendor/model-b")
-    sonnet.locator("#field-REASONING_SONNET").select_option("low")
+    select_value(sonnet.locator("#field-REASONING_SONNET"), "low")
     fallback = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     fallback.locator("#field-MODEL_FALLBACKS-add").fill("open_router/vendor/model-a")
-    fallback.get_by_label("Fallback reasoning effort", exact=True).select_option("off")
+    select_value(fallback.get_by_label("Fallback reasoning effort", exact=True), "off")
     fallback.get_by_role("button", name="Add fallback", exact=True).click()
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
@@ -90,7 +92,7 @@ def test_model_routing_saves_independent_model_and_effort_choices(
         {"model": "open_router/vendor/model-a", "reasoning": "off", "api_key_number": 1}
     ]
     expect(page.locator("#dirtyState")).to_have_text("No changes")
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(page.locator("#messageArea")).to_have_text("")
     expect(page.locator("#field-REASONING_POLICY")).to_have_value("medium")
     expect(opus.locator("#field-MODEL_OPUS")).to_have_value("None")
@@ -151,7 +153,7 @@ def test_fallback_editor_adds_filters_reorders_and_removes_models(
     add_input.press("ArrowDown")
     add_input.press("Enter")
     expect(add_input).to_have_value("open_router/vendor/model-b")
-    add_effort.select_option("low")
+    select_value(add_effort, "low")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
     expect(add_effort).to_have_value("inherit")
     expect(add_input).to_have_value("")
@@ -217,7 +219,7 @@ def test_fallback_editor_rejects_blank_and_duplicate_rows(
         "Enter a full provider/model fallback."
     )
     add_input.fill("groq/custom-model")
-    editor.get_by_label("Fallback reasoning effort", exact=True).select_option("high")
+    select_value(editor.get_by_label("Fallback reasoning effort", exact=True), "high")
     add_button.click()
     add_input.fill("groq/custom-model")
     add_button.click()
@@ -291,7 +293,7 @@ def test_fallback_editor_pairs_match_existing_controls_and_save_effort(
 
     # A fallback can match Default today, even with a different effort.
     model.fill("open_router/e2e-default")
-    effort.select_option("off")
+    select_value(effort, "off")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
     row_model = editor.get_by_role("combobox", name="Fallback model 1", exact=True)
     row_model.fill("model-b")
@@ -306,12 +308,12 @@ def test_fallback_editor_pairs_match_existing_controls_and_save_effort(
     assert abs(row_model_box["width"] - model_box["width"]) <= 1
     assert abs(row_effort_box["width"] - effort_box["width"]) <= 1
     assert row_model.evaluate(style) == model.evaluate(style)
-    row_effort.select_option("max")
+    select_value(row_effort, "max")
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
     expect(page.locator("#dirtyState")).to_have_text("No changes")
-    page.reload()
+    assert_page_loaded(page.reload())
     page.get_by_role("button", name="Model Config", exact=True).click()
     expect(
         editor.get_by_label(
@@ -338,8 +340,9 @@ def test_fallback_drag_and_keyboard_reordering_save_model_effort_pairs(
     ]
     for entry in entries:
         editor.locator("#field-MODEL_FALLBACKS-add").fill(cast(str, entry["model"]))
-        editor.get_by_label("Fallback reasoning effort", exact=True).select_option(
-            cast(str, entry["reasoning"])
+        select_value(
+            editor.get_by_label("Fallback reasoning effort", exact=True),
+            cast(str, entry["reasoning"]),
         )
         editor.get_by_role("button", name="Add fallback", exact=True).click()
     rows = editor.locator(".model-list-row")
@@ -361,7 +364,7 @@ def test_fallback_drag_and_keyboard_reordering_save_model_effort_pairs(
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(page.locator("#messageArea")).to_have_text("")
     assert fallbacks(editor) == [entries[1], entries[2], entries[3], entries[0]]
     expect(
@@ -512,7 +515,7 @@ def test_editable_fallbacks_keep_focus_and_live_model_suggestions(
     page: Page, admin_base_url: str
 ) -> None:
     open_models(page, admin_base_url)
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
+    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     editor = page.locator('.field[data-key="MODEL_FALLBACKS"]')
     editor.locator("#field-MODEL_FALLBACKS-add").fill("groq/custom")
     editor.get_by_role("button", name="Add fallback", exact=True).click()
@@ -523,9 +526,12 @@ def test_editable_fallbacks_keep_focus_and_live_model_suggestions(
         {"model": "open_router/new-model", "reasoning": "inherit", "api_key_number": 1}
     ]
     for effort in ("low", "high", "client"):
-        editor.get_by_label(
-            "Reasoning effort for open_router/new-model", exact=True
-        ).select_option(effort)
+        select_value(
+            editor.get_by_label(
+                "Reasoning effort for open_router/new-model", exact=True
+            ),
+            effort,
+        )
     model.fill("new-model")
     page.route(
         "**/admin/api/models",
@@ -587,7 +593,7 @@ def test_model_suggestions_keep_server_order_after_provider_check_and_late_respo
         lambda route: route.fulfill(json={"models": models, "failed_providers": []}),
     )
     open_models(page, admin_base_url)
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
+    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     field = page.locator('.field[data-key="MODEL_SONNET"]')
     field.locator("input").fill("")
     expect(field.get_by_role("option")).to_have_text(["None", *models])
@@ -613,7 +619,7 @@ def test_model_suggestions_keep_server_order_after_provider_check_and_late_respo
     optional.locator("input").fill("")
     expect(optional.get_by_role("option")).to_have_text(["None", *models])
 
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
+    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     page.unroute("**/admin/api/models")
     pending = []
 
@@ -625,7 +631,7 @@ def test_model_suggestions_keep_server_order_after_provider_check_and_late_respo
     for _ in range(2):
         with page.expect_request("**/admin/api/models"):
             page.evaluate("void hydrateModelOptions()")
-    page.wait_for_function("window.heldCatalogLoads === 2")
+    page.wait_for_function("window.heldCatalogLoads === 2").dispose()
     with page.expect_response("**/admin/api/models"):
         pending[1].fulfill(json={"models": models, "failed_providers": []})
     with page.expect_response("**/admin/api/models") as stale:

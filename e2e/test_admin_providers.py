@@ -3,6 +3,7 @@
 import pytest
 from playwright.sync_api import ConsoleMessage, Page, Route, ViewportSize, expect
 
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, close_provider, open_provider
 from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import object_payload, response_object, response_payload
@@ -37,7 +38,7 @@ def _open_admin(
 ) -> None:
     page.set_viewport_size(viewport)
     page.emulate_media(reduced_motion="reduce")
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
 
 
@@ -162,7 +163,7 @@ def test_delayed_startup_status_does_not_replace_a_manual_provider_check(
     page: Page, admin_base_url: str, manual_result: str
 ) -> None:
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
+    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
     snapshot = response_payload(page.request.get(f"{admin_base_url}/admin/api/status"))
     startup: list[Route] = []
     manual: list[Route] = []
@@ -182,10 +183,10 @@ def test_delayed_startup_status_does_not_replace_a_manual_provider_check(
     page.route("**/admin/api/status", hold_first_status)
     page.route("**/admin/api/providers/open_router/test", hold_manual)
     page.evaluate("void refreshStartup()")
-    page.wait_for_function("window.startupRequests >= 1")
+    page.wait_for_function("window.startupRequests >= 1").dispose()
     dialog = open_provider(page, "open_router")
     dialog.get_by_role("button", name="Refresh models", exact=True).click()
-    page.wait_for_function("window.manualRequests >= 1")
+    page.wait_for_function("window.manualRequests >= 1").dispose()
     expected = "Checking..."
     if manual_result != "pending":
         manual.pop().fulfill(
@@ -205,7 +206,7 @@ def test_delayed_startup_status_does_not_replace_a_manual_provider_check(
     with page.expect_response("**/admin/api/status") as response:
         startup[0].fulfill(json=snapshot)
     response.value.finished()
-    page.wait_for_function("!state.startupRequest")
+    page.wait_for_function("!state.startupRequest").dispose()
     expect(result).to_have_text(expected)
     expect(dialog.locator("#providerDialogCheck")).to_have_text(expected)
     if manual_result == "pending":
@@ -238,7 +239,9 @@ def test_local_model_discovery_takes_precedence_over_reachability(
         lambda route: availability.append(route),
     )
     _open_admin(page, admin_base_url, {"width": 1280, "height": 720})
-    page.wait_for_function("!!state.startupRequest && !!state.localStatusRequest")
+    page.wait_for_function(
+        "!!state.startupRequest && !!state.localStatusRequest"
+    ).dispose()
     snapshot = response_object(page.request.get(f"{admin_base_url}/admin/api/status"))
     object_payload(object_payload(snapshot["startup"])["providers"])["lmstudio"] = (
         discovery
@@ -272,7 +275,7 @@ def test_local_model_discovery_takes_precedence_over_reachability(
     expect(result).to_have_text(primary)
     if not availability_first:
         availability.pop().fulfill(json=probe)
-        page.wait_for_function("!state.localStatusRequest")
+        page.wait_for_function("!state.localStatusRequest").dispose()
     expect(result).to_have_text(primary)
     expect(detail).to_have_text(diagnostic)
     expect(detail).to_have_class(
@@ -355,7 +358,7 @@ def test_admin_loading_finishes_before_local_availability_checks(
     expect(page.locator("#dirtyState")).to_have_text("No changes")
     expect(page.locator("#saveProvider")).to_be_enabled()
 
-    page.wait_for_function("window.localChecks === 3")
+    page.wait_for_function("window.localChecks === 3").dispose()
     for route in pending:
         payload = response_object(route.fetch())
         if payload["provider_id"] == "llamacpp":
@@ -392,7 +395,7 @@ def test_local_availability_failure_does_not_fail_admin_loading(
         lambda route: pending.append(route),
     )
     with page.expect_request("**/admin/api/providers/lmstudio/local-status"):
-        page.goto(f"{admin_base_url}/admin")
+        assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     open_provider(page, "nvidia_nim")
     expect(api_key_input(page, "NVIDIA_NIM_API_KEY")).to_be_editable()
     close_provider(page)

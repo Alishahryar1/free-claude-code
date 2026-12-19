@@ -3,6 +3,7 @@ from typing import Protocol
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
 
+from e2e.navigation import assert_page_loaded
 from free_claude_code.core.json_types import is_list_or_tuple
 from tests.wire_payload import object_payload, response_object
 
@@ -63,7 +64,7 @@ def notice(page: Page, admin_base_url: str, request: pytest.FixtureRequest) -> N
 
     page.route("**/admin/api/status", startup)
     page.route(f"**/admin/api/integrations/{integration}", status)
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator(f"#{button_id}")
     message = page.locator(f"#{message_id}")
     # Initial page readiness can exceed five seconds on shared Windows runners.
@@ -80,7 +81,7 @@ def notice(page: Page, admin_base_url: str, request: pytest.FixtureRequest) -> N
         page.wait_for_function(
             "([id, phase, changed, instance]) => state.startup?.instance_id === instance && state.startup.startup.integrations[id].state === phase && state.startup.startup.integrations[id].changed === changed",
             arg=[integration, phase, changed, instance],
-        )
+        ).dispose()
 
     return integration, button, message, observe
 
@@ -103,7 +104,7 @@ def test_notices_require_a_live_changed_completion(page: Page, notice: Notice) -
     expect(message).to_be_hidden()
     observe("ready", changed=True)
     expect(message).to_be_hidden()
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(button).to_be_enabled()
     expect(message).to_be_hidden()
     observe("starting")
@@ -124,7 +125,9 @@ def test_settled_poll_after_mutation_preserves_next_action(
 ) -> None:
     integration, button, message, observe = notice
     observe("ready")
-    page.wait_for_function("!state.startupRequest && state.startupTimer === null")
+    page.wait_for_function(
+        "!state.startupRequest && state.startupTimer === null"
+    ).dispose()
     unexpected_reads = []
 
     def fail_status(route: Route) -> None:
@@ -204,7 +207,7 @@ def test_busy_status_recovery_preserves_notice_without_replaying_it(
     page.get_by_role("button", name="Providers", exact=True).click()
     with page.expect_request(f"**/admin/api/integrations/{integration}"):
         page.get_by_role("button", name="Integrations", exact=True).click()
-    page.wait_for_function("window.integrationStatusIntercepted === true")
+    page.wait_for_function("window.integrationStatusIntercepted === true").dispose()
     observe("ready", changed=True)
     expect(message).to_be_visible()
     if revisit_while_busy:
@@ -274,7 +277,9 @@ def test_missed_transition_during_status_read_is_reconciled(
     with page.expect_request(pattern):
         page.get_by_role("button", name="Integrations", exact=True).click()
     expect(button).to_be_disabled()
-    page.wait_for_function("!state.startupRequest && state.startupTimer === null")
+    page.wait_for_function(
+        "!state.startupRequest && state.startupTimer === null"
+    ).dispose()
     observe("failed")
     assert len(pending) == 1
     page.unroute(pattern, hold_status)

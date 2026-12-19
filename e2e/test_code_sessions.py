@@ -7,8 +7,9 @@ import pytest
 from playwright.sync_api import BrowserContext, Locator, Page, Route, expect
 
 from e2e.code_support import CodeControl
-from e2e.form_support import assert_autofill_opt_out
+from e2e.form_support import assert_autofill_opt_out, select_value
 from e2e.layout import visible_bounds
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, open_provider
 from free_claude_code.application.code_sessions.models import (
     HarnessEvent,
@@ -160,7 +161,7 @@ def test_context_usage_is_live_persistent_and_uses_only_raw_provider_capacity(
     assert usage_box["x"] + usage_box["width"] <= stop_box["x"]
     assert stop_box["x"] + stop_box["width"] <= width
 
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(usage).to_have_text("12.4K / 100K (12%)")
     code_control.run(connection.context_usage("turn-1", 104_000))
     expect(usage).to_have_text("104K / 100K (104%)")
@@ -209,7 +210,9 @@ def test_delayed_settings_response_cannot_replace_newer_context_usage(
     title = page.get_by_role("textbox", name="Code title", exact=True)
     title.fill("Renamed while usage changes")
     title.press("Tab")
-    page.wait_for_function("() => typeof window.releaseCodeSettings === 'function'")
+    page.wait_for_function(
+        "() => typeof window.releaseCodeSettings === 'function'"
+    ).dispose()
 
     code_control.run(connection.context_usage("turn-1", 20_000))
     expect(usage).to_have_text("20K / 100K (20%)")
@@ -238,9 +241,9 @@ def test_header_provider_draft_and_mode_sync(
     expect(page.locator("#codeMode")).to_have_value("config")
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         page.locator("#codeComposer").fill("Keep this draft")
-        page.locator("#codeProvider").select_option("other")
+        select_value(page.locator("#codeProvider"), "other")
         expect(page.locator("#codeModel")).to_have_value("")
         expect(page.locator("#codeSend")).to_be_disabled()
         expect(second.locator("#codeProvider")).to_have_value("provider")
@@ -248,9 +251,9 @@ def test_header_provider_draft_and_mode_sync(
         page.get_by_role("option", name="vendor/model", exact=True).click()
         expect(second.locator("#codeProvider")).to_have_value("other")
         expect(second.locator("#codeModel")).to_have_value("vendor/model")
-        page.locator("#codeMode").select_option("auto_review")
+        select_value(page.locator("#codeMode"), "auto_review")
         expect(second.locator("#codeMode")).to_have_value("auto_review")
-        page.reload()
+        assert_page_loaded(page.reload())
         expect(page.locator("#codeMode")).to_have_value("auto_review")
         expect(page.locator("#codeComposer")).to_have_value("Keep this draft")
         send(page, "Use the selected mode")
@@ -277,14 +280,14 @@ def test_unfinished_provider_selection_is_discarded_without_losing_message(
     url = create_session(page, admin_base_url, tmp_path)
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         page.locator("#codeComposer").fill("Keep me")
-        page.locator("#codeProvider").select_option("other")
+        select_value(page.locator("#codeProvider"), "other")
         expect(page.locator("#codeSend")).to_be_disabled()
         if reset == "refresh":
-            page.reload()
+            assert_page_loaded(page.reload())
         else:
-            second.locator("#codeMode").select_option("ask")
+            select_value(second.locator("#codeMode"), "ask")
         expect(page.locator("#codeProvider")).to_have_value("provider")
         expect(page.locator("#codeModel")).to_have_value("model")
         expect(page.locator("#codeSend")).to_be_enabled()
@@ -304,10 +307,10 @@ def test_provider_change_in_another_tab_closes_old_model_options(
     url = create_session(page, admin_base_url, tmp_path)
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         page.locator("#codeModel").fill("mod")
         expect(page.get_by_role("option", name="model", exact=True)).to_be_visible()
-        second.locator("#codeProvider").select_option("other")
+        select_value(second.locator("#codeProvider"), "other")
         second.locator("#codeModel").fill("model")
         second.get_by_role("option", name="model", exact=True).click()
         expect(page.locator("#codeProvider")).to_have_value("other")
@@ -331,7 +334,7 @@ def test_failed_mode_patch_restores_saved_controls_and_keeps_draft(
         ),
     )
     page.locator("#codeComposer").fill("Keep this message")
-    page.locator("#codeMode").select_option("full_access")
+    select_value(page.locator("#codeMode"), "full_access")
     expect(page.locator("#codeNotice")).to_contain_text("Settings changed")
     expect(page.locator("#codeMode")).to_have_value("config")
     expect(page.locator("#codeMode")).to_be_enabled()
@@ -370,7 +373,7 @@ def test_review_updates_inline_and_unfinished_review_settles_after_restart_view(
 
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         code_control.run(notify("item/autoApprovalReview/started", payload))
         review = page.locator('[data-kind="auto_review"]')
         expect(review.locator("summary")).to_have_text("Auto-review: Reviewing")
@@ -400,7 +403,7 @@ def test_review_updates_inline_and_unfinished_review_settles_after_restart_view(
         expect(page.locator('[data-kind="auto_review"] summary')).to_have_text(
             ["Auto-review: Approved", "Auto-review: Result unavailable"]
         )
-        page.reload()
+        assert_page_loaded(page.reload())
         expect(page.locator('[data-kind="auto_review"] summary')).to_have_text(
             ["Auto-review: Approved", "Auto-review: Result unavailable"]
         )
@@ -422,7 +425,7 @@ def test_child_review_outlives_parent_and_updates_in_place_in_both_tabs(
     code_control.run(packets.spawn())
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         code_control.run(packets.review())
         review = page.locator('[data-kind="subagent_auto_review"]')
         expect(review.locator("summary")).to_have_text(
@@ -431,7 +434,7 @@ def test_child_review_outlives_parent_and_updates_in_place_in_both_tabs(
         identity = review.get_attribute("data-id")
         review.locator("summary").click()
         code_control.run(connection.finish("turn-1"))
-        second.reload()
+        assert_page_loaded(second.reload())
         expect(
             second.locator('[data-kind="subagent_auto_review"] summary')
         ).to_have_text("Sub-agent Auto-review: Reviewing")
@@ -469,7 +472,7 @@ def test_child_review_outlives_parent_and_updates_in_place_in_both_tabs(
         expect(
             second.locator('[data-kind="subagent_auto_review"] summary')
         ).to_have_text(expected)
-        page.reload()
+        assert_page_loaded(page.reload())
         expect(page.locator('[data-kind="subagent_auto_review"] summary')).to_have_text(
             expected
         )
@@ -514,10 +517,10 @@ def test_pending_child_review_outside_page_survives_refresh_in_both_tabs(
             connection.text("turn-2", str(index), f"Output {index}", complete=True)
         )
     code_control.run(connection.finish("turn-2"))
-    page.reload()
+    assert_page_loaded(page.reload())
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         for tab in (page, second):
             expect(
                 tab.locator('[data-kind="subagent_auto_review"] summary')
@@ -538,7 +541,7 @@ def test_pending_child_review_outside_page_survives_refresh_in_both_tabs(
             page.wait_for_function(
                 "path => window.codeReadHolds.some(held => held.path === path)",
                 arg=endpoint,
-            )
+            ).dispose()
         code_control.run(packets.review(status=status))
         if delivery == "reconnect":
             page.evaluate(
@@ -594,10 +597,10 @@ def test_reobserved_child_review_outside_page_appears_without_refresh(
             replacement.text("turn-2", str(index), f"Output {index}", complete=True)
         )
     code_control.run(replacement.finish("turn-2"))
-    page.reload()
+    assert_page_loaded(page.reload())
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         for tab in (page, second):
             expect(tab.locator("#codeOlder")).to_be_visible()
             expect(tab.locator('[data-kind="subagent_auto_review"]')).to_have_count(0)
@@ -651,7 +654,7 @@ def test_child_review_liveness_ignores_an_older_detail_snapshot(
 
 
 def create_session(page: Page, base_url: str, directory: Path) -> str:
-    page.goto(f"{base_url}/admin/code")
+    assert_page_loaded(page.goto(f"{base_url}/admin/code"))
     page.get_by_role("button", name="New code session", exact=True).click()
     page.get_by_role("textbox", name="Folder", exact=True).fill(str(directory))
     expect(page.get_by_role("combobox", name="Harness", exact=True)).to_have_value(
@@ -670,7 +673,7 @@ def send(page: Page, text: str) -> None:
 
 
 def open_creation(page: Page, base_url: str) -> Locator:
-    page.goto(f"{base_url}/admin/code")
+    assert_page_loaded(page.goto(f"{base_url}/admin/code"))
     page.get_by_role("button", name="New code session", exact=True).click()
     return page.get_by_role("dialog", name="New code session", exact=True)
 
@@ -685,12 +688,12 @@ def test_settings_apply_preserves_open_creation_and_picker(
         page.evaluate("window.applyRequestIntercepted = true")
 
     page.route("**/admin/api/config/apply", capture_apply)
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.locator("#field-PORT").fill("8081")
     page.get_by_role("button", name="Apply", exact=True).click()
     expect(page.locator("#messageArea")).to_have_text("Applying…")
-    page.wait_for_function("window.applyRequestIntercepted === true")
+    page.wait_for_function("window.applyRequestIntercepted === true").dispose()
     assert len(pending) == 1
     page.get_by_role("button", name="Code sessions", exact=True).click()
     page.get_by_role("button", name="New code session", exact=True).click()
@@ -909,7 +912,7 @@ def test_dismissing_creation_closes_native_picker(
     elif leave == "escape":
         page.keyboard.press("Escape")
     elif leave == "refresh":
-        page.reload()
+        assert_page_loaded(page.reload())
     elif leave == "view":
         page.evaluate(
             "history.pushState({}, '', '/admin'); window.dispatchEvent(new PopStateEvent('popstate'))"
@@ -939,7 +942,7 @@ def test_closed_form_ignores_a_late_picker_response(
     form.get_by_role("button", name="Browse…", exact=True).click()
     call = code_control.run(code_control.folder_picker.calls.get())
     code_control.run(code_control.folder_picker.finish(call, str(tmp_path)))
-    page.wait_for_function("window.pickerCaptured === true")
+    page.wait_for_function("window.pickerCaptured === true").dispose()
     form.get_by_role("button", name="Cancel", exact=True).click()
     page.get_by_role("button", name="New code session", exact=True).click()
     folder = page.get_by_role("textbox", name="Folder", exact=True)
@@ -960,7 +963,7 @@ def test_existing_session_keeps_streaming_while_folder_picker_is_open(
     connection = code_control.connection()
     observer = context.new_page()
     try:
-        observer.goto(url)
+        assert_page_loaded(observer.goto(url))
         form = open_creation(page, admin_base_url)
         form.get_by_role("button", name="Browse…", exact=True).click()
         call = code_control.run(code_control.folder_picker.calls.get())
@@ -1121,7 +1124,7 @@ def test_thinking_respects_prompts_refresh_navigation_and_stop(
     notice = page.locator('.code-item[data-kind="notice"] .code-prose')
     expect(notice).to_have_text("Retrying… Upstream paused")
     expect(page.locator("#codeActivity")).to_be_hidden()
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(notice).to_have_text("Retrying… Upstream paused")
     expect(page.locator(".code-prompt-state")).to_have_text("Resolved")
     page.clock.run_for(500)
@@ -1206,7 +1209,7 @@ def test_deletion_error_stays_beside_delete_and_survives_refresh(
     page.get_by_role("button", name="Delete session", exact=True).click()
     error = page.locator("#codeDeletionError")
     expect(error).to_contain_text("You can retry deletion")
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(error).to_contain_text("You can retry deletion")
     expect(page.locator("#codeDelete")).to_have_attribute(
         "aria-describedby", "codeDeletionError"
@@ -1246,7 +1249,7 @@ def test_code_streams_survive_refresh_and_all_viewers_leaving(
     expect(page.get_by_role("button", name="Edit message", exact=True)).to_have_count(0)
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         expect(second.get_by_text("First finding", exact=True)).to_be_visible()
         page.goto("about:blank")
         second.close()
@@ -1254,11 +1257,11 @@ def test_code_streams_survive_refresh_and_all_viewers_leaving(
             connection.text("turn-1", "reply", "Final finding", complete=True)
         )
         code_control.run(connection.finish("turn-1"))
-        page.goto(url)
+        assert_page_loaded(page.goto(url))
         expect(page.get_by_text("Final finding", exact=True)).to_be_visible()
         page.get_by_role("textbox", name="Message", exact=True).fill("Follow up")
         expect(page.get_by_role("button", name="Send", exact=True)).to_be_enabled()
-        page.reload()
+        assert_page_loaded(page.reload())
         expect(page.get_by_text("Final finding", exact=True)).to_be_visible()
         assert len(connection.inputs) == 1
     finally:
@@ -1282,7 +1285,7 @@ def test_prompt_claim_syncs_tabs_and_stop_keeps_output(
     code_control.run(connection.prompt(0))
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         expect(second.get_by_role("button", name="Allow", exact=True)).to_be_enabled()
         page.get_by_role("button", name="Allow", exact=True).click()
         expect(second.get_by_role("button", name="Allow", exact=True)).to_be_disabled()
@@ -1330,8 +1333,8 @@ def test_old_detail_cannot_replace_streamed_output(
         return result;
       };
     })();""")
-    page.goto(url)
-    page.wait_for_function("window.detailCaptured === true")
+    assert_page_loaded(page.goto(url))
+    page.wait_for_function("window.detailCaptured === true").dispose()
     code_control.run(connection.text("turn-1", "reply", "Newest output", complete=True))
     code_control.run(connection.resolve(0))
     code_control.run(connection.finish("turn-1"))
@@ -1356,7 +1359,7 @@ def test_competing_tabs_keep_the_rejected_draft(
     url = create_session(page, admin_base_url, tmp_path)
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         first_input = page.get_by_role("textbox", name="Message", exact=True)
         other_input = second.get_by_role("textbox", name="Message", exact=True)
         first_input.fill("First tab")
@@ -1369,7 +1372,7 @@ def test_competing_tabs_keep_the_rejected_draft(
         expect(second.get_by_role("button", name="Stop", exact=True)).to_be_visible()
         expect(first_input).to_have_value("")
         expect(other_input).to_have_value("Second tab draft")
-        second.reload()
+        assert_page_loaded(second.reload())
         expect(second.get_by_role("textbox", name="Message", exact=True)).to_have_value(
             "Second tab draft"
         )
@@ -1401,13 +1404,13 @@ def test_lost_send_response_keeps_later_typing_and_does_not_replay(
       };
     }""")
     send(page, "Run once")
-    page.wait_for_function("window.sendCaptured === true")
+    page.wait_for_function("window.sendCaptured === true").dispose()
     draft = page.get_by_role("textbox", name="Message", exact=True)
     draft.fill("Keep my next message")
     page.evaluate("window.loseSend()")
     connection = code_control.connection()
     code_control.run(connection.finish("turn-1"))
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(page.get_by_role("textbox", name="Message", exact=True)).to_have_value(
         "Keep my next message"
     )
@@ -1427,7 +1430,7 @@ def test_rename_and_delete_sync_library_without_touching_project(
     project.write_text("unchanged")
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         page.get_by_role("textbox", name="Code title", exact=True).fill("My project")
         page.get_by_role("textbox", name="Code title", exact=True).press("Enter")
         expect(
@@ -1491,7 +1494,7 @@ def test_answered_question_keeps_its_place_across_turns_tabs_and_refresh(
     code_control.run(ask())
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         expect(second.get_by_text("Which task?", exact=True)).to_be_visible()
         page.get_by_role("radio").check()
         page.get_by_role("button", name="Submit answers", exact=True).click()
@@ -1520,7 +1523,7 @@ def test_answered_question_keeps_its_place_across_turns_tabs_and_refresh(
                 "#codeTranscript .code-prose, #codeTranscript .code-prompt legend"
             )
             expect(entries).to_have_text(expected)
-            tab.reload()
+            assert_page_loaded(tab.reload())
             expect(entries).to_have_text(expected)
             expect(tab.locator(".code-prompt-state")).to_have_text("Resolved")
         assert connection.answers == [(7, {"answers": {"task": ["Search"]}})]
@@ -1642,7 +1645,7 @@ def hold_deleted_detail(page: Page, code_control: CodeControl, session_id: str) 
     page.wait_for_function(
         "path => window.codeReadHolds.some(held => held.path === path && held.status === 404)",
         arg=endpoint,
-    )
+    ).dispose()
 
 
 @pytest.mark.parametrize("source", ["event", "detail404"])
@@ -1668,7 +1671,9 @@ def test_hidden_code_removal_preserves_providers_and_deleted_history(
     history_length: int = page.evaluate("history.length")
     if source == "event":
         delete_from_other_client(code_control, session_id)
-        page.wait_for_function("id => window.lastCodeDeleted === id", arg=session_id)
+        page.wait_for_function(
+            "id => window.lastCodeDeleted === id", arg=session_id
+        ).dispose()
     else:
         page.evaluate("window.releaseCodeReads()")
         expect(page.locator("#codeLibrary")).to_have_count(1)
@@ -1719,7 +1724,9 @@ def test_visible_code_removal_replaces_history(
     history_length: int = page.evaluate("history.length")
     if source == "event":
         delete_from_other_client(code_control, session_id)
-        page.wait_for_function("id => window.lastCodeDeleted === id", arg=session_id)
+        page.wait_for_function(
+            "id => window.lastCodeDeleted === id", arg=session_id
+        ).dispose()
     else:
         page.evaluate("window.releaseCodeReads()")
     expect(page).to_have_url(f"{admin_base_url}/admin/code")
@@ -1765,7 +1772,9 @@ def test_code_removal_does_not_redirect_another_code_session(
     history_length: int = page.evaluate("history.length")
     if source == "event":
         delete_from_other_client(code_control, session_id)
-        page.wait_for_function("id => window.lastCodeDeleted === id", arg=session_id)
+        page.wait_for_function(
+            "id => window.lastCodeDeleted === id", arg=session_id
+        ).dispose()
     else:
         page.evaluate("window.releaseCodeReads()")
     expect(page.locator("#codeSend")).to_be_enabled()
@@ -1777,7 +1786,7 @@ def test_code_removal_does_not_redirect_another_code_session(
         7,
     ]
     assert page.evaluate("history.length") == history_length
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(page).to_have_url(other_url)
     expect(composer).to_have_value("Keep B's draft")
 
@@ -1866,9 +1875,9 @@ def test_effort_options_persist_and_reach_the_harness(
             response.request.method == "PATCH" and "/api/code/sessions/" in response.url
         )
     ) as changed:
-        effort.select_option(choice)
+        select_value(effort, choice)
     assert changed.value.json()["reasoning_effort"] == choice
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(effort).to_have_value(choice)
     send(page, "Use this effort")
     assert code_control.connection().efforts == [choice]
@@ -1888,7 +1897,7 @@ def test_off_clears_effort_when_reasoning_becomes_unavailable(
             response.request.method == "PATCH" and "/api/code/sessions/" in response.url
         )
     ) as changed:
-        effort.select_option("high")
+        select_value(effort, "high")
     assert changed.value.json()["reasoning_effort"] == "high"
     expect(effort).to_be_enabled()
     page.locator("#codeComposer").fill("Preserve this draft")
@@ -1917,17 +1926,17 @@ def test_off_clears_effort_when_reasoning_becomes_unavailable(
             response.request.method == "PATCH" and "/api/code/sessions/" in response.url
         )
     ) as reset:
-        effort.select_option("off")
+        select_value(effort, "off")
     assert reset.value.json()["reasoning_effort"] == "off"
     assert len(patches) == 1 and object_payload(patches[0])["reasoning_effort"] == "off"
     expect(page.locator("#codeSelectionError")).to_be_hidden()
     expect(page.locator("#codeSend")).to_be_enabled()
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(effort).to_have_value("off")
     expect(page.locator("#codeComposer")).to_have_value("Preserve this draft")
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         expect(second.locator("#codeReasoning")).to_have_value("off")
         expect(second.locator("#codeModel")).to_have_value("model")
         page.locator("#codeSend").click()
@@ -1973,7 +1982,7 @@ def test_library_reconnect_retires_missed_completion_and_loads_real_outcome(
     card.click()
     page.wait_for_function(
         "window.codeReadHolds.some(held => /\\/sessions\\/[0-9a-f-]+$/.test(held.path))"
-    )
+    ).dispose()
     expect(page.locator("#codeSend")).to_be_disabled()
     expect(page.locator("#codeModel")).to_be_disabled()
     expect(page.get_by_text("Preserved output", exact=True)).to_be_visible()
@@ -2014,7 +2023,7 @@ def test_new_run_survives_delayed_reconnect_reads(
     )
     page.wait_for_function(
         "window.codeReadHolds.some(held => held.path === '/admin/api/code/sessions')"
-    )
+    ).dispose()
     if snapshot_active:
         expect(page.locator("#codeLibrary .session-card")).to_contain_text("Running")
         code_control.run(connection.finish("turn-1"))
@@ -2023,7 +2032,7 @@ def test_new_run_survives_delayed_reconnect_reads(
     page.wait_for_function(
         "id => window.lastCodeRun?.id === id && window.lastCodeRun.status === 'running'",
         arg=run_id,
-    )
+    ).dispose()
     expect(page.locator("#codeLibrary .session-card")).to_contain_text("Running")
     page.evaluate("window.releaseCodeReads()")
     expect(page.locator("#codeNew")).to_be_enabled()
@@ -2062,11 +2071,11 @@ def test_stale_ready_snapshot_preserves_newer_activity(
         page.wait_for_function(
             "id => window.lastCodeRun?.id === id && window.lastCodeRun.status === 'running'",
             arg=run_id,
-        )
+        ).dispose()
     expect(page.locator("#codeLibrary .session-card")).to_contain_text("Running")
     hold_code_reads(page)
     page.evaluate("window.replayCodeReady()")
-    page.wait_for_function("window.codeReadHolds.length >= 2")
+    page.wait_for_function("window.codeReadHolds.length >= 2").dispose()
     expect(page.locator("#codeLibrary .session-card")).to_contain_text("Running")
     page.evaluate("window.releaseCodeReads()")
     expect(page.locator("#codeNew")).to_be_enabled()
@@ -2091,7 +2100,7 @@ def test_first_http_sync_failure_recovers_without_reloading(
         + repr(endpoint)
         + ");"
     )
-    page.goto(f"{admin_base_url}/admin/code")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/code"))
     expect(
         page.get_by_role("button", name="New code session", exact=True)
     ).to_be_enabled(timeout=10_000)
@@ -2110,7 +2119,7 @@ def test_unavailable_feed_shows_reason_and_clears_it_on_recovery(
         )
 
     code_control.run(availability(False))
-    page.goto(f"{admin_base_url}/admin/code")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/code"))
     expect(page.locator("#codeNotice")).to_contain_text("Code storage is unavailable")
     expect(page.locator("#codeNew")).to_be_disabled()
     code_control.run(availability(True))
@@ -2171,7 +2180,7 @@ def test_failed_reply_stays_after_its_output_once_and_not_in_composer(
     expect(page.locator("#codeNotice")).to_be_hidden()
     send(page, "Second")
     code_control.run(connection.finish("turn-2"))
-    page.goto(url)
+    assert_page_loaded(page.goto(url))
     expect(page.locator(".code-run")).to_have_count(2)
     expect(page.locator(".code-run").first).to_contain_text("Partial reply")
     expect(page.locator(".code-run").first.locator(".code-outcome")).to_contain_text(
@@ -2193,11 +2202,11 @@ def test_model_effort_picker_syncs_tabs_and_keeps_missing_selection(
     url = create_session(page, admin_base_url, tmp_path)
     second = context.new_page()
     try:
-        second.goto(url)
+        assert_page_loaded(second.goto(url))
         page.get_by_role("combobox", name="Selected model", exact=True).fill("other")
         page.get_by_role("option", name="other", exact=True).click()
         expect(second.locator("#codeModel")).to_have_value("other")
-        page.locator("#codeReasoning").select_option("high")
+        select_value(page.locator("#codeReasoning"), "high")
         expect(second.locator("#codeReasoning")).to_have_value("high")
         send(page, "Use choice")
         connection = code_control.connection()
@@ -2206,10 +2215,10 @@ def test_model_effort_picker_syncs_tabs_and_keeps_missing_selection(
         expect(page.locator("#codeModel")).to_be_disabled()
         expect(second.locator("#codeReasoning")).to_be_disabled()
         code_control.run(connection.finish("turn-1"))
-        page.locator("#codeReasoning").select_option("medium")
+        select_value(page.locator("#codeReasoning"), "medium")
         expect(second.locator("#codeReasoning")).to_have_value("medium")
         page.get_by_role("textbox", name="Message", exact=True).fill("Preserve me")
-        page.wait_for_function("!state.startupRequest && !state.startupTimer")
+        page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
         del code_control.harness.configurations["provider/other"]
         if refresh_first:
             page.evaluate("window.CodeSessions.refresh()")
@@ -2230,7 +2239,7 @@ def test_library_reconnect_removes_missed_deletion_and_searches_beyond_first_pag
     control_feed(page)
 
     # Start the isolated service before seeding it.
-    page.goto(f"{admin_base_url}/admin/code")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/code"))
     expect(page.locator("#codeNew")).to_be_enabled()
     # Bound each operation, not the cumulative cost of filling a whole page.
     first = code_control.run(

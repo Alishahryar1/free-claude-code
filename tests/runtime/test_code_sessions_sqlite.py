@@ -258,19 +258,19 @@ async def test_code_reads_do_not_reserve_writer_while_wal_write_is_open(
 ) -> None:
     session = await _session(store)
     with closing(sqlite3.connect(store.database.path, autocommit=True)) as writer:
-        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("BEGIN IMMEDIATE").close()
         try:
             writer.execute(
                 "UPDATE code_sessions SET title = 'uncommitted' WHERE id = ?",
                 (session.id,),
-            )
+            ).close()
             saved = await asyncio.wait_for(store.get_session(session.id), 3)
             history = await asyncio.wait_for(
                 store.read_history(session.id, None, ()), 3
             )
             assert saved == history.session == session
         finally:
-            writer.execute("ROLLBACK")
+            writer.execute("ROLLBACK").close()
 
 
 @pytest.mark.asyncio
@@ -468,11 +468,11 @@ async def test_history_component_reads_share_one_sqlite_snapshot(
         with closing(sqlite3.connect(store.database.path)) as writer, writer:
             writer.execute(
                 "UPDATE code_sessions SET title = 'new' WHERE id = ?", (session.id,)
-            )
+            ).close()
             writer.execute(
                 "UPDATE code_items SET text = 'changed' WHERE session_id = ?",
                 (session.id,),
-            )
+            ).close()
         return result
 
     monkeypatch.setattr(code_store_module, "_item_page", change_after_page)
@@ -594,15 +594,17 @@ async def test_version_one_database_gains_mode_without_losing_history(
     await store.close()
     await store.database.close()
     with closing(sqlite3.connect(tmp_path / "code.db")) as connection, connection:
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN mode")
+        connection.execute("ALTER TABLE code_sessions DROP COLUMN mode").close()
         connection.execute(
             "ALTER TABLE code_sessions DROP COLUMN native_permission_defaults"
-        )
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN context_used_tokens")
-        connection.execute("ALTER TABLE code_runs DROP COLUMN mode")
-        connection.execute("DROP INDEX code_prompts_active")
+        ).close()
+        connection.execute(
+            "ALTER TABLE code_sessions DROP COLUMN context_used_tokens"
+        ).close()
+        connection.execute("ALTER TABLE code_runs DROP COLUMN mode").close()
+        connection.execute("DROP INDEX code_prompts_active").close()
         drop_messaging_schema(connection)
-        connection.execute("PRAGMA user_version = 1")
+        connection.execute("PRAGMA user_version = 1").close()
     for _ in range(2):
         store = SQLiteCodeStore(
             database_factory(tmp_path / "code.db", tmp_path / "code.lock")
@@ -617,11 +619,11 @@ async def test_version_one_database_gains_mode_without_losing_history(
         with closing(sqlite3.connect(tmp_path / "code.db")) as connection:
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
             with pytest.raises(sqlite3.IntegrityError):
-                connection.execute("UPDATE code_sessions SET mode = 'unknown'")
+                connection.execute("UPDATE code_sessions SET mode = 'unknown'").close()
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute(
                     "UPDATE code_sessions SET native_permission_defaults = '[]'"
-                )
+                ).close()
         await store.close()
         await store.database.close()
 
@@ -634,10 +636,12 @@ async def test_version_two_database_gains_nullable_context_usage(
     await store.close()
     await store.database.close()
     with closing(sqlite3.connect(tmp_path / "code.db")) as connection, connection:
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN context_used_tokens")
-        connection.execute("DROP INDEX code_prompts_active")
+        connection.execute(
+            "ALTER TABLE code_sessions DROP COLUMN context_used_tokens"
+        ).close()
+        connection.execute("DROP INDEX code_prompts_active").close()
         drop_messaging_schema(connection)
-        connection.execute("PRAGMA user_version = 2")
+        connection.execute("PRAGMA user_version = 2").close()
     for _ in range(2):
         store = SQLiteCodeStore(
             database_factory(tmp_path / "code.db", tmp_path / "code.lock")
@@ -655,7 +659,7 @@ async def test_version_two_database_gains_nullable_context_usage(
                 connection.execute(
                     "UPDATE code_sessions SET context_used_tokens = -1 WHERE id = ?",
                     (session.id,),
-                )
+                ).close()
         await store.close()
         await store.database.close()
 
@@ -701,7 +705,7 @@ async def test_schema_rejects_second_active_run_and_cross_session_item_link(
     session, run = await _admit(store, await _session(store))
     other = await _session(store)
     with closing(sqlite3.connect(tmp_path / "code.db")) as connection:
-        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA foreign_keys = ON").close()
         code_runs_info: list[tuple[int, str, str, int, str | None, int]] = (
             connection.execute("PRAGMA table_info(code_runs)").fetchall()
         )
@@ -717,7 +721,7 @@ async def test_schema_rejects_second_active_run_and_cross_session_item_link(
         with pytest.raises(sqlite3.IntegrityError):
             connection.execute(
                 f"INSERT INTO code_runs SELECT {','.join(expressions)} FROM code_runs"
-            )
+            ).close()
         code_items_info: list[tuple[int, str, str, int, str | None, int]] = (
             connection.execute("PRAGMA table_info(code_items)").fetchall()
         )
@@ -727,7 +731,7 @@ async def test_schema_rejects_second_active_run_and_cross_session_item_link(
             connection.execute(
                 f"INSERT INTO code_items SELECT {','.join(expressions)} FROM code_items",
                 (other.id,),
-            )
+            ).close()
     assert await store.get_run(session.id, run.id) == run
 
 
@@ -868,12 +872,14 @@ async def test_prompt_entry_and_form_are_atomic_and_linked_in_storage(
     )
     other = await _session(store)
     with closing(sqlite3.connect(tmp_path / "code.db")) as connection:
-        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA foreign_keys = ON").close()
         with pytest.raises(sqlite3.IntegrityError):
-            connection.execute("UPDATE code_prompts SET session_id = ?", (other.id,))
+            connection.execute(
+                "UPDATE code_prompts SET session_id = ?", (other.id,)
+            ).close()
         connection.rollback()
         with pytest.raises(sqlite3.IntegrityError):
-            connection.execute("UPDATE code_prompts SET id = 'unlinked'")
+            connection.execute("UPDATE code_prompts SET id = 'unlinked'").close()
     assert await store.prompts(session.id) == (prompt,)
 
 
@@ -957,16 +963,18 @@ async def _legacy_prompt_database(
         for index, (turn, item, status) in enumerate(cases)
     )
     with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute("DROP TABLE code_prompts")
-        connection.execute(_LEGACY_PROMPTS)
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN mode")
+        connection.execute("DROP TABLE code_prompts").close()
+        connection.execute(_LEGACY_PROMPTS).close()
+        connection.execute("ALTER TABLE code_sessions DROP COLUMN mode").close()
         connection.execute(
             "ALTER TABLE code_sessions DROP COLUMN native_permission_defaults"
-        )
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN context_used_tokens")
-        connection.execute("ALTER TABLE code_runs DROP COLUMN mode")
+        ).close()
+        connection.execute(
+            "ALTER TABLE code_sessions DROP COLUMN context_used_tokens"
+        ).close()
+        connection.execute("ALTER TABLE code_runs DROP COLUMN mode").close()
         drop_messaging_schema(connection)
-        connection.execute("PRAGMA user_version = 0")
+        connection.execute("PRAGMA user_version = 0").close()
         for prompt in prompts:
             connection.execute(
                 "INSERT INTO code_prompts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -984,7 +992,7 @@ async def _legacy_prompt_database(
                     prompt.response_id,
                     prompt.error,
                 ),
-            )
+            ).close()
     return session, old, latest, original, prompts
 
 
@@ -1049,7 +1057,7 @@ async def test_failed_prompt_migration_rolls_back_items_schema_and_version(
             "WHEN NEW.id = '"
             + prompts[1].id
             + "' BEGIN SELECT RAISE(ABORT, 'blocked'); END"
-        )
+        ).close()
     with pytest.raises(CodeConflictError):
         store = SQLiteCodeStore(
             database_factory(tmp_path / "code.db", tmp_path / "code.lock")
@@ -1067,7 +1075,7 @@ async def test_failed_prompt_migration_rolls_back_items_schema_and_version(
             connection.execute("PRAGMA foreign_key_list(code_prompts)").fetchall()
         )
         assert not any(row[2] == "code_items" for row in foreign_keys)
-        connection.execute("DROP TRIGGER refuse_second_prompt")
+        connection.execute("DROP TRIGGER refuse_second_prompt").close()
     store = SQLiteCodeStore(
         database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
@@ -1085,4 +1093,4 @@ def drop_messaging_schema(connection: sqlite3.Connection) -> None:
         "messaging_managed_messages",
         "messaging_legacy_import",
     ):
-        connection.execute(f"DROP TABLE {table}")
+        connection.execute(f"DROP TABLE {table}").close()

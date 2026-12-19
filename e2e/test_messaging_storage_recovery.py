@@ -3,6 +3,8 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, expect
 
+from e2e.navigation import assert_page_loaded
+
 
 @pytest.fixture
 def admin_client_files(tmp_path: Path) -> Path:
@@ -15,7 +17,7 @@ def admin_client_files(tmp_path: Path) -> Path:
 def test_damaged_legacy_history_warns_without_blocking_settings(
     page: Page, admin_base_url: str, admin_client_files: Path
 ) -> None:
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     page.get_by_role("button", name="Messaging", exact=True).click()
     notice = page.locator("#startupMessage")
     expect(notice).to_be_visible()

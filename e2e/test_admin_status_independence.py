@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, Route, expect
 
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, open_provider
 from e2e.test_code_sessions import create_session
 from tests.wire_payload import object_payload, response_object
@@ -27,8 +28,8 @@ def test_code_bootstrap_cannot_stall_other_pages_status(
 
     page.route("**/admin/api/status", status)
     page.route("**/admin/api/code/bootstrap", hold)
-    page.goto(f"{admin_base_url}/admin")
-    page.wait_for_function("window.heldBootstrap === true")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
+    page.wait_for_function("window.heldBootstrap === true").dispose()
     expect(page.locator('[data-provider-check-result="open_router"]')).to_have_text(
         "Checking models…"
     )
@@ -62,7 +63,7 @@ def test_partial_catalog_keeps_code_selection_and_send_usable(
 def test_saved_settings_finish_before_unrelated_account_check(
     page: Page, admin_base_url: str
 ) -> None:
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("test-new-key")
@@ -74,7 +75,7 @@ def test_saved_settings_finish_before_unrelated_account_check(
 
     page.route("**/admin/api/providers/github_copilot/auth", hold)
     page.locator("#saveProvider").click()
-    page.wait_for_function("window.heldAccountCheck === true")
+    page.wait_for_function("window.heldAccountCheck === true").dispose()
     expect(page.locator("#messageArea")).to_have_text("Applied")
     assert not page.evaluate("state.applying")
     for request in pending:
@@ -92,7 +93,7 @@ def test_saved_settings_finish_before_unrelated_account_check(
 def test_provider_refresh_finishes_before_optional_model_suggestions(
     page: Page, admin_base_url: str
 ) -> None:
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     dialog = open_provider(page, "open_router")
     button = dialog.get_by_role("button", name="Refresh models", exact=True)
     expect(button).to_be_enabled()
@@ -104,7 +105,7 @@ def test_provider_refresh_finishes_before_optional_model_suggestions(
 
     page.route("**/admin/api/models", hold)
     button.click()
-    page.wait_for_function("window.heldModelSuggestions === true")
+    page.wait_for_function("window.heldModelSuggestions === true").dispose()
     expect(button).to_be_enabled()
     expect(dialog.locator("#providerDialogCheck")).to_contain_text("models available")
     for request in tuple(pending):
@@ -115,7 +116,7 @@ def test_provider_refresh_finishes_before_optional_model_suggestions(
 def test_refresh_all_finishes_without_waiting_for_code(
     page: Page, admin_base_url: str
 ) -> None:
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     page.get_by_role("button", name="Model Config", exact=True).click()
     button = page.locator("[data-startup-catalog]")
     expect(button).to_be_enabled()
@@ -127,7 +128,7 @@ def test_refresh_all_finishes_without_waiting_for_code(
 
     page.route("**/admin/api/code/bootstrap", hold)
     button.click()
-    page.wait_for_function("window.heldRefreshBootstrap === true")
+    page.wait_for_function("window.heldRefreshBootstrap === true").dispose()
     expect(button).to_be_enabled()
     expect(button).to_have_text("Refresh models")
     expect(page.locator("#messageArea")).to_contain_text("models available")
@@ -156,12 +157,14 @@ def test_each_integration_finishes_without_slowest_card(
         page.evaluate("window.heldChecks = (window.heldChecks || 0) + 1")
 
     page.route(f"**/admin/api/integrations/{held_id}", hold)
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     for visit in range(2):
         if visit != 0:
             page.get_by_role("button", name="Providers", exact=True).click()
             page.get_by_role("button", name="Integrations", exact=True).click()
-        page.wait_for_function("count => window.heldChecks === count", arg=visit + 1)
+        page.wait_for_function(
+            "count => window.heldChecks === count", arg=visit + 1
+        ).dispose()
         expect(page.locator(f"#{held_button}")).to_have_text("Loading…")
         for button in [
             "openClaudeIntegration",
@@ -213,8 +216,8 @@ def test_local_cards_render_before_slowest_check(
             "**/admin/api/providers/llamacpp/local-status"
         ) as llamacpp_response,
     ):
-        page.goto(f"{admin_base_url}/admin")
-        page.wait_for_function("window.heldLocalCheck === true")
+        assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
+        page.wait_for_function("window.heldLocalCheck === true").dispose()
     lmstudio_response.value.finished()
     llamacpp_response.value.finished()
     expect(page.locator('[data-provider-availability-result="lmstudio"]')).to_have_text(
@@ -247,11 +250,11 @@ def test_integration_check_from_previous_config_cannot_overwrite_new_result(
         page.evaluate("window.statusChecks = (window.statusChecks || 0) + 1")
 
     page.route("**/admin/api/integrations/vscode-chat", hold)
-    page.goto(f"{admin_base_url}/admin/integrations")
-    page.wait_for_function("window.statusChecks === 1")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
+    page.wait_for_function("window.statusChecks === 1").dispose()
     expect(page.locator("#openJetBrainsIntegration")).to_be_enabled()
     page.evaluate("void load()")
-    page.wait_for_function("window.statusChecks === 2", timeout=2000)
+    page.wait_for_function("window.statusChecks === 2", timeout=2000).dispose()
     old, current = pending
     current.fulfill(
         json={

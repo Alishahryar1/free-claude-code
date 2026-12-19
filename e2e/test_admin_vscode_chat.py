@@ -3,6 +3,7 @@ import json
 import pytest
 from playwright.sync_api import Page, Route, expect
 
+from e2e.navigation import assert_page_loaded
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.harnesses import vscode_chat_integration as vscode
 from tests.wire_payload import (
@@ -19,7 +20,7 @@ def test_connect_and_disconnect_native_chat(page: Page, admin_base_url: str) -> 
     path.parent.mkdir(parents=True, exist_ok=True)
     other: JsonObject = {"vendor": "customendpoint", "name": "Other", "models": []}
     path.write_text(json.dumps([other]))
-    page.goto(f"{admin_base_url}/admin/integrations")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
     button = page.locator("#openVSCodeChatIntegration")
     dialog = page.locator("#vscodeChatIntegrationDialog")
     expect(button).to_have_text("Connect")
@@ -42,7 +43,7 @@ def test_connect_and_disconnect_native_chat(page: Page, admin_base_url: str) -> 
         string_payload(m["url"]).endswith("/v1/messages")
         for m in object_array(object_payload(group)["models"])
     )
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(button).to_have_text("Disconnect")
     expect(page.locator("#vscodeChatIntegrationMessage")).not_to_be_visible()
     button.click()
@@ -90,13 +91,13 @@ def test_failed_update_has_actionable_retry(
         page.route("**/admin/api/status", startup)
         page.route("**/admin/api/integrations/vscode-chat", status)
         page.route("**/admin/api/integrations/vscode-chat/refresh", retry)
-        page.goto(f"{admin_base_url}/admin/integrations")
+        assert_page_loaded(page.goto(f"{admin_base_url}/admin/integrations"))
         # Startup reconciliation can temporarily disable Retry during the click.
         # Wait for this integration without waiting for unrelated startup work.
         page.wait_for_function(
             "state.startup?.startup?.integrations?.['vscode-chat']?.state === 'failed'"
             " && !vscodeChatIntegration.busy"
-        )
+        ).dispose()
         main = page.locator("#openVSCodeChatIntegration")
         secondary = page.locator("#retryVSCodeChatIntegration")
         if status_read_failed:

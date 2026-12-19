@@ -1,6 +1,11 @@
-"""Browser contracts for FCC's advisory autofill opt-outs."""
+"""Form interactions and browser contracts shared by the admin tests."""
 
-from playwright.sync_api import Page
+from playwright.sync_api import Locator, Page
+
+
+def select_value(control: Locator, value: str) -> None:
+    selected = control.select_option(value)
+    assert selected == [value]
 
 
 def assert_autofill_opt_out(page: Page) -> None:
