@@ -5,7 +5,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Page, Route, expect
 
-from e2e.form_support import select_value
+from e2e.form_support import request_object, select_value
 from e2e.navigation import assert_page_loaded
 from e2e.provider_support import close_provider, fallbacks, open_models, open_provider
 from free_claude_code.core.json_types import load_json_value
@@ -81,7 +81,7 @@ def test_model_routing_saves_independent_model_and_effort_choices(
     with page.expect_response("**/admin/api/config/apply") as saved:
         page.locator("#applyButton").click()
     assert saved.value.json()["applied"] is True
-    payload = object_payload(saved.value.request.post_data_json)
+    payload = request_object(saved.value.request)
     values = object_payload(payload["values"])
     assert values["REASONING_POLICY"] == "medium"
     assert values["REASONING_OPUS"] == "high"

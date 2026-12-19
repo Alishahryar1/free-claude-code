@@ -3,6 +3,7 @@
 import pytest
 from playwright.sync_api import Page, Route, expect
 
+from e2e.form_support import request_object
 from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, close_provider, open_provider
 from free_claude_code.core.json_types import JsonObject
@@ -88,7 +89,7 @@ def test_key_rejection_retains_edits_and_restores_focus(
         expect(page.locator("#messageArea")).to_have_text("Checking API keys…")
         expect(page.locator("#view-providers")).to_have_attribute("inert", "")
         expect(page.locator("#applyButton")).to_be_disabled()
-        submitted = object_payload(route.request.post_data_json)
+        submitted = request_object(route.request)
         values = object_payload(submitted["values"])
         assert set(values) == {"MISTRAL_API_KEY"}
         assert object_payload(values["MISTRAL_API_KEY"])["entries"] == [
@@ -286,7 +287,7 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     submissions: list[JsonObject] = []
 
     def apply_result(route: Route) -> None:
-        submissions.append(object_payload(route.request.post_data_json))
+        submissions.append(request_object(route.request))
         route.fulfill(
             json={
                 "applied": True,

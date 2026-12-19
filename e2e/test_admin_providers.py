@@ -3,6 +3,7 @@
 import pytest
 from playwright.sync_api import ConsoleMessage, Page, Route, ViewportSize, expect
 
+from e2e.form_support import request_object
 from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, close_provider, open_provider
 from free_claude_code.core.json_types import JsonObject
@@ -574,7 +575,7 @@ def test_anthropic_standard_modal_groups_key_workspace_and_proxy(
     submissions: list[JsonObject] = []
 
     def save(route: Route) -> None:
-        submissions.append(object_payload(route.request.post_data_json))
+        submissions.append(request_object(route.request))
         route.fulfill(
             json={
                 "applied": True,

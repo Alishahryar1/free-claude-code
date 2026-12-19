@@ -5,6 +5,7 @@ import time
 import pytest
 from playwright.sync_api import Dialog, Page, Route, expect
 
+from e2e.form_support import request_object
 from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, open_provider
 from free_claude_code.application.connected_accounts import (
@@ -131,7 +132,7 @@ class _Accounts:
                 self.pending_status.append(route)
                 return
         elif request.url.endswith("/login"):
-            payload = object_payload(request.post_data_json)
+            payload = request_object(request)
             mode = string_payload(payload["mode"])
             self.login_requests.append((provider_id, mode))
             status = _status(

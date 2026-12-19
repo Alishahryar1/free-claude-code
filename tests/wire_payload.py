@@ -1,7 +1,10 @@
-"""Shape assertions for JSON payloads used in wire contract tests."""
+"""Shape assertions for JSON payloads and tagged YAML in contract tests."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from decimal import Decimal
 from typing import Protocol, TypeGuard
+
+from ruamel.yaml.comments import TaggedScalar
 
 from free_claude_code.core.json_types import (
     DecimalJsonValue,
@@ -9,6 +12,18 @@ from free_claude_code.core.json_types import (
     JsonTree,
     JsonValue,
     load_json_value,
+)
+
+type _Payload[T] = (
+    Mapping[str, T]
+    | Sequence[T]
+    | bool
+    | str
+    | int
+    | float
+    | Decimal
+    | TaggedScalar
+    | None
 )
 
 
@@ -24,7 +39,7 @@ def response_object(response: _JsonResponse) -> JsonObject:
     return object_payload(response_payload(response))
 
 
-def object_payload[T](value: JsonTree[T]) -> dict[str, JsonTree[T]]:
+def object_payload[T](value: _Payload[T]) -> dict[str, T]:
     assert isinstance(value, dict), (
         f"Expected a JSON object, got {type(value).__name__}"
     )
@@ -42,7 +57,7 @@ def decode_event(frame: str) -> tuple[str, JsonObject]:
     return event.removeprefix("event: "), decode_object(data.removeprefix("data: "))
 
 
-def array_payload[T](value: JsonTree[T]) -> list[JsonTree[T]]:
+def array_payload[T](value: _Payload[T]) -> list[T]:
     assert isinstance(value, list), f"Expected a JSON array, got {type(value).__name__}"
     return value
 
@@ -68,12 +83,16 @@ def int_payload(value: object) -> int:
     return value
 
 
-def chat_message[T](value: Mapping[str, JsonTree[T]]) -> dict[str, JsonTree[T]]:
+def chat_message[T: Decimal | None](
+    value: Mapping[str, JsonTree[T]],
+) -> dict[str, JsonTree[T]]:
     choice = object_array(value["choices"])[0]
     return object_payload(choice["message"])
 
 
-def gemini_content[T](value: Mapping[str, JsonTree[T]]) -> dict[str, JsonTree[T]]:
+def gemini_content[T: Decimal | None](
+    value: Mapping[str, JsonTree[T]],
+) -> dict[str, JsonTree[T]]:
     candidate = object_array(value["candidates"])[0]
     return object_payload(candidate["content"])
 

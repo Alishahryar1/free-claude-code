@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import BrowserContext, Locator, Page, Route, expect
 
 from e2e.code_support import CodeControl
-from e2e.form_support import assert_autofill_opt_out, select_value
+from e2e.form_support import assert_autofill_opt_out, request_object, select_value
 from e2e.layout import visible_bounds
 from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, open_provider
@@ -744,7 +744,7 @@ def test_picker_preserves_line_breaks_in_hint_and_submission(
     code_control.run(code_control.folder_picker.finish(call, None))
     with page.expect_response("**/admin/api/code/sessions") as submission:
         form.get_by_role("button", name="Create session", exact=True).click()
-    submitted = object_payload(submission.value.request.post_data_json)
+    submitted = request_object(submission.value.request)
     assert submitted["cwd"] == selected
     # The directory deliberately does not exist; the form stays available.
     expect(folder).to_have_value(str(tmp_path / f"project{display}"))
@@ -1912,11 +1912,11 @@ def test_off_clears_effort_when_reasoning_becomes_unavailable(
     )
     expect(page.locator("#codeSend")).to_be_disabled()
     expect(effort).to_be_enabled()
-    patches = []
+    patches: list[JsonObject] = []
     page.on(
         "request",
         lambda request: (
-            patches.append(request.post_data_json)
+            patches.append(request_object(request))
             if request.method == "PATCH" and "/api/code/sessions/" in request.url
             else None
         ),
@@ -1928,7 +1928,7 @@ def test_off_clears_effort_when_reasoning_becomes_unavailable(
     ) as reset:
         select_value(effort, "off")
     assert reset.value.json()["reasoning_effort"] == "off"
-    assert len(patches) == 1 and object_payload(patches[0])["reasoning_effort"] == "off"
+    assert len(patches) == 1 and patches[0]["reasoning_effort"] == "off"
     expect(page.locator("#codeSelectionError")).to_be_hidden()
     expect(page.locator("#codeSend")).to_be_enabled()
     assert_page_loaded(page.reload())
