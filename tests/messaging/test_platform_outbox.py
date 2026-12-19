@@ -1,6 +1,8 @@
 import asyncio
 from collections.abc import Awaitable, Callable
+from gc import collect
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from weakref import ref
 
 import pytest
 
@@ -142,13 +144,14 @@ async def test_close_cancels_and_settles_owned_background_work() -> None:
         finally:
             cancelled.set()
 
-    outbox.fire_and_forget(pending())
+    delivery = asyncio.create_task(pending())
+    outbox.fire_and_forget(delivery)
     await started.wait()
 
     await outbox.close()
 
     assert cancelled.is_set()
-    assert outbox._background_tasks == set()
+    assert delivery.cancelled()
 
 
 @pytest.mark.asyncio
@@ -159,11 +162,15 @@ async def test_completed_background_failure_is_observed_and_released() -> None:
         raise RuntimeError("background failed")
 
     with patch("free_claude_code.messaging.platforms.outbox.logger.error") as error_log:
-        outbox.fire_and_forget(fail())
+        delivery = asyncio.create_task(fail())
+        reference = ref(delivery)
+        outbox.fire_and_forget(delivery)
+        del delivery
         await asyncio.sleep(0)
         await asyncio.sleep(0)
 
-    assert outbox._background_tasks == set()
+    _ = collect()
+    assert reference() is None
     error_log.assert_called_once_with(
         "Outbound background task failed: exc_type={}",
         "RuntimeError",
@@ -186,10 +193,11 @@ async def test_close_rejects_all_later_work() -> None:
         nonlocal ran
         ran = True
 
+    delivery = asyncio.create_task(late_task())
     with pytest.raises(RuntimeError, match="outbox is closed"):
-        outbox.fire_and_forget(late_task())
+        outbox.fire_and_forget(delivery)
     await asyncio.sleep(0)
 
     assert not ran
-    assert outbox._background_tasks == set()
+    assert delivery.cancelled()
     limiter.fire_and_forget.assert_not_called()

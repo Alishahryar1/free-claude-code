@@ -1,7 +1,7 @@
 """Runtime-owned queued delivery for one messaging platform."""
 
 import asyncio
-from collections import deque
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 
 from loguru import logger
@@ -31,13 +31,11 @@ class MessagingRateLimiter:
     ) -> None:
         self.limiter = SlidingWindowLimiter(rate_limit, rate_window)
         self._log_error_details = log_error_details
-        # Custom queue state - using deque for O(1) popleft
-        self._queue_list: deque[str] = deque()  # Deque of dedup_keys in order
-        self._queue_map: dict[
+        # Replacing a queued edit keeps its original position in the delivery order.
+        self._pending: OrderedDict[
             str, tuple[Callable[[], Awaitable[object]], list[asyncio.Future[object]]]
-        ] = {}
-        self._condition = asyncio.Condition()
-        self._shutdown = asyncio.Event()
+        ] = OrderedDict()
+        self._ready = asyncio.Event()
         self._worker_task: asyncio.Task[None] | None = None
         self._background_tasks: set[asyncio.Task[None]] = set()
         self._active_futures: list[asyncio.Future[object]] = []
@@ -61,19 +59,13 @@ class MessagingRateLimiter:
     async def _worker(self) -> None:
         """Background worker that processes queued messaging tasks."""
         logger.info("MessagingRateLimiter worker started")
-        while not self._shutdown.is_set():
+        while not self._closed:
             try:
-                # Get a task from the queue
-                async with self._condition:
-                    while len(self._queue_list) == 0 and not self._shutdown.is_set():
-                        await self._condition.wait()
-
-                    if self._shutdown.is_set():
-                        break
-
-                    dedup_key = self._queue_list.popleft()
-                    func, futures = self._queue_map.pop(dedup_key)
-                    self._active_futures = futures
+                await self._ready.wait()
+                dedup_key, (func, futures) = self._pending.popitem(last=False)
+                if len(self._pending) == 0:
+                    self._ready.clear()
+                self._active_futures = futures
 
                 # Honor a platform rate limit that outlasted the call's own retries
                 now = asyncio.get_event_loop().time()
@@ -96,7 +88,7 @@ class MessagingRateLimiter:
                             if not f.done():
                                 _ = f.cancel()
                         worker = asyncio.current_task()
-                        if self._shutdown.is_set() or (
+                        if self._closed or (
                             worker is not None and worker.cancelling() > 0
                         ):
                             raise
@@ -133,7 +125,7 @@ class MessagingRateLimiter:
                     if not future.done():
                         _ = future.cancel()
                 self._active_futures = []
-                if self._shutdown.is_set():
+                if self._closed:
                     break
                 raise
             except Exception as e:
@@ -153,22 +145,13 @@ class MessagingRateLimiter:
     async def shutdown(self, timeout: float | None = None) -> None:
         """Cancel queued work and stop every task owned by this limiter."""
         self._closed = True
-        self._shutdown.set()
-        async with self._condition:
-            queued_futures = [
-                future
-                for _func, futures in self._queue_map.values()
-                for future in futures
-            ]
-            self._queue_list.clear()
-            self._queue_map.clear()
-            for future in queued_futures:
-                if not future.done():
-                    _ = future.cancel()
-            for future in self._active_futures:
-                if not future.done():
-                    _ = future.cancel()
-            self._condition.notify_all()
+        for _func, futures in self._pending.values():
+            for future in futures:
+                _ = future.cancel()
+        self._pending.clear()
+        self._ready.clear()
+        for future in self._active_futures:
+            _ = future.cancel()
 
         cancellation: asyncio.CancelledError | None = None
         timeout_error: TimeoutError | None = None
@@ -207,43 +190,6 @@ class MessagingRateLimiter:
                 "MessagingRateLimiter worker did not stop before timeout"
             ) from timeout_error
 
-    async def _enqueue_internal(
-        self,
-        func: Callable[[], Awaitable[object]],
-        future: asyncio.Future[object],
-        dedup_key: str,
-        front: bool = False,
-    ) -> None:
-        await self._enqueue_internal_multi(func, [future], dedup_key, front)
-
-    async def _enqueue_internal_multi(
-        self,
-        func: Callable[[], Awaitable[object]],
-        futures: list[asyncio.Future[object]],
-        dedup_key: str,
-        front: bool = False,
-    ) -> None:
-        async with self._condition:
-            if self._closed:
-                raise RuntimeError("Messaging rate limiter is closed.")
-            if self._worker_task is None or self._worker_task.done():
-                raise RuntimeError("Messaging rate limiter has not been started.")
-            if dedup_key in self._queue_map:
-                # Compaction: Update existing task with new func, append new futures
-                _old_func, old_futures = self._queue_map[dedup_key]
-                old_futures.extend(futures)
-                self._queue_map[dedup_key] = (func, old_futures)
-                logger.debug(
-                    f"Compacted task for key: {dedup_key} (now {len(old_futures)} futures)"
-                )
-            else:
-                self._queue_map[dedup_key] = (func, futures)
-                if front:
-                    self._queue_list.appendleft(dedup_key)
-                else:
-                    self._queue_list.append(dedup_key)
-                self._condition.notify_all()
-
     async def enqueue(
         self, func: Callable[[], Awaitable[object]], dedup_key: str | None = None
     ) -> object:
@@ -256,12 +202,18 @@ class MessagingRateLimiter:
             # Unique key to avoid deduplication
             dedup_key = f"task_{id(func)}_{asyncio.get_running_loop().time()}"
 
-        future = asyncio.get_running_loop().create_future()
-        try:
-            await self._enqueue_internal(func, future, dedup_key)
-        except BaseException:
-            _ = future.cancel()
-            raise
+        future: asyncio.Future[object] = asyncio.get_running_loop().create_future()
+        pending = self._pending.get(dedup_key)
+        if pending is None:
+            self._pending[dedup_key] = (func, [future])
+            self._ready.set()
+        else:
+            _, futures = pending
+            futures.append(future)
+            self._pending[dedup_key] = (func, futures)
+            logger.debug(
+                "Compacted task for key: {} (now {} futures)", dedup_key, len(futures)
+            )
         return await future
 
     def fire_and_forget(

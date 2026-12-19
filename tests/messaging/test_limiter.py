@@ -10,7 +10,7 @@ import pytest_asyncio
 from free_claude_code.core.rate_limit import StrictSlidingWindowLimiter
 from free_claude_code.messaging.delivery_failures import PlatformRateLimited
 from free_claude_code.messaging.limiter import MessagingRateLimiter
-from tests.assertions import cancel_and_assert_cancelled, cancel_pending
+from tests.assertions import cancel_and_assert_cancelled
 
 
 class _Limiters:
@@ -76,12 +76,14 @@ class TestMessagingRateLimiter:
     @pytest.mark.asyncio
     async def test_compaction(self, limiters: _Limiters) -> None:
         """Queued edits with the same key deliver only the latest content."""
-        limiter = limiters.create(rate_limit=1, rate_window=1.0)
+        limiter = limiters.create(rate_limit=10, rate_window=1.0)
+        delivered = asyncio.Event()
 
         edits = []
 
         async def mock_edit(msg_id: str, content: str) -> str:
             edits.append((msg_id, content))
+            delivered.set()
             return f"done_{content}"
 
         # Submit the whole burst before yielding to the worker.
@@ -90,8 +92,29 @@ class TestMessagingRateLimiter:
                 lambda i=i: mock_edit("msg1", f"update_{i}"), dedup_key="edit:msg1"
             )
 
-        await asyncio.wait_for(asyncio.gather(*limiter._background_tasks), timeout=2.0)
+        await asyncio.wait_for(delivered.wait(), timeout=2)
+        await limiter.enqueue(lambda: asyncio.sleep(0), dedup_key="next")
         assert edits == [("msg1", "update_4")]
+
+    @pytest.mark.asyncio
+    async def test_new_edit_keeps_first_queue_position(
+        self, limiters: _Limiters
+    ) -> None:
+        limiter = limiters.create(rate_limit=10, rate_window=1.0)
+        delivered: list[str] = []
+
+        async def send(text: str) -> str:
+            delivered.append(text)
+            return text
+
+        results = await asyncio.gather(
+            limiter.enqueue(lambda: send("old"), "a"),
+            limiter.enqueue(lambda: send("second"), "b"),
+            limiter.enqueue(lambda: send("updated"), "a"),
+        )
+
+        assert delivered == ["updated", "second"]
+        assert results == ["updated", "second", "updated"]
 
     @pytest.mark.asyncio
     async def test_compaction_and_futures_resolution(self, limiters: _Limiters) -> None:
@@ -229,8 +252,10 @@ class TestMessagingRateLimiter:
     ) -> None:
         """fire_and_forget logs its own failure and does not re-raise."""
         limiter = limiters.create(rate_limit=1, rate_window=1.0)
+        attempted = asyncio.Event()
 
         async def failing_enqueue(func: object, dedup_key: object = None) -> Never:
+            attempted.set()
             raise ValueError("secret upstream detail")
 
         async def task() -> None:
@@ -239,7 +264,7 @@ class TestMessagingRateLimiter:
         # Fail before the worker sees the task, so only fire_and_forget can log.
         monkeypatch.setattr(limiter, "enqueue", failing_enqueue)
         limiter.fire_and_forget(task, dedup_key="fire_fail")
-        await asyncio.wait_for(asyncio.gather(*limiter._background_tasks), timeout=2.0)
+        await asyncio.wait_for(attempted.wait(), timeout=2)
 
         errors = [r.message for r in caplog.records if r.levelname == "ERROR"]
         assert any("fire_fail" in m and "ValueError" in m for m in errors)
@@ -253,141 +278,68 @@ class TestMessagingRateLimiter:
         """A failed background task is not replayed; platform adapters own retries."""
         limiter = limiters.create(rate_limit=10, rate_window=1.0)
         calls = 0
+        attempted = asyncio.Event()
 
         async def fail_task() -> Never:
             nonlocal calls
             calls += 1
+            attempted.set()
             raise ConnectionError("connect failed")
 
         limiter.fire_and_forget(fail_task, dedup_key="edit:1:2")
-        await asyncio.wait_for(asyncio.gather(*limiter._background_tasks), timeout=5.0)
+        await asyncio.wait_for(attempted.wait(), timeout=2)
+        await limiter.enqueue(lambda: asyncio.sleep(0))
 
         assert calls == 1
 
     @pytest.mark.asyncio
-    async def test_shutdown_settles_active_queued_and_background_work(
-        self, limiters: _Limiters
+    @pytest.mark.parametrize("cancel_shutdown", [False, True])
+    async def test_shutdown_blocks_new_work_and_settles_pending_deliveries(
+        self, limiters: _Limiters, cancel_shutdown: bool
     ) -> None:
-        limiter = limiters.create(rate_limit=1, rate_window=60.0)
-        active_started = asyncio.Event()
-        never_finish = asyncio.Event()
-
-        async def active_operation() -> None:
-            active_started.set()
-            await never_finish.wait()
-
-        active = asyncio.create_task(
-            limiter.enqueue(active_operation, dedup_key="active")
-        )
-        await active_started.wait()
-
-        async def queued_operation() -> None:
-            await never_finish.wait()
-
-        queued = asyncio.create_task(
-            limiter.enqueue(queued_operation, dedup_key="queued")
-        )
-        limiter.fire_and_forget(queued_operation, dedup_key="background")
-        await asyncio.sleep(0)
-
-        await limiter.shutdown(timeout=0.1)
-        results = await asyncio.gather(active, queued, return_exceptions=True)
-
-        assert all(isinstance(result, asyncio.CancelledError) for result in results)
-        assert limiter._background_tasks == set()
-        assert limiter._queue_map == {}
-        assert len(limiter._queue_list) == 0
-
-    @pytest.mark.asyncio
-    async def test_enqueue_cannot_enter_after_shutdown_begins(
-        self, limiters: _Limiters
-    ) -> None:
-        limiter = limiters.create(rate_limit=1, rate_window=1.0)
-
-        async def succeed() -> str:
-            return "unexpected"
-
-        async with limiter._condition:
-            enqueue_task = asyncio.create_task(
-                limiter.enqueue(succeed, dedup_key="shutdown-race")
-            )
-            await asyncio.sleep(0)
-            shutdown_task = asyncio.create_task(limiter.shutdown(timeout=0.1))
-            await asyncio.sleep(0)
-            assert limiter._closed is True
-
-        await shutdown_task
-
-        with pytest.raises(RuntimeError, match="is closed"):
-            await enqueue_task
-
-    @pytest.mark.asyncio
-    async def test_shutdown_preserves_external_cancellation(
-        self, limiters: _Limiters
-    ) -> None:
-        limiter = limiters.create(rate_limit=1, rate_window=1.0)
+        limiter = limiters.create(rate_limit=10, rate_window=1.0)
+        started = asyncio.Event()
+        closing = asyncio.Event()
         release = asyncio.Event()
 
-        async def cancellation_resistant_worker() -> None:
-            try:
-                await release.wait()
-            except asyncio.CancelledError:
-                await release.wait()
-
-        worker_task = limiter._worker_task
-        assert worker_task is not None
-        await asyncio.sleep(0)
-        cancel_pending(worker_task)
-        await asyncio.gather(worker_task, return_exceptions=True)
-        limiter._worker_task = asyncio.create_task(cancellation_resistant_worker())
-        shutdown_task = asyncio.create_task(limiter.shutdown(timeout=1.0))
-        await asyncio.sleep(0)
-
-        cancel_pending(shutdown_task)
-        release.set()
-
-        with pytest.raises(asyncio.CancelledError):
-            await shutdown_task
-
-    @pytest.mark.asyncio
-    async def test_cancelled_shutdown_retries_queued_future_settlement(
-        self, limiters: _Limiters
-    ) -> None:
-        limiter = limiters.create(rate_limit=1, rate_window=60.0)
-        active_started = asyncio.Event()
-        never_finish = asyncio.Event()
-
         async def active_operation() -> None:
-            active_started.set()
-            await never_finish.wait()
-
-        active = asyncio.create_task(
-            limiter.enqueue(active_operation, dedup_key="active")
-        )
-        await active_started.wait()
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                closing.set()
+                await release.wait()
+                raise
 
         async def queued_operation() -> None:
-            await never_finish.wait()
+            pytest.fail("Queued work must never run during shutdown")
 
-        queued = asyncio.create_task(
-            limiter.enqueue(queued_operation, dedup_key="queued")
-        )
-        while "queued" not in limiter._queue_map:
-            await asyncio.sleep(0)
+        active = asyncio.create_task(limiter.enqueue(active_operation, "active"))
+        await started.wait()
+        queued = asyncio.create_task(limiter.enqueue(queued_operation, "queued"))
+        before = asyncio.all_tasks()
+        limiter.fire_and_forget(queued_operation, "background")
+        (background,) = asyncio.all_tasks() - before
+        await asyncio.sleep(0)
 
-        async with limiter._condition:
-            shutdown_task = asyncio.create_task(limiter.shutdown())
-            await asyncio.sleep(0)
-            assert limiter._closed is True
-            await cancel_and_assert_cancelled(shutdown_task)
-
+        shutdown = asyncio.create_task(limiter.shutdown())
+        try:
+            await asyncio.wait_for(closing.wait(), timeout=2)
+            with pytest.raises(RuntimeError, match="is closed"):
+                await limiter.enqueue(queued_operation)
+            with pytest.raises(RuntimeError, match="is closed"):
+                limiter.fire_and_forget(queued_operation)
+            if cancel_shutdown:
+                await cancel_and_assert_cancelled(shutdown)
+        finally:
+            release.set()
+        if not cancel_shutdown:
+            await shutdown
         await limiter.shutdown(timeout=0.1)
-        results = await asyncio.gather(active, queued, return_exceptions=True)
 
-        assert all(isinstance(result, asyncio.CancelledError) for result in results)
-        assert limiter._queue_map == {}
-        assert len(limiter._queue_list) == 0
-        assert limiter._worker_task is None
+        assert active.cancelled()
+        assert queued.cancelled()
+        assert background.cancelled()
 
     @pytest.mark.asyncio
     async def test_cancelled_operation_does_not_stop_owned_worker(
