@@ -55,7 +55,7 @@ def json_schema(schema: JsonObject) -> JsonObject:
         if value is not None or name == "default":
             result[name] = deepcopy(value)
     unknown = set(result) - _FIELDS
-    if unknown:
+    if len(unknown) > 0:
         raise GeminiConversionError(
             f"Unsupported Gemini Schema field: {sorted(unknown)[0]}"
         )

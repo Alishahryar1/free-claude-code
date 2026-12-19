@@ -27,14 +27,14 @@ def _configure(
     ctx: LaunchContext, args: list[str], files: LaunchResources
 ) -> PreparedLaunch:
     catalog = ctx.require_catalog()
-    antigravity.cleanup_previous_connection(
+    _ = antigravity.cleanup_previous_connection(
         antigravity.config_path(), antigravity.state_path()
     )
     path = files.write_json(
         "antigravity-settings.json", antigravity.session_settings(catalog)
     )
     command = [ctx.binary_path, "--settings", str(path)]
-    if args and not args[0].startswith("-"):
+    if len(args) > 0 and not args[0].startswith("-"):
         # Global settings precede native subcommands; model is session-only.
         command.extend(args)
     else:

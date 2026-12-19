@@ -140,7 +140,7 @@ def test_retired_direct_ids_route_to_default_before_family_aliases(
 
 
 @pytest.fixture
-def settings():
+def settings() -> Settings:
     settings = Settings(
         model="nvidia_nim/fallback-model",
         model_fable=None,
@@ -557,7 +557,7 @@ def test_direct_gateway_route_preserves_original_and_deduplicates_canonical_targ
 
 def test_model_router_logs_mapping(settings: Settings) -> None:
     with patch("free_claude_code.application.routing.logger.debug") as mock_log:
-        ModelRouter(settings).resolve("claude-2.1")
+        _ = ModelRouter(settings).resolve("claude-2.1")
 
     mock_log.assert_called()
     args = mock_log.call_args.args
@@ -572,7 +572,7 @@ def test_model_router_preserves_typed_error_for_unknown_mapped_provider(
     settings = settings.model_copy(update={"model": "unknown/model"})
 
     with pytest.raises(UnknownProviderError) as exc_info:
-        ModelRouter(settings).resolve("claude-2.1")
+        _ = ModelRouter(settings).resolve("claude-2.1")
 
     supported = "', '".join(PROVIDER_CATALOG)
     assert str(exc_info.value) == (

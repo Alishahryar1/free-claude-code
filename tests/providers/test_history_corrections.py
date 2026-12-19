@@ -17,7 +17,7 @@ def _error(
     code: str = "invalid_request_error",
     param: str | None = None,
     status: int = 400,
-):
+) -> BadRequestError:
     return BadRequestError(
         message,
         response=httpx2.Response(

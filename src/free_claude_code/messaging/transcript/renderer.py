@@ -3,6 +3,8 @@
 from collections import deque
 from collections.abc import Iterable
 
+from free_claude_code.core.text import text_or
+
 from .context import RenderCtx
 from .segments import Segment
 
@@ -20,17 +22,17 @@ def render_segments(
             output = segment.render(ctx)
         except Exception:
             continue
-        if output:
+        if output != "":
             rendered.append(output)
 
-    status_text = f"\n\n{status}" if status else ""
+    status_text = f"\n\n{status}" if status not in (None, "") else ""
     prefix_marker = ctx.escape_text("... (truncated)\n")
 
     def _join(parts: Iterable[str], add_marker: bool) -> str:
         body = "\n".join(parts)
-        if add_marker and body:
+        if add_marker and body != "":
             body = prefix_marker + body
-        return body + status_text if (body or status_text) else status_text
+        return body + status_text if (body != "" or status_text != "") else status_text
 
     candidate = _join(rendered, add_marker=False)
     if len(candidate) <= limit_chars:
@@ -39,14 +41,14 @@ def render_segments(
     parts: deque[str] = deque(rendered)
     dropped = False
     last_part: str | None = None
-    while parts:
+    while len(parts) > 0:
         candidate = _join(parts, add_marker=True)
         if len(candidate) <= limit_chars:
             return candidate
         last_part = parts.popleft()
         dropped = True
 
-    if dropped and last_part:
+    if dropped and last_part not in (None, ""):
         budget = limit_chars - len(prefix_marker) - len(status_text)
         if budget > 20:
             tail = (
@@ -62,4 +64,4 @@ def render_segments(
         minimal = prefix_marker + status_text.lstrip("\n")
         if len(minimal) <= limit_chars:
             return minimal
-    return status or ""
+    return text_or(status, "")

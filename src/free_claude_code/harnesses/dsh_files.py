@@ -38,9 +38,12 @@ def regular_path(path: Path, *, root: Path | None = None) -> None:
             info = item.lstat()
         except FileNotFoundError:
             continue
-        if stat.S_ISLNK(info.st_mode) or getattr(
-            info, "st_file_attributes", 0
-        ) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_file_attributes", 0)
+            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            != 0
+        ):
             raise DshConfigError(
                 "DSH integration files and directories must be regular paths, not links. Keep the managed files in the selected DSH home."
             )
@@ -58,7 +61,7 @@ def yaml_parser() -> YAML:
     return parser
 
 
-def read_yaml(path: Path, *, sequence: bool = False) -> CommentedMap | CommentedSeq:
+def read_yaml[T: (CommentedMap, CommentedSeq)](path: Path, expected: type[T]) -> T:
     try:
         source = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
@@ -71,8 +74,7 @@ def read_yaml(path: Path, *, sequence: bool = False) -> CommentedMap | Commented
             f"Invalid YAML in {path.name}. Correct it and retry."
         ) from None
     if document is None:
-        document = CommentedSeq() if sequence else CommentedMap()
-    expected = CommentedSeq if sequence else CommentedMap
+        return expected()
     if not isinstance(document, expected):
         raise DshConfigError(f"Unexpected document structure in {path.name}.")
     return document
@@ -117,7 +119,7 @@ def write_text(path: Path, content: str, *, private: bool = False) -> bool:
 def yaml_text(document: CommentedMap | CommentedSeq) -> str:
     # ruamel's flow emitter cannot round-trip a commented empty root sequence.
     # Both styles spell an empty sequence as []; block style retains its comment.
-    if isinstance(document, CommentedSeq) and not document:
+    if isinstance(document, CommentedSeq) and len(document) == 0:
         document.fa.set_block_style()
     stream = io.StringIO()
     yaml_parser().dump(document, stream)

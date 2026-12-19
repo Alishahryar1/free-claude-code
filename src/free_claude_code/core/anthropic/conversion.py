@@ -3,9 +3,9 @@
 import json
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Protocol
 
 from free_claude_code.core.history_replay import (
     HistoryReplayError,
@@ -17,13 +17,21 @@ from free_claude_code.core.history_replay import (
     unprotected_replay,
     validate_hosted_tool_history,
 )
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    is_wire_dict,
+    is_wire_list,
+    json_objects,
+    json_text,
+)
 from free_claude_code.core.openai_chat import (
     IMAGE_TOOL_RESULT_MARKER,
     ChatToolResultImages,
     close_chat_tool_result_turns,
     image_tool_result_label,
 )
+from free_claude_code.core.text import text_or
 from free_claude_code.core.tool_schema_patterns import translate_tool_schema_patterns
 
 from .content import get_block_attr, get_block_type
@@ -31,7 +39,6 @@ from .image_sources import AnthropicImageSourceError, portable_anthropic_image_u
 from .models import MessagesRequest, Tool
 from .request_serialization import serialize_tool_result_content
 from .tool_results import (
-    ToolResultImage,
     ToolResultText,
     decompose_tool_result_content,
     document_text,
@@ -76,7 +83,7 @@ def resolve_anthropic_tool_choice(
     forwarded. Gemini rejects the whole request otherwise, with "Function calling
     config is set without function_declarations".
     """
-    if not tools:
+    if tools is None or len(tools) == 0:
         return None
     if tool_choice is not None:
         return tool_choice
@@ -85,7 +92,9 @@ def resolve_anthropic_tool_choice(
 
 def unrepresentable_client_tool_constraints(tool: Tool) -> list[str]:
     """Identify Anthropic constraints a plain upstream function cannot enforce."""
-    options: Mapping[str, object] = tool.model_extra or {}
+    options: Mapping[str, object] = (
+        tool.model_extra if tool.model_extra is not None else {}
+    )
     unsupported = [
         key
         for key in ("strict", "defer_loading")
@@ -97,7 +106,7 @@ def unrepresentable_client_tool_constraints(tool: Tool) -> list[str]:
 
 
 def _set_replayed_reasoning(
-    message: dict[str, Any], reasoning: str, mode: ReasoningReplayMode
+    message: JsonObject, reasoning: str, mode: ReasoningReplayMode
 ) -> None:
     message[mode.value] = reasoning
 
@@ -112,7 +121,7 @@ def _openai_reject_native_only_top_level_fields(
     Unknown extra keys (``__pydantic_extra__``) are still rejected.
     """
     extra = request_data.model_extra
-    if not extra:
+    if extra is None or len(extra) == 0:
         return
     raise OpenAIConversionError(
         "OpenAI chat conversion does not support these top-level request fields: "
@@ -120,7 +129,7 @@ def _openai_reject_native_only_top_level_fields(
     )
 
 
-def _tool_input_schema(tool: object) -> dict[str, Any]:
+def _tool_input_schema(tool: object) -> JsonObject:
     schema: object = getattr(tool, "input_schema", None)
     if isinstance(schema, dict):
         return schema
@@ -133,43 +142,41 @@ def _clean_reasoning_content(value: object) -> str | None:
     return value
 
 
-def _tool_call_from_tool_use(block: object) -> dict[str, Any]:
+def _tool_call_from_tool_use(block: object) -> JsonObject:
     tool_input = get_block_attr(block, "input", {})
-    tool_call: dict[str, Any] = {
-        "id": get_block_attr(block, "id"),
+    tool_call: JsonObject = {
+        "id": json_text(get_block_attr(block, "id")),
         "type": "function",
         "function": {
-            "name": get_block_attr(block, "name"),
+            "name": json_text(get_block_attr(block, "name")),
             "arguments": json.dumps(tool_input)
-            if isinstance(tool_input, dict)
+            if is_wire_dict(tool_input)
             else str(tool_input),
         },
     }
     extra_content = get_block_attr(block, "extra_content", None)
-    if isinstance(extra_content, dict) and extra_content:
+    if isinstance(extra_content, dict) and extra_content != {}:
         tool_call["extra_content"] = deepcopy(extra_content)
     return tool_call
 
 
 @dataclass
 class _PlainSegment:
-    messages: list[dict[str, Any]]
+    messages: list[JsonObject]
 
 
 @dataclass
 class _ToolTurnSegment:
-    assistant_message: dict[str, Any]
+    assistant_message: JsonObject
     required_tool_ids: list[str]
-    deferred_blocks: Sequence[object] = field(default_factory=list)
-    top_level_reasoning: str | None = None
-    reasoning_replay: ReasoningReplayMode = ReasoningReplayMode.REASONING_CONTENT
-    assistant_emitted: bool = False
+    deferred_blocks: list[object]
+    reasoning_replay: ReasoningReplayMode
 
 
 _TranscriptSegment = _PlainSegment | _ToolTurnSegment
 
 
-def _tool_call_ids(tool_calls: list[dict[str, Any]]) -> list[str]:
+def _tool_call_ids(tool_calls: list[JsonObject]) -> list[str]:
     ids: list[str] = []
     for tool_call in tool_calls:
         tool_id: object = tool_call.get("id")
@@ -183,24 +190,6 @@ def _index_first_tool_use(blocks: Sequence[object]) -> int | None:
         if get_block_type(block) == "tool_use":
             return i
     return None
-
-
-def _iter_tool_uses_in_order(blocks: Sequence[object]) -> list[dict[str, Any]]:
-    return [
-        _tool_call_from_tool_use(block)
-        for block in blocks
-        if get_block_type(block) == "tool_use"
-    ]
-
-
-def _deferred_post_tool_blocks(
-    content: Sequence[object], *, first_tool_index: int
-) -> list[object]:
-    return [
-        b
-        for i, b in enumerate(content)
-        if i > first_tool_index and get_block_type(b) != "tool_use"
-    ]
 
 
 def _assert_no_forbidden_assistant_block(block: object) -> None:
@@ -219,11 +208,11 @@ def _openai_system_text(
     """Return OpenAI-compatible system text without silently dropping blocks."""
     if isinstance(content, str):
         return content
-    if not isinstance(content, list):
+    if not is_wire_list(content):
         raise OpenAIConversionError(
             f"OpenAI chat conversion requires {context} content to be text."
         )
-    if not content:
+    if len(content) == 0:
         return None
 
     text_parts: list[str] = []
@@ -255,11 +244,9 @@ class _OpenAIChatToolResult:
     rich_user_message: JsonObject | None = None
 
 
-def _openai_chat_tool_result(block: object) -> _OpenAIChatToolResult:
-    tool_id = get_block_attr(block, "tool_use_id")
-    if not isinstance(tool_id, str):
-        raise OpenAIConversionError("OpenAI chat replay requires a tool result ID.")
-    tool_content = get_block_attr(block, "content", "")
+def _openai_chat_tool_result(
+    tool_id: str, tool_content: object
+) -> _OpenAIChatToolResult:
     try:
         decomposed = decompose_tool_result_content(tool_content)
     except AnthropicImageSourceError as exc:
@@ -271,7 +258,7 @@ def _openai_chat_tool_result(block: object) -> _OpenAIChatToolResult:
             tool_message={
                 "role": "tool",
                 "tool_call_id": tool_id,
-                "content": serialized if serialized else "",
+                "content": serialized if serialized != "" else "",
             }
         )
 
@@ -281,7 +268,7 @@ def _openai_chat_tool_result(block: object) -> _OpenAIChatToolResult:
     for part in decomposed.parts:
         if isinstance(part, ToolResultText):
             rich_parts.append({"type": "text", "text": part.text})
-        elif isinstance(part, ToolResultImage):
+        else:
             rich_parts.append({"type": "image_url", "image_url": {"url": part.url}})
 
     return _OpenAIChatToolResult(
@@ -294,20 +281,21 @@ def _openai_chat_tool_result(block: object) -> _OpenAIChatToolResult:
     )
 
 
-def _openai_user_content_parts(content: object) -> list[dict[str, Any]]:
+def _openai_user_content_parts(content: JsonValue) -> list[JsonObject]:
     """Return an owned content-part list for one converted user message."""
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
-    if isinstance(content, list) and all(isinstance(part, dict) for part in content):
-        return deepcopy(content)
-    raise OpenAIConversionError(
-        "OpenAI chat conversion produced unsupported user message content."
-    )
+    try:
+        return deepcopy(list(json_objects(content)))
+    except TypeError as exc:
+        raise OpenAIConversionError(
+            "OpenAI chat conversion produced unsupported user message content."
+        ) from exc
 
 
 def _merge_openai_user_content(
-    first: object, second: object
-) -> str | list[dict[str, Any]]:
+    first: JsonValue, second: JsonValue
+) -> str | list[JsonObject]:
     """Combine adjacent user content while preserving multimodal part order."""
     if isinstance(first, str) and isinstance(second, str):
         return f"{first}\n\n{second}"
@@ -326,14 +314,14 @@ def _merge_openai_user_content(
 
 
 def _coalesce_openai_user_messages(
-    messages: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+    messages: list[JsonObject],
+) -> list[JsonObject]:
     """Combine adjacent user messages after transcript ordering is complete."""
-    result: list[dict[str, Any]] = []
+    result: list[JsonObject] = []
     for message in messages:
         if (
             message.get("role") == "user"
-            and result
+            and len(result) > 0
             and result[-1].get("role") == "user"
         ):
             previous = result[-1]
@@ -345,16 +333,111 @@ def _coalesce_openai_user_messages(
     return result
 
 
+def _assistant_message(
+    content: Sequence[object],
+    *,
+    reasoning_content: str | None = None,
+    reasoning_replay: ReasoningReplayMode = ReasoningReplayMode.REASONING_CONTENT,
+    structured_reasoning_details: bool = False,
+) -> JsonObject:
+    content_parts: list[str] = []
+    thinking_parts: list[str] = []
+    thinking_seen = False
+    details: list[JsonValue] = []
+    for block in content:
+        block_type = get_block_type(block)
+        carrier = (
+            get_block_attr(block, "signature", None)
+            if block_type == "thinking"
+            else get_block_attr(block, "data", None)
+            if block_type == "redacted_thinking"
+            else None
+        )
+        if (record := unprotected_replay(carrier)) is not None:
+            thinking_seen = True
+            thinking_parts.extend(text for text, _ in readable_reasoning(record.native))
+            continue
+        if block_type == "text":
+            text = get_block_attr(block, "text", "")
+            if not isinstance(text, str):
+                raise OpenAIConversionError("Anthropic text blocks must contain text.")
+            content_parts.append(text)
+        elif block_type == "thinking":
+            signature = get_block_attr(block, "signature", None)
+            thinking = get_block_attr(block, "thinking", "")
+            if not isinstance(thinking, str):
+                raise OpenAIConversionError(
+                    "Anthropic thinking blocks must contain text."
+                )
+            if is_replay(signature):
+                details.extend(reasoning_detail(signature))
+                if has_readable_replay(signature):
+                    continue
+            elif isinstance(signature, str) and signature != "":
+                if structured_reasoning_details:
+                    details.append(
+                        {
+                            "type": "reasoning.text",
+                            "text": thinking,
+                            "signature": signature,
+                        }
+                    )
+                    continue
+                details.append({"type": "reasoning.encrypted", "data": signature})
+            if reasoning_content is None:
+                thinking_seen = True
+                thinking_parts.append(thinking)
+        elif block_type == "redacted_thinking":
+            data = get_block_attr(block, "data", None)
+            if isinstance(data, str) and data != "":
+                details.extend(reasoning_detail(data))
+        elif block_type in {
+            "server_tool_use",
+            "web_search_tool_result",
+            "web_fetch_tool_result",
+        }:
+            value: object = block
+            if not is_wire_dict(block):
+                dump: object = getattr(block, "model_dump", None)
+                if not callable(dump):
+                    raise OpenAIConversionError(
+                        "Anthropic hosted tool blocks require an object."
+                    )
+                value = dump(mode="json", exclude_none=True)
+            if not is_wire_dict(value):
+                raise OpenAIConversionError(
+                    "Anthropic hosted tool blocks require an object."
+                )
+            content_parts.append(tool_history_context(value))
+
+    content_str = "\n\n".join(content_parts)
+    if content_str == "":
+        content_str = " "
+
+    msg: JsonObject = {
+        "role": "assistant",
+        "content": content_str,
+    }
+    if len(details) > 0:
+        msg["reasoning_details"] = details
+    if reasoning_content is not None:
+        _set_replayed_reasoning(msg, reasoning_content, reasoning_replay)
+    elif thinking_seen:
+        _set_replayed_reasoning(msg, "\n".join(thinking_parts), reasoning_replay)
+
+    return msg
+
+
 class _OpenAIChatHistoryLedger:
     """Assemble OpenAI chat history while respecting tool-result dependencies."""
 
     def __init__(self) -> None:
-        self._output: list[dict[str, Any]] = []
+        self._output: list[JsonObject] = []
         self._segments: list[_TranscriptSegment] = []
         self._tool_results: dict[str, _OpenAIChatToolResult] = {}
 
-    def add_plain(self, messages: list[dict[str, Any]]) -> None:
-        if messages:
+    def add_plain(self, messages: list[JsonObject]) -> None:
+        if len(messages) > 0:
             self._segments.append(_PlainSegment(messages))
             self._drain_ready_segments()
 
@@ -363,48 +446,53 @@ class _OpenAIChatHistoryLedger:
         self._drain_ready_segments()
 
     def add_user_blocks(self, blocks: Sequence[object]) -> None:
-        text_blocks: list[object] = []
+        parts: list[JsonObject] = []
         for block in blocks:
-            block_type = get_block_type(block)
-            if block_type == "tool_result":
-                self._add_text_blocks(text_blocks)
+            kind = get_block_type(block)
+            if kind == "text":
+                parts.append(
+                    {
+                        "type": "text",
+                        "text": json_text(get_block_attr(block, "text", "")),
+                    }
+                )
+            elif kind == "image":
+                parts.append(_openai_user_image_part(block))
+            elif kind == "document":
+                parts.append({"type": "text", "text": document_text(block)})
+            elif kind == "tool_result":
+                self._add_user_content(parts)
+                parts = []
                 self._record_tool_result(block)
-            else:
-                text_blocks.append(block)
-        self._add_text_blocks(text_blocks)
+        self._add_user_content(parts)
         self._drain_ready_segments()
 
-    def finish(self) -> list[dict[str, Any]]:
-        self._drain_ready_segments()
+    def finish(self) -> list[JsonObject]:
         missing = self._missing_required_tool_ids()
-        if missing:
+        if len(missing) > 0:
             raise OpenAIConversionError(
                 "OpenAI chat conversion cannot replay incomplete tool history; "
                 f"missing tool_result blocks for tool_use ids: {missing}"
             )
-        while self._segments:
-            segment = self._segments.pop(0)
-            if isinstance(segment, _PlainSegment):
-                self._output.extend(segment.messages)
-                continue
-            self._emit_tool_turn(segment)
         return self._output
 
-    def _add_text_blocks(self, blocks: list[object]) -> None:
-        if not blocks:
+    def _add_user_content(self, parts: list[JsonObject]) -> None:
+        if len(parts) == 0:
             return
-        self.add_plain(AnthropicToOpenAIConverter._convert_user_message(blocks))
-        blocks.clear()
+        content: str | list[JsonObject] = parts
+        if all(part["type"] == "text" for part in parts):
+            content = "\n".join(json_text(part["text"]) for part in parts)
+        self.add_plain([{"role": "user", "content": content}])
 
     def _record_tool_result(self, block: object) -> None:
-        tuid = get_block_attr(block, "tool_use_id")
-        tuid_s = str(tuid) if tuid is not None else ""
-        if not tuid_s:
-            self.add_plain(AnthropicToOpenAIConverter._convert_user_message([block]))
-            return
-        converted = _openai_chat_tool_result(block)
-        if self._has_pending_tool_id(tuid_s):
-            self._tool_results[tuid_s] = converted
+        tool_id = get_block_attr(block, "tool_use_id")
+        if not isinstance(tool_id, str):
+            raise OpenAIConversionError("OpenAI chat replay requires a tool result ID.")
+        converted = _openai_chat_tool_result(
+            tool_id, get_block_attr(block, "content", "")
+        )
+        if self._has_pending_tool_id(tool_id):
+            self._tool_results[tool_id] = converted
         else:
             messages = [converted.tool_message]
             if converted.rich_user_message is not None:
@@ -412,26 +500,19 @@ class _OpenAIChatHistoryLedger:
             self.add_plain(messages)
 
     def _drain_ready_segments(self) -> None:
-        while self._segments:
+        while len(self._segments) > 0:
             segment = self._segments[0]
             if isinstance(segment, _PlainSegment):
                 self._output.extend(segment.messages)
-                self._segments.pop(0)
+                del self._segments[0]
                 continue
-
-            if not segment.assistant_emitted:
-                self._output.append(segment.assistant_message)
-                segment.assistant_emitted = True
-
-            missing = [
-                tool_id
+            if any(
+                tool_id not in self._tool_results
                 for tool_id in segment.required_tool_ids
-                if tool_id not in self._tool_results
-            ]
-            if missing:
-                break
-
-            self._segments.pop(0)
+            ):
+                return
+            del self._segments[0]
+            self._output.append(segment.assistant_message)
             results = [
                 self._tool_results.pop(tool_id) for tool_id in segment.required_tool_ids
             ]
@@ -441,29 +522,13 @@ class _OpenAIChatHistoryLedger:
                 for result in results
                 if result.rich_user_message is not None
             )
-            deferred_messages = (
-                AnthropicToOpenAIConverter._deferred_post_tool_to_messages(segment)
-            )
-            self._output.extend(deferred_messages)
-
-    def _emit_tool_turn(self, segment: _ToolTurnSegment) -> None:
-        if not segment.assistant_emitted:
-            self._output.append(segment.assistant_message)
-            segment.assistant_emitted = True
-        results = [
-            tool_result
-            for tool_id in segment.required_tool_ids
-            if (tool_result := self._tool_results.pop(tool_id, None)) is not None
-        ]
-        self._output.extend(result.tool_message for result in results)
-        self._output.extend(
-            result.rich_user_message
-            for result in results
-            if result.rich_user_message is not None
-        )
-        self._output.extend(
-            AnthropicToOpenAIConverter._deferred_post_tool_to_messages(segment)
-        )
+            if len(segment.deferred_blocks) > 0:
+                self._output.append(
+                    _assistant_message(
+                        segment.deferred_blocks,
+                        reasoning_replay=segment.reasoning_replay,
+                    )
+                )
 
     def _missing_required_tool_ids(self) -> list[str]:
         missing: list[str] = []
@@ -494,7 +559,7 @@ class AnthropicToOpenAIConverter:
         *,
         reasoning_replay: ReasoningReplayMode = ReasoningReplayMode.REASONING_CONTENT,
         structured_reasoning_details: bool = False,
-    ) -> list[dict[str, Any]]:
+    ) -> list[JsonObject]:
         ledger = _OpenAIChatHistoryLedger()
 
         for msg in messages:
@@ -504,7 +569,7 @@ class AnthropicToOpenAIConverter:
                 getattr(msg, "reasoning_content", None)
             )
 
-            if role == "user" and isinstance(content, list):
+            if role == "user" and is_wire_list(content):
                 ledger.add_user_blocks(content)
                 continue
 
@@ -534,7 +599,7 @@ class AnthropicToOpenAIConverter:
         reasoning_replay: ReasoningReplayMode,
         structured_reasoning_details: bool = False,
     ) -> list[_TranscriptSegment]:
-        if role == "assistant" and isinstance(content, list):
+        if role == "assistant" and is_wire_list(content):
             try:
                 validate_hosted_tool_history(
                     [
@@ -548,11 +613,9 @@ class AnthropicToOpenAIConverter:
                 )
             except HistoryReplayError as error:
                 raise OpenAIConversionError(str(error)) from error
+            for block in content:
+                _assert_no_forbidden_assistant_block(block)
             if (first_i := _index_first_tool_use(content)) is not None:
-                for block in content:
-                    if get_block_type(block) == "tool_use":
-                        continue
-                    _assert_no_forbidden_assistant_block(block)
                 return [
                     AnthropicToOpenAIConverter._convert_assistant_message_with_split(
                         content,
@@ -562,28 +625,19 @@ class AnthropicToOpenAIConverter:
                         structured_reasoning_details=structured_reasoning_details,
                     )
                 ]
-            for block in content:
-                _assert_no_forbidden_assistant_block(block)
-            return [
-                _PlainSegment(
-                    AnthropicToOpenAIConverter._convert_assistant_message(
-                        content,
-                        reasoning_content=reasoning_content,
-                        reasoning_replay=reasoning_replay,
-                        structured_reasoning_details=structured_reasoning_details,
-                    )
-                )
-            ]
-        if role == "user" and isinstance(content, list):
-            return [
-                _PlainSegment(AnthropicToOpenAIConverter._convert_user_message(content))
-            ]
+            message = _assistant_message(
+                content,
+                reasoning_content=reasoning_content,
+                reasoning_replay=reasoning_replay,
+                structured_reasoning_details=structured_reasoning_details,
+            )
+            return [_PlainSegment([message])]
         if isinstance(content, str):
-            converted = {"role": role, "content": content}
+            converted: JsonObject = {"role": role, "content": content}
             if role == "assistant" and reasoning_content is not None:
                 _set_replayed_reasoning(converted, reasoning_content, reasoning_replay)
             return [_PlainSegment([converted])]
-        if isinstance(content, list):
+        if is_wire_list(content):
             return []
         return [_PlainSegment([{"role": role, "content": str(content)}])]
 
@@ -602,43 +656,26 @@ class AnthropicToOpenAIConverter:
             if index < first_tool_index
             or get_block_type(block) in {"thinking", "redacted_thinking"}
         ]
-        tool_calls = _iter_tool_uses_in_order(content)
-        if not tool_calls:
-            return _ToolTurnSegment(
-                assistant_message=AnthropicToOpenAIConverter._convert_assistant_message(
-                    content,
-                    reasoning_content=reasoning_content,
-                    reasoning_replay=reasoning_replay,
-                    structured_reasoning_details=structured_reasoning_details,
-                )[0],
-                required_tool_ids=[],
-            )
-        deferred_blocks = _deferred_post_tool_blocks(
-            content, first_tool_index=first_tool_index
-        )
+        tool_calls = [
+            _tool_call_from_tool_use(block)
+            for block in content
+            if get_block_type(block) == "tool_use"
+        ]
         deferred_blocks = [
             block
-            for block in deferred_blocks
-            if get_block_type(block) not in {"thinking", "redacted_thinking"}
+            for block in content[first_tool_index + 1 :]
+            if get_block_type(block)
+            not in {"tool_use", "thinking", "redacted_thinking"}
         ]
 
-        pre_msg: dict[str, Any]
-        if not pre:
-            pre_msg = {
-                "role": "assistant",
-                "content": "",
-            }
-            if reasoning_content is not None:
-                _set_replayed_reasoning(pre_msg, reasoning_content, reasoning_replay)
-        else:
-            pre_msg = AnthropicToOpenAIConverter._convert_assistant_message(
-                pre,
-                reasoning_content=reasoning_content,
-                reasoning_replay=reasoning_replay,
-                structured_reasoning_details=structured_reasoning_details,
-            )[0]
+        pre_msg = _assistant_message(
+            pre,
+            reasoning_content=reasoning_content,
+            reasoning_replay=reasoning_replay,
+            structured_reasoning_details=structured_reasoning_details,
+        )
         pre_msg["tool_calls"] = tool_calls
-        if tool_calls and pre_msg.get("content") == " ":
+        if pre_msg.get("content") == " ":
             pre_msg["content"] = ""
         return _ToolTurnSegment(
             assistant_message=pre_msg,
@@ -648,182 +685,13 @@ class AnthropicToOpenAIConverter:
         )
 
     @staticmethod
-    def _convert_assistant_message(
-        content: Sequence[object],
-        *,
-        reasoning_content: str | None = None,
-        reasoning_replay: ReasoningReplayMode = ReasoningReplayMode.REASONING_CONTENT,
-        structured_reasoning_details: bool = False,
-    ) -> list[dict[str, Any]]:
-        content_parts: list[str] = []
-        thinking_parts: list[str] = []
-        thinking_seen = False
-        tool_calls: list[dict[str, Any]] = []
-        details: list[Any] = []
-        for block in content:
-            block_type = get_block_type(block)
-            carrier = (
-                get_block_attr(block, "signature", None)
-                if block_type == "thinking"
-                else get_block_attr(block, "data", None)
-                if block_type == "redacted_thinking"
-                else None
-            )
-            if record := unprotected_replay(carrier):
-                thinking_seen = True
-                thinking_parts.extend(
-                    text for text, _ in readable_reasoning(record.native)
-                )
-                continue
-            if block_type == "text":
-                text = get_block_attr(block, "text", "")
-                if not isinstance(text, str):
-                    raise OpenAIConversionError(
-                        "Anthropic text blocks must contain text."
-                    )
-                content_parts.append(text)
-            elif block_type == "thinking":
-                signature = get_block_attr(block, "signature", None)
-                thinking = get_block_attr(block, "thinking", "")
-                if not isinstance(thinking, str):
-                    raise OpenAIConversionError(
-                        "Anthropic thinking blocks must contain text."
-                    )
-                if is_replay(signature):
-                    details.extend(reasoning_detail(signature))
-                    if has_readable_replay(signature):
-                        continue
-                elif isinstance(signature, str) and signature:
-                    if structured_reasoning_details:
-                        details.append(
-                            {
-                                "type": "reasoning.text",
-                                "text": thinking,
-                                "signature": signature,
-                            }
-                        )
-                        continue
-                    details.append({"type": "reasoning.encrypted", "data": signature})
-                if reasoning_content is None:
-                    thinking_seen = True
-                    thinking_parts.append(thinking)
-            elif block_type == "redacted_thinking":
-                data = get_block_attr(block, "data", None)
-                if isinstance(data, str) and data:
-                    details.extend(reasoning_detail(data))
-            elif block_type in {
-                "server_tool_use",
-                "web_search_tool_result",
-                "web_fetch_tool_result",
-            }:
-                value = block
-                if not isinstance(value, dict):
-                    dump: object = getattr(block, "model_dump", None)
-                    if not callable(dump):
-                        raise OpenAIConversionError(
-                            "Anthropic hosted tool blocks require an object."
-                        )
-                    value = dump(mode="json", exclude_none=True)
-                if not isinstance(value, dict):
-                    raise OpenAIConversionError(
-                        "Anthropic hosted tool blocks require an object."
-                    )
-                content_parts.append(tool_history_context(value))
-            elif block_type == "tool_use":
-                tool_calls.append(_tool_call_from_tool_use(block))
-            else:
-                _assert_no_forbidden_assistant_block(block)
-
-        content_str = "\n\n".join(content_parts)
-        if not content_str and not tool_calls:
-            content_str = " "
-
-        msg: dict[str, Any] = {
-            "role": "assistant",
-            "content": content_str,
-        }
-        if details:
-            msg["reasoning_details"] = details
-        if tool_calls:
-            msg["tool_calls"] = tool_calls
-        if reasoning_content is not None:
-            _set_replayed_reasoning(msg, reasoning_content, reasoning_replay)
-        elif thinking_seen:
-            _set_replayed_reasoning(msg, "\n".join(thinking_parts), reasoning_replay)
-
-        return [msg]
-
-    @staticmethod
-    def _deferred_post_tool_to_messages(
-        pending: _ToolTurnSegment,
-    ) -> list[dict[str, Any]]:
-        if not pending.deferred_blocks:
-            return []
-        return AnthropicToOpenAIConverter._convert_assistant_message(
-            pending.deferred_blocks,
-            reasoning_content=pending.top_level_reasoning,
-            reasoning_replay=pending.reasoning_replay,
-        )
-
-    @staticmethod
-    def _convert_user_message(content: Sequence[object]) -> list[dict[str, Any]]:
-        result: list[dict[str, Any]] = []
-        content_parts: list[dict[str, Any]] = []
-        tool_results: list[_OpenAIChatToolResult] = []
-
-        def flush_content() -> None:
-            if not content_parts:
-                return
-            if all(part["type"] == "text" for part in content_parts):
-                message_content: str | list[dict[str, Any]] = "\n".join(
-                    part["text"] for part in content_parts
-                )
-            else:
-                message_content = list(content_parts)
-            result.append({"role": "user", "content": message_content})
-            content_parts.clear()
-
-        def flush_tool_results() -> None:
-            if not tool_results:
-                return
-            result.extend(item.tool_message for item in tool_results)
-            result.extend(
-                item.rich_user_message
-                for item in tool_results
-                if item.rich_user_message is not None
-            )
-            tool_results.clear()
-
-        for block in content:
-            block_type = get_block_type(block)
-
-            if block_type == "text":
-                flush_tool_results()
-                content_parts.append(
-                    {"type": "text", "text": get_block_attr(block, "text", "")}
-                )
-            elif block_type == "image":
-                flush_tool_results()
-                content_parts.append(_openai_user_image_part(block))
-            elif block_type == "document":
-                flush_tool_results()
-                content_parts.append({"type": "text", "text": document_text(block)})
-            elif block_type == "tool_result":
-                flush_content()
-                tool_results.append(_openai_chat_tool_result(block))
-
-        flush_tool_results()
-        flush_content()
-        return result
-
-    @staticmethod
-    def convert_tools(tools: Sequence[_ToolInput]) -> list[dict[str, Any]]:
+    def convert_tools(tools: Sequence[_ToolInput]) -> list[JsonObject]:
         return [
             {
                 "type": "function",
                 "function": {
                     "name": tool.name,
-                    "description": tool.description or "",
+                    "description": text_or(tool.description, ""),
                     "parameters": translate_tool_schema_patterns(
                         _tool_input_schema(tool)
                     ),
@@ -840,7 +708,7 @@ class AnthropicToOpenAIConverter:
         choice_type = tool_choice.get("type")
         if choice_type == "tool":
             name = tool_choice.get("name")
-            if name:
+            if bool(name):
                 return {"type": "function", "function": {"name": name}}
         if choice_type == "any":
             return "required"
@@ -852,7 +720,7 @@ class AnthropicToOpenAIConverter:
         return tool_choice
 
     @staticmethod
-    def convert_system_prompt(system: object) -> dict[str, str] | None:
+    def convert_system_prompt(system: object) -> JsonObject | None:
         if system is None:
             return None
         system_text = _openai_system_text(
@@ -872,7 +740,7 @@ def build_base_request_body(
     default_max_tokens: int | None = None,
     reasoning_replay: ReasoningReplayMode = ReasoningReplayMode.REASONING_CONTENT,
     structured_reasoning_details: bool = False,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Build the common parts of an OpenAI-format request body."""
     _openai_reject_native_only_top_level_fields(request_data)
     messages = AnthropicToOpenAIConverter.convert_messages(
@@ -882,27 +750,31 @@ def build_base_request_body(
     )
 
     system = request_data.system
-    if system:
+    if system is not None and len(system) > 0:
         system_msg = AnthropicToOpenAIConverter.convert_system_prompt(system)
-        if system_msg:
+        if system_msg is not None and len(system_msg) > 0:
             messages.insert(0, system_msg)
 
-    body: dict[str, Any] = {"model": request_data.model, "messages": messages}
+    body: JsonObject = {"model": request_data.model, "messages": messages}
 
     max_tokens = request_data.max_tokens
-    set_if_not_none(body, "max_tokens", max_tokens or default_max_tokens)
+    set_if_not_none(
+        body,
+        "max_tokens",
+        max_tokens if max_tokens not in (None, 0) else default_max_tokens,
+    )
     set_if_not_none(body, "temperature", request_data.temperature)
     set_if_not_none(body, "top_p", request_data.top_p)
 
     stop_sequences = request_data.stop_sequences
-    if stop_sequences:
+    if stop_sequences is not None and len(stop_sequences) > 0:
         body["stop"] = stop_sequences
 
     tools = request_data.tools
-    if tools:
+    if tools is not None and len(tools) > 0:
         body["tools"] = AnthropicToOpenAIConverter.convert_tools(tools)
     tool_choice = resolve_anthropic_tool_choice(tools, request_data.tool_choice)
-    if tool_choice:
+    if tool_choice is not None and len(tool_choice) > 0:
         body["tool_choice"] = AnthropicToOpenAIConverter.convert_tool_choice(
             tool_choice
         )

@@ -3,7 +3,7 @@
 import json
 from collections.abc import Mapping
 
-from ..json_types import JsonObject
+from ..json_types import JsonObject, is_wire_dict, is_wire_list
 from .models import MessagesRequest
 from .tool_results import document_text
 
@@ -44,21 +44,21 @@ def serialize_tool_result_content(content: object) -> str:
         return ""
     if isinstance(content, str):
         return content
-    if isinstance(content, dict) and content.get("type") == "document":
+    if is_wire_dict(content) and content.get("type") == "document":
         return document_text(content)
-    if isinstance(content, dict):
+    if is_wire_dict(content):
         return json.dumps(content, ensure_ascii=False)
-    if isinstance(content, list):
+    if is_wire_list(content):
         parts: list[str] = []
         for item in content:
-            if isinstance(item, dict) and item.get("type") == "text":
-                parts.append(str(item.get("text", "")))
-            elif isinstance(item, dict) and item.get("type") == "document":
-                parts.append(document_text(item))
-            elif isinstance(item, dict):
-                parts.append(json.dumps(item, ensure_ascii=False))
-            else:
+            if not is_wire_dict(item):
                 parts.append(str(item))
+            elif item.get("type") == "text":
+                parts.append(str(item.get("text", "")))
+            elif item.get("type") == "document":
+                parts.append(document_text(item))
+            else:
+                parts.append(json.dumps(item, ensure_ascii=False))
         return "\n".join(parts)
     return str(content)
 
@@ -66,12 +66,12 @@ def serialize_tool_result_content(content: object) -> str:
 def is_noop_context_management(
     context_management: Mapping[str, object] | None,
 ) -> bool:
-    if not context_management:
+    if context_management is None or len(context_management) == 0:
         return True
     if set(context_management) != {"edits"}:
         return False
     edits = context_management["edits"]
-    return isinstance(edits, list) and all(
+    return is_wire_list(edits) and all(
         isinstance(edit, dict)
         and edit
         == {

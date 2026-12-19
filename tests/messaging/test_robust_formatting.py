@@ -7,7 +7,7 @@ from free_claude_code.messaging.transcript import RenderCtx, TranscriptBuffer
 
 
 @pytest.fixture
-def handler():
+def handler() -> tuple[MagicMock, MagicMock, MagicMock]:
     platform = MagicMock()
     cli = MagicMock()
     store = MagicMock()

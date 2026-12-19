@@ -2,9 +2,11 @@ import asyncio
 import gc
 import subprocess
 import sys
+from typing import Never
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
+from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import (
     ApplicationUnavailableError,
@@ -47,7 +49,10 @@ from free_claude_code.config.provider_catalog import (
     ZENMUX_DEFAULT_BASE,
 )
 from free_claude_code.config.settings import Settings
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import (
+    ProviderAdmission,
+    ProviderAdmissionController,
+)
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.alibaba_cloud import AlibabaCloudProvider
@@ -58,6 +63,7 @@ from free_claude_code.providers.deepseek import DeepSeekProvider
 from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.github_copilot.provider import GitHubCopilotProvider
 from free_claude_code.providers.groq import GroqProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.kilo import KiloProvider
 from free_claude_code.providers.lmstudio import LMStudioProvider
 from free_claude_code.providers.mistral import MistralProvider
@@ -66,9 +72,12 @@ from free_claude_code.providers.open_router import OpenRouterProvider
 from free_claude_code.providers.openai_api import OpenAIAPIProvider
 from free_claude_code.providers.openai_chat import (
     OPENAI_CHAT_PROFILES,
+    OpenAIChatBehavior,
     OpenAIChatProvider,
+    OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
+from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from free_claude_code.providers.opencode import OpenCodeProvider
 from free_claude_code.providers.runtime import (
     ProviderRuntime,
@@ -76,7 +85,8 @@ from free_claude_code.providers.runtime import (
     create_provider,
 )
 from free_claude_code.providers.vertex import VertexProvider
-from tests.providers.support import bound_controller
+from tests.assertions import cancel_and_assert_cancelled
+from tests.providers.admission_support import capture_bindings
 
 _BASE_ENV: dict[str, object] = {
     "MODEL": "nvidia_nim/meta/llama3",
@@ -166,14 +176,14 @@ def test_importing_runtime_does_not_eager_load_other_adapters() -> None:
         capture_output=True,
         text=True,
     )
-    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert proc.returncode == 0, proc.stderr if proc.stderr != "" else proc.stdout
 
 
 def test_provider_catalog_covers_advertised_provider_ids() -> None:
     assert set(PROVIDER_CATALOG) == set(SUPPORTED_PROVIDER_IDS)
     assert set(OPENAI_CHAT_PROFILES) < set(PROVIDER_CATALOG)
     for descriptor in PROVIDER_CATALOG.values():
-        assert descriptor.provider_id
+        assert descriptor.provider_id != ""
 
 
 def test_ollama_descriptor_uses_local_openai_endpoint_semantics() -> None:
@@ -451,7 +461,7 @@ async def test_cline_pass_provider_config_uses_key_base_and_proxy() -> None:
     assert config.base_url == CLINE_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
     assert isinstance(provider, OpenAIChatProvider)
-    assert provider._provider_name == "CLINE_PASS"
+    assert provider.profile.provider_name == "CLINE_PASS"
 
 
 @pytest.mark.asyncio
@@ -805,7 +815,7 @@ def test_azure_openai_provider_config_reports_missing_resource_url() -> None:
         ApplicationUnavailableError,
         match="AZURE_OPENAI_BASE_URL is not set",
     ):
-        build_provider_config(
+        _ = build_provider_config(
             descriptor,
             _make_settings(
                 AZURE_OPENAI_API_KEY="azure-token",
@@ -831,7 +841,7 @@ async def test_local_provider_factory_resolves_catalog_static_credential(
     settings = _make_settings()
 
     config = build_provider_config(descriptor, settings)
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI") as sdk:
         provider = await create_provider(
             provider_id,
             settings,
@@ -840,7 +850,7 @@ async def test_local_provider_factory_resolves_catalog_static_credential(
 
     assert config.api_key == expected_api_key
     assert isinstance(provider, OpenAIChatProvider)
-    assert provider._api_key == expected_api_key
+    assert sdk.call_args.kwargs["api_key"] == expected_api_key
 
 
 def test_zai_coding_descriptor_uses_fixed_cloud_base_url() -> None:
@@ -889,7 +899,7 @@ async def test_zai_api_provider_config_uses_shared_key_general_base_and_own_prox
     assert config.base_url == ZAI_API_DEFAULT_BASE
     assert config.proxy == "http://proxy.test:8080"
     assert isinstance(provider, OpenAIChatProvider)
-    assert provider._provider_name == "ZAI_API"
+    assert provider.profile.provider_name == "ZAI_API"
 
 
 def test_minimax_descriptor_uses_expected_endpoint_and_credential() -> None:
@@ -928,7 +938,7 @@ async def test_create_cloudflare_provider_uses_account_scoped_base_url() -> None
         CLOUDFLARE_ACCOUNT_ID="test-account",
     )
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI") as sdk:
         provider = await create_provider(
             "cloudflare",
             settings,
@@ -936,45 +946,53 @@ async def test_create_cloudflare_provider_uses_account_scoped_base_url() -> None
         )
 
     assert isinstance(provider, CloudflareProvider)
-    assert provider._base_url == (
+    assert sdk.call_args.kwargs["base_url"] == (
         "https://api.cloudflare.com/client/v4/accounts/test-account/ai/v1"
     )
 
 
 @pytest.mark.asyncio
-async def test_opencode_zen_provider_config_uses_explicit_id_and_name() -> None:
-    with patch("httpx.AsyncClient"):
+@pytest.mark.parametrize(
+    ("provider_id", "base_url"),
+    [
+        ("opencode_zen", "https://opencode.ai/zen/v1"),
+        ("opencode_go", "https://opencode.ai/zen/go/v1"),
+    ],
+)
+async def test_opencode_provider_configures_both_transports(
+    provider_id: str, base_url: str
+) -> None:
+    settings = _make_settings()
+    with (
+        patch(
+            "free_claude_code.providers.opencode.provider.OpenAIChatTransport",
+            wraps=OpenAIChatTransport,
+        ) as chat,
+        patch(
+            "free_claude_code.providers.opencode.provider.OpenAIResponsesTransport",
+            wraps=OpenAIResponsesTransport,
+        ) as responses,
+    ):
         provider = await create_provider(
-            "opencode_zen",
-            _make_settings(),
-            ProviderAdmissionRegistry(
-                ProviderAdmissionLimits.from_settings(_make_settings())
-            ),
+            provider_id,
+            settings,
+            ProviderAdmissionRegistry(ProviderAdmissionLimits.from_settings(settings)),
         )
 
     assert isinstance(provider, OpenCodeProvider)
-    assert str(provider._client.base_url).rstrip("/") == "https://opencode.ai/zen/v1"
-    assert provider._opencode_profile.provider_name == "OPENCODE_ZEN"
-    assert provider._client.api_key == "test_opencode_key"
-    assert provider._responses._admission is provider._chat._admission
-
-
-@pytest.mark.asyncio
-async def test_opencode_go_provider_config_uses_correct_base_url_and_name() -> None:
-    with patch("httpx.AsyncClient"):
-        provider = await create_provider(
-            "opencode_go",
-            _make_settings(),
-            ProviderAdmissionRegistry(
-                ProviderAdmissionLimits.from_settings(_make_settings())
-            ),
-        )
-
-    assert isinstance(provider, OpenCodeProvider)
-    assert str(provider._client.base_url).rstrip("/") == "https://opencode.ai/zen/go/v1"
-    assert provider._opencode_profile.provider_name == "OPENCODE_GO"
-    assert provider._client.api_key == "test_opencode_key"
-    assert provider._responses._admission is provider._chat._admission
+    chat_args = chat.call_args.kwargs
+    responses_args = responses.call_args.kwargs
+    try:
+        assert isinstance(client := chat_args["client"], AsyncOpenAI)
+        assert isinstance(behavior := chat_args["behavior"], OpenAIChatBehavior)
+        assert str(client.base_url).rstrip("/") == base_url
+        assert client.api_key == "test_opencode_key"
+        assert behavior.profile.provider_name == provider_id.upper()
+        assert responses_args["provider_name"] == provider_id.upper()
+        assert responses_args["client"] is client
+        assert responses_args["admission"] is chat_args["admission"]
+    finally:
+        await provider.cleanup()
 
 
 def test_opencode_go_catalog_uses_opencode_api_key() -> None:
@@ -1156,7 +1174,9 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         "kilo": KiloProvider,
         "cerebras": OpenAIChatProvider,
     }
-    sentinel_admission = MagicMock(spec=ProviderAdmissionController)
+    sentinel_admission = MagicMock(spec_set=ProviderAdmissionController)
+    binding = MagicMock(spec_set=ProviderAdmission)
+    sentinel_admission.for_key = MagicMock(return_value=binding)
     auth = MagicMock()
 
     def callback(
@@ -1164,7 +1184,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         _settings: object,
         admission: MagicMock,
         history_cache: object = None,
-    ):
+    ) -> OpenAICodexProvider:
         return OpenAICodexProvider(config, auth=auth, admission=admission)
 
     def callback_2(
@@ -1172,7 +1192,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         _settings: object,
         admission: MagicMock,
         history_cache: object = None,
-    ):
+    ) -> GitHubCopilotProvider:
         return GitHubCopilotProvider(config, auth=auth, admission=admission)
 
     injected_factories = {
@@ -1206,7 +1226,6 @@ async def test_create_provider_instantiates_each_builtin() -> None:
 
             assert isinstance(provider, provider_cls)
             sentinel_admission.for_key.assert_called_once_with(1)
-            binding = sentinel_admission.for_key.return_value
             if isinstance(provider, OpenCodeProvider):
                 assert provider._chat._admission is binding
                 assert provider._responses._admission is binding
@@ -1245,12 +1264,17 @@ async def test_provider_runtime_caches_by_provider_id() -> None:
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_provider_creation_retries_after_shared_failure(cancelled: bool) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(cleanup=AsyncMock())
+    provider = MagicMock(spec_set=BaseProvider)
+    provider.cleanup = AsyncMock()
     attempts = 0
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> MagicMock:
         nonlocal attempts
         attempts += 1
         attempt = attempts
@@ -1302,13 +1326,18 @@ async def test_provider_creation_retries_after_shared_failure(cancelled: bool) -
 @pytest.mark.asyncio
 async def test_finished_creation_callback_cannot_forget_a_new_retry() -> None:
     retry_entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(cleanup=AsyncMock())
+    provider = MagicMock(spec_set=BaseProvider)
+    provider.cleanup = AsyncMock()
     attempts = 0
     retry = None
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> MagicMock:
         nonlocal attempts, retry
         attempts += 1
         if attempts == 1:
@@ -1352,12 +1381,17 @@ async def test_cancelled_acquisition_keeps_construction_available_to_next_caller
     None
 ):
     entered, release = asyncio.Event(), asyncio.Event()
-    provider = MagicMock(cleanup=AsyncMock())
+    provider = MagicMock(spec_set=BaseProvider)
+    provider.cleanup = AsyncMock()
     attempts = 0
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> MagicMock:
         nonlocal attempts
         attempts += 1
         entered.set()
@@ -1375,9 +1409,7 @@ async def test_cancelled_acquisition_keeps_construction_available_to_next_caller
     second = None
     try:
         await entered.wait()
-        first.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await first
+        await cancel_and_assert_cancelled(first)
         second = asyncio.create_task(runtime.resolve_provider("nvidia_nim"))
         await asyncio.sleep(0)
         release.set()
@@ -1400,8 +1432,12 @@ async def test_abandoned_creation_failure_has_no_unretrieved_exception() -> None
     errors = []
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> Never:
         entered.set()
         await release.wait()
         failed.set()
@@ -1418,15 +1454,13 @@ async def test_abandoned_creation_failure_has_no_unretrieved_exception() -> None
     loop.set_exception_handler(lambda _loop, context: errors.append(context))
     try:
         await entered.wait()
-        waiting.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiting
+        await cancel_and_assert_cancelled(waiting)
         del waiting
         release.set()
         await failed.wait()
         await asyncio.sleep(0)
         del runtime
-        gc.collect()
+        _ = gc.collect()
         # Python 3.14's shield explicitly logs abandoned failures even if observed.
         # It must not also report a task exception that FCC failed to retrieve.
         assert all(
@@ -1441,11 +1475,16 @@ async def test_abandoned_creation_failure_has_no_unretrieved_exception() -> None
 @pytest.mark.asyncio
 async def test_shutdown_drains_construction_that_finishes_during_cancellation() -> None:
     entered = asyncio.Event()
-    provider = MagicMock(cleanup=AsyncMock())
+    provider = MagicMock(spec_set=BaseProvider)
+    provider.cleanup = AsyncMock()
 
     async def construct(
-        _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+        _id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> MagicMock:
         entered.set()
         try:
             await asyncio.Event().wait()
@@ -1484,13 +1523,17 @@ async def test_provider_runtime_provider_owns_one_admission_controller() -> None
         ),
     )
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with (
+        patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"),
+        capture_bindings() as bindings,
+    ):
         first = await runtime.resolve_provider("nvidia_nim")
         second = await runtime.resolve_provider("nvidia_nim")
 
     assert isinstance(first, NvidiaNimProvider)
     assert isinstance(second, NvidiaNimProvider)
-    assert first._admission is second._admission
+    assert first is second
+    assert len(bindings) == 1
 
 
 @pytest.mark.asyncio
@@ -1508,14 +1551,18 @@ async def test_separate_provider_runtimes_never_share_admission_controllers() ->
         ),
     )
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with (
+        patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"),
+        capture_bindings() as bindings,
+    ):
         first = await first_runtime.resolve_provider("nvidia_nim")
         second = await second_runtime.resolve_provider("nvidia_nim")
 
     assert isinstance(first, NvidiaNimProvider)
     assert isinstance(second, NvidiaNimProvider)
     assert first is not second
-    assert bound_controller(first._admission) is not bound_controller(second._admission)
+    first_binding, second_binding = bindings
+    assert first_binding.controller is not second_binding.controller
 
 
 @pytest.mark.asyncio
@@ -1527,15 +1574,17 @@ async def test_different_providers_have_independent_admission_controllers() -> N
         ),
     )
 
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with (
+        patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"),
+        capture_bindings() as bindings,
+    ):
         nim = await runtime.resolve_provider("nvidia_nim")
         open_router = await runtime.resolve_provider("open_router")
 
     assert isinstance(nim, NvidiaNimProvider)
     assert isinstance(open_router, OpenRouterProvider)
-    assert bound_controller(nim._admission) is not bound_controller(
-        open_router._admission
-    )
+    nim_binding, router_binding = bindings
+    assert nim_binding.controller is not router_binding.controller
 
 
 @pytest.mark.asyncio
@@ -1612,9 +1661,7 @@ async def test_cancelled_cleanup_retains_current_and_unvisited_providers() -> No
     cleanup_task = asyncio.create_task(runtime.cleanup())
     await second_started.wait()
 
-    cleanup_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await cleanup_task
+    await cancel_and_assert_cancelled(cleanup_task)
 
     assert runtime.is_cached("first") is False
     assert runtime.is_cached("second") is True
@@ -1693,6 +1740,6 @@ async def test_xkiro_provider_config_uses_key_base_and_proxy() -> None:
 
 def test_xkiro_requires_key_despite_public_catalog() -> None:
     with pytest.raises(ApplicationUnavailableError, match="XKIRO_API_KEY is not set"):
-        build_provider_config(
+        _ = build_provider_config(
             PROVIDER_CATALOG["xkiro"], _make_settings(XKIRO_API_KEY=None)
         )

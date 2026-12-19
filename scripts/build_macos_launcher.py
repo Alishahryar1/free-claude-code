@@ -18,13 +18,13 @@ def build() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     requirement: str = project["project"]["requires-python"]
     version = requirement.removeprefix("==")
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is None:
         raise ValueError("Expected an exact Python requirement")
     destination = ROOT / "src/free_claude_code/assets/macos"
     destination.mkdir(parents=True, exist_ok=True)
     for architecture, minimum in TARGETS.items():
         output = destination / f"fcc-desktop-{architecture}"
-        subprocess.run(
+        _ = subprocess.run(
             [
                 "xcrun",
                 "clang",
@@ -47,11 +47,11 @@ def build() -> None:
             ],
             check=True,
         )
-        subprocess.run(
+        _ = subprocess.run(
             ["/usr/bin/lipo", str(output), "-verify_arch", architecture], check=True
         )
-        subprocess.run(["/usr/bin/otool", "-L", str(output)], check=True)
-        subprocess.run(["/usr/bin/otool", "-l", str(output)], check=True)
+        _ = subprocess.run(["/usr/bin/otool", "-L", str(output)], check=True)
+        _ = subprocess.run(["/usr/bin/otool", "-l", str(output)], check=True)
 
 
 if __name__ == "__main__":

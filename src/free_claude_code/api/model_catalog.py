@@ -197,9 +197,9 @@ def _build_claude_models_response(
         )
     return ModelsListResponse(
         data=models,
-        first_id=models[0].id if models else None,
+        first_id=models[0].id if len(models) > 0 else None,
         has_more=False,
-        last_id=models[-1].id if models else None,
+        last_id=models[-1].id if len(models) > 0 else None,
     )
 
 
@@ -255,9 +255,9 @@ def _build_direct_models_response(
     return ModelsListResponse(
         data=models,
         default_model_id=default_model_id,
-        first_id=models[0].id if models else None,
+        first_id=models[0].id if len(models) > 0 else None,
         has_more=False,
-        last_id=models[-1].id if models else None,
+        last_id=models[-1].id if len(models) > 0 else None,
     )
 
 

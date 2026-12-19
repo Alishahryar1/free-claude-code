@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import override
 from unittest.mock import MagicMock, patch
 
@@ -50,7 +50,7 @@ _RESPONSE_ID = "resp_test"
 def test_responses_route_carries_generation_model_limit_to_messages_egress() -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -122,7 +122,7 @@ class PreStartFailingProvider(FakeProvider):
 
 
 @pytest.fixture
-def responses_client():
+def responses_client() -> Iterator[tuple[TestClient, FakeProvider]]:
     provider = FakeProvider(_responses_text_stream("Hello from provider"))
     app = create_test_app(Settings())
     with (
@@ -866,7 +866,7 @@ def _response(
         "created_at": 1,
         "model": _PUBLIC_MODEL,
         "status": status,
-        "output": output or [],
+        "output": output if output is not None and len(output) > 0 else [],
         "error": error,
         "incomplete_details": incomplete_details,
         "usage": (

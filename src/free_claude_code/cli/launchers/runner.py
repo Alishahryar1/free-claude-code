@@ -83,7 +83,7 @@ def _check_native(
     except OSError, subprocess.TimeoutExpired:
         pass
     message = check.failure_message
-    if install_hint:
+    if install_hint != "":
         message += f"\n{install_hint}"
     raise LaunchError(message, exit_code)
 
@@ -101,7 +101,7 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
             display_name=spec.display_name,
             install_hint=spec.install_hint,
         )
-        if spec.compatibility_check:
+        if spec.compatibility_check is not None:
             _check_native(
                 binary_path,
                 spec.compatibility_check,
@@ -111,10 +111,13 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
             )
         settings = get_settings()
         auth_token = settings.proxy_auth_token.strip()
-        if not auth_token:
+        if auth_token == "":
             raise LaunchError("Free Claude Code proxy authentication token is empty.")
         proxy_root_url = local_proxy_root_url(settings)
-        if error := ensure_proxy_available(proxy_root_url, env=base_env):
+        if (error := ensure_proxy_available(proxy_root_url, env=base_env)) not in (
+            None,
+            "",
+        ):
             raise LaunchError(error)
         catalog = None
         if spec.catalog_view is not None:
@@ -128,7 +131,7 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
         with ExitStack() as stack:
             stage = "prepare configuration"
             prepared = spec.configure(context, args, LaunchResources(stack))
-            if prepared.activation_check:
+            if prepared.activation_check is not None:
                 _check_native(
                     binary_path, prepared.activation_check, prepared.env, exit_code=1
                 )
@@ -146,7 +149,7 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
             if isinstance(exc, LaunchError)
             else f"Could not {stage} for {spec.display_name}: {exc}"
         )
-        if auth_token:
+        if auth_token != "":
             message = message.replace(auth_token, "[redacted]")
         print(message, file=sys.stderr)
         raise SystemExit(exc.exit_code if isinstance(exc, LaunchError) else 1) from None

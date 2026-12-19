@@ -1178,7 +1178,7 @@ def test_nvidia_nim_cli_models_override_and_append() -> None:
 
 def test_nvidia_nim_cli_models_reject_empty_override() -> None:
     try:
-        nvidia_nim_cli_model_refs({"FCC_SMOKE_NIM_MODELS": " , "})
+        _ = nvidia_nim_cli_model_refs({"FCC_SMOKE_NIM_MODELS": " , "})
     except ValueError as exc:
         assert "FCC_SMOKE_NIM_MODELS" in str(exc)
     else:
@@ -1271,7 +1271,7 @@ def test_openrouter_free_cli_models_override_and_append() -> None:
 
 def test_openrouter_free_cli_models_reject_empty_override() -> None:
     try:
-        openrouter_free_cli_model_refs({"FCC_SMOKE_OPENROUTER_FREE_MODELS": " , "})
+        _ = openrouter_free_cli_model_refs({"FCC_SMOKE_OPENROUTER_FREE_MODELS": " , "})
     except ValueError as exc:
         assert "FCC_SMOKE_OPENROUTER_FREE_MODELS" in str(exc)
     else:
