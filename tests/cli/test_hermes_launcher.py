@@ -45,6 +45,7 @@ def test_hermes_uses_native_defaults_and_keeps_user_commands(
             object_payload(aux)["provider"] == provider
             for aux in object_payload(config["auxiliary"]).values()
         )
+        assert object_payload(config["gateway"])["unmanaged_idle_exit_seconds"] == 1
         assert "launcher-test-token" not in json.dumps(config)
 
     launch_capture.on_start = inspect
