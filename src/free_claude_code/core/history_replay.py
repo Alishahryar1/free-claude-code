@@ -223,8 +223,8 @@ def _validate_record(payload: JsonObject, *, associated: bool = False) -> Replay
         or not isinstance(origin, dict)
         or set(origin) != {"provider", "protocol", "endpoint", "connection", "model"}
         or not all(isinstance(value, str) for value in origin.values())
-        or not origin["provider"]
-        or not origin["model"]
+        or origin["provider"] == ""
+        or origin["model"] == ""
         or origin["protocol"] not in {"responses", "messages", "chat", "gemini"}
         or not isinstance(native, dict)
     ):
@@ -566,7 +566,7 @@ def responses_reasoning_blocks(item: Mapping[str, JsonValue]) -> list[JsonValue]
             ]
         if record is None:
             readable = readable_reasoning(item)
-            if len(readable) > 0 or item.get("content"):
+            if len(readable) > 0 or bool(item.get("content")):
                 return [
                     {
                         "type": "thinking",
@@ -604,20 +604,20 @@ def protected_reasoning(item: Mapping[str, DecimalJsonValue]) -> bool:
     if record is not None:
         return protected_reasoning(record.native)
     if (
-        item.get("encrypted_content")
-        or item.get("signature")
-        or item.get("thoughtSignature")
+        bool(item.get("encrypted_content"))
+        or bool(item.get("signature"))
+        or bool(item.get("thoughtSignature"))
     ):
         return True
     if isinstance(parts := item.get("parts"), list) and any(
         isinstance(part, dict) and protected_reasoning(part) for part in parts
     ):
         return True
-    if item.get("type") in {"redacted_thinking", "reasoning.encrypted"} and item.get(
-        "data"
+    if item.get("type") in {"redacted_thinking", "reasoning.encrypted"} and bool(
+        item.get("data")
     ):
         return True
-    if item.get("extra_content"):
+    if bool(item.get("extra_content")):
         return True
     details = item.get("reasoning_details")
     return isinstance(details, list) and any(
@@ -1038,7 +1038,10 @@ def _prepare_chat_content(
         message["reasoning_details"] = restored
     if len(full) > 0 or (
         include
-        and ("" in scalar or not (len(restored) > 0 or message.get("extra_content")))
+        and (
+            "" in scalar
+            or not (len(restored) > 0 or bool(message.get("extra_content")))
+        )
     ):
         message[reasoning_field] = "\n".join(full)
 
@@ -1052,7 +1055,8 @@ def _visible_gemini_parts(
     # Chat groups thinking, answer text, and calls into separate fields. Compare
     # each channel in order, then restore the original native ordering verbatim.
     ordered = sorted(
-        parts, key=lambda part: 0 if part.get("thought") else 1 if "text" in part else 2
+        parts,
+        key=lambda part: 0 if bool(part.get("thought")) else 1 if "text" in part else 2,
     )
     for part in ordered:
         if not any(
@@ -1066,12 +1070,12 @@ def _visible_gemini_parts(
             mode="json", by_alias=True, exclude_none=True
         )
         value.pop("thoughtSignature", None)
-        if not value.get("thought"):
+        if not bool(value.get("thought")):
             value.pop("thought", None)
         if not any(
             key in value
             for key in ("text", "functionCall", "inlineData", "functionResponse")
-        ) or (value.get("thought") and not thoughts):
+        ) or (bool(value.get("thought")) and not thoughts):
             continue
         if value.get("text") == "":
             continue
@@ -1242,7 +1246,9 @@ def _restore_gemini_parts(
                     _ = expected_args.pop(key, None)
 
         # Other harnesses require an ID. Google's signed Part may omit it.
-        if not call.get("id") and isinstance(alias := echo_call.pop("id", None), str):
+        if not bool(call.get("id")) and isinstance(
+            alias := echo_call.pop("id", None), str
+        ):
             call_aliases.add(alias)
             _ = expected_call.pop("id", None)
     if visible_echo != visible_native:
@@ -1318,8 +1324,8 @@ def _prepare_gemini_history(
         for part_index, part in enumerate(parts):
             if (
                 len(continuation_context) == 0
-                and part.get("thought")
-                and not part.get("thoughtSignature")
+                and bool(part.get("thought"))
+                and not bool(part.get("thoughtSignature"))
                 and not include
             ):
                 continue

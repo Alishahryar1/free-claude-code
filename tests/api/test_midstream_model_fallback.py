@@ -178,7 +178,7 @@ async def test_exhausted_model_continues_on_next_candidate(
     assert history[0]["role"] == "user" and "greet" in str(history[0]["content"])
     assert assistant_history_text(history) == "Hello there. "
     assert sum(row.get("role") == "user" for row in history) == 2
-    assert body["tools"]
+    assert len(array_payload(body["tools"])) > 0
     if wire == "responses":
         assert (
             "".join(

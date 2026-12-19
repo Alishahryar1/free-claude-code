@@ -48,7 +48,9 @@ def responses_text_constraint(data: Mapping[str, DecimalJsonValue]) -> str | Non
     if isinstance(text, dict) and is_structured_text_format(text.get("format")):
         return "structured_output"
     part = data.get("part")
-    if data.get("logprobs") or (isinstance(part, dict) and part.get("logprobs")):
+    if bool(data.get("logprobs")) or (
+        isinstance(part, dict) and bool(part.get("logprobs"))
+    ):
         return "text_logprobs"
     items = [data.get("item"), *json_array_or_empty(response.get("output"))]
     if any(
@@ -149,8 +151,8 @@ class DeliveredResponse:
         if count_progress and (
             text != ""
             or self._new_snapshot_text(data)
-            or json_object(data.get("part", {})).get("refusal")
-            or (kind == "response.refusal.done" and data.get("refusal"))
+            or bool(json_object(data.get("part", {})).get("refusal"))
+            or (kind == "response.refusal.done" and bool(data.get("refusal")))
             or started_tool_use
             or (
                 kind == "response.output_item.done"
@@ -239,7 +241,7 @@ class DeliveredResponse:
                     json_text(part.get("text", ""))
                 )
                 continue
-            if part.get("thoughtSignature"):
+            if bool(part.get("thoughtSignature")):
                 self.unsafe_reason = "opaque_reasoning"
             if any(
                 key not in {"text", "thought", "thoughtSignature", "functionCall"}
@@ -323,7 +325,7 @@ class DeliveredResponse:
                 "tool_use",
             }:
                 self.unsafe_reason = "native_content"
-            if block.get("signature") or block.get("type") == "redacted_thinking":
+            if bool(block.get("signature")) or block.get("type") == "redacted_thinking":
                 value = (
                     block.get("data")
                     if block.get("type") == "redacted_thinking"
@@ -389,7 +391,7 @@ class DeliveredResponse:
             ):
                 self.unsafe_reason = "native_content"
             if (
-                item.get("encrypted_content")
+                bool(item.get("encrypted_content"))
                 and unprotected_replay(item["encrypted_content"]) is None
             ):
                 self.unsafe_reason = "opaque_reasoning"
@@ -526,7 +528,7 @@ class DeliveredResponse:
 
             elif self.wire_api == "gemini":
                 if "text" in item:
-                    (thinking if item.get("thought") else text).append(
+                    (thinking if bool(item.get("thought")) else text).append(
                         json_text(item["text"])
                     )
 

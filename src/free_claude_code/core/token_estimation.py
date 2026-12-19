@@ -11,7 +11,7 @@ _DISALLOWED_SPECIAL: tuple[str, ...] = ()
 
 def estimate_image_tokens(base64_length: int | None = None) -> int:
     """Shared image-size heuristic, with a flat cost for unknown/empty data."""
-    return max(85, base64_length // 3000) if base64_length else 765
+    return max(85, base64_length // 3000) if base64_length not in (None, 0) else 765
 
 
 class _TokenEncoder(Protocol):

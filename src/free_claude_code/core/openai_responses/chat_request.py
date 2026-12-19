@@ -286,7 +286,7 @@ class _ResponsesChatInputBuilder:
             return
         message: JsonObject = {"role": "assistant", "content": ""}
         self._apply_pending_reasoning(message)
-        if len(message) > 2 or message.get("content"):
+        if len(message) > 2 or bool(message.get("content")):
             self.messages.append(message)
 
     def _flush_rich_outputs(self) -> None:

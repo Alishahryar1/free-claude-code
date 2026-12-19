@@ -93,6 +93,6 @@ def response_text(value: Mapping[str, DecimalJsonValue], wire: str) -> str:
         parts = [
             part
             for part in object_array(gemini_content(value)["parts"])
-            if not part.get("thought")
+            if part.get("thought") is not True
         ]
     return "".join(string_payload(part.get("text", "")) for part in parts)

@@ -102,7 +102,7 @@ class ChatRequest(BaseModel):
             content = message.get("content")
             if content is not None and not isinstance(content, (str, list)):
                 raise ValueError("Chat content must be a string, array or null")
-            if message.get("role") == "tool" and not message.get("tool_call_id"):
+            if message.get("role") == "tool" and not bool(message.get("tool_call_id")):
                 raise ValueError("Tool messages require tool_call_id")
             for part in content_parts(content):
                 if part.get("type") == "text" and not isinstance(part.get("text"), str):
@@ -302,7 +302,7 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
             carriers.append(detail)
             previous = None
         elif kind in ("reasoning.text", "reasoning.summary"):
-            if detail.get("signature"):
+            if bool(detail.get("signature")):
                 raise ChatConversionError(
                     "Signed reasoning details require native Chat egress"
                 )
@@ -411,7 +411,7 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
             system.extend(parts)
             continue
         parts = _messages_content(message.get("content"))
-        if message.get("refusal"):
+        if bool(message.get("refusal")):
             parts.append({"type": "text", "text": message["refusal"]})
         if role == "tool":
             parts = [
@@ -486,7 +486,9 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
         )
     if body.get("parallel_tool_calls") is not None:
         choice_payload = json_object(result.setdefault("tool_choice", {"type": "auto"}))
-        choice_payload["disable_parallel_tool_use"] = not body["parallel_tool_calls"]
+        choice_payload["disable_parallel_tool_use"] = not bool(
+            body["parallel_tool_calls"]
+        )
     if fmt := request.response_format:
         if fmt.get("type") == "json_schema":
             result["output_config"] = {
@@ -563,7 +565,7 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
         if role == "assistant":
             items.extend(_reasoning_items(message))
         parts = _responses_content(message.get("content"), role=role)
-        if message.get("refusal"):
+        if bool(message.get("refusal")):
             parts.append({"type": "refusal", "refusal": message["refusal"]})
         if len(parts) > 0:
             items.append({"role": role, "content": parts})
@@ -594,7 +596,7 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
     ):
         if body.get(key) is not None:
             result[key] = body[key]
-    if limit := body.get("max_completion_tokens") or body.get("max_tokens"):
+    if bool(limit := body.get("max_completion_tokens") or body.get("max_tokens")):
         result["max_output_tokens"] = limit
     if len(tools := _tools(body)) > 0:
         # Responses defaults to strict normalization; Chat defaults to non-strict.

@@ -84,7 +84,7 @@ def test_mixed_equal_thoughts_keep_only_protected_echo_exemption(
         assert (
             assistant.get("reasoning_content", "") == ("Edited" if edited else thought)
             if visible
-            else not assistant.get("reasoning_content")
+            else not bool(assistant.get("reasoning_content"))
         )
     # Foreign protected state keeps its existing fallback; ordinary thinking is separate.
     ordinary: list[str] = []

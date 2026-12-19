@@ -689,7 +689,7 @@ class ResponsesToolEventAdapter:
                         "item_id": item.get("id"),
                         "output_index": data.get("output_index"),
                     }
-                    if item["input"]:
+                    if bool(item["input"]):
                         yield self._emit(
                             "response.custom_tool_call_input.delta",
                             {**coordinates, "delta": item["input"]},

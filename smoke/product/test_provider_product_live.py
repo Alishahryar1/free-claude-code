@@ -26,7 +26,12 @@ from smoke.lib.skips import (
     skip_if_upstream_unavailable_events,
     skip_if_upstream_unavailable_exception,
 )
-from tests.wire_payload import object_array, object_payload, response_object
+from tests.wire_payload import (
+    object_array,
+    object_payload,
+    response_object,
+    string_payload,
+)
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("providers")]
 
@@ -240,8 +245,8 @@ def test_provider_error_e2e(smoke_config: SmokeConfig) -> None:
     assert response.headers["x-should-retry"] == "false"
     payload = response_object(response)
     assert payload["type"] == "error"
-    assert object_payload(payload["error"])["type"]
-    assert object_payload(payload["error"])["message"]
+    assert string_payload(object_payload(payload["error"])["type"]) != ""
+    assert string_payload(object_payload(payload["error"])["message"]) != ""
     assert payload["request_id"] == response.headers["request-id"]
 
 

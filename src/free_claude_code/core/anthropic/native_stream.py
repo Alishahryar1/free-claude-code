@@ -71,7 +71,7 @@ class NativeMessagesStreamState:
             if (
                 not isinstance(message, Mapping)
                 or not isinstance(message.get("id"), str)
-                or not message["id"]
+                or message["id"] == ""
                 or message.get("role") != "assistant"
                 or message.get("content", []) != []
             ):
@@ -140,7 +140,7 @@ class NativeMessagesStreamState:
             ):
                 raise NativeMessagesError("Native thinking signature must be a string.")
             if kind == "redacted_thinking" and (
-                not isinstance(body.get("data"), str) or not body["data"]
+                not isinstance(body.get("data"), str) or body["data"] == ""
             ):
                 raise NativeMessagesError("Redacted native thinking requires its data.")
             if kind == "tool_use":
@@ -150,7 +150,7 @@ class NativeMessagesStreamState:
                     or tool_id == ""
                     or tool_id in self._tool_ids
                     or not isinstance(body.get("name"), str)
-                    or not body["name"]
+                    or body["name"] == ""
                     or not isinstance(body.get("input"), Mapping)
                 ):
                     raise NativeMessagesError(
@@ -200,7 +200,7 @@ class NativeMessagesStreamState:
                     "Native content delta does not match its block."
                 )
             if key == "partial_json":
-                if block.body.get("input"):
+                if bool(block.body.get("input")):
                     raise NativeMessagesError(
                         "Tool input mixes eager content and JSON deltas."
                     )

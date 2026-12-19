@@ -114,7 +114,7 @@ class ReasoningCorrection:
                 current = json_object(current[key])
             del current[path[-1]]
             for parent, key in reversed(parents):
-                if not parent[key]:
+                if not bool(parent[key]):
                     del parent[key]
         limit_path = (
             (self.limit_field,)

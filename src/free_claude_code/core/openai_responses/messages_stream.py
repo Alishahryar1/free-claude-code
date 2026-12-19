@@ -227,9 +227,9 @@ class AnthropicToResponsesStream:
         slot = self._ledger.reserve_output_slot()
         kind = block.get("type")
         if kind == "text":
-            if any(
-                key not in {"type", "text", "citations"} for key in block
-            ) or block.get("citations"):
+            if any(key not in {"type", "text", "citations"} for key in block) or bool(
+                block.get("citations")
+            ):
                 raise NativeMessagesError(
                     "Responses cannot represent native text extensions."
                 )

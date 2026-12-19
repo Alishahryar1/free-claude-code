@@ -581,7 +581,7 @@ async def test_terminal_report_and_message_trace_are_opt_in(record: Record) -> N
     assert isinstance(raised, ExecutionFailure)
     assert reported == [rejected]
     [error] = record.events("provider.response.error")
-    assert error["error_message"]
+    assert string_payload(error["error_message"]) != ""
 
 
 @pytest.mark.asyncio

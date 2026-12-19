@@ -6,7 +6,7 @@ from playwright.sync_api import Page, Route, expect
 from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, open_provider
 from e2e.test_code_sessions import create_session
-from tests.wire_payload import object_payload, response_object
+from tests.wire_payload import array_payload, object_payload, response_object
 
 
 def test_code_bootstrap_cannot_stall_other_pages_status(
@@ -49,7 +49,7 @@ def test_partial_catalog_keeps_code_selection_and_send_usable(
 ) -> None:
     def bootstrap(route: Route) -> None:
         payload = response_object(route.fetch())
-        assert payload["models"]
+        assert len(array_payload(payload["models"])) > 0
         object_payload(payload["startup"])["catalog"] = "starting"
         route.fulfill(json=payload)
 

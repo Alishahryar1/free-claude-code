@@ -135,12 +135,12 @@ async def test_unsigned_thinking_has_only_client_native_history(
                     == "Find 17."
                 )
                 assert all(
-                    not b.get("signature")
+                    not bool(b.get("signature"))
                     and object_payload(b)["type"] != "redacted_thinking"
                     for b in blocks
                 )
             else:
-                assert all(not item.get("encrypted_content") for item in saved)
+                assert all(not bool(item.get("encrypted_content")) for item in saved)
         assert all(
             event.data.get("type") != "error"
             for event in parse_sse_text("".join(chunks))
@@ -419,13 +419,13 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
             content["parts"] = [
                 part
                 for part in object_array(content["parts"])
-                if not part.get("thought")
+                if part.get("thought") is not True
             ]
         bundle = decode_bundle(
             next(
                 string_payload(p["thoughtSignature"])
                 for p in object_array(content["parts"])
-                if p.get("thoughtSignature")
+                if bool(p.get("thoughtSignature"))
             )
         )
         assert bundle is not None

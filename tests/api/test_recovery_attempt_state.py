@@ -135,7 +135,7 @@ def rejected_history_error(protocol: str, body: JsonObject) -> JsonObject:
         index = next(
             i
             for i, item in enumerate(object_array(body["input"]))
-            if item.get("encrypted_content")
+            if bool(item.get("encrypted_content"))
         )
         param = f"input[{index}].encrypted_content"
     else:

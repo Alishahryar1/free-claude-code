@@ -34,7 +34,7 @@ def _supported_version(output: str) -> bool:
         return False
     if release != (0, 2, 0):
         return release > (0, 2, 0)
-    if not preview:
+    if len(preview) == 0:
         return True
     if preview[0] != "rc":
         return not preview[0].isdigit() and preview[0] > "rc"

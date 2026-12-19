@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from free_claude_code.api import admin_routes
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from tests.api.support import create_test_app, runtime_for_app
-from tests.wire_payload import response_object
+from tests.wire_payload import response_object, string_payload
 
 
 class LocalProbe(Protocol):
@@ -185,7 +185,7 @@ def test_local_probe_returns_safe_failure_categories(
     assert payload["error_type"] == error_type
     assert payload["probe_path"] == "/models"
     assert payload["latency_ms"] == pytest.approx(12.5)
-    assert payload["message"]
+    assert string_payload(payload["message"]) != ""
     assert private not in response.text
     assert failure.__name__ not in response.text
 

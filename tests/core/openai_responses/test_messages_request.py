@@ -18,6 +18,7 @@ from free_claude_code.core.openai_responses import (
     ResponsesMessagesRequest,
     build_responses_messages_request,
 )
+from tests.wire_payload import array_payload
 
 _SCOPE = "github_copilot/anthropic_messages"
 _FUNCTION: JsonObject = {
@@ -310,7 +311,7 @@ def test_tool_choices_preserve_declarations(
         {"tools": [_FUNCTION], "tool_choice": choice, "parallel_tool_calls": parallel}
     )
     assert built.body["tool_choice"] == expected
-    assert built.body["tools"]
+    assert len(array_payload(built.body["tools"])) > 0
 
 
 def test_named_choice_requires_declaration_and_manual_thinking_rejects_forcing() -> (

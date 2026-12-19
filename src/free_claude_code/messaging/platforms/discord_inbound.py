@@ -44,7 +44,8 @@ def discord_text_message_from_event(
     message_id = str(message.id)
     reply_to = (
         str(message.reference.message_id)
-        if message.reference is not None and message.reference.message_id
+        if message.reference is not None
+        and message.reference.message_id not in (None, 0)
         else None
     )
     raw_content = text_or(message.content, "")
@@ -89,7 +90,8 @@ def discord_voice_request_from_event(
     message_id = str(message.id)
     reply_to = (
         str(message.reference.message_id)
-        if message.reference is not None and message.reference.message_id
+        if message.reference is not None
+        and message.reference.message_id not in (None, 0)
         else None
     )
 

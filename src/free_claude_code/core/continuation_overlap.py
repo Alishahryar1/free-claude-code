@@ -384,7 +384,7 @@ class ContinuationOverlap:
 
     def _check_terminal_order(self, texts: list[_Text]) -> None:
         keys = list(self._parts)
-        observed = [text.key for text in texts if text.value.get(text.field)]
+        observed = [text.key for text in texts if bool(text.value.get(text.field))]
         items = list(dict.fromkeys(key[0] for key in keys))
         observed_items = list(dict.fromkeys(key[0] for key in observed))
         if observed_items[: len(items)] != items:
@@ -453,7 +453,7 @@ class ContinuationOverlap:
                     content["parts"] = [
                         part
                         for part in json_objects(content.get("parts", []))
-                        if part.get("text")
+                        if bool(part.get("text"))
                         or any(key not in {"text", "thought"} for key in part)
                     ]
                 if gemini_finished(frame.data) or len(gemini_parts(frame.data)) > 0:

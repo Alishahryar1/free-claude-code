@@ -45,7 +45,7 @@ def test_aider_receives_native_files_and_a_private_credential_reference(
         launch_id = object_payload(
             object_payload(object_payload(bare)["extra_params"])["extra_headers"]
         )["x-fcc-launch-id"]
-        assert launch_id
+        assert string_payload(launch_id) != ""
         launch_ids.append(string_payload(launch_id))
         assert all(
             object_payload(object_payload(entry)["extra_params"])["extra_headers"]

@@ -113,11 +113,11 @@ def _validate(
             for event in AnthropicSSEDecoder().feed(raw):
                 data = event.data
                 kind = data.get("type")
-                if kind in ("error", "response.error", "response.failed") or data.get(
-                    "error"
+                if kind in ("error", "response.error", "response.failed") or bool(
+                    data.get("error")
                 ):
                     error = data.get("error")
-                    if not error:
+                    if not bool(error):
                         error = json_object(data.get("response", {})).get("error")
                     error = json_object_or_empty(error)
                     if protocol == "messages":

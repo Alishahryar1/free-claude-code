@@ -40,7 +40,7 @@ def test_hermes_uses_native_defaults_and_keeps_user_commands(
                 "x-fcc-launch-id"
             ]
         )
-        assert launch_ids[-1]
+        assert string_payload(launch_ids[-1]) != ""
         assert all(
             object_payload(aux)["provider"] == provider
             for aux in object_payload(config["auxiliary"]).values()

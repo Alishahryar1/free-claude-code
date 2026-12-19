@@ -146,7 +146,7 @@ class NativeChatRelay:
     def feed(self, payload: JsonObject) -> str:
         if self.completed:
             raise chat_failure("Native Chat chunk arrived after completion")
-        if payload.get("error"):
+        if bool(payload.get("error")):
             raise chat_failure(
                 str(
                     json_object(payload["error"]).get(
@@ -176,7 +176,7 @@ class NativeChatRelay:
 
 
 def _append_text(previous: DecimalJsonValue, fragment: str) -> str:
-    if not previous:
+    if not bool(previous):
         return fragment
     if not isinstance(previous, str):
         raise chat_failure("Chat stream changed the type of a text field")
@@ -192,7 +192,7 @@ class ChatResponseAccumulator:
         self.completed = False
 
     def feed(self, payload: Mapping[str, DecimalJsonValue]) -> None:
-        if payload.get("error"):
+        if bool(payload.get("error")):
             raise chat_failure(
                 str(
                     json_object(payload["error"]).get(
@@ -226,7 +226,7 @@ class ChatResponseAccumulator:
                     if key not in {"delta", "logprobs"}
                 }
             )
-            if choice.get("logprobs"):
+            if bool(choice.get("logprobs")):
                 logprobs = json_object(target.setdefault("logprobs", {}))
                 for key, value in json_object(choice["logprobs"]).items():
                     if value is None:
@@ -283,8 +283,8 @@ class ChatResponseAccumulator:
                             and previous.get("type") == detail.get("type")
                             and isinstance(previous_text := previous.get(field), str)
                             and isinstance(detail_text := detail.get(field), str)
-                            and not previous.get("signature")
-                            and not detail.get("signature")
+                            and not bool(previous.get("signature"))
+                            and not bool(detail.get("signature"))
                             and all(
                                 name not in previous
                                 or name not in detail

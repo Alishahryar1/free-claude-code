@@ -244,7 +244,7 @@ class ChatStreamPresenter(_ChatPresentation):
             return
         delta = json_object(raw_delta)
 
-        if choice.get("finish_reason"):
+        if bool(choice.get("finish_reason")):
             logger.debug(
                 "{} finish_reason: {}",
                 self._provider_name,
@@ -267,7 +267,7 @@ class ChatStreamPresenter(_ChatPresentation):
             self._refused = True
             yield from _iter_visible_text_events(self._output, json_text(refusal))
         content = delta.get("content")
-        if content:
+        if bool(content):
             for part in self._think_parser.feed(json_text(content)):
                 if part.type == ContentType.THINKING:
                     if not self._output_reasoning:
@@ -317,7 +317,7 @@ class ChatStreamPresenter(_ChatPresentation):
             or (
                 not has_emitted_tool
                 and self._output.accumulated_text.strip() == ""
-                and self._output.accumulated_reasoning.strip()
+                and self._output.accumulated_reasoning.strip() != ""
             )
         ):
             yield from self._output.ensure_text_block()

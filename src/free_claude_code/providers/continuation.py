@@ -117,7 +117,10 @@ class SourceRecoveryState:
                 for part in json_objects(
                     json_object(candidate.get("content", {})).get("parts", [])
                 ):
-                    if part.get("thoughtSignature") and self.unsafe_reason is None:
+                    if (
+                        bool(part.get("thoughtSignature"))
+                        and self.unsafe_reason is None
+                    ):
                         self.unsafe_reason = "signed_thinking"
                     if any(
                         key
@@ -138,8 +141,8 @@ class SourceRecoveryState:
                 if protected_reasoning({"extra_content": delta.get("extra_content")}):
                     self.unsafe_reason = "native_content"
                 details = delta.get("reasoning_details")
-                if delta.get("audio") or (
-                    details
+                if bool(delta.get("audio")) or (
+                    bool(details)
                     and (
                         not isinstance(details, list)
                         or any(
@@ -186,7 +189,7 @@ class SourceRecoveryState:
             ):
                 self.unsafe_reason = "native_content"
                 self._handoff_blocked = True
-            if (isinstance(block, dict) and block.get("citations")) or delta.get(
+            if (isinstance(block, dict) and bool(block.get("citations"))) or delta.get(
                 "type"
             ) == "citations_delta":
                 self.unsafe_reason = "native_content"
@@ -208,7 +211,7 @@ class SourceRecoveryState:
             if (
                 kind in {"response.content_part.added", "response.content_part.done"}
                 and isinstance(part, dict)
-                and part.get("annotations")
+                and bool(part.get("annotations"))
             ):
                 self.unsafe_reason = "native_content"
                 self._handoff_blocked = True
@@ -245,7 +248,7 @@ class SourceRecoveryState:
             self.unsafe_reason = "hosted_or_native_content"
             self._handoff_blocked = True
         identity = text_or(optional_string(item.get("id")), "")
-        if item.get("encrypted_content"):
+        if bool(item.get("encrypted_content")):
             self.unsafe_reason = "opaque_reasoning"
             if not completed:
                 self._pending_reasoning.add(identity)

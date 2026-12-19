@@ -192,7 +192,7 @@ async def test_cache_restoration_uses_actual_connection_for_every_ingress(
             next(
                 m
                 for m in array_payload(sent[1]["messages"])
-                if object_payload(m).get("tool_calls")
+                if bool(object_payload(m).get("tool_calls"))
             )
         )["tool_calls"]
     )[0]

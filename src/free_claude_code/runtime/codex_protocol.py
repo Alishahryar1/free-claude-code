@@ -337,7 +337,7 @@ class CodexProtocol:
                 for value in [
                     pretty(raw.get("arguments")),
                     pretty(raw.get("result")) if raw.get("result") is not None else "",
-                    pretty(raw.get("error")) if raw.get("error") else "",
+                    pretty(raw.get("error")) if bool(raw.get("error")) else "",
                     item.output,
                 ]
                 if value != ""
@@ -425,7 +425,7 @@ class NativePrompt:
                 string_value(params.get(key))
                 for key in ("command", "cwd", "grantRoot", "reason")
             ]
-            if params.get("additionalPermissions"):
+            if bool(params.get("additionalPermissions")):
                 details.append(pretty(params["additionalPermissions"]))
             return "approval", {
                 "title": "Permission requested",
@@ -564,7 +564,7 @@ class NativePrompt:
                 }
                 if (
                     len(options) > 0
-                    and not question.get("isOther")
+                    and not bool(question.get("isOther"))
                     and any(value not in options for value in entries)
                 ):
                     raise CodeValidationError("Choose an offered answer.")
@@ -611,7 +611,7 @@ class NativePrompt:
             return {"action": action, "content": None}
         if self.kind == "url":
             return {"action": "accept", "content": None}
-        if self.form.get("unsupported"):
+        if bool(self.form.get("unsupported")):
             raise CodeValidationError(
                 "This tool's form is not supported. Decline or cancel it."
             )

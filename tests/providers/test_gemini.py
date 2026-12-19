@@ -636,7 +636,7 @@ async def test_native_history_modes_share_attempt_budget_and_restore_source() ->
             object_payload(part)["text"]
             for content in array_payload(body["contents"])
             for part in array_payload(object_payload(content)["parts"])
-            if object_payload(part).get("thought")
+            if object_payload(part).get("thought") is True
         ]
         for body in bodies
     ]

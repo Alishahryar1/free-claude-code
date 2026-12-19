@@ -131,7 +131,7 @@ class _PendingCall:
         if isinstance(fragment.get("custom"), Mapping):
             self.kind = "custom"
         function = json_object_or_empty(fragment.get(self.kind))
-        if name := function.get("name"):
+        if bool(name := function.get("name")):
             if not isinstance(name, str):
                 raise chat_failure("Tool name fragment must be a string")
             self.names.append(name)
@@ -253,7 +253,7 @@ class ChatToolCallBuffer:
                 raise chat_failure("Chat choice changed after completion")
             delta = dict(chat_delta(choice))
             calls: JsonValue = delta.pop("tool_calls", None) or []
-            if delta.get("refusal"):
+            if bool(delta.get("refusal")):
                 self._refused_choices.add(choice_index)
             if choice_index in self._refused_choices:
                 calls = []
@@ -446,7 +446,7 @@ class ChatToolCallBuffer:
                         function["name"] = json_object(call.completed.body[call.kind])[
                             "name"
                         ]
-                        if call.completed.body.get("id"):
+                        if bool(call.completed.body.get("id")):
                             fragment["id"] = call.completed.body["id"]
                         seen.add(key)
                     elif isinstance(function, dict):
@@ -594,7 +594,7 @@ def _native_parts(payload: Mapping[str, JsonValue]) -> list[JsonObject]:
     for choice in choices:
         delta = dict(chat_delta(choice))
         calls = delta.pop("tool_calls", None)
-        if not calls:
+        if not bool(calls):
             result.append(
                 {**(base if len(result) > 0 else envelope), "choices": [choice]}
             )

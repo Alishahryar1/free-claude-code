@@ -73,7 +73,7 @@ def test_truncated_text_continues_without_duplicate_output(
         path, body = ingress_request(wire, True)
         response = client.post(path, json=body)
         value = response_value(response, wire, True)
-        assert not value.get("error"), response.text
+        assert not bool(value.get("error")), response.text
         assert provider_manager_for_app(app)._current.active_leases == 0
     assert len(bodies) == 2
     assert "The answer is " in json.dumps(bodies[1])
@@ -81,7 +81,7 @@ def test_truncated_text_continues_without_duplicate_output(
         assert response.text.count("data: [DONE]") == 1
     if wire == "gemini":
         parts = object_array(gemini_content(value)["parts"])
-        assert all(not part.get("thought") for part in parts)
+        assert all(part.get("thought") in (None, False) for part in parts)
     assert response_text(value, wire) == "The answer is forty-two."
 
 

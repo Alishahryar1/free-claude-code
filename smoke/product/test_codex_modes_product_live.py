@@ -191,7 +191,7 @@ def _canned_provider(
                         )
                     }
                     reason = "stop"
-                elif state.get("spawn"):
+                elif state.get("spawn") is True:
                     functions = {
                         object_payload(object_payload(tool)["function"])[
                             "name"
@@ -542,7 +542,7 @@ async def _exercise_child_review(
                     while True:
                         value = await event()
                         item = object_payload(value.get("item", {}))
-                        if item.get("id") == review["id"] and item["complete"]:
+                        if item.get("id") == review["id"] and item["complete"] is True:
                             assert item["title"] == "Sub-agent Auto-review: Approved", (
                                 item
                             )

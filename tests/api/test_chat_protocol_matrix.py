@@ -140,7 +140,7 @@ def test_chat_function_strictness_survives_upstream_translation(
         "parameters": {
             "type": "object",
             "properties": {"city": {"type": "string"}},
-            "required": ["city"] if strict.get("strict") else [],
+            "required": ["city"] if strict.get("strict") is True else [],
             "additionalProperties": False,
         },
         **strict,

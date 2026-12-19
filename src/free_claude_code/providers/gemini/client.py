@@ -158,7 +158,7 @@ class GeminiProvider(BaseProvider):
                     max_output_tokens=_model_token_limit(model.get("outputTokenLimit")),
                 )
             next_page_token = payload.get("nextPageToken")
-            if not next_page_token:
+            if not bool(next_page_token):
                 return frozenset(records.values())
             if not isinstance(next_page_token, str) or next_page_token in seen:
                 raise ValueError("Gemini model discovery repeated a page token")

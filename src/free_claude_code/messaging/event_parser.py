@@ -41,7 +41,7 @@ def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[Json
         if isinstance(res, dict):
             msg_obj = res.get("message")
             # Some variants put content directly on the result.
-            if not msg_obj and isinstance(res.get("content"), list):
+            if not bool(msg_obj) and isinstance(res.get("content"), list):
                 msg_obj = {"content": res.get("content")}
         if not msg_obj:
             msg_obj = event.get("message")
@@ -155,7 +155,7 @@ def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[Json
             logger.debug(f"CLI_PARSER: Successful exit (code={code})")
             return [{"type": "complete", "status": "success"}]
 
-        error_msg = stderr if stderr else f"Process exited with code {code}"
+        error_msg = stderr if bool(stderr) else f"Process exited with code {code}"
         if log_raw_cli:
             logger.warning(
                 "CLI_PARSER: Error exit (code={}): {}",
@@ -179,6 +179,6 @@ def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[Json
         ]
 
     # Log unrecognized events for debugging
-    if etype:
+    if bool(etype):
         logger.debug(f"CLI_PARSER: Unrecognized event type: {etype}")
     return []

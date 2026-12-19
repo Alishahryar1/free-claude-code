@@ -62,7 +62,7 @@ def portable_anthropic_image_url(source: object) -> str:
         payload = raw_data
 
     canonical_payload = payload.translate(_ASCII_WHITESPACE)
-    if not canonical_payload:
+    if canonical_payload == "":
         raise AnthropicImageSourceError("Base64 image data must be non-empty")
     try:
         _ = base64.b64decode(canonical_payload, validate=True)

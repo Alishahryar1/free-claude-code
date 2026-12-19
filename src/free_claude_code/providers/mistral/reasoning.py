@@ -94,7 +94,7 @@ def is_mistral_reasoning_rejection(error: Exception) -> bool:
             response_text = wire_field(response, "text")
         except Exception:
             response_text = None
-        if isinstance(response_text, str) and response_text:
+        if isinstance(response_text, str) and response_text != "":
             if _contains_reasoning_rejection(_json_payload(response_text)):
                 return True
             error_text_parts.append(response_text)
@@ -159,7 +159,7 @@ def _normalize_mistral_delta(delta: ChoiceDelta | None) -> ChoiceDelta | None:
         changed = True
 
     existing_reasoning = wire_field(delta, "reasoning_content")
-    if isinstance(existing_reasoning, str) and existing_reasoning:
+    if isinstance(existing_reasoning, str) and existing_reasoning != "":
         reasoning = "\n".join(
             part for part in (existing_reasoning, reasoning) if part not in (None, "")
         )

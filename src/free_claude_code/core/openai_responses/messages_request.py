@@ -328,7 +328,7 @@ def _content(value: JsonValue, *, images: bool, empty: bool = False) -> list[Jso
         kind = item.get("type")
         if kind in ("input_text", "output_text", "text"):
             _fields(item, {"type", "text", "annotations", "logprobs"}, "Text block")
-            if item.get("annotations") or item.get("logprobs"):
+            if bool(item.get("annotations")) or bool(item.get("logprobs")):
                 raise ResponsesConversionError(
                     "Messages history cannot represent text annotations or logprobs."
                 )

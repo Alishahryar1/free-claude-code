@@ -93,7 +93,7 @@ async def test_plain_reasoning_emits_no_artificial_replay_state(
             ["reasoning"] if thinking != "" else []
         ) + ["message"]
         assert all(
-            not object_payload(item).get("encrypted_content")
+            not bool(object_payload(item).get("encrypted_content"))
             for item in array_payload(output)
         )
 

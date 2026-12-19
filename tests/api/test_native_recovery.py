@@ -277,7 +277,7 @@ def test_count_generate_and_continue_native_tool_history_with_recovery() -> None
             wire = Wire(
                 [messages_sse({"type": "ping"}), httpx.ReadError("retry before start")]
             )
-        elif body.get("stream"):
+        elif body.get("stream") is True:
             wire = Wire([messages_sse({"type": "ping"}, *events)])
         else:
             return httpx.Response(

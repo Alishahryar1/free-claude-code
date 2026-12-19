@@ -442,14 +442,14 @@ def reasoning_carrier(history: list[JsonObject], wire: str) -> str:
         return next(
             string_payload(item["encrypted_content"])
             for item in history
-            if item.get("type") == "reasoning" and item.get("encrypted_content")
+            if item.get("type") == "reasoning" and bool(item.get("encrypted_content"))
         )
     return next(
         string_payload(block.get("signature", block.get("data")))
         for block in resolve_messages_replay(array_payload(history[0]["content"]))
         if isinstance(block, dict)
         and block["type"] in {"thinking", "redacted_thinking"}
-        and block.get("signature", block.get("data"))
+        and bool(block.get("signature", block.get("data")))
     )
 
 

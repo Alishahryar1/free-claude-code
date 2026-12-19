@@ -964,7 +964,7 @@ def test_vision_model_strips_user_document() -> None:
     )
     body = messages_chat_body(provider, request)
     content = object_payload(array_payload(body["messages"])[0])["content"]
-    assert content
+    assert bool(content)
     if isinstance(content, str):
         lowered = content.lower()
     else:

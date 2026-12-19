@@ -97,7 +97,7 @@ class MessagingRateLimiter:
                                 _ = f.cancel()
                         worker = asyncio.current_task()
                         if self._shutdown.is_set() or (
-                            worker is not None and worker.cancelling()
+                            worker is not None and worker.cancelling() > 0
                         ):
                             raise
                         logger.debug(

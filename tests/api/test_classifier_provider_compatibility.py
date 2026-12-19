@@ -3,6 +3,7 @@
 import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
+from typing import Literal
 from unittest.mock import AsyncMock, patch
 
 import httpx as native_httpx
@@ -282,7 +283,9 @@ async def test_openrouter_numeric_sse_rejection_uses_classifier_correction(
     ids=["off-ignored", "off-rejected", "off-stream-rejected"],
 )
 async def test_classifier_mandatory_reasoning_still_returns_verdict(
-    reject_off: bool | str, stream: bool, fallback_effort: ReasoningPreference | None
+    reject_off: bool | Literal["stream"],
+    stream: bool,
+    fallback_effort: ReasoningPreference | None,
 ) -> None:
     config = make_provider_config(api_key="test", base_url="https://openrouter.test/v1")
     bodies = []
@@ -302,7 +305,7 @@ async def test_classifier_mandatory_reasoning_still_returns_verdict(
     async def upstream(**body: JsonValue) -> ClassifierStream:
         bodies.append(body)
         if (
-            reject_off
+            reject_off is not False
             and object_payload(
                 object_payload(body.get("extra_body", {})).get("reasoning", {})
             ).get("enabled")
@@ -374,7 +377,7 @@ async def test_classifier_mandatory_reasoning_still_returns_verdict(
             ]
             assert message["stop_reason"] == "end_turn"
         assert bodies[0]["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
-        assert len(bodies) == (2 if reject_off else 1)
+        assert len(bodies) == (2 if reject_off is not False else 1)
         assert all(stream.closed for stream in streams)
 
 

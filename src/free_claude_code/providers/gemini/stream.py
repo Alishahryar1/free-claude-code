@@ -78,7 +78,7 @@ class GeminiStream:
     def feed(self, payload: JsonObject) -> list[str]:
         if self.completed:
             raise conversion_failure("Gemini emitted content after completion")
-        if payload.get("error"):
+        if bool(payload.get("error")):
             error = payload["error"]
             if not isinstance(error, dict):
                 raise conversion_failure("Gemini returned a malformed error")
@@ -116,7 +116,7 @@ class GeminiStream:
                 raise conversion_failure(
                     "Gemini returned an unexpected candidate index"
                 )
-            if reason := candidate.get("finishReason"):
+            if bool(reason := candidate.get("finishReason")):
                 if isinstance(reason, float) and reason.is_integer():
                     reason = int(reason)
                 if not isinstance(reason, str) and type(reason) is not int:
@@ -211,8 +211,8 @@ class GeminiStream:
                     self._tool_index += 1
                 elif part.inline_data is not None or part.function_response is not None:
                     raise conversion_failure("Gemini returned unsupported model output")
-        if len(candidates) == 0 and json_object(payload.get("promptFeedback", {})).get(
-            "blockReason"
+        if len(candidates) == 0 and bool(
+            json_object(payload.get("promptFeedback", {})).get("blockReason")
         ):
             raise conversion_failure("Gemini blocked the input prompt")
         if self._output is None:
@@ -242,7 +242,7 @@ class GeminiStream:
                         ]
                         if len(content["parts"]) == 0:
                             del candidate["content"]
-                    if candidate.get("finishReason"):
+                    if bool(candidate.get("finishReason")):
                         self._terminal = deepcopy(result)
                         if not any(
                             part.get("thoughtSignature") for part in self._parts
@@ -293,7 +293,7 @@ class GeminiStream:
                             str,
                         )
                         and name in self._tool_defaults
-                        and self._tool_defaults[name]
+                        and bool(self._tool_defaults[name])
                     }
                     or None,
                     continuation=ContinuationReplay(self._continuation_context)

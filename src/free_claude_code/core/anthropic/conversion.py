@@ -703,7 +703,7 @@ class AnthropicToOpenAIConverter:
         choice_type = tool_choice.get("type")
         if choice_type == "tool":
             name = tool_choice.get("name")
-            if name:
+            if bool(name):
                 return {"type": "function", "function": {"name": name}}
         if choice_type == "any":
             return "required"

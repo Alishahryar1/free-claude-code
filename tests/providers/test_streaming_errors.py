@@ -1260,7 +1260,7 @@ class TestStreamingExceptionHandling:
             ]
             for message in array_payload(body["messages"])
             if object_payload(message).get("role") == "assistant"
-            and object_payload(message).get("tool_calls")
+            and bool(object_payload(message).get("tool_calls"))
         ]
         result_ids = [
             object_payload(message)["tool_call_id"]

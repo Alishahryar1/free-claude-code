@@ -379,13 +379,13 @@ async def test_responses_gemini_replay_uses_output_order_not_completion_order(
     native = [
         item
         for item in object_array(bodies[-1]["input"])
-        if item.get("encrypted_content")
+        if bool(item.get("encrypted_content"))
     ]
     assert native == [first, second]
     unsigned = [
         item
         for item in object_array(bodies[-1]["input"])
-        if item.get("type") == "reasoning" and not item.get("encrypted_content")
+        if item.get("type") == "reasoning" and not bool(item.get("encrypted_content"))
     ]
     assert "".join(
         text for item in unsigned for text, _ in readable_reasoning(item)

@@ -302,7 +302,9 @@ class ResponsesProviderStream:
             events = self._item_readable(item, completed=True)
             state = self._reasoning[item_id]
             carrier = (
-                encode_replay(ReplayRecord(self._origin, item)) if encrypted else None
+                encode_replay(ReplayRecord(self._origin, item))
+                if bool(encrypted)
+                else None
             )
             if (
                 state.block_index is None

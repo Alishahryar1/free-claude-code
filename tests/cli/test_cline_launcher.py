@@ -14,7 +14,7 @@ from free_claude_code.cli.launchers.cline_config import (
 )
 from free_claude_code.core.model_capabilities import ModelInputModality
 from tests.cli.conftest import LaunchCapture
-from tests.wire_payload import decode_object, object_payload
+from tests.wire_payload import decode_object, object_payload, string_payload
 
 
 def test_cline_config_uses_responses_and_only_known_metadata() -> None:
@@ -159,7 +159,7 @@ def test_cline_native_configuration_is_available_to_child(
         launch_ids.append(
             object_payload(object_payload(settings)["headers"])["x-fcc-launch-id"]
         )
-        assert launch_ids[-1]
+        assert string_payload(launch_ids[-1]) != ""
         assert object_payload(settings)["model"] in object_payload(
             object_payload(object_payload(models["providers"])[CLINE_PROVIDER_ID])[
                 "models"

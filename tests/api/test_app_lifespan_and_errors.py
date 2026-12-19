@@ -333,7 +333,8 @@ async def test_asgi_log_context_isolated_across_runtimes_tasks_and_workers(
         assert "instance_id" not in record_extra(after)
         assert "request_id" not in record_extra(after)
     assert all(
-        isinstance(result, failure) if failure else result is None for result in results
+        isinstance(result, failure) if failure is not None else result is None
+        for result in results
     )
 
 

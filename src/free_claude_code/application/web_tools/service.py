@@ -201,7 +201,7 @@ class WebToolService:
                     request_id=request_id,
                 )
             reference = references.get(call_id) if isinstance(call_id, str) else None
-            if not call_id or reference not in completed or call_id in seen_ids:
+            if not bool(call_id) or reference not in completed or call_id in seen_ids:
                 raise _protocol_failure(
                     "Upstream model returned an incomplete or ambiguous tool call for automatic WebSearch.",
                     request_id=request_id,
@@ -479,7 +479,8 @@ def _without_tool_candidates(chunks: Iterable[str]) -> Iterator[StreamOutput]:
                 # This carrier describes a native Gemini turn that still has
                 # the discarded function calls in it.
                 if isinstance(block, dict) and (
-                    block.get("type") == "tool_use" or signed_gemini_turn((block,))
+                    block.get("type") == "tool_use"
+                    or signed_gemini_turn((block,)) is not None
                 ):
                     continue
                 kept_indices[index] = len(kept_indices)

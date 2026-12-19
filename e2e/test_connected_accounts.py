@@ -112,7 +112,7 @@ class _Accounts:
     def startup(self, route: Route) -> None:
         data = response_object(route.fetch())
         for provider_id, status in self.statuses.items():
-            if status["connected"]:
+            if status["connected"] is True:
                 model_count = status["model_count"]
                 assert isinstance(model_count, int)
                 object_payload(object_payload(data["startup"])["providers"])[

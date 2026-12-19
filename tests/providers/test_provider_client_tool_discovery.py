@@ -166,7 +166,7 @@ async def test_provider_discovery_call_and_result_round_trip(
                 for line in responses_event_stream("done").splitlines()
                 if line.startswith("data: ")
             ]
-            if name:
+            if bool(name):
                 call = {
                     "type": "function_call",
                     "id": f"fc_{step}",
@@ -195,7 +195,7 @@ async def test_provider_discovery_call_and_result_round_trip(
                         },
                     },
                 ]
-            if not name:
+            if not bool(name):
                 message: JsonObject = {
                     "id": "msg_done",
                     "type": "message",
@@ -244,7 +244,7 @@ async def test_provider_discovery_call_and_result_round_trip(
                     }
                 ]
             }
-            if name
+            if bool(name)
             else {"content": "done"}
         )
         packets = [
@@ -264,7 +264,7 @@ async def test_provider_discovery_call_and_result_round_trip(
                     {
                         "index": 0,
                         "delta": {},
-                        "finish_reason": "tool_calls" if name else "stop",
+                        "finish_reason": "tool_calls" if bool(name) else "stop",
                     }
                 ],
             },

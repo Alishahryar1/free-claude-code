@@ -71,9 +71,9 @@ class HTMLTextParser(HTMLParser):
 
     @override
     def handle_endtag(self, tag: str) -> None:
-        if tag in {"script", "style", "noscript"} and self._skip_depth:
+        if tag in {"script", "style", "noscript"} and self._skip_depth > 0:
             self._skip_depth -= 1
-        elif tag == "svg" and self._svg_depth:
+        elif tag == "svg" and self._svg_depth > 0:
             self._svg_depth -= 1
         elif tag == "title":
             self._in_title = False

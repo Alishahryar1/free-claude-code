@@ -443,7 +443,7 @@ async def test_startup_builds_before_context_budget_and_preserves_policy(
     assert calls[1][0] == "context"
     body = calls[1][1]
     assert isinstance(body, dict)
-    assert body["messages"]
+    assert len(array_payload(body["messages"])) > 0
     assert object_payload(body["extra_body"])["reasoning_effort"] == "none"
     admission.assert_called_once()
     assert lmstudio_admission._capacity._active_attempts == 0

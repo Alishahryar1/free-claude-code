@@ -25,6 +25,7 @@ from free_claude_code.messaging.platforms.discord_io import (
 from free_claude_code.messaging.voice import Transcriber
 from tests.assertions import cancel_and_assert_cancelled
 from tests.messaging.doubles import run_immediately
+from tests.wire_payload import string_payload
 
 
 def _discord_runtime(
@@ -693,7 +694,7 @@ class TestDiscordDeliveryRetry:
         assert msg_id == "999"
         nonces = [call.kwargs.get("nonce") for call in channel.send.await_args_list]
         assert len(nonces) == 2
-        assert nonces[0]
+        assert string_payload(nonces[0]) != ""
         assert nonces[0] == nonces[1]
 
     @pytest.mark.asyncio

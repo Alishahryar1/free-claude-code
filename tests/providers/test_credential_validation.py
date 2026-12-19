@@ -206,7 +206,7 @@ async def test_documented_probe_acceptance_and_rejection(
     result = await _check_credentials(_settings(provider_id), (key,))
     assert result[0].status == (
         validation.CredentialStatus.REJECTED
-        if rejection
+        if rejection not in (None, 0)
         else validation.CredentialStatus.UNVERIFIED
     )
     assert "secret-not-a-known-format" not in repr(result)

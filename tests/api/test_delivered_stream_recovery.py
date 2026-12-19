@@ -493,9 +493,11 @@ async def test_partial_overlap_across_single_character_chunks(
         events = text_events(protocol, candidate)
         expanded = []
         for event in events:
-            if protocol == "chat" and object_payload(
-                object_array(event["choices"])[0]["delta"]
-            ).get("content"):
+            if protocol == "chat" and bool(
+                object_payload(object_array(event["choices"])[0]["delta"]).get(
+                    "content"
+                )
+            ):
                 for character in candidate:
                     chunk = deepcopy(event)
                     object_payload(object_array(chunk["choices"])[0]["delta"])[

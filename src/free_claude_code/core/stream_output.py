@@ -70,7 +70,7 @@ def call_references(frames: Iterable[str]) -> tuple[CompletedCall, ...]:
                     function = json_object(
                         call.get("function") or call.get("custom") or {}
                     )
-                    if function.get("name"):
+                    if bool(function.get("name")):
                         result.append(
                             CompletedCall(
                                 "chat",

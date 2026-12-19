@@ -366,7 +366,7 @@ def test_native_launcher_session_tools_and_resume(
                 )
             )
             assert resumed["status"] == "SUCCESS" and _MARKER in json.dumps(resumed)
-        main = [body for body in sent if body.get("tools")]
+        main = [body for body in sent if bool(body.get("tools"))]
         assert len(main) >= 2
         followup = json.dumps(main[1])
         if mode == "parallel":

@@ -340,7 +340,7 @@ async def test_interleaved_thinking_continuation_keeps_new_part_and_answer(
         if object_payload(item)["type"] == "reasoning"
         for field in ("content", "summary")
         for part in object_array(object_payload(item).get(field) or [])
-        if object_payload(part)["text"]
+        if bool(object_payload(part)["text"])
     ] == ["Plan", "Act", "Details"]
 
 

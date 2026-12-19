@@ -256,7 +256,7 @@ class IntegrationService:
                         )
                     },
                 )
-                if not current["connected"]:
+                if current["connected"] is not True:
                     return {"changed": False}
             while True:
                 snapshot = self.provider_manager.catalog_snapshot()
@@ -338,7 +338,7 @@ class IntegrationService:
                         vscode_chat_integration.config_path()
                     ),
                 )
-                if not status["connected"]:
+                if status["connected"] is not True:
                     return {"changed": False}
             while True:
                 snapshot = (
@@ -731,7 +731,7 @@ class IntegrationService:
                         )
                     },
                 )
-                if not existing["connected"]:
+                if existing["connected"] is not True:
                     return {"changed": False}
             while True:
                 catalog_version = (

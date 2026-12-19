@@ -235,7 +235,9 @@ class ContinuationStream:
             # history. This adds no output and cannot satisfy the progress check.
             for candidate in json_objects(data.get("candidates", [])):
                 content = json_object(candidate.get("content", {}))
-                if candidate.get("finishReason") and not content.get("parts"):
+                if bool(candidate.get("finishReason")) and not bool(
+                    content.get("parts")
+                ):
                     candidate["content"] = {"role": "model", "parts": [{"text": ""}]}
             # Per-attempt usage cannot describe a synthesized multi-attempt answer.
             _ = data.pop("usageMetadata", None)

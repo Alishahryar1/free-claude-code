@@ -598,7 +598,7 @@ async def test_google_compat_metadata_replays_under_each_public_id(
         replayed = next(
             object_array(row["tool_calls"])
             for row in object_array(bodies[1]["messages"])
-            if row.get("tool_calls")
+            if bool(row.get("tool_calls"))
         )
     assert [(item["id"], item["extra_content"]) for item in replayed] == [
         (public_ids[0], {"google": {"thought_signature": "sig-a"}}),

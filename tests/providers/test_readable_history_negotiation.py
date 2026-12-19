@@ -743,6 +743,7 @@ async def test_non_history_correction_survives_all_three_modes() -> None:
         assert "Old" not in json.dumps(bodies[2]) and "New" in json.dumps(bodies[2])
         assert "New" not in json.dumps(bodies[3])
         assert all(
-            not object_payload(b.get("stream_options", {})).get("include_usage")
+            object_payload(b.get("stream_options", {})).get("include_usage")
+            in (None, False)
             for b in bodies[1:]
         )

@@ -182,8 +182,8 @@ def test_native_standard_mixed_chunk_streams_text_before_its_pending_call() -> N
     frames = completed[0].frames
     assert all("usage" not in frame for frame in frames)
     assert all(
-        not object_payload(choice).get("logprobs")
-        and not object_payload(object_payload(choice)["delta"]).get("content")
+        not bool(object_payload(choice).get("logprobs"))
+        and not bool(object_payload(object_payload(choice)["delta"]).get("content"))
         for frame in frames
         for choice in array_payload(frame["choices"])
     )

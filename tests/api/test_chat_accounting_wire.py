@@ -180,7 +180,9 @@ async def test_accounting_retains_usage_and_exactly_once_completion(
             == 1
         )
         assert "".join(frames).count("data: [DONE]") == 1
-        assert all(value["choices"] == [] for value in output if value.get("usage"))
+        assert all(
+            value["choices"] == [] for value in output if bool(value.get("usage"))
+        )
         assert (
             [c["id"] for c in object_array(object_payload(message)["tool_calls"])]
             == ["a", "b"]
@@ -301,7 +303,8 @@ async def test_late_semantic_output_is_not_accounting_or_another_generation(
             assert "MUST_NOT_LEAK" not in "".join(frames)
             output = [e.data for e in parse_sse_text("".join(frames))]
             assert (
-                output[-1].get("error") or output[-1].get("type") == "response.failed"
+                bool(output[-1].get("error"))
+                or output[-1].get("type") == "response.failed"
             )
         else:
             with pytest.raises(ExecutionFailure):

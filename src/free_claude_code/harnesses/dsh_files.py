@@ -38,9 +38,12 @@ def regular_path(path: Path, *, root: Path | None = None) -> None:
             info = item.lstat()
         except FileNotFoundError:
             continue
-        if stat.S_ISLNK(info.st_mode) or getattr(
-            info, "st_file_attributes", 0
-        ) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_file_attributes", 0)
+            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            != 0
+        ):
             raise DshConfigError(
                 "DSH integration files and directories must be regular paths, not links. Keep the managed files in the selected DSH home."
             )

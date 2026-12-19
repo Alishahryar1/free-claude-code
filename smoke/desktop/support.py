@@ -41,11 +41,11 @@ def wait_report(
         if output.exists():
             report = decode_object(output.read_text())
             assert "error" not in report, report.get("error")
-            if predicate(report):
+            if bool(predicate(report)):
                 return report
         # Launch Services can stop tracking the old shell wrapper after exec.
         assert process.poll() is None or (
-            report.get("pid") and pid_alive(int_payload(report["pid"]))
+            bool(report.get("pid")) and pid_alive(int_payload(report["pid"]))
         ), f"Launcher exited before observation: {report}"
         time.sleep(0.1)
     raise AssertionError(f"Native observation timed out: {report}")

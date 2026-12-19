@@ -166,7 +166,7 @@ async def test_create_message_unexpected_error_default_logs_exclude_exception_te
     assert isinstance(response, JSONResponse)
     assert response.status_code == 500
     assert response.headers["x-should-retry"] == "false"
-    assert response.body
+    assert len(response.body) > 0
 
 
 @pytest.mark.asyncio

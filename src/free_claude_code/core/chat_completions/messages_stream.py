@@ -64,7 +64,7 @@ class ChatMessagesStream:
             if kind not in {"text", "thinking", "redacted_thinking", "tool_use"}:
                 raise chat_failure(f"Chat cannot represent Messages block {kind}")
             if kind == "text":
-                if content.get("citations"):
+                if bool(content.get("citations")):
                     raise chat_failure(
                         "Chat cannot represent native Messages citations"
                     )
@@ -95,7 +95,7 @@ class ChatMessagesStream:
             if block.body["type"] in {"thinking", "redacted_thinking"}:
                 # Unsigned thinking with no other fields was already streamed and
                 # has no state to replay.
-                if not block.body.get("signature") and set(block.body) <= {
+                if not bool(block.body.get("signature")) and set(block.body) <= {
                     "type",
                     "thinking",
                     "signature",

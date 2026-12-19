@@ -243,7 +243,7 @@ class ManagedClaudeSession:
             finally:
                 self._is_busy = False
                 if (
-                    process
+                    process is not None
                     and process.pid != 0
                     and (termination_confirmed or process.returncode is not None)
                 ):

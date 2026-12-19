@@ -59,9 +59,9 @@ class GeminiMessagesStream:
                 raise conversion_failure(
                     f"Gemini cannot represent upstream Messages block {kind}"
                 )
-            if kind == "text" and content.get("text"):
+            if kind == "text" and bool(content.get("text")):
                 return self._output.part({"text": content["text"]})
-            if kind == "thinking" and content.get("thinking"):
+            if kind == "thinking" and bool(content.get("thinking")):
                 return self._output.part(
                     {"text": content["thinking"], "thought": True},
                     source=cast(int, payload["index"]),

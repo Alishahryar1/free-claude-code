@@ -30,7 +30,7 @@ def _image_tokens(block: object) -> int:
     source = get_block_attr(block, "source")
     if is_wire_dict(source):
         data = source.get("data") or source.get("base64") or ""
-        if isinstance(data, str) and data:
+        if isinstance(data, str) and data != "":
             return estimate_image_tokens(len(data))
     return estimate_image_tokens()
 
@@ -52,7 +52,7 @@ def get_token_count(
                     total_tokens += estimate_text_tokens(json.dumps(block))
                 else:
                     text = get_block_attr(block, "text", "")
-                    if text:
+                    if bool(text):
                         total_tokens += estimate_text_tokens(str(text))
         total_tokens += 4
 

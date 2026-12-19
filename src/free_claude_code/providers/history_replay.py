@@ -151,7 +151,7 @@ def replay_origin(
     host = text_or(parsed.hostname, "")
     if ":" in host:
         host = f"[{host}]"
-    if parsed.port:
+    if parsed.port not in (None, 0):
         host += f":{parsed.port}"
     address = urlunsplit((parsed.scheme, host, parsed.path.rstrip("/"), "", ""))
     return ReplayOrigin(
@@ -299,7 +299,7 @@ def history_retry_body(
                         if not isinstance(content, str):
                             raise TypeError("Expected text in Chat reasoning history")
                         assistant["content"] = content + "\n\n" + context
-                    if not parent and replay is None:
+                    if not bool(parent) and replay is None:
                         _ = assistant.pop("reasoning_details", None)
         if (
             replay is not None

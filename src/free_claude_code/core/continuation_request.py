@@ -73,7 +73,7 @@ class ContinuationRequest:
             "response exactly where it stopped. Do not repeat thinking or text "
             "already written."
         )
-        if result.get("tools"):
+        if bool(result.get("tools")):
             instruction += (
                 " No tool calls from this interrupted assistant turn were delivered "
                 "or executed. Any unfinished calls were discarded. Emit the required "

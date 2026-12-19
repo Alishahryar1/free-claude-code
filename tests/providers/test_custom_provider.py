@@ -150,7 +150,9 @@ async def test_messages_egress_obeys_request_model_limit(
     instance = provider(
         definition(api_format="anthropic_messages"), messages_handler=reply
     )
-    info = ProviderModelInfo("m", max_output_tokens=cap) if cap else None
+    info = (
+        ProviderModelInfo("m", max_output_tokens=cap) if cap not in (None, 0) else None
+    )
     try:
         if ingress == "messages":
             request = MessagesRequest(
@@ -568,7 +570,7 @@ async def test_six_paths_use_exact_endpoint_and_credentials(
             assert object_payload(body["reasoning"])["effort"] == "medium"
         else:
             assert "reasoning_effort" not in body
-            assert not body.get("reasoning")
+            assert not bool(body.get("reasoning"))
             assert "thinking" not in body
         if ingress == "responses":
             assert isinstance(request, OpenAIResponsesRequest)

@@ -707,7 +707,11 @@ class CodeService:
             self._detach_connection_locked(owner)
         await connection.close()
         async with self._locked(owner):
-            if owner.state.run and owner.state.run.id == run.id and owner.state.busy:
+            if (
+                owner.state.run is not None
+                and owner.state.run.id == run.id
+                and owner.state.busy
+            ):
                 await self._finish_locked(
                     owner,
                     "interrupted",
@@ -1047,7 +1051,7 @@ class CodeService:
             await self._close_connection(owner)
             async with self._locked(owner):
                 if (
-                    owner.state.run
+                    owner.state.run is not None
                     and owner.state.run.id == run_id
                     and not owner.storage_failed
                 ):

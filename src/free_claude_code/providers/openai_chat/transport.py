@@ -136,7 +136,7 @@ def _reserved_anthropic_tool_ids(request: MessagesRequest) -> frozenset[str]:
         for message in request.messages
         if isinstance(message.content, list)
         for block in message.content
-        if isinstance(block, ContentBlockToolUse) and block.id.strip()
+        if isinstance(block, ContentBlockToolUse) and block.id.strip() != ""
     )
 
 
@@ -403,7 +403,7 @@ class OpenAIChatTransport:
             )
             if reasoning.control is ReasoningControl.PREFER_OFF
             and wire_reasoning.control is ReasoningControl.OFF
-            and off_fields
+            and len(off_fields) > 0
             else None
         )
         tool_names = OpenAIToolNameCodec.from_request(request)

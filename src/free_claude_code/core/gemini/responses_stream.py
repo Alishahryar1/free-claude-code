@@ -73,7 +73,7 @@ class GeminiResponsesStream:
                     (
                         i
                         for i, known in self._items.items()
-                        if item.get("id") and known.get("id") == item["id"]
+                        if bool(item.get("id")) and known.get("id") == item["id"]
                     ),
                     position,
                 )
@@ -224,7 +224,7 @@ class GeminiResponsesStream:
             raise conversion_failure(
                 f"Gemini cannot represent Responses content {kind}"
             )
-        if part.get("annotations"):
+        if bool(part.get("annotations")):
             raise conversion_failure(
                 "Gemini cannot represent upstream native annotations"
             )

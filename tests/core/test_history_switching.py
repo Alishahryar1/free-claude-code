@@ -94,7 +94,7 @@ def test_malformed_tool_call_keeps_its_reasoning_and_error_result() -> None:
             {"type": "function_call_output", "call_id": "valid", "output": "17"},
         ]
     )
-    assistant = next(message for message in messages if message.get("tool_calls"))
+    assistant = next(message for message in messages if bool(message.get("tool_calls")))
     assert assistant["reasoning_details"] == [
         {
             "type": "reasoning.text",
@@ -369,7 +369,7 @@ def test_messages_interleaved_reasoning_belongs_to_the_tool_group() -> None:
     assistant = next(
         message
         for message in array_payload(messages)
-        if object_payload(message).get("tool_calls")
+        if bool(object_payload(message).get("tool_calls"))
     )
     assert object_payload(assistant)["reasoning_content"] == "first\nsecond"
     assert object_payload(assistant)["reasoning_details"] == [

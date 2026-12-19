@@ -94,7 +94,7 @@ def test_bad_configuration_errors_do_not_leak_credentials(
     path.parent.mkdir(parents=True, exist_ok=True)
     _ = path.write_text('{"integration-secret":bad}')
     for action in ("", "/connect", "/disconnect"):
-        response = client.request("GET" if not action else "POST", ROOT + action)
+        response = client.request("GET" if action == "" else "POST", ROOT + action)
         assert response.status_code == 400
         assert "integration-secret" not in response.text
         assert response.headers["cache-control"] == "no-store"

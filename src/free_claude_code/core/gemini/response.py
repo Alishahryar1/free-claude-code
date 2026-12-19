@@ -230,7 +230,7 @@ class GeminiResponseAccumulator:
                 message=str(error.get("message", "Generation failed")),
                 retryable=False,
             )
-        if self.finished and payload.get("candidates"):
+        if self.finished and bool(payload.get("candidates")):
             raise conversion_failure("Upstream emitted data after Gemini completion")
         for key, value in payload.items():
             if key != "candidates":
@@ -263,7 +263,7 @@ class GeminiResponseAccumulator:
                     if key != "content"
                 }
             )
-            if candidate.get("finishReason"):
+            if bool(candidate.get("finishReason")):
                 self.finished = True
         if len(self.parts) > 0:
             candidate = json_object(json_array(self.response["candidates"])[0])

@@ -90,7 +90,7 @@ class LaunchCapture:
     def start(self, command: list[str], *, env: Mapping[str, str]) -> object:
         self.commands.append(command)
         self.environments.append(dict(env))
-        if self.on_start:
+        if self.on_start is not None:
             self.on_start(command, env)
         capture = self
 

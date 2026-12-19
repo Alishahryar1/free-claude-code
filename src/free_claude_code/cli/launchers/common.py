@@ -401,12 +401,12 @@ def run_client_process(
         print(install_hint, file=sys.stderr)
         raise SystemExit(127) from None
     except KeyboardInterrupt:
-        if process is not None and process.pid:
+        if process is not None and process.pid != 0:
             kill_pid_tree_best_effort(process.pid)
             _ = process.wait()
         raise
     finally:
-        if process is not None and process.pid:
+        if process is not None and process.pid != 0:
             unregister_pid(process.pid)
 
     raise SystemExit(return_code)

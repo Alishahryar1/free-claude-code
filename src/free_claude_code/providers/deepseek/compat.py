@@ -77,7 +77,7 @@ def build_deepseek_request_body(
 
 def finalize_deepseek_chat_body(body: JsonObject, reasoning: ReasoningPolicy) -> None:
     """Apply source-independent DeepSeek policy to one Chat body."""
-    if body.get("tools") and reasoning.control is not ReasoningControl.OFF:
+    if bool(body.get("tools")) and reasoning.control is not ReasoningControl.OFF:
         for message in json_objects(body.get("messages", [])):
             if (
                 message.get("role") == "assistant"
@@ -202,7 +202,7 @@ def _walk_block_list_for_unsupported(blocks: JsonValue, *, where: str) -> None:
 
 def _validate_deepseek_request_dict(data: JsonObject) -> None:
     mcp = data.get("mcp_servers")
-    if mcp:
+    if bool(mcp):
         raise InvalidRequestError("DeepSeek does not support mcp_servers on requests.")
 
     tools = data.get("tools")

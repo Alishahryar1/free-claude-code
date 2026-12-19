@@ -18,7 +18,7 @@ from free_claude_code.config.settings import ENV_KEY_BY_SETTING, Settings, env_s
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.openai_codex import auth as openai_auth
 from free_claude_code.runtime import diagnostics
-from tests.wire_payload import decode_object, object_payload
+from tests.wire_payload import decode_object, object_payload, string_payload
 
 
 @pytest.fixture(autouse=True)
@@ -222,7 +222,7 @@ def test_missing_configuration_still_produces_report(
     assert object_payload(report["configuration"])["status"] == "missing"
     assert report["runtime"] is None
     assert report["providers"] is None
-    assert object_payload(report["system"])["python_version"]
+    assert string_payload(object_payload(report["system"])["python_version"]) != ""
 
 
 def test_settings_projection_excludes_secrets_and_url_credentials() -> None:
@@ -341,7 +341,7 @@ def test_complete_report_reads_real_files_without_mutation(
     assert report["errors"] == []
     assert object_payload(report["model_discovery"])["status"] == "unavailable"
     assert all(
-        not object_payload(item)["installed"]
+        object_payload(item)["installed"] is False
         for item in object_payload(report["harnesses"]).values()
     )
     for private in (

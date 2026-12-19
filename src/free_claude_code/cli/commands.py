@@ -193,7 +193,9 @@ class ServerSupervisor:
         try:
             try:
                 if not owner_lock.acquire():
-                    if existing_server and existing_server(load_server_settings()):
+                    if existing_server is not None and existing_server(
+                        load_server_settings()
+                    ):
                         return
                     raise OSError(
                         errno.EADDRINUSE,
@@ -217,7 +219,7 @@ class ServerSupervisor:
                     except OSError as exc:
                         if (
                             exc.errno == errno.EADDRINUSE
-                            and existing_server
+                            and existing_server is not None
                             and existing_server(settings)
                         ):
                             return

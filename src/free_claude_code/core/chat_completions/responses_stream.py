@@ -68,7 +68,7 @@ class ChatResponsesStream:
                     (
                         i
                         for i, known in self._items.items()
-                        if item.get("id") and known.get("id") == item["id"]
+                        if bool(item.get("id")) and known.get("id") == item["id"]
                     ),
                     position,
                 )
@@ -217,7 +217,7 @@ class ChatResponsesStream:
             "reasoning_text",
         }:
             raise chat_failure(f"Chat cannot represent Responses content {kind}")
-        if part.get("annotations"):
+        if bool(part.get("annotations")):
             raise chat_failure("Chat cannot represent native Responses annotations")
         return self._snapshot_text(
             index,

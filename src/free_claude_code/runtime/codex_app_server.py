@@ -767,7 +767,7 @@ def _permission_settings(mode: CodeMode, defaults: JsonObject) -> JsonObject:
         not isinstance(policy, (str, dict))
         or len(policy) == 0
         or reviewer == ""
-        or (profile == "" and not sandbox.get("type"))
+        or (profile == "" and not bool(sandbox.get("type")))
     ):
         raise CodeUnavailableError(
             "Codex did not return complete native permission settings. Your input was not sent."

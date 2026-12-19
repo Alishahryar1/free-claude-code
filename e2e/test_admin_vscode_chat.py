@@ -38,7 +38,7 @@ def test_connect_and_disconnect_native_chat(page: Page, admin_base_url: str) -> 
     expect(button).to_have_class("danger-button")
     group = array_payload(load_json_value(path.read_text()))[1]
     assert object_payload(group)["apiType"] == "messages"
-    assert object_payload(group)["models"]
+    assert len(array_payload(object_payload(group)["models"])) > 0
     assert all(
         string_payload(m["url"]).endswith("/v1/messages")
         for m in object_array(object_payload(group)["models"])

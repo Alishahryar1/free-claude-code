@@ -181,7 +181,7 @@ class _Library:
             self.selected
             and self.mode.get("deploymentMode") == "3p"
             and self.metadata is not None
-            and not self.metadata.get("hybridPointer")
+            and not bool(self.metadata.get("hybridPointer"))
         )
 
     def paths(self) -> JsonObject:
@@ -386,7 +386,7 @@ def _disconnect(library: _Library, path: Path, intent: bool | None) -> None:
         return_to_sign_in
         and library.metadata is not None
         and library.metadata.get("appliedId") == DEFAULT_ID
-        and not library.metadata.get("hybridPointer")
+        and not bool(library.metadata.get("hybridPointer"))
         and _empty_profile(library.default_path)
     ):
         _write(library.mode_path, library.mode | {"deploymentMode": "1p"})
