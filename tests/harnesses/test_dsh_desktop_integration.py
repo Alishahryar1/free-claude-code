@@ -20,7 +20,7 @@ ROUTE = "free-claude-code"
 REF = desktop.DSH_DESKTOP_API_KEY
 
 
-def catalog(name: str = "fixture/model"):
+def catalog(name: str = "fixture/model") -> ModelCatalog:
     return ModelCatalog((CatalogModel(name, name, name, True),), name)
 
 

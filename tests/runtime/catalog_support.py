@@ -1,6 +1,7 @@
 """Wait for owned work in tests without imposing it on catalog consumers."""
 
 import asyncio
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 import pytest
@@ -26,7 +27,7 @@ def pause_next_write(monkeypatch: pytest.MonkeyPatch, lock: AsyncReadWriteLock):
     first = True
 
     @asynccontextmanager
-    async def held():
+    async def held() -> AsyncGenerator[None]:
         nonlocal first
         if first:
             first = False

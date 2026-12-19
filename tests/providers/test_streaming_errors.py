@@ -157,7 +157,7 @@ def _make_chunk(
     finish_reason: str | None = None,
     tool_calls: Sequence[SimpleNamespace | MagicMock] | None = None,
     reasoning_content: str | None = None,
-):
+) -> ChatCompletionChunk:
     from openai._models import construct_type
     from openai.types.chat import ChatCompletionChunk
     from openai.types.chat.chat_completion_chunk import Choice
@@ -212,7 +212,9 @@ def _make_context_length_bad_request() -> openai.BadRequestError:
     )
 
 
-def _make_usage_chunk(*, prompt_tokens: int, completion_tokens: int):
+def _make_usage_chunk(
+    *, prompt_tokens: int, completion_tokens: int
+) -> ChatCompletionChunk:
     from openai.types import CompletionUsage
     from openai.types.chat import ChatCompletionChunk
 

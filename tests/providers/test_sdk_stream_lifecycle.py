@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import Literal, overload, override
+from typing import Literal, Self, overload, override
 from unittest.mock import patch
 
 import httpx2
@@ -517,7 +517,7 @@ class _RejectingNormalizedStream:
     def __init__(self, source: OpenAIStreamAdapter[ChatCompletionChunk]):
         self.source = source
 
-    def __aiter__(self):
+    def __aiter__(self) -> Self:
         return self
 
     async def __anext__(self):

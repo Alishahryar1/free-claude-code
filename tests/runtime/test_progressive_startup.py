@@ -56,7 +56,7 @@ async def test_http_and_admin_serve_while_selected_catalog_is_held() -> None:
         _admission_registry,
         _api_key_number,
         _history_cache=None,
-    ):
+    ) -> MagicMock:
         return provider
 
     manager = ProviderRuntimeManager(
@@ -188,7 +188,7 @@ async def test_failed_discovery_construction_recovers_in_same_generation(
 
     async def construct(
         _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+    ) -> MagicMock:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
@@ -234,7 +234,7 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
 
     async def construct(
         _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+    ) -> MagicMock:
         nonlocal attempts, construction
         attempts += 1
         if attempts == 1:
@@ -337,7 +337,7 @@ async def test_late_retired_discovery_cannot_replace_current_metadata() -> None:
             _admission_registry,
             _api_key_number,
             _history_cache=None,
-        ):
+        ) -> MagicMock:
             return provider
 
         return ProviderRuntime(
@@ -391,7 +391,7 @@ async def test_catalog_publication_exposes_configured_models_before_discovery(
         _admission_registry,
         _api_key_number,
         _history_cache=None,
-    ):
+    ) -> MagicMock:
         return provider
 
     manager = ProviderRuntimeManager(
@@ -450,7 +450,7 @@ async def test_catalog_wait_follows_replacement(
 
         async def construct(
             _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-        ):
+        ) -> MagicMock:
             return provider
 
         return ProviderRuntime(
@@ -514,7 +514,7 @@ async def test_catalog_waiter_exit_preserves_shared_discovery(
 
     async def construct(
         _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+    ) -> MagicMock:
         return provider
 
     manager = ProviderRuntimeManager(

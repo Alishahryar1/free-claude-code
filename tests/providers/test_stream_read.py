@@ -1,7 +1,7 @@
 """The next-event deadline excludes downstream work and spans discarded pings."""
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
 
 import pytest
 
@@ -18,7 +18,7 @@ def is_keepalive(event: Mapping[str, JsonValue]):
 async def test_heartbeats_do_not_renew_deadline() -> None:
     reads = 0
 
-    async def source():
+    async def source() -> AsyncGenerator[JsonObject]:
         nonlocal reads
         while True:
             await asyncio.sleep(0.005)
@@ -36,7 +36,7 @@ async def test_heartbeats_do_not_renew_deadline() -> None:
 
 @pytest.mark.parametrize("timeout", [0, -1, 0.01])
 async def test_ready_heartbeat_flood_cannot_evade_timeout(timeout: float | int) -> None:
-    async def source():
+    async def source() -> AsyncGenerator[JsonObject]:
         while True:
             yield {"type": "ping"}
 

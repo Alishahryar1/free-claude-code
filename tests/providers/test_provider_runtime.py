@@ -1165,7 +1165,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         _settings: object,
         admission: MagicMock,
         history_cache: object = None,
-    ):
+    ) -> OpenAICodexProvider:
         return OpenAICodexProvider(config, auth=auth, admission=admission)
 
     def callback_2(
@@ -1173,7 +1173,7 @@ async def test_create_provider_instantiates_each_builtin() -> None:
         _settings: object,
         admission: MagicMock,
         history_cache: object = None,
-    ):
+    ) -> GitHubCopilotProvider:
         return GitHubCopilotProvider(config, auth=auth, admission=admission)
 
     injected_factories = {
@@ -1251,7 +1251,7 @@ async def test_provider_creation_retries_after_shared_failure(cancelled: bool) -
 
     async def construct(
         _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+    ) -> MagicMock:
         nonlocal attempts
         attempts += 1
         attempt = attempts
@@ -1309,7 +1309,7 @@ async def test_finished_creation_callback_cannot_forget_a_new_retry() -> None:
 
     async def construct(
         _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+    ) -> MagicMock:
         nonlocal attempts, retry
         attempts += 1
         if attempts == 1:
@@ -1358,7 +1358,7 @@ async def test_cancelled_acquisition_keeps_construction_available_to_next_caller
 
     async def construct(
         _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+    ) -> MagicMock:
         nonlocal attempts
         attempts += 1
         entered.set()
@@ -1446,7 +1446,7 @@ async def test_shutdown_drains_construction_that_finishes_during_cancellation() 
 
     async def construct(
         _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+    ) -> MagicMock:
         entered.set()
         try:
             await asyncio.Event().wait()

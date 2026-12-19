@@ -42,7 +42,7 @@ def cleanup_logs():
         logger.remove(sink)
 
 
-def _runtime():
+def _runtime() -> ApplicationRuntime:
     store = ManagedConfigStore()
     store.initialize()
     manager = ProviderRuntimeManager(

@@ -3,7 +3,7 @@ import mimetypes
 import os
 from dataclasses import replace
 from pathlib import Path
-from typing import Never
+from typing import Never, Self
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -2557,7 +2557,7 @@ def test_admin_local_provider_status_reports_reachable(
         def __init__(self, *args: object, **kwargs: object):
             pass
 
-        async def __aenter__(self):
+        async def __aenter__(self) -> Self:
             return self
 
         async def __aexit__(self, *args: object) -> None:
@@ -2588,7 +2588,7 @@ def test_admin_local_provider_status_checks_only_requested_provider(
         def __init__(self, *args: object, **kwargs: object):
             pass
 
-        async def __aenter__(self):
+        async def __aenter__(self) -> Self:
             return self
 
         async def __aexit__(self, *args: object) -> None:
@@ -2642,7 +2642,7 @@ def test_admin_local_provider_failure_does_not_return_exception_text(
     app = create_test_app()
 
     class FailingAsyncClient:
-        async def __aenter__(self):
+        async def __aenter__(self) -> Self:
             return self
 
         async def __aexit__(self, *args: object) -> None:

@@ -5,7 +5,7 @@ import socket
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from email.message import Message
 from pathlib import Path
@@ -87,7 +87,7 @@ async def test_uvicorn_readiness_and_early_exit_close_runtime(failure: str) -> N
     began = asyncio.Event()
 
     @asynccontextmanager
-    async def lifespan(_app):
+    async def lifespan(_app) -> AsyncGenerator[None]:
         if failure == "lifespan":
             raise RuntimeError("controlled startup failure")
         if failure == "quit":

@@ -75,12 +75,7 @@ async def test_executor_converts_chat_request_once(wire: str) -> None:
             client=client,
         )
 
-        def resolve_provider(_: str, _api_key_number: int):
-            return provider
-
-        executor = ProviderExecutor(
-            AsyncMock(side_effect=resolve_provider),
-        )
+        executor = ProviderExecutor(AsyncMock(return_value=provider))
         builder_name = (
             "_build_request_body"
             if wire == "messages"
@@ -144,13 +139,7 @@ async def test_executor_converts_selected_opencode_route_once(
         with patch.object(
             transport, name, wraps=implementations[egress, wire]
         ) as build:
-
-            def resolve_provider(_: str, _api_key_number: int):
-                return provider
-
-            executor = ProviderExecutor(
-                AsyncMock(side_effect=resolve_provider),
-            )
+            executor = ProviderExecutor(AsyncMock(return_value=provider))
             stream = _stream(executor, routed, "opencode-conversion-once")
             assert f"{egress}-ok" in "".join(
                 [frame async for event in stream for frame in event.frames]
@@ -191,13 +180,7 @@ async def test_executor_converts_subscription_request_once(wire: str) -> None:
             if wire == "messages"
             else provider._responses._build_native_body,
         ) as build:
-
-            def resolve_provider(_: str, _api_key_number: int):
-                return provider
-
-            executor = ProviderExecutor(
-                AsyncMock(side_effect=resolve_provider),
-            )
+            executor = ProviderExecutor(AsyncMock(return_value=provider))
             stream = _stream(executor, routed, "subscription-conversion-once")
             assert auth.access_calls == 0
             assert "hello" in "".join(

@@ -41,7 +41,7 @@ async def runtime(request: pytest.FixtureRequest):
         return_value=frozenset({ProviderModelInfo("one")})
     )
 
-    async def construct(provider_id: str, *_):
+    async def construct(provider_id: str, *_) -> MagicMock:
         if provider_id in {"lmstudio", "llamacpp", "ollama"}:
             raise ConnectionError()
         return provider

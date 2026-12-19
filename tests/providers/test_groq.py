@@ -36,7 +36,7 @@ def groq_config() -> ProviderConfig:
 
 
 @pytest.fixture
-def groq_provider(groq_config: ProviderConfig):
+def groq_provider(groq_config: ProviderConfig) -> GroqProvider:
     return GroqProvider(groq_config, admission=immediate_admission())
 
 

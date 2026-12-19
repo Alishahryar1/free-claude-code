@@ -159,7 +159,7 @@ def test_missing_server_is_started_once_and_awaited(
 def test_server_exit_before_ready_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     _responses(monkeypatch, _refused(), _refused(), _refused())
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return FakeServer(exit_code=3)
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -492,7 +492,7 @@ def test_detached_streams_and_browser_preference_are_independent(
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
     observed = {}
 
-    def popen(_command, **kwargs: object):
+    def popen(_command, **kwargs: object) -> FakeServer:
         observed.update(kwargs)
         return FakeServer()
 
@@ -823,7 +823,7 @@ def test_launcher_keeps_the_manual_hint_when_the_server_cannot_start(
 ) -> None:
     launch_capture.health_error = _refused()
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return FakeServer(exit_code=1)
 
     monkeypatch.setattr(subprocess, "Popen", replace_Popen)

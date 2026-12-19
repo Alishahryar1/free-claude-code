@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, call, patch
 
@@ -89,7 +89,7 @@ async def _wait_for_idle(workflow: MessagingWorkflow) -> None:
 @pytest.fixture
 def handler(
     mock_platform: MagicMock, mock_cli_manager: MagicMock, mock_session_store: AsyncMock
-):
+) -> MessagingWorkflow:
     default_session = _session([{"type": "exit", "code": 0}])
     mock_cli_manager.get_or_create_session.return_value = (
         default_session,
@@ -707,7 +707,9 @@ async def test_busy_reply_is_rendered_with_atomic_queue_position(
 ) -> None:
     started = asyncio.Event()
 
-    async def blocking_start(*args: object, **kwargs: object):
+    async def blocking_start(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         started.set()
         await asyncio.sleep(60)
         if False:
@@ -1321,7 +1323,9 @@ async def test_unexpected_runner_exception_uses_detailed_task_failed_ui(
 ) -> None:
     claim = _claim()
 
-    async def failing_start(*args: object, **kwargs: object):
+    async def failing_start(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         raise ValueError("runner exploded")
         if False:
             yield {}
@@ -1361,7 +1365,7 @@ async def test_stop_cancellation_preserves_partial_transcript(
     claim = _claim(prompt="work")
     started = asyncio.Event()
 
-    async def start_task(*args: object, **kwargs: object):
+    async def start_task(*args: object, **kwargs: object) -> AsyncIterator[JsonObject]:
         yield {
             "type": "assistant",
             "message": {"content": [{"type": "text", "text": "partial answer"}]},
@@ -2151,7 +2155,9 @@ async def test_late_cancelled_runner_cannot_save_or_render_after_chat_clear(
 ) -> None:
     started = asyncio.Event()
 
-    async def blocking_start(*args: object, **kwargs: object):
+    async def blocking_start(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         started.set()
         await asyncio.sleep(60)
         if False:
@@ -2190,7 +2196,9 @@ async def test_global_clear_removes_snapshot_saved_during_detach_window(
     id_read_started = asyncio.Event()
     release_id_read = asyncio.Event()
 
-    async def finish_after_release(*args: object, **kwargs: object):
+    async def finish_after_release(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         runner_started.set()
         await release_runner.wait()
         yield {"type": "exit", "code": 0}

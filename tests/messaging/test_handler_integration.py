@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -16,7 +16,7 @@ _SCOPE = MessageScope(platform="telegram", chat_id="chat_1")
 @pytest.fixture
 def handler_integration(
     mock_platform: MagicMock, mock_cli_manager: MagicMock, mock_session_store: AsyncMock
-):
+) -> MessagingWorkflow:
     return MessagingWorkflow(mock_platform, mock_cli_manager, mock_session_store)
 
 
@@ -105,7 +105,7 @@ async def test_error_propagation_chain(
     started = asyncio.Event()
     release_error = asyncio.Event()
 
-    async def failing_events():
+    async def failing_events() -> AsyncIterator[JsonObject]:
         started.set()
         await release_error.wait()
         yield {"type": "error", "error": {"message": "failed"}}

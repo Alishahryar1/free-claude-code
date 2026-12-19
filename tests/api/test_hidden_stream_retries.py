@@ -5,7 +5,7 @@ import json
 from collections.abc import AsyncIterator
 from copy import deepcopy
 from itertools import pairwise
-from typing import override
+from typing import Self, override
 
 import httpx
 import pytest
@@ -238,7 +238,7 @@ class _FaultingNormalizedStream:
         self.source = source
         self.suppress_terminal = suppress_terminal
 
-    def __aiter__(self):
+    def __aiter__(self) -> Self:
         return self
 
     async def __anext__(self):

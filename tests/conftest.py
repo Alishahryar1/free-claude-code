@@ -69,7 +69,7 @@ def traces() -> Iterator[list[JsonObject]]:
 
 
 @pytest.fixture(autouse=True)
-def _response_delivery_context(request: pytest.FixtureRequest):
+def _response_delivery_context(request: pytest.FixtureRequest) -> Iterator[None]:
     """Direct provider tests run inside an unreleased private response context."""
     if "api" in request.node.path.relative_to(Path(__file__).parent).parts:
         yield
@@ -79,7 +79,9 @@ def _response_delivery_context(request: pytest.FixtureRequest):
 
 
 @pytest.fixture(autouse=True)
-def _isolate_managed_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def _isolate_managed_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[None]:
     """Keep every test away from real home, checkout, and running-server config."""
 
     config_dir = tmp_path / ".fcc"
@@ -294,7 +296,7 @@ def incoming_message_factory() -> IncomingMessageFactory:
 
 
 @pytest.fixture(autouse=True)
-def _propagate_loguru_to_caplog(caplog: pytest.LogCaptureFixture):
+def _propagate_loguru_to_caplog(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
     """Capture Loguru directly without re-entering the stdlib interceptor."""
     from loguru import logger as loguru_logger
 

@@ -32,7 +32,7 @@ def _service(
     client: StubWebToolsClient,
     *,
     token_counter: TokenCounter = callback,
-):
+) -> WebToolService:
     return WebToolService(
         settings=settings,
         client=client,
@@ -41,7 +41,7 @@ def _service(
     )
 
 
-def _request(tool: str, *, typed: bool = True):
+def _request(tool: str, *, typed: bool = True) -> MessagesRequest:
     return MessagesRequest(
         model="claude-sonnet",
         messages=[Message(role="user", content="https://example.com/")],

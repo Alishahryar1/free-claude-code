@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
-from typing import Any, cast
+from typing import Any, Self, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -161,7 +161,7 @@ async def test_pre_start_failure_closes_body_before_response_release() -> None:
     lifecycle: list[str] = []
 
     class FailingBody:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -240,7 +240,7 @@ async def test_unmanaged_stream_is_closed_and_released_before_rejection() -> Non
     close = AsyncMock()
 
     class Body:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -469,7 +469,7 @@ async def test_repeated_cancellation_waits_for_close_and_release_completion() ->
     release_finished = asyncio.Event()
 
     class GatedBody:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -511,7 +511,7 @@ async def test_repeated_pre_start_cancellation_waits_for_body_close() -> None:
     close_finished = asyncio.Event()
 
     class GatedPreStartBody:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -551,7 +551,7 @@ async def test_cancellation_during_pre_start_error_cleanup_waits_for_close() -> 
     close_finished = asyncio.Event()
 
     class FailingPreStartBody:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -591,7 +591,7 @@ async def test_cleanup_failures_warn_once_and_do_not_replace_success(
         def __init__(self) -> None:
             self._yielded = False
 
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:
@@ -631,7 +631,7 @@ async def test_body_close_cancellation_propagates_without_releasing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     class CloseIsCancelled:
-        def __aiter__(self):
+        def __aiter__(self) -> Self:
             return self
 
         async def __anext__(self) -> str:

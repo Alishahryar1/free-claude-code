@@ -1,5 +1,7 @@
 """Custom endpoint configuration through the real Admin Apply flow."""
 
+from collections.abc import Iterator
+
 import pytest
 from playwright.sync_api import Page, expect
 
@@ -7,7 +9,7 @@ from e2e.provider_support import api_key_input
 
 
 @pytest.fixture(autouse=True)
-def no_page_errors(page: Page):
+def no_page_errors(page: Page) -> Iterator[None]:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     yield

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Literal
 
@@ -107,7 +108,7 @@ def test_superseded_connect_notice_matches_real_disconnect(
             first = True
 
             @asynccontextmanager
-            async def held_write():
+            async def held_write() -> AsyncGenerator[None]:
                 nonlocal first
                 if first:
                     first = False

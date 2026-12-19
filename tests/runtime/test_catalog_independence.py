@@ -44,7 +44,7 @@ async def catalog_runtime():
         }
     )
 
-    async def construct(provider_id: str, *_):
+    async def construct(provider_id: str, *_) -> MagicMock:
         provider = MagicMock(spec=BaseProvider)
 
         async def models():

@@ -30,7 +30,9 @@ from tests.assertions import require_present
 pytestmark = pytest.mark.asyncio
 
 
-def tree(platform: str = "telegram", chat: str = "chat", root: str = "root"):
+def tree(
+    platform: str = "telegram", chat: str = "chat", root: str = "root"
+) -> TreeSnapshot:
     return TreeSnapshot(
         scope=MessageScope(platform=platform, chat_id=chat),
         root_id=root,
@@ -275,7 +277,7 @@ async def test_failed_import_transaction_keeps_source_and_allows_retry(
     assert not source.exists()
 
 
-def incoming(node: str, *, text: str = "prompt"):
+def incoming(node: str, *, text: str = "prompt") -> IncomingMessage:
     return IncomingMessage(
         platform="telegram", chat_id="chat", message_id=node, user_id="user", text=text
     )

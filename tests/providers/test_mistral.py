@@ -44,7 +44,7 @@ def mistral_config() -> ProviderConfig:
 
 
 @pytest.fixture
-def mistral_provider(mistral_config: ProviderConfig):
+def mistral_provider(mistral_config: ProviderConfig) -> MistralProvider:
     return MistralProvider(mistral_config, admission=immediate_admission())
 
 

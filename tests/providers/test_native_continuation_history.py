@@ -22,7 +22,7 @@ from tests.provider_calls import provider_call
 from tests.providers.support import stream_provider_request
 
 
-def native_seed(wire: WireProtocol):
+def native_seed(wire: WireProtocol) -> ContinuationSeed:
     items: list[JsonObject]
     if wire == "messages":
         items = [

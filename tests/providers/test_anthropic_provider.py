@@ -24,7 +24,7 @@ def provider(
     | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
     *,
     max_attempts: int = 2,
-):
+) -> AnthropicProvider:
     return AnthropicProvider(
         make_provider_config("upstream-secret", "https://api.anthropic.com/v1"),
         workspace_id="wrkspc_test",

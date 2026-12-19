@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Never
 
 import pytest
@@ -15,7 +15,7 @@ class TestMessagingRateLimiter:
     """Tests for MessagingRateLimiter."""
 
     @pytest_asyncio.fixture(autouse=True)
-    async def limiter_factory(self):
+    async def limiter_factory(self) -> AsyncIterator[None]:
         """Build started limiters and stop every instance after the test."""
         instances: list[MessagingRateLimiter] = []
 

@@ -231,7 +231,7 @@ def test_clamp_ignores_bool_values() -> None:
 
 
 @pytest.fixture
-def groq_provider():
+def groq_provider() -> GroqProvider:
     return GroqProvider(
         make_provider_config(
             api_key="test_groq_key",

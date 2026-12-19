@@ -54,7 +54,7 @@ def deepseek_config() -> ProviderConfig:
 
 
 @pytest.fixture
-def deepseek_provider(deepseek_config: ProviderConfig):
+def deepseek_provider(deepseek_config: ProviderConfig) -> DeepSeekProvider:
     return DeepSeekProvider(deepseek_config, admission=immediate_admission())
 
 

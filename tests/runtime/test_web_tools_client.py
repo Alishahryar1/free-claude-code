@@ -159,7 +159,7 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
         connectors.append(value)
         return value
 
-    async def chunks(_size):
+    async def chunks(_size) -> AsyncIterator[bytes]:
         entered.set()
         await asyncio.Event().wait()
         yield b""

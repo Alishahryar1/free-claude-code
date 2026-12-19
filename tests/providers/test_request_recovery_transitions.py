@@ -184,7 +184,7 @@ async def _transport(
             await client.close()
 
 
-def _request(protocol: str):
+def _request(protocol: str) -> MessagesRequest:
     block = (
         {"type": "thinking", "thinking": "previous", "signature": "opaque-original"}
         if protocol == "messages"

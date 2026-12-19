@@ -17,7 +17,7 @@ from free_claude_code.application.code_sessions.state import (
 )
 
 
-def running_state():
+def running_state() -> SessionState:
     session = CodeSession(
         id="session", cwd="project", model="provider/model", native_thread_id="native"
     )

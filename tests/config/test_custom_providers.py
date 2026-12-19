@@ -14,7 +14,7 @@ from free_claude_code.config.settings import Settings
 ID = "custom_" + "a" * 32
 
 
-def definition(**changes: object):
+def definition(**changes: object) -> CustomProviderDefinition:
     return CustomProviderDefinition.model_validate(
         {
             "provider_id": ID,

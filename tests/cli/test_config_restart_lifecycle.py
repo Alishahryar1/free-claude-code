@@ -55,7 +55,7 @@ def test_harness_waits_through_owner_apply_restart(
     store.commit(dict(store.read().managed) | {"PORT": str(port)})
     runtimes = []
 
-    def build(settings: Settings, restart_callback: RestartCallback):
+    def build(settings: Settings, restart_callback: RestartCallback) -> RuntimeASGIApp:
         manager = ProviderRuntimeManager(
             settings,
             runtime_factory=lambda snapshot, admission_registry, history_cache=None: (
@@ -251,7 +251,7 @@ def test_supervised_http_apply_finishes_and_reconnects(
     store.commit(dict(store.read().managed) | {"PORT": str(port)})
     runtimes = []
 
-    def build(settings: Settings, restart_callback: RestartCallback):
+    def build(settings: Settings, restart_callback: RestartCallback) -> RuntimeASGIApp:
         manager = ProviderRuntimeManager(
             settings,
             runtime_factory=lambda snapshot, admission_registry, history_cache=None: (

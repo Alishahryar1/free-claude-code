@@ -170,7 +170,7 @@ class FakeHarness:
     def availability(self):
         return True, None
 
-    def catalog(self):
+    def catalog(self) -> CodeCatalog:
         return CodeCatalog(
             self.model,
             tuple(
@@ -187,7 +187,9 @@ class FakeHarness:
             ),
         )
 
-    async def prepare(self, model: str, reasoning_effort: str | None, mode: CodeMode):
+    async def prepare(
+        self, model: str, reasoning_effort: str | None, mode: CodeMode
+    ) -> FakeSelection:
         if model not in self.configurations:
             raise CodeValidationError("This model is unavailable.")
         if reasoning_effort is not None and reasoning_effort not in self.efforts:
@@ -249,7 +251,7 @@ class FakeConnection:
             and self.catalog.get(selection.model) == selection.configuration_key
         )
 
-    async def create_thread(self):
+    async def create_thread(self) -> NativeThread:
         self.harness.creating.set()
         await self.harness.creation_gate.wait()
         if self.closed:
@@ -265,7 +267,7 @@ class FakeConnection:
         self.thread_id = thread_id
         return await self.read_thread(thread_id)
 
-    async def read_thread(self, thread_id: str):
+    async def read_thread(self, thread_id: str) -> NativeThread:
         if thread_id not in self.harness.histories:
             raise NativeHistoryMissing("Native conversation not found.")
         groups: dict[str, list[ItemUpdate]] = {}

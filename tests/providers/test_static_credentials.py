@@ -42,7 +42,9 @@ def _anthropic(reply: Callable[[httpx.Request | httpx2.Request], MockResponse]):
     return test_anthropic_provider.provider(native_reply, max_attempts=3)
 
 
-def _gemini(reply: Callable[[httpx.Request | httpx2.Request], MockResponse]):
+def _gemini(
+    reply: Callable[[httpx.Request | httpx2.Request], MockResponse],
+) -> GeminiProvider:
     async def native_reply(request: httpx.Request) -> httpx.Response:
         return await mock_response(reply(request), httpx.Response)
 

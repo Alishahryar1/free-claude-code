@@ -17,7 +17,7 @@ pytestmark = pytest.mark.asyncio
 ID = "custom_" + "a" * 32
 
 
-def settings(**changes: object):
+def settings(**changes: object) -> Settings:
     definition = CustomProviderDefinition.model_validate(
         {
             "provider_id": ID,

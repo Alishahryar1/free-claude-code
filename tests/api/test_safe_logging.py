@@ -1,6 +1,7 @@
 """Tests that API and SSE logging avoid raw sensitive payloads by default."""
 
 import logging
+from collections.abc import AsyncIterator
 from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -25,12 +26,12 @@ async def test_create_message_skips_full_payload_debug_log_by_default(
     assert settings.log_raw_api_payloads is False
     mock_provider = MagicMock()
 
-    async def fake_stream(*_a, **_kw):
+    async def fake_stream(*_a, **_kw) -> AsyncIterator[str]:
         yield "event: ping\ndata: {}\n\n"
 
     mock_provider.stream_messages = fake_stream
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> MagicMock:
         return mock_provider
 
     service = MessagesHandler(
@@ -60,12 +61,12 @@ async def test_create_message_logs_full_payload_when_opt_in(
     settings = Settings(log_raw_api_payloads=True)
     mock_provider = MagicMock()
 
-    async def fake_stream(*_a, **_kw):
+    async def fake_stream(*_a, **_kw) -> AsyncIterator[str]:
         yield "event: ping\ndata: {}\n\n"
 
     mock_provider.stream_messages = fake_stream
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> MagicMock:
         return mock_provider
 
     service = MessagesHandler(
@@ -137,7 +138,7 @@ async def test_create_message_unexpected_error_default_logs_exclude_exception_te
 
     mock_provider.stream_messages = stream_boom
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> MagicMock:
         return mock_provider
 
     service = MessagesHandler(
@@ -180,7 +181,7 @@ async def test_create_message_unexpected_error_terminal_json_ignores_status_code
 
     mock_provider.stream_messages = stream_boom
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> MagicMock:
         return mock_provider
 
     service = MessagesHandler(

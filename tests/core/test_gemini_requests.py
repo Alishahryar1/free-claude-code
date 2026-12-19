@@ -30,7 +30,7 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from tests.wire_payload import object_array, object_payload
 
 
-def request(**extra: object):
+def request(**extra: object) -> GeminiRequest:
     return GeminiRequest.model_validate(
         {"model": "backend", "contents": [{"parts": [{"text": "hello"}]}], **extra}
     )

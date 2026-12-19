@@ -429,7 +429,7 @@ async def test_shared_correction_guard_uses_public_attempt_effects(
     marker = "injected request correction"
     proposals = []
 
-    def correction(self: object, rejection: Rejection):
+    def correction(self: object, rejection: Rejection) -> Correction | None:
         if marker not in str(rejection.error):
             return None
         proposals.append(True)

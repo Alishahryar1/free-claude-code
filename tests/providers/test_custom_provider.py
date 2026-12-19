@@ -313,7 +313,7 @@ async def test_concurrent_models_keep_independent_limits() -> None:
         await instance.cleanup()
 
 
-def definition(**changes: object):
+def definition(**changes: object) -> CustomProviderDefinition:
     return CustomProviderDefinition.model_validate(
         {
             "provider_id": "custom_" + "a" * 32,
@@ -329,7 +329,7 @@ def provider(
     *,
     openai_handler: MockHandler[httpx2.Request] | None = None,
     messages_handler: MockHandler[httpx.Request] | None = None,
-):
+) -> CustomProvider:
     async def openai_reply(request: httpx2.Request) -> httpx2.Response:
         assert openai_handler is not None
         return await mock_response(openai_handler(request), httpx2.Response)

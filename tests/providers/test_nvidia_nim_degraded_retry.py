@@ -41,7 +41,9 @@ def _config(base_url: str) -> ProviderConfig:
     )
 
 
-def _admission(*, max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT):
+def _admission(
+    *, max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT
+) -> ProviderAdmissionController:
     return ProviderAdmissionController(
         provider_name="nvidia_nim",
         rate_limit=1_000_000,

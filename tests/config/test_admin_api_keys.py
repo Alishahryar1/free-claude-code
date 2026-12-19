@@ -20,7 +20,7 @@ from tests.wire_payload import (
 
 
 @pytest.fixture
-def service(monkeypatch: pytest.MonkeyPatch):
+def service(monkeypatch: pytest.MonkeyPatch) -> ConfigurationService:
     for descriptor in PROVIDER_CATALOG.values():
         if descriptor.credential_env:
             monkeypatch.delenv(descriptor.credential_env, raising=False)

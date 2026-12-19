@@ -68,7 +68,7 @@ class ApiTestRuntime(ProviderRuntimeManager):
         task = generation.catalog_tasks.get(provider_id)
         if task is None:
 
-            async def supplied_catalog():
+            async def supplied_catalog() -> ProviderModelRefreshResult:
                 generation.initialized.add(provider_id)
                 return ProviderModelRefreshResult()
 

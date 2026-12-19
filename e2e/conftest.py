@@ -122,7 +122,7 @@ class _ModelListingProvider(BaseProvider):
 
 
 @pytest.fixture
-def code_control(tmp_path: Path):
+def code_control(tmp_path: Path) -> CodeControl:
     return CodeControl(tmp_path / "code")
 
 

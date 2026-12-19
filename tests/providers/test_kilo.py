@@ -42,7 +42,7 @@ def kilo_config() -> ProviderConfig:
 
 
 @pytest.fixture
-def kilo_provider(kilo_config: ProviderConfig):
+def kilo_provider(kilo_config: ProviderConfig) -> KiloProvider:
     return KiloProvider(
         kilo_config,
         admission=immediate_admission(provider_name="kilo"),

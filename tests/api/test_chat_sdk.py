@@ -90,7 +90,9 @@ def text_turn(protocol: str, text: str, *, complete: bool = True) -> list[JsonOb
     return text_events(protocol, text, complete=complete)
 
 
-def answer(client: OpenAI, *history: ChatCompletionMessageParam):
+def answer(
+    client: OpenAI, *history: ChatCompletionMessageParam
+) -> ChatCompletionAssistantMessageParam:
     with client.chat.completions.stream(
         model="public", messages=[PROMPT, *history], tools=[READ]
     ) as stream:

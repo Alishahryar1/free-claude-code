@@ -1,6 +1,6 @@
 import asyncio
 import inspect
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
@@ -388,7 +388,9 @@ async def test_update_ui_handles_transcript_render_exception() -> None:
     cli_manager = MagicMock()
     session_store = MagicMock()
 
-    async def _mock_start_task(*args: object, **kwargs: object):
+    async def _mock_start_task(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         yield {
             "type": "content_block_delta",
             "index": 0,
@@ -587,7 +589,9 @@ async def test_handler_update_ui_edit_failure_does_not_crash() -> None:
     )
     platform.fire_and_forget = MagicMock(side_effect=_discard_coroutine)
 
-    async def _mock_start_task(*args: object, **kwargs: object):
+    async def _mock_start_task(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         yield {
             "type": "content_block_delta",
             "index": 0,

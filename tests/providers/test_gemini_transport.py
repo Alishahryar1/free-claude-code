@@ -58,7 +58,7 @@ from tests.wire_payload import (
 )
 
 
-def gemini_request(**values: object):
+def gemini_request(**values: object) -> GeminiRequest:
     return GeminiRequest.model_validate(
         {"model": "model", "contents": [{"parts": [{"text": "hello"}]}], **values}
     )

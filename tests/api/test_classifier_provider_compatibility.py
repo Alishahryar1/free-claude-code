@@ -78,7 +78,7 @@ class ClassifierStream(SDKStreamDouble[ChatCompletionChunk]):
         self.closed = True
 
 
-def classifier_request():
+def classifier_request() -> MessagesRequest:
     return MessagesRequest.model_validate(
         {
             "model": "open_router/dynamic-route",
@@ -407,7 +407,7 @@ async def test_handler_uses_cached_capabilities_for_the_selected_provider(
     )
     bodies = []
 
-    async def upstream(**body: JsonValue):
+    async def upstream(**body: JsonValue) -> ClassifierStream:
         bodies.append(body)
         return ClassifierStream()
 

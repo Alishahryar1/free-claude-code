@@ -46,7 +46,7 @@ from tests.wire_payload import (
 
 
 @pytest.fixture
-def runtime():
+def runtime() -> ApplicationRuntime:
     settings = settings_from_env(
         {
             "PORT": 8000,
@@ -63,7 +63,7 @@ def runtime():
 
     async def construct(
         _id, _settings, _admission_registry, _api_key_number, _history_cache=None
-    ):
+    ) -> MagicMock:
         if _id in {"lmstudio", "llamacpp", "ollama"}:
             raise ConnectionError("Local fixture is offline")
         return provider

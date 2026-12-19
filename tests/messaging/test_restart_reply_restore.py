@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -50,7 +51,7 @@ async def _write_interrupted_root(store: MessagingStore) -> None:
 def _successful_session(session_id: str):
     session = MagicMock()
 
-    async def events(*_args, **_kwargs):
+    async def events(*_args, **_kwargs) -> AsyncIterator[JsonObject]:
         yield {"type": "session_info", "session_id": session_id}
         yield {"type": "exit", "code": 0, "stderr": None}
 

@@ -20,7 +20,7 @@ from tests.fixture_types import MessagingStoreFactory
 pytestmark = pytest.mark.asyncio
 
 
-def message(node: str):
+def message(node: str) -> IncomingMessage:
     return IncomingMessage(
         platform="telegram", chat_id="chat", user_id="user", message_id=node, text=node
     )

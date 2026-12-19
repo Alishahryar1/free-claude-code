@@ -96,7 +96,7 @@ async def test_missing_delivery_never_opens_a_candidate() -> None:
     open_candidate.assert_not_awaited()
 
 
-def _prefix(text: str):
+def _prefix(text: str) -> DeliveredPrefix:
     return DeliveredPrefix(
         text=text,
         thinking="",

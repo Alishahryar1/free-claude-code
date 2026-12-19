@@ -314,7 +314,7 @@ def without_empty_reasoning(value: JsonValue) -> JsonValue:
     return value
 
 
-def continuation_seed(text: str = "", thinking: str = ""):
+def continuation_seed(text: str = "", thinking: str = "") -> ContinuationSeed:
     from free_claude_code.core.stream_recovery import ContinuationSeed
 
     items: list[JsonObject] = []

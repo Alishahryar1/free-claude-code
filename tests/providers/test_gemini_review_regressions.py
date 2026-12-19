@@ -36,7 +36,7 @@ def transport(
     *,
     api_key_provider: OpenAIAsyncCredentialProvider | None = None,
     endpoint_transport: httpx2.AsyncBaseTransport | None = None,
-):
+) -> OpenAIChatTransport:
     return OpenAIChatTransport(
         client=client,
         behavior=behavior,

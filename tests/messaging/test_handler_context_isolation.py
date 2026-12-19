@@ -1,8 +1,10 @@
 import asyncio
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.messaging.workflow import MessagingWorkflow
 from tests.fixture_types import IncomingMessageFactory
 
@@ -21,7 +23,7 @@ def _session_factory(calls: list[tuple[str, str | None, bool]]):
 
         async def start_task(
             prompt: str, session_id: str | None = None, fork_session: bool = False
-        ):
+        ) -> AsyncIterator[JsonObject]:
             calls.append((prompt, session_id, fork_session))
             yield {"type": "session_info", "session_id": f"sess_{prompt}"}
             yield {"type": "exit", "code": 0, "stderr": None}
