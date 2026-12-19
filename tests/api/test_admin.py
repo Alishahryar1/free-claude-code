@@ -254,6 +254,7 @@ def _catalog_proxy_env_keys() -> tuple[str, ...]:
     [
         "/admin",
         "/admin/model_config",
+        "/admin/classifier_settings",
         "/admin/messaging",
         "/admin/integrations",
         "/admin/logs",
@@ -889,6 +890,8 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
     assert "PROVIDER_AUTO_RECOVERY" in keys
     assert "PROMPT_WEIGHTED_ROUTING" in keys
     assert "PROMPT_ROUTER_MODEL" in keys
+    assert "SAFETY_CLASSIFIER_ROUTING" in keys
+    assert "SAFETY_CLASSIFIER_MODEL" in keys
     assert "LOG_LEVEL" in keys
     assert "OPENROUTER_API_KEY" in keys
     assert "AWS_BEARER_TOKEN_BEDROCK" in keys
@@ -969,6 +972,25 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
     assert object_payload(prompt_model_field)["value"] == (
         "nvidia_nim/perplexity-ai/pplx-decider-v1.3"
     )
+    classifier_routing_field = next(
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "SAFETY_CLASSIFIER_ROUTING"
+    )
+    assert object_payload(classifier_routing_field)["section"] == "classifier_settings"
+    assert object_payload(classifier_routing_field)["type"] == "boolean"
+    assert object_payload(classifier_routing_field)["value"] == "false"
+    classifier_model_field = next(
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "SAFETY_CLASSIFIER_MODEL"
+    )
+    assert object_payload(classifier_model_field)["section"] == "classifier_settings"
+    assert object_payload(classifier_model_field)["type"] == "optional_model"
+    assert object_payload(classifier_model_field)["value"] is None
+    assert "classifier_settings" in {
+        object_payload(section)["id"] for section in array_payload(body["sections"])
+    }
     assert "PROVIDER_PROGRESS_TIMEOUT" not in {
         object_payload(field)["key"] for field in array_payload(body["fields"])
     }

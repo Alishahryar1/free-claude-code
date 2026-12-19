@@ -48,6 +48,27 @@ const VIEW_GROUPS = [
     containerId: "modelConfigSections",
   },
   {
+    id: "auto_prompter",
+    label: "Auto-Prompter",
+    title: "Auto-Prompter",
+    sections: ["auto_prompter"],
+    containerId: "autoPrompterSections",
+  },
+  {
+    id: "auto_restarter",
+    label: "Auto-Restarter",
+    title: "Auto-Restarter",
+    sections: ["auto_restarter"],
+    containerId: "autoRestarterSections",
+  },
+  {
+    id: "classifier_settings",
+    label: "Classifier-Settings",
+    title: "Classifier-Settings",
+    sections: ["classifier_settings"],
+    containerId: "classifierSettingsSections",
+  },
+  {
     id: "messaging",
     label: "Messaging",
     title: "Messaging",
@@ -251,6 +272,15 @@ async function load({ providersOnly = false } = {}) {
   renderProviders(config.provider_status);
   if (!providersOnly) renderSections(config.sections, config.fields);
   document.querySelectorAll(".model-list-editor").forEach((element) => element.modelListEditor.refreshKeyOptions());
+  const disableChecks = byId("field-SAFETY_CLASSIFIER_DISABLE_ALL_CHECKS");
+  const warningBanner = byId("classifierDisableWarning");
+  if (disableChecks && warningBanner) {
+    const toggleBanner = () => {
+      warningBanner.hidden = !disableChecks.checked;
+    };
+    disableChecks.addEventListener("change", toggleBanner);
+    toggleBanner();
+  }
   byId("configPath").textContent = config.paths.managed;
   void refreshLocalStatus(config);
   void refreshStartup();

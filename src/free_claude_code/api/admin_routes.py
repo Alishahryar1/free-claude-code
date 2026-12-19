@@ -126,6 +126,8 @@ def admin_page_response() -> HTMLResponse:
 
 @router.get("/admin", include_in_schema=False)
 @router.get("/admin/model_config", include_in_schema=False)
+@router.get("/admin/auto_prompter", include_in_schema=False)
+@router.get("/admin/classifier_settings", include_in_schema=False)
 @router.get("/admin/messaging", include_in_schema=False)
 @router.get("/admin/integrations", include_in_schema=False)
 @router.get("/admin/logs", include_in_schema=False)

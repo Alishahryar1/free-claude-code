@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from pydantic import SecretStr, ValidationError
+from pydantic import AliasChoices, SecretStr, ValidationError
 
 from free_claude_code.application.routing import ModelRouter
 from free_claude_code.config import loader
@@ -327,6 +327,8 @@ def test_settings_defaults_are_valid_and_nonempty() -> None:
     assert settings.whisper_device == "cpu"
     assert settings.whisper_model == "base"
     assert settings.enable_web_server_tools is True
+    assert settings.safety_classifier_routing is False
+    assert settings.safety_classifier_model is None
     assert settings.proxy_auth_enabled is False
     assert settings.proxy_auth_token == "freecc"
     fields: list[tuple[str, object]] = list(settings)
@@ -342,11 +344,15 @@ def test_settings_defaults_are_valid_and_nonempty() -> None:
 
 def test_every_external_setting_has_one_explicit_alias() -> None:
     aliases = [
-        field.validation_alias
+        (
+            field.validation_alias.choices[0]
+            if isinstance(field.validation_alias, AliasChoices)
+            else field.validation_alias
+        )
         for name, field in Settings.model_fields.items()
         if name != "providers"
     ]
-    assert all(isinstance(alias, str) for alias in aliases)
+    assert all(isinstance(alias, str) and alias for alias in aliases)
     assert len(aliases) == len(set(aliases))
 
 
@@ -369,6 +375,12 @@ def test_direct_settings_construction_performs_no_environment_io(
         ("PROVIDER_RATE_LIMIT", "20", 20),
         ("HTTP_READ_TIMEOUT", "600", 600.0),
         ("FCC_OPEN_BROWSER", "false", False),
+        ("SAFETY_CLASSIFIER_ROUTING", "true", True),
+        (
+            "SAFETY_CLASSIFIER_MODEL",
+            "nvidia_nim/perplexity-ai/pplx-decider-v1.3",
+            "nvidia_nim/perplexity-ai/pplx-decider-v1.3",
+        ),
         ("REASONING_POLICY", "off", ReasoningPreference.OFF),
         ("GROQ_API_KEY", " secret ", (SecretStr("secret"),)),
         ("OPENROUTER_PROXY", " http://proxy ", "http://proxy"),

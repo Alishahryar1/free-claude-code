@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
-from pydantic import ValidationError
+from pydantic import AliasChoices, ValidationError
 
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 
@@ -30,7 +30,6 @@ from .paths import config_lock_path, managed_env_path
 from .provider_catalog import PROVIDER_CATALOG, ProviderDescriptor
 from .provider_proxies import invalid_provider_proxy_keys
 from .settings import (
-    ENV_KEY_BY_SETTING,
     Settings,
     provider_option_defaults,
     settings_env_keys,
@@ -223,7 +222,18 @@ def _provider_values(
 
 def settings_from_env(values: Mapping[str, object]) -> Settings:
     """Group one set of effective environment values before validation."""
-    fields = {key: values[key] for key in ENV_KEY_BY_SETTING.values() if key in values}
+    fields: dict[str, object] = {}
+    for name, model_field in Settings.model_fields.items():
+        if name == "providers":
+            continue
+        alias = model_field.validation_alias
+        aliases = alias.choices if isinstance(alias, AliasChoices) else (alias,)
+        selected = next(
+            (key for key in aliases if isinstance(key, str) and key in values),
+            None,
+        )
+        if selected is not None:
+            fields[selected] = values[selected]
     fields["providers"] = {
         provider_id: _provider_values(descriptor, values)
         for provider_id, descriptor in PROVIDER_CATALOG.items()

@@ -377,6 +377,21 @@ button.startup-busy::before,
 .api-key-add { align-self: flex-start; }
 .api-key-result { grid-column: 3 / -1; font-size: 13px; line-height: 1.5; }
 .field-warning { color: var(--warn); }
+
+.warning-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--text-strong);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.warning-banner strong { color: var(--warn); }
 .api-key-editor .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .provider-title {

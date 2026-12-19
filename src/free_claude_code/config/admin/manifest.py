@@ -48,6 +48,21 @@ SECTIONS: tuple[ConfigSectionSpec, ...] = (
         "Server API token, rate limits, timeouts, and process settings.",
     ),
     ConfigSectionSpec(
+        "auto_prompter",
+        "Auto-Prompter",
+        "Recover automatically from 5xx errors and supervise active plans.",
+    ),
+    ConfigSectionSpec(
+        "auto_restarter",
+        "Auto-Restarter",
+        "Recover from 5xx errors with recovery prompts and optional server restart on excessive failures.",
+    ),
+    ConfigSectionSpec(
+        "classifier_settings",
+        "Classifier-Settings",
+        "Route Claude auto-mode safety-classifier requests to a dedicated provider/model.",
+    ),
+    ConfigSectionSpec(
         "messaging",
         "Messaging",
         "Discord, Telegram, CLI workspace, and session settings.",
@@ -145,6 +160,233 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         description=(
             "Classifier model used for task complexity only. The prompt text is "
             "sent to this provider before the selected model handles the request."
+        ),
+    ),
+    ConfigFieldSpec(
+        "SAFETY_CLASSIFIER_ROUTING",
+        "Classifier Routing",
+        "classifier_settings",
+        "boolean",
+        description=(
+            "Route detected Claude auto-mode safety-classifier requests to the "
+            "dedicated Classifier Model instead of the normal Model Config tier. "
+            "A slow or unavailable main model can otherwise block every tool call "
+            "while the classifier waits for a verdict."
+        ),
+    ),
+    ConfigFieldSpec(
+        "SAFETY_CLASSIFIER_MODEL",
+        "Classifier Model",
+        "classifier_settings",
+        "optional_model",
+        description=(
+            "Provider/model used only for safety-classifier requests, for example "
+            "nvidia_nim/perplexity-ai/pplx-decider-v1.3. Select None to keep the "
+            "normal model routing for classifier requests."
+        ),
+    ),
+    ConfigFieldSpec(
+        "SAFETY_CLASSIFIER_ENABLED",
+        "Safety Classifier Enabled",
+        "classifier_settings",
+        "boolean",
+        description=(
+            "When off, every classifier-detected request is denied (fail-closed). "
+            "Use only together with 'Disable All Safety Checks' if you intentionally "
+            "want to let every request through unchecked."
+        ),
+    ),
+    ConfigFieldSpec(
+        "SAFETY_CLASSIFIER_POLICY",
+        "Classifier Policy",
+        "classifier_settings",
+        "select",
+        options=("allow", "ask", "deny"),
+        description=(
+            "Firewall action for detected safety-classifier requests: 'allow' lets "
+            "them through, 'deny' blocks them, 'ask' blocks and logs for review."
+        ),
+    ),
+    ConfigFieldSpec(
+        "SAFETY_CLASSIFIER_ALLOW_LIST",
+        "Classifier Allow List",
+        "classifier_settings",
+        "textarea",
+        description=(
+            "Comma-separated patterns. Any classifier-detected request whose model, "
+            "system text, or messages contain one of these patterns bypasses the "
+            "classifier policy automatically."
+        ),
+    ),
+    ConfigFieldSpec(
+        "SAFETY_CLASSIFIER_DISABLE_ALL_CHECKS",
+        "Disable All Safety Checks",
+        "classifier_settings",
+        "boolean",
+        description=(
+            "WARNING: turns off every safety check and lets the model do anything. "
+            "Only enable this if you accept full responsibility for the model's "
+            "output. A restart is not required."
+        ),
+    ),
+    ConfigFieldSpec(
+        "SAFETY_CLASSIFIER_BYPASS",
+        "Classifier Bypass",
+        "classifier_settings",
+        "boolean",
+        description=(
+            "When enabled, detected auto-mode safety-classifier requests receive an "
+            "immediate local allow verdict without contacting any upstream provider. "
+            "The synthesized verdict is ``<severity>0</severity>`` (current format) or "
+            "``<block>no</block>`` (legacy format), according to the request's classifier "
+            "stop sequence. This is useful for avoiding upstream timeouts or 5xx errors "
+            "on classifier requests."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_PROMPTER",
+        "Auto-Prompter",
+        "auto_prompter",
+        "boolean",
+        description=(
+            "When enabled, generates a recovery prompt from the original user request "
+            "and the last pre-error message after a 5xx error before any public output "
+            "is sent. Uses the configured auto-prompting model with exponential "
+            "backoff starting at 3 minutes and unlimited attempts."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_PROMPTER_MODEL",
+        "Auto-Prompter Model",
+        "auto_prompter",
+        "model",
+        description=(
+            "Model used to generate recovery prompts for 5xx error continuation. "
+            "The original user request and the last message before the error are "
+            "sent to this model to produce a concise continuation instruction "
+            "(under 200 words) appended to the request for the next attempt."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_PROMPTER_BASE_DELAY_SECONDS",
+        "Auto-Prompter Base Delay",
+        "auto_prompter",
+        "number",
+        description=(
+            "Initial delay in seconds before the first auto-prompter retry attempt. "
+            "Used with exponential backoff; actual delay includes Poisson jitter."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_PROMPTER_MAX_DELAY_SECONDS",
+        "Auto-Prompter Max Delay",
+        "auto_prompter",
+        "number",
+        description=(
+            "Maximum delay in seconds for the exponential backoff between auto-prompter "
+            "retry attempts. Delays will not exceed this value."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_PROMPTER_PLAN",
+        "Auto-Prompter Plan Supervision",
+        "auto_prompter",
+        "boolean",
+        description=(
+            "When enabled, the Auto-Prompter discovers the plan followed by the active "
+            "coding session and automatically continues through its phases and milestones "
+            "after every successful stop. It stops only after every milestone is complete. "
+            "This can start additional model turns and should be used with a safety cap or "
+            "close monitoring."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_PROMPTER_PLAN_DISCOVERY_MODE",
+        "Auto-Prompter Plan Discovery",
+        "auto_prompter",
+        "select",
+        options=("ask_model", "read_items", "ask_user"),
+        description=(
+            "How to discover the active program plan: ask_model queries the configured "
+            "Auto-Prompter Model; read_items inspects the latest code-session items; "
+            "ask_user asks a clarification question before automatic continuation."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_PROMPTER_PLAN_MAX_ITERATIONS",
+        "Auto-Prompter Plan Iteration Cap",
+        "auto_prompter",
+        "number",
+        description=(
+            "Maximum number of automatic continuation turns. 0 means unlimited; positive "
+            "values provide a safety cap. Set this to 0 only when unlimited continuation is "
+            "explicitly intended."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_RESTARTER",
+        "Auto-Restarter",
+        "auto_restarter",
+        "boolean",
+        description=(
+            "When enabled, generates a recovery prompt from the original user request "
+            "and the last pre-error message after a 5xx error before any public output "
+            "is sent. Uses the configured auto-restarter model with exponential "
+            "backoff starting at 3 minutes. Also respects the max consecutive 5xx "
+            "threshold before triggering a server restart."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_RESTARTER_MODEL",
+        "Auto-Restarter Model",
+        "auto_restarter",
+        "model",
+        description=(
+            "Model used to generate recovery prompts for 5xx error continuation. "
+            "The original user request and the last message before the error are "
+            "sent to this model to produce a concise continuation instruction "
+            "(under 200 words) appended to the request for the next attempt."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_RESTARTER_BASE_DELAY_SECONDS",
+        "Auto-Restarter Base Delay",
+        "auto_restarter",
+        "number",
+        description=(
+            "Initial delay in seconds before the first auto-restarter retry attempt. "
+            "Used with exponential backoff; actual delay includes Poisson jitter."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_RESTARTER_MAX_DELAY_SECONDS",
+        "Auto-Restarter Max Delay",
+        "auto_restarter",
+        "number",
+        description=(
+            "Maximum delay in seconds for the exponential backoff between auto-restarter "
+            "retry attempts. Delays will not exceed this value."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_RESTARTER_MAX_CONSECUTIVE_5XX",
+        "Auto-Restarter Max Consecutive 5xx",
+        "auto_restarter",
+        "number",
+        description=(
+            "Consecutive 5xx failures after which the server will be gracefully "
+            "restarted. Set to 0 to disable automatic restart."
+        ),
+    ),
+    ConfigFieldSpec(
+        "AUTO_RESTARTER_RESTART_SERVER",
+        "Auto-Restarter Restart Server",
+        "auto_restarter",
+        "boolean",
+        description=(
+            "When enabled, the server will be gracefully restarted after the "
+            "AUTO_RESTARTER_MAX_CONSECUTIVE_5XX threshold is reached. "
+            "Disable if you prefer to be notified manually."
         ),
     ),
     ConfigFieldSpec(

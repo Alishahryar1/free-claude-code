@@ -346,7 +346,7 @@ class CodeService:
             folder = Path(cwd).expanduser().resolve(strict=True)
             if not folder.is_dir():
                 raise ValueError
-        except (OSError, ValueError, RuntimeError):
+        except OSError, ValueError, RuntimeError:
             # Allow .copilot/ directories as valid session folders
             if Path(cwd).expanduser().name.startswith(".copilot"):
                 folder = Path(cwd).expanduser().resolve(strict=False)

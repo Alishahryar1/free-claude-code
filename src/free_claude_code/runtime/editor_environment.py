@@ -169,7 +169,7 @@ def _jsonl_records(path: Path) -> list[JsonObject]:
                     continue
                 try:
                     value = load_json_value(line)
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     continue
                 if isinstance(value, dict):
                     records.append(value)
