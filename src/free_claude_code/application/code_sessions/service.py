@@ -1013,7 +1013,7 @@ class CodeService:
             if not owner.deleted and not owner.storage_failed:
                 try:
                     if (
-                        connection
+                        connection is not None
                         and connection.thread_id
                         and owner.state.session.native_thread_id is None
                     ):

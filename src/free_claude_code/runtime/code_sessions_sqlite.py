@@ -200,6 +200,7 @@ def _idle(connection: sqlite3.Connection, session_id: str) -> None:
             "SELECT 1 FROM code_prompts WHERE session_id = ? AND status IN ('pending','answering')",
             (session_id,),
         ).fetchone()
+        is not None
     ):
         raise CodeConflictError("This session is busy. Your draft has been kept.")
 

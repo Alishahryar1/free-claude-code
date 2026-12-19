@@ -125,6 +125,9 @@ class ChatHandler:
         return terminal_execution_error_response(
             status_code=status,
             content=openai_error_payload(
-                message=safe_exception_message(failure or error), error_type=kind
+                message=safe_exception_message(
+                    failure if failure is not None else error
+                ),
+                error_type=kind,
             ),
         )

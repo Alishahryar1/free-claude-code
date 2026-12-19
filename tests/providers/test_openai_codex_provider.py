@@ -25,7 +25,6 @@ from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_codex import provider as codex_provider_module
 from free_claude_code.providers.openai_codex.auth import (
     OpenAIAccess,
-    OpenAIAuthManager,
     OpenAIReconnectRequired,
 )
 from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
@@ -41,18 +40,16 @@ from tests.wire_payload import (
 )
 
 
-class _FakeAuth(OpenAIAuthManager):
+class _FakeAuth:
     def __init__(self) -> None:
         self.access_calls = 0
         self.recovery_calls = 0
         self.current_token = "access_1"
 
-    @override
-    async def access(self, *, force_refresh: bool = False) -> OpenAIAccess:
+    async def access(self) -> OpenAIAccess:
         self.access_calls += 1
         return OpenAIAccess(self.current_token, "account_1", False)
 
-    @override
     async def recover_unauthorized(self, rejected_token: str) -> OpenAIAccess:
         assert rejected_token == self.current_token
         self.recovery_calls += 1
@@ -840,7 +837,7 @@ async def test_concurrent_credentials_keep_request_identity_and_pool_ownership()
 ):
     class ConcurrentAuth(_FakeAuth):
         @override
-        async def access(self, *, force_refresh: bool = False) -> OpenAIAccess:
+        async def access(self) -> OpenAIAccess:
             self.access_calls += 1
             return OpenAIAccess(
                 f"access_{self.access_calls}", f"account_{self.access_calls}", False
@@ -852,7 +849,6 @@ async def test_concurrent_credentials_keep_request_identity_and_pool_ownership()
             self.recovery_calls += 1
             return OpenAIAccess("access_3", "account_3", True)
 
-        @override
         async def close(self) -> None:
             raise AssertionError("Provider must not close the runtime-owned account")
 
@@ -991,7 +987,7 @@ async def test_disconnected_account_never_opens_or_refreshes_a_request(
 ) -> None:
     class DisconnectedAuth(_FakeAuth):
         @override
-        async def access(self, *, force_refresh: bool = False) -> OpenAIAccess:
+        async def access(self) -> OpenAIAccess:
             self.access_calls += 1
             raise OpenAIReconnectRequired("Reconnect in Admin.")
 

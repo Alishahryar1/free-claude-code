@@ -24,10 +24,10 @@ def telegram_text_message_from_update(
 ) -> IncomingMessage | None:
     """Normalize a Telegram text update into an incoming message."""
     if (
-        not update.message
+        update.message is None
         or not update.message.text
-        or not update.effective_user
-        or not update.effective_chat
+        or update.effective_user is None
+        or update.effective_chat is None
     ):
         return None
 
@@ -40,7 +40,9 @@ def telegram_text_message_from_update(
     message = update.message
     message_id = str(message.message_id)
     reply_to = (
-        str(message.reply_to_message.message_id) if message.reply_to_message else None
+        str(message.reply_to_message.message_id)
+        if message.reply_to_message is not None
+        else None
     )
     thread_id = (
         str(message.message_thread_id)
@@ -112,7 +114,9 @@ def telegram_voice_request_from_update(
         else None
     )
     reply_to = (
-        str(message.reply_to_message.message_id) if message.reply_to_message else None
+        str(message.reply_to_message.message_id)
+        if message.reply_to_message is not None
+        else None
     )
 
     async def _download_to(tmp_path: Path) -> None:

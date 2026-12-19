@@ -265,7 +265,9 @@ def _exception_causes(exc: BaseException) -> tuple[BaseException, ...]:
     seen = {id(exc)}
     current: BaseException | None = exc
     while current is not None and len(causes) < _MAX_CAUSE_CHAIN_DEPTH:
-        next_exc = current.__cause__ or current.__context__
+        next_exc = (
+            current.__cause__ if current.__cause__ is not None else current.__context__
+        )
         if next_exc is None or id(next_exc) in seen:
             break
         seen.add(id(next_exc))

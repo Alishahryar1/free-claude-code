@@ -182,7 +182,7 @@ class DiscordRuntime:
 
         if not message.content:
             audio_att = get_audio_attachment(message)
-            if audio_att:
+            if audio_att is not None:
                 await self._handle_voice_note(message, audio_att, channel_id)
             return
 

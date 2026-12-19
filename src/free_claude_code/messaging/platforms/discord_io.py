@@ -123,7 +123,7 @@ class DiscordMessenger:
         """Send a Discord message immediately."""
         client = self._get_client()
         channel = client.get_channel(int(chat_id))
-        if not channel or not hasattr(channel, "send"):
+        if channel is None or not hasattr(channel, "send"):
             raise RuntimeError(f"Channel {chat_id} not found")
 
         text = truncate_discord_message(text)
@@ -161,7 +161,7 @@ class DiscordMessenger:
         """Edit a Discord message immediately."""
         client = self._get_client()
         channel = client.get_channel(int(chat_id))
-        if not channel or not hasattr(channel, "fetch_message"):
+        if channel is None or not hasattr(channel, "fetch_message"):
             raise RuntimeError(f"Channel {chat_id} not found")
 
         discord = self._get_discord()
@@ -180,7 +180,7 @@ class DiscordMessenger:
         """Delete a Discord message immediately."""
         client = self._get_client()
         channel = client.get_channel(int(chat_id))
-        if not channel or not hasattr(channel, "fetch_message"):
+        if channel is None or not hasattr(channel, "fetch_message"):
             return
 
         discord = self._get_discord()

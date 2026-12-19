@@ -325,8 +325,6 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
                     event = decode_object(line)
                 except ValueError:
                     continue
-                if not isinstance(event, dict):
-                    continue
                 if event.get("action") == "refresh":
                     configure(
                         rotated.base_url, "desktop-rotated", "FCC Updated Fixture"

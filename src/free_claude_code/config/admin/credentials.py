@@ -118,7 +118,7 @@ def resolve_credential_edit(
                 message = "Enter a key or remove this row."
         else:
             message = "A row must retain a saved key or supply a new value."
-        if message:
+        if message is not None:
             errors[index] = CredentialRowError(key, index, message, provider_id)
         else:
             seen.setdefault(text, []).append(index)

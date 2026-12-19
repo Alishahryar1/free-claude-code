@@ -107,6 +107,7 @@ class GeminiHandler:
         return terminal_execution_error_response(
             status_code=status,
             content=gemini_error_payload(
-                status, safe_exception_message(failure or error)
+                status,
+                safe_exception_message(failure if failure is not None else error),
             ),
         )

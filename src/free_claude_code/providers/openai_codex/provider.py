@@ -41,8 +41,7 @@ from free_claude_code.providers.stream_failure_resolution import (
     repairs,
 )
 
-from .auth import OpenAIAuthManager
-from .endpoint import CodexEndpointContext
+from .endpoint import CodexCredentials, CodexEndpointContext
 from .login import OPENAI_CODEX_ORIGINATOR
 
 try:
@@ -58,7 +57,7 @@ class OpenAICodexProvider(BaseProvider):
         self,
         config: ProviderConfig,
         *,
-        auth: OpenAIAuthManager,
+        auth: CodexCredentials,
         admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,

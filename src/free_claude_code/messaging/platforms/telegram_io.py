@@ -137,6 +137,12 @@ class TelegramMessenger:
             delete_many=self.delete_messages,
         )
 
+    def _require_bot(self) -> Bot:
+        app = self._get_application()
+        if app is None:
+            raise RuntimeError("Telegram application or bot not initialized")
+        return app.bot
+
     async def _with_retry[T](
         self,
         func: Callable[[str | None], Awaitable[T]],
@@ -190,21 +196,19 @@ class TelegramMessenger:
         message_thread_id: str | None = None,
     ) -> str | None:
         """Send a Telegram message immediately."""
-        app = self._get_application()
-        if not app or not app.bot:
-            raise RuntimeError("Telegram application or bot not initialized")
+        bot = self._require_bot()
 
         async def _do_send(parse_mode: str | None) -> str:
             reply_id = int(reply_to) if reply_to else None
             if message_thread_id is None:
-                msg = await app.bot.send_message(
+                msg = await bot.send_message(
                     chat_id=chat_id,
                     text=text,
                     reply_to_message_id=reply_id,
                     parse_mode=parse_mode,
                 )
             else:
-                msg = await app.bot.send_message(
+                msg = await bot.send_message(
                     chat_id=chat_id,
                     text=text,
                     reply_to_message_id=reply_id,
@@ -223,12 +227,10 @@ class TelegramMessenger:
         parse_mode: str | None = "MarkdownV2",
     ) -> None:
         """Edit a Telegram message immediately."""
-        app = self._get_application()
-        if not app or not app.bot:
-            raise RuntimeError("Telegram application or bot not initialized")
+        bot = self._require_bot()
 
         async def _do_edit(parse_mode: str | None) -> None:
-            await app.bot.edit_message_text(
+            await bot.edit_message_text(
                 chat_id=chat_id,
                 message_id=int(message_id),
                 text=text,
@@ -239,12 +241,10 @@ class TelegramMessenger:
 
     async def delete_message(self, chat_id: str, message_id: str) -> None:
         """Delete a Telegram message immediately."""
-        app = self._get_application()
-        if not app or not app.bot:
-            raise RuntimeError("Telegram application or bot not initialized")
+        bot = self._require_bot()
 
         async def _do_delete(_parse_mode: str | None) -> None:
-            await app.bot.delete_message(chat_id=chat_id, message_id=int(message_id))
+            await bot.delete_message(chat_id=chat_id, message_id=int(message_id))
 
         await self._with_retry(_do_delete)
 
@@ -252,11 +252,8 @@ class TelegramMessenger:
         """Delete multiple Telegram messages best-effort."""
         if not message_ids:
             return
-        app = self._get_application()
-        if not app or not app.bot:
-            raise RuntimeError("Telegram application or bot not initialized")
+        bot = self._require_bot()
 
-        bot = app.bot
         mids: list[int] = []
         for mid in message_ids:
             try:

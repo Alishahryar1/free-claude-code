@@ -61,12 +61,12 @@ class LaunchCapture:
     def open(self, request: Request, *, timeout: float) -> JsonResponse:
         self.requests.append(request)
         if request.full_url.endswith("/health"):
-            if self.health_error:
+            if self.health_error is not None:
                 raise self.health_error
             return JsonResponse(b"{}")
         assert "/v1/models?view=" in request.full_url
         assert request.get_header("Authorization") == "Bearer launcher-test-token"
-        if self.catalog_error:
+        if self.catalog_error is not None:
             raise self.catalog_error
         return JsonResponse(json.dumps(self.catalog).encode())
 

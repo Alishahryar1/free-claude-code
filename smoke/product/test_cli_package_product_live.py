@@ -96,10 +96,11 @@ async def test_cli_session_stop_kills_child_e2e(tmp_path: Path) -> None:
     session = ManagedClaudeSession(
         str(tmp_path), "http://127.0.0.1:8082", auth_token="freecc"
     )
+    pid = 123456
     kill = MagicMock()
     process = MagicMock(
         spec=asyncio.subprocess.Process,
-        pid=123456,
+        pid=pid,
         returncode=None,
         wait=AsyncMock(side_effect=[asyncio.TimeoutError, 0]),
         kill=kill,
@@ -112,5 +113,5 @@ async def test_cli_session_stop_kills_child_e2e(tmp_path: Path) -> None:
         stopped = await session.stop()
 
     assert stopped is True
-    kill_tree.assert_called_once_with(process.pid)
+    kill_tree.assert_called_once_with(pid)
     kill.assert_called_once()

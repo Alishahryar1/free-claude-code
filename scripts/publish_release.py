@@ -136,7 +136,7 @@ class Publisher:
         predecessor = releases.get(previous)
         withdrawn_predecessor = (previous, tags[previous]) == WITHDRAWN_RELEASE
         if (
-            not predecessor
+            predecessor is None
             or predecessor["prerelease"]
             or (predecessor["draft"] and not withdrawn_predecessor)
         ):
@@ -150,11 +150,11 @@ class Publisher:
         if tag in tags and tags[tag] != target:
             raise ValueError(f"Tag {tag} belongs to a different commit")
         release = releases.get(tag)
-        if release and tag not in tags:
+        if release is not None and tag not in tags:
             raise ValueError(f"Release {tag} has no matching remote tag")
-        if release and release["prerelease"]:
+        if release is not None and release["prerelease"]:
             raise ValueError(f"Release {tag} unexpectedly is a prerelease")
-        if release and not release["draft"]:
+        if release is not None and not release["draft"]:
             print(f"{tag} already published")
             return
         if tag not in tags:

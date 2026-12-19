@@ -606,7 +606,9 @@ async def test_server_rpc_during_start_preserves_numeric_zero_id(
         response = native.prepare_answer(0, {"choice": "0"})
         await native.respond(0, response)
         await asyncio.wait_for(completed.wait(), 3)
-        assert any(event.item and event.item.text == "accept" for event in events)
+        assert any(
+            event.item is not None and event.item.text == "accept" for event in events
+        )
         assert any(
             event.kind == "resolved" and event.request_id == 0 for event in events
         )

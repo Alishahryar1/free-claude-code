@@ -259,8 +259,8 @@ class TelegramRuntime:
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
         if (
-            update.message
-            and update.effective_user
+            update.message is not None
+            and update.effective_user is not None
             and is_allowed_telegram_user(
                 str(update.effective_user.id), self.allowed_user_id
             )

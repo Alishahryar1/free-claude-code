@@ -205,7 +205,7 @@ async def start_connected_account_login(
     require_loopback_admin(request)
     _require_connected_account_provider(provider_id)
     account = await services.admin.connected_account_status(provider_id)
-    mode = payload.mode or account.default_login_mode
+    mode = payload.mode if payload.mode is not None else account.default_login_mode
     if mode not in account.supported_login_modes:
         raise HTTPException(
             status_code=422,

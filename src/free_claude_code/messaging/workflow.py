@@ -49,8 +49,12 @@ async def _finish_owned_operation[T](
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError as exc:
-            if current is not None and current.cancelling():
-                cancellation = cancellation or exc
+            if (
+                cancellation is None
+                and current is not None
+                and current.cancelling() > 0
+            ):
+                cancellation = exc
         except Exception:
             break
 

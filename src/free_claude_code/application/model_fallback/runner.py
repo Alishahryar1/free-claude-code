@@ -78,7 +78,9 @@ async def stream_model_candidates(
         finally:
             if provider_stream is not None:
                 active_error = sys.exception()
-                preserved_error = active_error or candidate_failure
+                preserved_error = (
+                    active_error if active_error is not None else candidate_failure
+                )
                 await close_stream_input(
                     provider_stream,
                     owner="model_fallback",

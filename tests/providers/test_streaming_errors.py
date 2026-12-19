@@ -63,7 +63,7 @@ class AsyncStreamMock(SDKStreamDouble[ChatCompletionChunk]):
     async def _aiter(self) -> AsyncIterator[ChatCompletionChunk]:
         for chunk in self._chunks:
             yield chunk
-        if self._error:
+        if self._error is not None:
             raise self._error
 
 

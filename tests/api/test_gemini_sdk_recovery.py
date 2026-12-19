@@ -213,7 +213,7 @@ def test_sdk_recovers_and_replays_native_generation(
                 part
                 for response in responses
                 for candidate in response.candidates or []
-                if candidate.content
+                if candidate.content is not None
                 for part in candidate.content.parts or []
             ]
             assert (
@@ -380,7 +380,7 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
                 part.text == "FOLLOWUP_OK"
                 for response in responses
                 for candidate in response.candidates or []
-                if candidate.content
+                if candidate.content is not None
                 for part in candidate.content.parts or []
             )
             assert followup.text == "FOLLOWUP_OK"

@@ -27,7 +27,8 @@ async def _await_owned_task[T](
                 current.cancelling() <= cancelling_before and task.done()
             ):
                 raise
-            cancellation = cancellation or exc
+            if cancellation is None:
+                cancellation = exc
 
 
 class Transcriber(Protocol):
@@ -310,7 +311,8 @@ class PendingVoiceRegistry:
             except asyncio.CancelledError, Exception:
                 continue
             except BaseException as error:
-                fatal_error = fatal_error or error
+                if fatal_error is None:
+                    fatal_error = error
         if fatal_error is not None:
             raise fatal_error
 

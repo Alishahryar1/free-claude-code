@@ -430,7 +430,7 @@ class FakeConnection:
         await self.harness.delete_gate.wait()
         if self.harness.delete_before_error:
             self.harness.histories.pop(thread_id, None)
-        if self.harness.delete_error:
+        if self.harness.delete_error is not None:
             raise self.harness.delete_error
         self.harness.histories.pop(thread_id, None)
 

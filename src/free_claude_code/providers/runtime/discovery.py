@@ -57,7 +57,11 @@ def provider_query_failure_reason(exc: BaseException) -> str:
         else:
             # HTTPCore hides transport context with `raise exc from None`.
             # It still carries the DNS/TLS cause needed for this classification.
-            current = current.__cause__ or current.__context__
+            current = (
+                current.__cause__
+                if current.__cause__ is not None
+                else current.__context__
+            )
     # The SDK often wraps a more useful transport or OS error.
     for error in reversed(chain):
         if isinstance(error, (httpx.ProxyError, httpx2.ProxyError)):

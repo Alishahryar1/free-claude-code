@@ -183,7 +183,7 @@ class ChatStreamOutput(ABC):
         if self.reasoning_replay is not None:
             events.extend(self.reasoning_replay.before_content(self))
         if self._open_reasoning_sources and not (
-            self.reasoning_replay and self.reasoning_replay.active
+            self.reasoning_replay is not None and self.reasoning_replay.active
         ):
             for source in sorted(self._open_reasoning_sources):
                 events.extend(self.complete_reasoning_record([], source=source))

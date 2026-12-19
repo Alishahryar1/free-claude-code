@@ -234,7 +234,7 @@ class StructuredReasoningStream:
             )
             captured_zero = bool(
                 not captured
-                and output.replay_origin
+                and output.replay_origin is not None
                 and _native_aliases(group)
                 and any(
                     protected_reasoning(detail)

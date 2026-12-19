@@ -36,7 +36,7 @@ def retry_delay(
     """
     exponent = max(0, attempt - 1)
     backoff = min(timing.base_delay * (2.0**exponent), timing.max_delay)
-    return max(backoff + noise, retry_after or 0.0)
+    return max(backoff + noise, retry_after if retry_after is not None else 0.0)
 
 
 def retry_after_seconds(value: object, *, now: datetime) -> float | None:

@@ -224,7 +224,7 @@ def trace_terminal_execution_error(
     }
     failure = find_execution_failure(error) if error is not None else None
     if error is not None:
-        fields["exc_type"] = type(failure or error).__name__
+        fields["exc_type"] = type(failure if failure is not None else error).__name__
     if failure is not None:
         fields["failure_kind"] = failure.kind.value
         fields["provider_retryable"] = failure.retryable
@@ -413,7 +413,7 @@ async def gemini_sse_streaming_response(
         return gemini_frame(
             gemini_error_payload(
                 failure.status_code if failure is not None else 500,
-                safe_exception_message(failure or error),
+                safe_exception_message(failure if failure is not None else error),
             )
         )
 
@@ -447,7 +447,9 @@ async def chat_sse_streaming_response(
         failure = find_execution_failure(error)
         return chat_frame(
             openai_error_payload(
-                message=safe_exception_message(failure or error),
+                message=safe_exception_message(
+                    failure if failure is not None else error
+                ),
                 error_type=openai_error_type_for_failure(failure)
                 if failure is not None
                 else "api_error",

@@ -335,7 +335,8 @@ class VoiceNoteFlow:
             except asyncio.CancelledError as error:
                 if current is None or current.cancelling() <= cancelling_before:
                     raise
-                cancellation = cancellation or error
+                if cancellation is None:
+                    cancellation = error
 
     async def _clear_failed_pending_voice(
         self,

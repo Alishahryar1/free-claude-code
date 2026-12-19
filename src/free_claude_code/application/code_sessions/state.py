@@ -470,12 +470,13 @@ class SessionState:
             )
         if existing is None:
             self._sequence += 1
-        preserve = bool(historical and existing and existing.complete)
+        already_complete = existing is not None and existing.complete
+        preserve = historical and already_complete
         raw = _merge_source(
             existing.raw if existing is not None else {}, update.raw, preserve
         )
         text, detail = update.text, update.detail
-        if historical and existing:
+        if historical and existing is not None:
             text = (existing.text or text) if preserve else (text or existing.text)
             detail = (
                 (existing.detail or detail) if preserve else (detail or existing.detail)
@@ -492,7 +493,7 @@ class SessionState:
             text=text,
             detail=detail,
             raw=raw,
-            complete=update.complete or bool(existing and existing.complete),
+            complete=update.complete or already_complete,
         )
         if existing is not None and item == existing:
             return existing, False

@@ -472,6 +472,6 @@ def _unsafe(error: Exception) -> bool:
     """A failure whose source is unsafe owes the client no buffered frames."""
     return bool(
         isinstance(error, ExecutionFailure)
-        and error.stream_context
+        and error.stream_context is not None
         and error.stream_context.source.unsafe_reason
     )
