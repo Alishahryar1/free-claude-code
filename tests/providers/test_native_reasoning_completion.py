@@ -533,7 +533,7 @@ def test_converted_top_level_thought_has_valid_responses_identity() -> None:
         ),
         reasoning=ReasoningPolicy.on(),
     )
-    items: list[JsonObject] = body["input"]
+    items = object_array(body["input"])
     assert string_payload(items[0]["id"]).startswith("rs_")
 
 

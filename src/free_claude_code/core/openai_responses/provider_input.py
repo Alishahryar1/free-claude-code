@@ -1,7 +1,6 @@
 """Convert Anthropic Messages into an upstream OpenAI Responses request."""
 
 import json
-from typing import Any
 
 from free_claude_code.core.anthropic.content import get_block_attr, get_block_type
 from free_claude_code.core.anthropic.conversion import (
@@ -18,7 +17,6 @@ from free_claude_code.core.anthropic.request_serialization import (
     serialize_tool_result_content,
 )
 from free_claude_code.core.anthropic.tool_results import (
-    ToolResultImage,
     ToolResultText,
     decompose_tool_result_content,
 )
@@ -45,13 +43,13 @@ def build_responses_provider_request(
     request: MessagesRequest,
     *,
     reasoning: ReasoningPolicy,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Build a stateless Responses request without silently dropping fields."""
 
     _validate_supported_request(request)
     tool_names = OpenAIToolNameCodec.from_request(request)
     instructions = _system_text(request)
-    input_items: list[dict[str, Any]] = []
+    input_items: list[JsonObject] = []
     for message in request.messages:
         if message.role == "assistant":
             input_items.extend(
@@ -69,7 +67,7 @@ def build_responses_provider_request(
             "OpenAI Responses conversion requires at least one user or assistant item."
         )
 
-    body: dict[str, Any] = {
+    body: JsonObject = {
         "model": request.model,
         "input": input_items,
         "stream": True,
@@ -155,7 +153,7 @@ def _validate_supported_request(request: MessagesRequest) -> None:
 
 
 def _unsupported_output_config_paths(
-    output_config: dict[str, Any] | None,
+    output_config: JsonObject | None,
 ) -> list[str]:
     if not output_config:
         return []
@@ -175,7 +173,7 @@ def _assistant_items(
     *,
     reasoning_content: str | None,
     tool_names: OpenAIToolNameCodec,
-) -> list[dict[str, Any]]:
+) -> list[JsonObject]:
     blocks = (
         [{"type": "text", "text": content}] if isinstance(content, str) else content
     )
@@ -196,8 +194,8 @@ def _assistant_items(
         )
     except HistoryReplayError as error:
         raise ResponsesConversionError(str(error)) from error
-    items: list[dict[str, Any]] = []
-    text_parts: list[dict[str, Any]] = []
+    items: list[JsonObject] = []
+    text_parts: list[JsonObject] = []
 
     def flush_text() -> None:
         if text_parts:
@@ -245,7 +243,7 @@ def _assistant_items(
             continue
         if kind == "thinking":
             signature = get_block_attr(block, "signature", None)
-            item: dict[str, Any] = {
+            item: JsonObject = {
                 "id": new_reasoning_item_id(),
                 "type": "reasoning",
                 "summary": [],
@@ -317,14 +315,14 @@ def _assistant_items(
     return items
 
 
-def _user_items(content: object) -> list[dict[str, Any]]:
+def _user_items(content: object) -> list[JsonObject]:
     if isinstance(content, str):
         return [_user_message([{"type": "input_text", "text": content}])]
     if not isinstance(content, list):
         raise ResponsesConversionError("User content must be text or content blocks.")
 
-    items: list[dict[str, Any]] = []
-    message_parts: list[dict[str, Any]] = []
+    items: list[JsonObject] = []
+    message_parts: list[JsonObject] = []
 
     def flush_message() -> None:
         if message_parts:
@@ -354,7 +352,7 @@ def _user_items(content: object) -> list[dict[str, Any]]:
                 for part in decomposed.parts:
                     if isinstance(part, ToolResultText):
                         image_output.append({"type": "input_text", "text": part.text})
-                    elif isinstance(part, ToolResultImage):
+                    else:
                         image_output.append(
                             {"type": "input_image", "image_url": part.url}
                         )
@@ -380,7 +378,7 @@ def _user_items(content: object) -> list[dict[str, Any]]:
     return items
 
 
-def _image_part(block: object) -> dict[str, Any]:
+def _image_part(block: object) -> JsonObject:
     try:
         url = portable_anthropic_image_url(get_block_attr(block, "source", {}))
     except AnthropicImageSourceError as exc:
@@ -388,16 +386,16 @@ def _image_part(block: object) -> dict[str, Any]:
     return {"type": "input_image", "image_url": url}
 
 
-def _assistant_message(content: list[dict[str, Any]]) -> dict[str, Any]:
+def _assistant_message(content: list[JsonObject]) -> JsonObject:
     return {"type": "message", "role": "assistant", "content": content}
 
 
-def _user_message(content: list[dict[str, Any]]) -> dict[str, Any]:
+def _user_message(content: list[JsonObject]) -> JsonObject:
     return {"type": "message", "role": "user", "content": content}
 
 
 def _tool_choice(
-    choice: dict[str, Any],
+    choice: JsonObject,
     *,
     tool_names: OpenAIToolNameCodec,
 ) -> str | dict[str, str]:

@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Protocol
 
 from free_claude_code.core.history_replay import (
     HistoryReplayError,
@@ -17,7 +17,12 @@ from free_claude_code.core.history_replay import (
     unprotected_replay,
     validate_hosted_tool_history,
 )
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    json_objects,
+    json_text,
+)
 from free_claude_code.core.openai_chat import (
     IMAGE_TOOL_RESULT_MARKER,
     ChatToolResultImages,
@@ -31,7 +36,6 @@ from .image_sources import AnthropicImageSourceError, portable_anthropic_image_u
 from .models import MessagesRequest, Tool
 from .request_serialization import serialize_tool_result_content
 from .tool_results import (
-    ToolResultImage,
     ToolResultText,
     decompose_tool_result_content,
 )
@@ -96,7 +100,7 @@ def unrepresentable_client_tool_constraints(tool: Tool) -> list[str]:
 
 
 def _set_replayed_reasoning(
-    message: dict[str, Any], reasoning: str, mode: ReasoningReplayMode
+    message: JsonObject, reasoning: str, mode: ReasoningReplayMode
 ) -> None:
     message[mode.value] = reasoning
 
@@ -119,7 +123,7 @@ def _openai_reject_native_only_top_level_fields(
     )
 
 
-def _tool_input_schema(tool: object) -> dict[str, Any]:
+def _tool_input_schema(tool: object) -> JsonObject:
     schema: object = getattr(tool, "input_schema", None)
     if isinstance(schema, dict):
         return schema
@@ -132,13 +136,13 @@ def _clean_reasoning_content(value: object) -> str | None:
     return value
 
 
-def _tool_call_from_tool_use(block: object) -> dict[str, Any]:
+def _tool_call_from_tool_use(block: object) -> JsonObject:
     tool_input = get_block_attr(block, "input", {})
-    tool_call: dict[str, Any] = {
-        "id": get_block_attr(block, "id"),
+    tool_call: JsonObject = {
+        "id": json_text(get_block_attr(block, "id")),
         "type": "function",
         "function": {
-            "name": get_block_attr(block, "name"),
+            "name": json_text(get_block_attr(block, "name")),
             "arguments": json.dumps(tool_input)
             if isinstance(tool_input, dict)
             else str(tool_input),
@@ -152,12 +156,12 @@ def _tool_call_from_tool_use(block: object) -> dict[str, Any]:
 
 @dataclass
 class _PlainSegment:
-    messages: list[dict[str, Any]]
+    messages: list[JsonObject]
 
 
 @dataclass
 class _ToolTurnSegment:
-    assistant_message: dict[str, Any]
+    assistant_message: JsonObject
     required_tool_ids: list[str]
     deferred_blocks: Sequence[object] = field(default_factory=list)
     top_level_reasoning: str | None = None
@@ -168,7 +172,7 @@ class _ToolTurnSegment:
 _TranscriptSegment = _PlainSegment | _ToolTurnSegment
 
 
-def _tool_call_ids(tool_calls: list[dict[str, Any]]) -> list[str]:
+def _tool_call_ids(tool_calls: list[JsonObject]) -> list[str]:
     ids: list[str] = []
     for tool_call in tool_calls:
         tool_id: object = tool_call.get("id")
@@ -184,7 +188,7 @@ def _index_first_tool_use(blocks: Sequence[object]) -> int | None:
     return None
 
 
-def _iter_tool_uses_in_order(blocks: Sequence[object]) -> list[dict[str, Any]]:
+def _iter_tool_uses_in_order(blocks: Sequence[object]) -> list[JsonObject]:
     return [
         _tool_call_from_tool_use(block)
         for block in blocks
@@ -280,7 +284,7 @@ def _openai_chat_tool_result(block: object) -> _OpenAIChatToolResult:
     for part in decomposed.parts:
         if isinstance(part, ToolResultText):
             rich_parts.append({"type": "text", "text": part.text})
-        elif isinstance(part, ToolResultImage):
+        else:
             rich_parts.append({"type": "image_url", "image_url": {"url": part.url}})
 
     return _OpenAIChatToolResult(
@@ -293,20 +297,21 @@ def _openai_chat_tool_result(block: object) -> _OpenAIChatToolResult:
     )
 
 
-def _openai_user_content_parts(content: object) -> list[dict[str, Any]]:
+def _openai_user_content_parts(content: JsonValue) -> list[JsonObject]:
     """Return an owned content-part list for one converted user message."""
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
-    if isinstance(content, list) and all(isinstance(part, dict) for part in content):
-        return deepcopy(content)
-    raise OpenAIConversionError(
-        "OpenAI chat conversion produced unsupported user message content."
-    )
+    try:
+        return deepcopy(list(json_objects(content)))
+    except TypeError as exc:
+        raise OpenAIConversionError(
+            "OpenAI chat conversion produced unsupported user message content."
+        ) from exc
 
 
 def _merge_openai_user_content(
-    first: object, second: object
-) -> str | list[dict[str, Any]]:
+    first: JsonValue, second: JsonValue
+) -> str | list[JsonObject]:
     """Combine adjacent user content while preserving multimodal part order."""
     if isinstance(first, str) and isinstance(second, str):
         return f"{first}\n\n{second}"
@@ -325,10 +330,10 @@ def _merge_openai_user_content(
 
 
 def _coalesce_openai_user_messages(
-    messages: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+    messages: list[JsonObject],
+) -> list[JsonObject]:
     """Combine adjacent user messages after transcript ordering is complete."""
-    result: list[dict[str, Any]] = []
+    result: list[JsonObject] = []
     for message in messages:
         if (
             message.get("role") == "user"
@@ -348,11 +353,11 @@ class _OpenAIChatHistoryLedger:
     """Assemble OpenAI chat history while respecting tool-result dependencies."""
 
     def __init__(self) -> None:
-        self._output: list[dict[str, Any]] = []
+        self._output: list[JsonObject] = []
         self._segments: list[_TranscriptSegment] = []
         self._tool_results: dict[str, _OpenAIChatToolResult] = {}
 
-    def add_plain(self, messages: list[dict[str, Any]]) -> None:
+    def add_plain(self, messages: list[JsonObject]) -> None:
         if messages:
             self._segments.append(_PlainSegment(messages))
             self._drain_ready_segments()
@@ -373,7 +378,7 @@ class _OpenAIChatHistoryLedger:
         self._add_text_blocks(text_blocks)
         self._drain_ready_segments()
 
-    def finish(self) -> list[dict[str, Any]]:
+    def finish(self) -> list[JsonObject]:
         self._drain_ready_segments()
         missing = self._missing_required_tool_ids()
         if missing:
@@ -493,7 +498,7 @@ class AnthropicToOpenAIConverter:
         *,
         reasoning_replay: ReasoningReplayMode = ReasoningReplayMode.REASONING_CONTENT,
         structured_reasoning_details: bool = False,
-    ) -> list[dict[str, Any]]:
+    ) -> list[JsonObject]:
         ledger = _OpenAIChatHistoryLedger()
 
         for msg in messages:
@@ -578,7 +583,7 @@ class AnthropicToOpenAIConverter:
                 _PlainSegment(AnthropicToOpenAIConverter._convert_user_message(content))
             ]
         if isinstance(content, str):
-            converted = {"role": role, "content": content}
+            converted: JsonObject = {"role": role, "content": content}
             if role == "assistant" and reasoning_content is not None:
                 _set_replayed_reasoning(converted, reasoning_content, reasoning_replay)
             return [_PlainSegment([converted])]
@@ -621,7 +626,7 @@ class AnthropicToOpenAIConverter:
             if get_block_type(block) not in {"thinking", "redacted_thinking"}
         ]
 
-        pre_msg: dict[str, Any]
+        pre_msg: JsonObject
         if not pre:
             pre_msg = {
                 "role": "assistant",
@@ -653,12 +658,12 @@ class AnthropicToOpenAIConverter:
         reasoning_content: str | None = None,
         reasoning_replay: ReasoningReplayMode = ReasoningReplayMode.REASONING_CONTENT,
         structured_reasoning_details: bool = False,
-    ) -> list[dict[str, Any]]:
+    ) -> list[JsonObject]:
         content_parts: list[str] = []
         thinking_parts: list[str] = []
         thinking_seen = False
-        tool_calls: list[dict[str, Any]] = []
-        details: list[Any] = []
+        tool_calls: list[JsonObject] = []
+        details: list[JsonValue] = []
         for block in content:
             block_type = get_block_type(block)
             carrier = (
@@ -737,7 +742,7 @@ class AnthropicToOpenAIConverter:
         if not content_str and not tool_calls:
             content_str = " "
 
-        msg: dict[str, Any] = {
+        msg: JsonObject = {
             "role": "assistant",
             "content": content_str,
         }
@@ -755,7 +760,7 @@ class AnthropicToOpenAIConverter:
     @staticmethod
     def _deferred_post_tool_to_messages(
         pending: _ToolTurnSegment,
-    ) -> list[dict[str, Any]]:
+    ) -> list[JsonObject]:
         if not pending.deferred_blocks:
             return []
         return AnthropicToOpenAIConverter._convert_assistant_message(
@@ -765,17 +770,17 @@ class AnthropicToOpenAIConverter:
         )
 
     @staticmethod
-    def _convert_user_message(content: Sequence[object]) -> list[dict[str, Any]]:
-        result: list[dict[str, Any]] = []
-        content_parts: list[dict[str, Any]] = []
+    def _convert_user_message(content: Sequence[object]) -> list[JsonObject]:
+        result: list[JsonObject] = []
+        content_parts: list[JsonObject] = []
         tool_results: list[_OpenAIChatToolResult] = []
 
         def flush_content() -> None:
             if not content_parts:
                 return
             if all(part["type"] == "text" for part in content_parts):
-                message_content: str | list[dict[str, Any]] = "\n".join(
-                    part["text"] for part in content_parts
+                message_content: str | list[JsonObject] = "\n".join(
+                    json_text(part["text"]) for part in content_parts
                 )
             else:
                 message_content = list(content_parts)
@@ -799,7 +804,10 @@ class AnthropicToOpenAIConverter:
             if block_type == "text":
                 flush_tool_results()
                 content_parts.append(
-                    {"type": "text", "text": get_block_attr(block, "text", "")}
+                    {
+                        "type": "text",
+                        "text": json_text(get_block_attr(block, "text", "")),
+                    }
                 )
             elif block_type == "image":
                 flush_tool_results()
@@ -813,7 +821,7 @@ class AnthropicToOpenAIConverter:
         return result
 
     @staticmethod
-    def convert_tools(tools: Sequence[_ToolInput]) -> list[dict[str, Any]]:
+    def convert_tools(tools: Sequence[_ToolInput]) -> list[JsonObject]:
         return [
             {
                 "type": "function",
@@ -848,7 +856,7 @@ class AnthropicToOpenAIConverter:
         return tool_choice
 
     @staticmethod
-    def convert_system_prompt(system: object) -> dict[str, str] | None:
+    def convert_system_prompt(system: object) -> JsonObject | None:
         if system is None:
             return None
         system_text = _openai_system_text(
@@ -868,7 +876,7 @@ def build_base_request_body(
     default_max_tokens: int | None = None,
     reasoning_replay: ReasoningReplayMode = ReasoningReplayMode.REASONING_CONTENT,
     structured_reasoning_details: bool = False,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Build the common parts of an OpenAI-format request body."""
     _openai_reject_native_only_top_level_fields(request_data)
     messages = AnthropicToOpenAIConverter.convert_messages(
@@ -883,7 +891,7 @@ def build_base_request_body(
         if system_msg:
             messages.insert(0, system_msg)
 
-    body: dict[str, Any] = {"model": request_data.model, "messages": messages}
+    body: JsonObject = {"model": request_data.model, "messages": messages}
 
     max_tokens = request_data.max_tokens
     set_if_not_none(body, "max_tokens", max_tokens or default_max_tokens)

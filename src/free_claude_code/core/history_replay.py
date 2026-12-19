@@ -6,9 +6,14 @@ from collections.abc import Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
-from typing import Any, Literal, TypeGuard, cast
+from typing import Literal, TypeGuard, cast
 
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import (
+    json_array,
+    json_object,
+    json_objects,
+    load_json_value,
+)
 
 from .json_types import DecimalJsonValue, JsonObject, JsonValue
 from .openai_chat import ChatToolResultImages
@@ -1036,11 +1041,11 @@ def _prepare_chat_content(
 
 
 def _visible_gemini_parts(
-    parts: list[dict[str, Any]], *, thoughts: bool
-) -> list[dict[str, Any]]:
+    parts: list[JsonObject], *, thoughts: bool
+) -> list[JsonObject]:
     from .gemini.models import Part
 
-    result: list[dict[str, Any]] = []
+    result: list[JsonObject] = []
     # Chat groups thinking, answer text, and calls into separate fields. Compare
     # each channel in order, then restore the original native ordering verbatim.
     ordered = sorted(
@@ -1145,7 +1150,7 @@ def _restore_gemini_parts(
     parts: list[JsonObject],
     origin: ReplayOrigin,
     call_aliases: set[str],
-) -> tuple[list[dict[str, Any]], int | None, tuple[JsonObject, ...]]:
+) -> tuple[list[JsonObject], int | None, tuple[JsonObject, ...]]:
     records = []
     echo = []
     carrier_index = None
@@ -1187,15 +1192,15 @@ def _restore_gemini_parts(
         raise HistoryReplayError(
             "Native Gemini state belongs to a different connection"
         )
-    tool_defaults = cast(dict[str, dict[str, Any]], record.tool_defaults or {})
-    restored = cast(list[dict[str, Any]], deepcopy(record.native["parts"]))
+    tool_defaults = record.tool_defaults or {}
+    restored = deepcopy(list(json_objects(record.native["parts"])))
     continuation = record.continuation
     if continuation is not None and continuation.echo is None:
         raise HistoryReplayError(
             "Unfinished continuation replay cannot be used as history."
         )
     expected = (
-        cast(list[dict[str, Any]], list(continuation.echo))
+        list(continuation.echo)
         if continuation is not None and continuation.echo is not None
         else restored
     )
@@ -1205,43 +1210,38 @@ def _restore_gemini_parts(
     native_calls = iter(
         part["functionCall"] for part in restored if "functionCall" in part
     )
+    empty_call: JsonObject = {}
     for echoed, native_part in zip(visible_echo, visible_native, strict=False):
         expected_call = native_part.get("functionCall")
-        empty_call: dict[str, Any] = {}
-        call = (
-            next(native_calls, empty_call) if isinstance(expected_call, dict) else None
-        )
+        if not isinstance(expected_call, dict):
+            continue
+        call = next(native_calls, empty_call)
         echo_call = echoed.get("functionCall")
-        if isinstance(call, dict) and isinstance(echo_call, dict):
-            original_args = call.get("args") or {}
-            echo_args = echo_call.get("args", {})
-            # Harnesses can materialize declared defaults before echoing a call.
-            # Ignore only added default-valued fields during comparison. The
-            # signed native arguments are restored exactly, never rewritten.
-            name = call.get("name")
-            defaults: Mapping[str, JsonValue] = (
-                tool_defaults.get(name, {}) if isinstance(name, str) else {}
-            )
+        if not isinstance(call, dict) or not isinstance(echo_call, dict):
+            continue
+
+        # Harnesses can materialize declared defaults before echoing a call.
+        # Ignore only added default-valued fields during comparison. The
+        # signed native arguments are restored exactly, never rewritten.
+        name = call.get("name")
+        defaults = tool_defaults.get(name) if isinstance(name, str) else None
+        if isinstance(defaults, dict):
+            original_args = json_object(call.get("args") or {})
+            echo_args = json_object(echo_call.get("args", {}))
+            expected_args = json_object(expected_call.get("args", {}))
             for key, value in defaults.items():
                 if (
                     key not in original_args
                     and key in echo_args
                     and echo_args[key] == value
                 ):
-                    echo_args.pop(key)
-                    if isinstance(expected_call, dict):
-                        expected_call.get("args", {}).pop(key, None)
+                    del echo_args[key]
+                    expected_args.pop(key, None)
 
         # Other harnesses require an ID. Google's signed Part may omit it.
-        if (
-            isinstance(call, dict)
-            and not call.get("id")
-            and isinstance(echo_call, dict)
-            and isinstance(alias := echo_call.pop("id", None), str)
-        ):
+        if not call.get("id") and isinstance(alias := echo_call.pop("id", None), str):
             call_aliases.add(alias)
-            if isinstance(expected_call, dict):
-                expected_call.pop("id", None)
+            expected_call.pop("id", None)
     if visible_echo != visible_native:
         raise HistoryReplayError("Signed Gemini content was edited after generation")
     return (
@@ -1276,7 +1276,7 @@ def _prepare_gemini_history(
         ),
         default=-1,
     )
-    projected: list[dict[str, Any]] = []
+    projected: list[JsonObject] = []
     call_aliases: set[str] = set()
     for index, content, part_sources in _gemini_replay_turns(
         contents, continuation=continuation
@@ -1285,7 +1285,7 @@ def _prepare_gemini_history(
         target = ("contents", len(projected))
         paths[target] = source
         if content.get("role") != "model":
-            for part in cast(list[dict[str, Any]], content["parts"]):
+            for part in json_array(content["parts"]):
                 if (
                     isinstance(part, dict)
                     and isinstance(result := part.get("functionResponse"), dict)
@@ -1297,7 +1297,7 @@ def _prepare_gemini_history(
             projected.append(content)
             continue
         parts, carrier_index, continuation_context = _restore_gemini_parts(
-            cast(list[dict[str, Any]], content["parts"]),
+            list(json_objects(content["parts"])),
             origin,
             call_aliases,
         )
@@ -1311,7 +1311,7 @@ def _prepare_gemini_history(
             target = ("contents", len(projected))
             paths[target] = source
         include = scope.includes(index, last_user)
-        kept: list[dict[str, Any]] = []
+        kept: list[JsonObject] = []
         for part_index, part in enumerate(parts):
             if (
                 not continuation_context
