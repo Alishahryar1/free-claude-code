@@ -7,6 +7,7 @@ Claude Code-like transcript in messaging UIs.
 from loguru import logger
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.text import display_text
 
 
 def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[JsonObject]:
@@ -67,7 +68,7 @@ def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[Json
                     results.append(
                         {
                             "type": "tool_use",
-                            "id": str(c.get("id", "") or "").strip(),
+                            "id": display_text(c.get("id")).strip(),
                             "name": c.get("name", ""),
                             "input": c.get("input"),
                         }
@@ -76,7 +77,7 @@ def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[Json
                     results.append(
                         {
                             "type": "tool_result",
-                            "tool_use_id": str(c.get("tool_use_id", "") or "").strip(),
+                            "tool_use_id": display_text(c.get("tool_use_id")).strip(),
                             "content": c.get("content"),
                             "is_error": bool(c.get("is_error", False)),
                         }
@@ -128,7 +129,7 @@ def parse_cli_event(event: JsonValue, *, log_raw_cli: bool = False) -> list[Json
                     {
                         "type": "tool_use_start",
                         "index": event.get("index", -1),
-                        "id": str(block.get("id", "") or "").strip(),
+                        "id": display_text(block.get("id")).strip(),
                         "name": block.get("name", ""),
                         "input": block.get("input"),
                     }

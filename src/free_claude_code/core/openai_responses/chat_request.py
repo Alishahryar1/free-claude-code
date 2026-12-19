@@ -23,6 +23,7 @@ from free_claude_code.core.openai_chat import (
 )
 from free_claude_code.core.openai_tool_names import OpenAIToolNameCodec
 
+from ..text import display_text
 from .errors import ResponsesConversionError
 from .models import OpenAIResponsesRequest
 from .reasoning import (
@@ -356,7 +357,7 @@ class _ResponsesChatInputBuilder:
                 details.extend(reasoning_detail(encrypted))
         if len(contexts) > 0:
             message["content"] = "\n\n".join(
-                [*contexts, str(message.get("content") or "")]
+                [*contexts, display_text(message.get("content"))]
             ).rstrip()
         if len(details) > 0:
             existing = message.setdefault("reasoning_details", [])

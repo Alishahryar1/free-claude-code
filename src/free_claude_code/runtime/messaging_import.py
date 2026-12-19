@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 
 from free_claude_code.core.json_types import JsonValue, load_json_value
+from free_claude_code.core.text import display_text
 from free_claude_code.messaging.trees import (
     ConversationSnapshot,
     TreeIdentity,
@@ -90,14 +91,17 @@ def _message(
 ) -> tuple[str, str, str, str, str, str] | None:
     if not isinstance(item, dict) or item.get("message_id") is None:
         return None
-    direction, kind = str(item.get("direction") or ""), str(item.get("kind") or "")
+    direction, kind = (
+        display_text(item.get("direction")),
+        display_text(item.get("kind")),
+    )
     if direction not in {"in", "out"} or kind == "":
         return None
     return (
         platform,
         chat_id,
         str(item["message_id"]),
-        str(item.get("ts") or ""),
+        display_text(item.get("ts")),
         direction,
         kind,
     )

@@ -153,6 +153,13 @@ class ChatRequest(BaseModel):
         return self.model_dump(mode="json", exclude_unset=True)
 
     @property
+    def output_token_limit(self) -> int | None:
+        """Use the Chat completion limit before its legacy max_tokens alias."""
+        if self.max_completion_tokens is not None:
+            return self.max_completion_tokens
+        return self.max_tokens
+
+    @property
     def include_usage(self) -> bool:
         options = self.body().get("stream_options")
         return not self.stream or (
@@ -454,9 +461,8 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
     for key in ("temperature", "top_p"):
         if body.get(key) is not None:
             result[key] = body[key]
-    result["max_tokens"] = (
-        body.get("max_completion_tokens") or body.get("max_tokens") or 4096
-    )
+    limit = request.output_token_limit
+    result["max_tokens"] = 4096 if limit is None else limit
     if body.get("stop") is not None:
         result["stop_sequences"] = (
             [body["stop"]] if isinstance(body["stop"], str) else body["stop"]
@@ -598,7 +604,7 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
     ):
         if body.get(key) is not None:
             result[key] = body[key]
-    if bool(limit := body.get("max_completion_tokens") or body.get("max_tokens")):
+    if (limit := request.output_token_limit) is not None:
         result["max_output_tokens"] = limit
     if len(tools := _tools(body)) > 0:
         # Responses defaults to strict normalization; Chat defaults to non-strict.

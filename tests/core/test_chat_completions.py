@@ -13,7 +13,34 @@ from free_claude_code.core.chat_completions.request import (
 )
 from free_claude_code.core.gemini.native_request import chat_to_gemini
 from free_claude_code.core.json_types import JsonObject
-from tests.wire_payload import object_array
+from tests.wire_payload import object_array, object_payload
+
+
+@pytest.mark.parametrize(
+    ("limits", "expected"),
+    [
+        ({}, None),
+        ({"max_tokens": 12}, 12),
+        ({"max_tokens": 12, "max_completion_tokens": None}, 12),
+        ({"max_tokens": 12, "max_completion_tokens": 34}, 34),
+    ],
+)
+def test_chat_output_limit_across_translations(
+    limits: JsonObject, expected: int | None
+) -> None:
+    request = ChatRequest.model_validate(
+        {"model": "m", "messages": [{"role": "user", "content": "hello"}], **limits}
+    )
+    assert chat_messages_body(request)["max_tokens"] == (
+        4096 if expected is None else expected
+    )
+    assert chat_responses_body(request).get("max_output_tokens") == expected
+    assert (
+        object_payload(chat_to_gemini(request)["generationConfig"]).get(
+            "maxOutputTokens"
+        )
+        == expected
+    )
 
 
 def test_chat_preserves_native_fields_and_nulls() -> None:

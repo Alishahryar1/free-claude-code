@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
-from free_claude_code.core.text import text_or
+from free_claude_code.core.text import display_text, text_or
 
 from .history_replay import readable_reasoning
 from .json_types import DecimalJsonValue, JsonObject
@@ -40,15 +40,15 @@ class ContinuationSeed:
         for item in self.items:
             if self.wire_api == "chat":
                 if channel == "text":
-                    values.append(str(item.get("content") or ""))
+                    values.append(display_text(item.get("content")))
                 else:
                     values.extend(text for text, _ in readable_reasoning(item))
             elif self.wire_api == "messages":
                 if item.get("type") == channel:
-                    values.append(str(item.get(channel) or ""))
+                    values.append(display_text(item.get(channel)))
             elif self.wire_api == "gemini":
                 if bool(item.get("thought")) == (channel == "thinking"):
-                    values.append(str(item.get("text") or ""))
+                    values.append(display_text(item.get("text")))
             elif item.get("type") == ("message" if channel == "text" else "reasoning"):
                 for field in (
                     ("content",) if channel == "text" else ("content", "summary")
@@ -56,7 +56,7 @@ class ContinuationSeed:
                     parts = item.get(field)
                     if isinstance(parts, list):
                         values.extend(
-                            str(part.get("text") or "")
+                            display_text(part.get("text"))
                             for part in parts
                             if isinstance(part, dict)
                         )

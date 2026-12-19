@@ -303,7 +303,7 @@ def chat_to_gemini(
     }.items():
         if body.get(source) is not None:
             config[target] = body[source]
-    if bool(limit := body.get("max_completion_tokens") or body.get("max_tokens")):
+    if (limit := request.output_token_limit) is not None:
         config["maxOutputTokens"] = limit
     if body.get("stop") is not None:
         config["stopSequences"] = (

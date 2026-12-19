@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 
+from free_claude_code.core.text import display_text
+
 from .context import RenderCtx
 from .renderer import render_segments
 from .segments import (
@@ -143,7 +145,7 @@ class TranscriptBuffer:
             self._close_block(index)
 
         tool_id = _event_tool_id(event, "id")
-        name = str(event.get("name", "") or "tool")
+        name = display_text(event.get("name"), "tool")
         if tool_id != "":
             self._tool_name_by_id[tool_id] = name
 
@@ -159,7 +161,7 @@ class TranscriptBuffer:
 
     def _append_complete_tool_use(self, event: Mapping[str, object]) -> None:
         tool_id = _event_tool_id(event, "id")
-        name = str(event.get("name", "") or "tool")
+        name = display_text(event.get("name"), "tool")
         if tool_id != "":
             self._tool_name_by_id[tool_id] = name
 
@@ -222,4 +224,4 @@ def _event_index(event: Mapping[str, object]) -> int:
 
 
 def _event_tool_id(event: Mapping[str, object], key: str) -> str:
-    return str(event.get(key, "") or "").strip()
+    return display_text(event.get(key)).strip()

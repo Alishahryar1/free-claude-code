@@ -37,6 +37,7 @@ from .openai_responses import (
 )
 from .reasoning import ReasoningPolicy
 from .stream_recovery import ContinuationSeed
+from .text import display_text
 
 type UpstreamProtocol = Literal["chat", "messages", "responses", "gemini"]
 
@@ -196,7 +197,7 @@ class ContinuationRequest:
                 if self.protocol == "chat" and item.get("type") == "message":
                     parts = list(json_objects_or_empty(item.get("content")))
                     text = "".join(
-                        str(part.get("text") or "")
+                        display_text(part.get("text"))
                         for part in parts
                         if part.get("type") == "output_text"
                     )

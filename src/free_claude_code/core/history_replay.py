@@ -22,6 +22,7 @@ from .json_types import (
 )
 from .openai_chat import ChatToolResultImages
 from .recovery_limits import RECOVERY_RETENTION_BYTES
+from .text import display_text
 
 type HistoryProtocol = Literal["responses", "messages", "chat", "gemini"]
 _PREFIX = "fcc:history:v1:"
@@ -415,7 +416,7 @@ def readable_reasoning(item: Mapping[str, DecimalJsonValue]) -> list[tuple[str, 
             and isinstance(part.get("text"), str)
         ]
     if item.get("type") == "thinking":
-        text = str(item.get("thinking") or "")
+        text = display_text(item.get("thinking"))
         return [(text, False)] if text != "" else []
     fields: list[tuple[str, bool]] = []
     for key in ("content", "summary"):
