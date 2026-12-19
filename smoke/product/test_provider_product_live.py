@@ -1,6 +1,5 @@
 import time
 from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
 
 import httpx
 import pytest
@@ -18,6 +17,7 @@ from smoke.lib.e2e import (
     assert_native_thinking_stream,
     assert_product_stream,
     echo_tool_schema,
+    server_for_provider,
     tool_use_blocks,
 )
 from smoke.lib.http import collect_message_stream, conversation_headers
@@ -144,7 +144,7 @@ def test_mistral_native_reasoning_model_e2e(smoke_config: SmokeConfig) -> None:
         "thinking": {"type": "adaptive"},
     }
     try:
-        with _server_for_provider(
+        with server_for_provider(
             smoke_config, provider_model, "mistral-native-reasoning"
         ) as server:
             events = collect_message_stream(server, payload, smoke_config)
@@ -255,7 +255,7 @@ def test_provider_codex_responses_text_e2e(
 ) -> None:
     try:
         with (
-            _server_for_provider(
+            server_for_provider(
                 smoke_config, provider_model, "codex-responses"
             ) as server,
             httpx.stream(
@@ -357,7 +357,7 @@ def _provider_smoke_reasoning_enabled(smoke_config: SmokeConfig) -> bool:
 def _scenario_text_multiturn(
     smoke_config: SmokeConfig, provider_model: ProviderModel
 ) -> None:
-    with _server_for_provider(smoke_config, provider_model, "text") as server:
+    with server_for_provider(smoke_config, provider_model, "text") as server:
         driver = ConversationDriver(server, smoke_config)
         first = driver.ask("Reply with one short sentence.", max_tokens=4096)
         second = driver.ask("Reply with a different short sentence.", max_tokens=4096)
@@ -374,7 +374,7 @@ def _scenario_adaptive_thinking_history(
         "messages": [{"role": "user", "content": "Reply with one short sentence."}],
         "thinking": {"type": "adaptive", "budget_tokens": 1024},
     }
-    with _server_for_provider(smoke_config, provider_model, "adaptive") as server:
+    with server_for_provider(smoke_config, provider_model, "adaptive") as server:
         driver = ConversationDriver(server, smoke_config)
         first = driver.stream(payload)
         second = driver.stream(
@@ -429,7 +429,7 @@ def _scenario_interleaved_history(
         "tools": [echo_tool_schema()],
         "thinking": {"type": "adaptive"},
     }
-    with _server_for_provider(smoke_config, provider_model, "interleaved") as server:
+    with server_for_provider(smoke_config, provider_model, "interleaved") as server:
         turn = ConversationDriver(server, smoke_config).stream(payload)
     _assert_provider_product_stream(turn.events)
 
@@ -475,7 +475,7 @@ def _scenario_tool_use_then_text_in_history(
         ],
         "tools": [echo_tool_schema()],
     }
-    with _server_for_provider(smoke_config, provider_model, "tool-206") as server:
+    with server_for_provider(smoke_config, provider_model, "tool-206") as server:
         turn = ConversationDriver(server, smoke_config).stream(payload)
     _assert_provider_product_stream(turn.events)
 
@@ -493,7 +493,7 @@ def _scenario_tool_result_continuation(
         "tool_choice": {"type": "tool", "name": "echo_smoke"},
         "thinking": {"type": "adaptive"},
     }
-    with _server_for_provider(smoke_config, provider_model, "tool") as server:
+    with server_for_provider(smoke_config, provider_model, "tool") as server:
         driver = ConversationDriver(server, smoke_config)
         first = driver.stream(first_payload)
         tool_uses = _tool_use_blocks_or_skip(
@@ -537,7 +537,7 @@ def _scenario_tool_history_resume(
         "tool_choice": {"type": "tool", "name": "echo_smoke"},
         "thinking": {"type": "adaptive"},
     }
-    with _server_for_provider(
+    with server_for_provider(
         smoke_config, provider_model, "tool-history-resume"
     ) as server:
         driver = ConversationDriver(server, smoke_config)
@@ -587,7 +587,7 @@ def _scenario_gemini_thought_signature_tool_continuation(
         "tool_choice": {"type": "tool", "name": "echo_smoke"},
         "thinking": {"type": "adaptive", "budget_tokens": 1024},
     }
-    with _server_for_provider(
+    with server_for_provider(
         smoke_config, provider_model, "gemini-signature"
     ) as server:
         driver = ConversationDriver(server, smoke_config)
@@ -665,7 +665,7 @@ def _scenario_reasoning_tool_continuation(
         "tools": [echo_tool_schema()],
         "thinking": {"type": "adaptive"},
     }
-    with _server_for_provider(smoke_config, provider_model, "reasoning-tool") as server:
+    with server_for_provider(smoke_config, provider_model, "reasoning-tool") as server:
         turn = ConversationDriver(server, smoke_config).stream(payload)
     _assert_provider_product_stream(turn.events)
 
@@ -674,7 +674,7 @@ def _scenario_disconnect(
     smoke_config: SmokeConfig, provider_model: ProviderModel
 ) -> None:
     headers = conversation_headers()
-    with _server_for_provider(smoke_config, provider_model, "disconnect") as server:
+    with server_for_provider(smoke_config, provider_model, "disconnect") as server:
         with httpx.stream(
             "POST",
             f"{server.base_url}/v1/messages",
@@ -695,26 +695,6 @@ def _scenario_disconnect(
             "Reply with one short sentence.", max_tokens=4096, headers=headers
         )
     _assert_provider_product_stream(followup.events)
-
-
-def _server_for_provider(
-    smoke_config: SmokeConfig, provider_model: ProviderModel, name: str
-) -> AbstractContextManager[RunningServer]:
-    return SmokeServerDriver(
-        smoke_config,
-        name=f"product-provider-{provider_model.provider}-{name}",
-        env_overrides={
-            "MODEL": provider_model.full_model,
-            "MESSAGING_PLATFORM": "none",
-            "MODEL_FALLBACKS": "",
-            "REASONING_POLICY": "client",
-            **{f"MODEL_{tier}": "" for tier in ("FABLE", "OPUS", "SONNET", "HAIKU")},
-            **{
-                f"REASONING_{tier}": "inherit"
-                for tier in ("FABLE", "OPUS", "SONNET", "HAIKU")
-            },
-        },
-    ).run()
 
 
 def _openai_auth_headers(smoke_config: SmokeConfig) -> dict[str, str]:

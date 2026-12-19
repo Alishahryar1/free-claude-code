@@ -15,7 +15,7 @@ from collections.abc import (
     Iterable,
     Mapping,
 )
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypedDict
@@ -58,6 +58,26 @@ class ConversationTurn:
     @property
     def text(self) -> str:
         return text_content(self.events)
+
+
+def server_for_provider(
+    smoke_config: SmokeConfig, provider_model: ProviderModel, name: str
+) -> AbstractContextManager[RunningServer]:
+    return SmokeServerDriver(
+        smoke_config,
+        name=f"product-provider-{provider_model.provider}-{name}",
+        env_overrides={
+            "MODEL": provider_model.full_model,
+            "MESSAGING_PLATFORM": "none",
+            "MODEL_FALLBACKS": "",
+            "REASONING_POLICY": "client",
+            **{f"MODEL_{tier}": "" for tier in ("FABLE", "OPUS", "SONNET", "HAIKU")},
+            **{
+                f"REASONING_{tier}": "inherit"
+                for tier in ("FABLE", "OPUS", "SONNET", "HAIKU")
+            },
+        },
+    ).run()
 
 
 class SmokeServerDriver:

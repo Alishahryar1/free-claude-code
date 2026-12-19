@@ -2,7 +2,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import threading
 import time
@@ -18,13 +17,27 @@ import httpx
 import pytest
 from playwright.sync_api import Page
 
-from free_claude_code.config.env_migrations import atomic_write_managed_config
 from free_claude_code.config.paths import managed_env_path
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.text import text_or
-from smoke.lib.child_process import cmd_python_c
+from smoke.lib.child_process import (
+    cmd_python_c,
+    start_attached_process,
+    stop_attached_process,
+)
 from smoke.lib.claude_cli_matrix import run_claude_cli
+from smoke.lib.client_environment import (
+    isolated_dsh_env,
+    local_provider_overrides,
+    provider_credential_env_keys,
+    seed_client_auth,
+)
+from smoke.lib.client_output import (
+    access_request_count,
+    json_object_lines,
+    trace_log_events,
+)
 from smoke.lib.config import SmokeConfig
 from smoke.lib.dsh_provider import DshProvider, dsh_provider
 from smoke.lib.e2e import (
@@ -46,54 +59,6 @@ def _require_uv() -> str:
     if uv is None:
         pytest.skip("missing_env: uv not found")
     return uv
-
-
-def _json_object_lines(text: str) -> list[JsonObject]:
-    objects: list[JsonObject] = []
-    for line in text.splitlines():
-        if line.strip() == "":
-            continue
-        try:
-            value: JsonValue = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            objects.append(value)
-    return objects
-
-
-def _access_request_count(text: str, method: str, path: str) -> int:
-    request = re.compile(
-        rf' - "{re.escape(method)} {re.escape(path)} HTTP/\d(?:\.\d)?" \d{{3}}$'
-    )
-    return sum(
-        1
-        for row in _json_object_lines(text)
-        if isinstance(record := row.get("record"), dict)
-        and isinstance(message := record.get("message"), str)
-        and request.search(message) is not None
-    )
-
-
-def _seed_client_auth(home: Path, auth_token: str) -> None:
-    _ = atomic_write_managed_config(
-        {"ANTHROPIC_AUTH_TOKEN": auth_token}, path=home / ".fcc" / ".env"
-    )
-
-
-def _trace_log_events(text: str) -> list[JsonObject]:
-    events: list[JsonObject] = []
-    for row in _json_object_lines(text):
-        record = row.get("record")
-        if not isinstance(record, dict):
-            continue
-        extra = record.get("extra")
-        if not isinstance(extra, dict):
-            continue
-        payload = extra.get("trace_payload")
-        if isinstance(payload, dict):
-            events.append(payload)
-    return events
 
 
 @pytest.mark.smoke_target("clients")
@@ -239,7 +204,7 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
         )
 
         def run(*args: str) -> str:
-            process = _start_attached_process([*command, *args], cwd=tmp_path, env=env)
+            process = start_attached_process([*command, *args], cwd=tmp_path, env=env)
             try:
                 stdout, stderr = process.communicate(
                     timeout=smoke_config.timeout_s + 15
@@ -250,7 +215,7 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
                 )
                 return stdout
             finally:
-                _ = _stop_attached_process(process)
+                _ = stop_attached_process(process)
 
         marker = f"FCC_SMOKE_OPENCODE_{uuid.uuid4().hex}"
         _ = (tmp_path / "fcc-smoke-marker.txt").write_text(marker, encoding="utf-8")
@@ -264,7 +229,7 @@ def test_opencode_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> N
             "Use the file-reading tool to read fcc-smoke-marker.txt. "
             "Reply with exactly its contents. Do not modify any files.",
         )
-        events = _json_object_lines(output)
+        events = json_object_lines(output)
         assert any(
             event.get("type") == "text"
             and isinstance(part := event.get("part"), dict)
@@ -306,7 +271,7 @@ def test_aider_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
     auth_token = smoke_config.settings.proxy_auth_token
     isolated_home = tmp_path / "aider-home"
     isolated_home.mkdir()
-    _seed_client_auth(isolated_home, auth_token)
+    seed_client_auth(isolated_home, auth_token)
 
     with SmokeServerDriver(
         smoke_config,
@@ -374,7 +339,7 @@ def test_cline_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
     auth_token = smoke_config.settings.proxy_auth_token
     isolated_home = tmp_path / "cline-home"
     isolated_home.mkdir()
-    _seed_client_auth(isolated_home, auth_token)
+    seed_client_auth(isolated_home, auth_token)
 
     with SmokeServerDriver(
         smoke_config,
@@ -439,7 +404,7 @@ def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
     isolated_home = tmp_path / "home"
     hermes_home = tmp_path / "hermes-home"
     isolated_home.mkdir()
-    _seed_client_auth(isolated_home, auth_token)
+    seed_client_auth(isolated_home, auth_token)
     hermes_home.mkdir()
     native_config = hermes_home / "config.yaml"
     native_env = hermes_home / ".env"
@@ -529,7 +494,7 @@ def test_hermes_cli_prompt_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
     assert result.stdout == f"{marker}\n"
     assert result.stderr == ""
     assert "GET /v1/models" in server_log
-    assert _access_request_count(server_log, "POST", "/v1/responses") == 1
+    assert access_request_count(server_log, "POST", "/v1/responses") == 1
     assert "POST /v1/chat/completions" not in server_log
     assert [request["path"] for request in provider_requests] == [
         "/v1/chat/completions"
@@ -552,7 +517,7 @@ def test_dsh_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
     full_model = f"lmstudio/{model_id}"
     marker = "FCC_SMOKE_DSH"
     auth_token = smoke_config.settings.proxy_auth_token
-    credential_env_keys = _provider_credential_env_keys()
+    credential_env_keys = provider_credential_env_keys()
 
     scenario = DshProvider(model_id, marker)
     with (
@@ -560,11 +525,11 @@ def test_dsh_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> None
         SmokeServerDriver(
             smoke_config,
             name="product-dsh-cli-headless",
-            env_overrides=_local_provider_overrides(full_model, provider_base_url),
+            env_overrides=local_provider_overrides(full_model, provider_base_url),
             env_unset=credential_env_keys,
         ).run() as server,
     ):
-        env = _isolated_dsh_env(
+        env = isolated_dsh_env(
             tmp_path=tmp_path,
             server_port=server.port,
             auth_token=auth_token,
@@ -623,18 +588,18 @@ def test_dsh_cli_terminal_failure_e2e(
 
     full_model = "lmstudio/fcc-smoke-failing-model"
     auth_token = smoke_config.settings.proxy_auth_token
-    credential_env_keys = _provider_credential_env_keys()
+    credential_env_keys = provider_credential_env_keys()
     scenario = DshProvider("fcc-smoke-failing-model", "unused", failure="main")
     with (
         dsh_provider(scenario) as provider_base_url,
         SmokeServerDriver(
             smoke_config,
             name="product-dsh-cli-provider-error",
-            env_overrides=_local_provider_overrides(full_model, provider_base_url),
+            env_overrides=local_provider_overrides(full_model, provider_base_url),
             env_unset=credential_env_keys,
         ).run() as server,
     ):
-        env = _isolated_dsh_env(
+        env = isolated_dsh_env(
             tmp_path=tmp_path,
             server_port=server.port,
             auth_token=auth_token,
@@ -689,17 +654,17 @@ def test_dsh_cli_tools_and_resume_e2e(
         failure="title" if title_failure else "none",
         read_path=str(witness),
     )
-    credentials = _provider_credential_env_keys()
+    credentials = provider_credential_env_keys()
     with (
         dsh_provider(scenario) as provider_url,
         SmokeServerDriver(
             smoke_config,
             name="product-dsh-tools",
-            env_overrides=_local_provider_overrides(full_model, provider_url),
+            env_overrides=local_provider_overrides(full_model, provider_url),
             env_unset=credentials,
         ).run() as server,
     ):
-        env = _isolated_dsh_env(
+        env = isolated_dsh_env(
             tmp_path=tmp_path,
             server_port=server.port,
             auth_token=smoke_config.settings.proxy_auth_token,
@@ -742,7 +707,7 @@ def test_dsh_cli_tools_and_resume_e2e(
             timeout=smoke_config.timeout_s + 30,
         )
         assert first.returncode == 0, first.stdout + first.stderr
-        events = _json_object_lines(first.stdout)
+        events = json_object_lines(first.stdout)
         _ = (tmp_path / "dsh-tool-events.json").write_text(
             json.dumps(events, indent=2), encoding="utf-8"
         )
@@ -775,7 +740,7 @@ def test_dsh_cli_tools_and_resume_e2e(
             timeout=smoke_config.timeout_s + 30,
         )
         assert resumed.returncode == 0, resumed.stdout + resumed.stderr
-        resumed_events = _json_object_lines(resumed.stdout)
+        resumed_events = json_object_lines(resumed.stdout)
         assert any(
             event.get("type") == "final" and event.get("text") == "FCC_TOOL_DONE"
             for event in resumed_events
@@ -804,7 +769,7 @@ def test_dsh_cli_web_startup_e2e(
     model_id = "fcc-smoke-dsh-web"
     full_model = f"lmstudio/{model_id}"
     auth_token = smoke_config.settings.proxy_auth_token
-    credential_env_keys = _provider_credential_env_keys()
+    credential_env_keys = provider_credential_env_keys()
     web_port = find_free_port()
     scenario = DshProvider(model_id, "FCC_WEB_DONE")
     if workflow == "cancel":
@@ -826,11 +791,11 @@ def test_dsh_cli_web_startup_e2e(
         SmokeServerDriver(
             smoke_config,
             name="product-dsh-cli-web",
-            env_overrides=_local_provider_overrides(full_model, provider_base_url),
+            env_overrides=local_provider_overrides(full_model, provider_base_url),
             env_unset=credential_env_keys,
         ).run() as server,
     ):
-        env = _isolated_dsh_env(
+        env = isolated_dsh_env(
             tmp_path=tmp_path,
             server_port=server.port,
             auth_token=auth_token,
@@ -957,7 +922,7 @@ def test_dsh_cli_web_startup_e2e(
             _ = (tmp_path / "dsh-web-body.txt").write_text(
                 page.locator("body").inner_text(), encoding="utf-8"
             )
-            _ = _stop_attached_process(process)
+            _ = stop_attached_process(process)
             output.close()
             stdout = log_path.read_text(encoding="utf-8")
             stderr = ""
@@ -996,7 +961,7 @@ def test_grok_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
     full_model = f"lmstudio/{model_id}"
     marker = "FCC_SMOKE_GROK"
     auth_token = smoke_config.settings.proxy_auth_token
-    credential_env_keys = _provider_credential_env_keys()
+    credential_env_keys = provider_credential_env_keys()
 
     with (
         _successful_openai_provider(model_id=model_id, marker=marker) as (
@@ -1006,13 +971,13 @@ def test_grok_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
         SmokeServerDriver(
             smoke_config,
             name="product-grok-cli-headless",
-            env_overrides=_local_provider_overrides(full_model, provider_base_url),
+            env_overrides=local_provider_overrides(full_model, provider_base_url),
             env_unset=credential_env_keys,
         ).run() as server,
     ):
         isolated_home = tmp_path / "grok-home"
         isolated_home.mkdir()
-        _seed_client_auth(isolated_home, auth_token)
+        seed_client_auth(isolated_home, auth_token)
         env = os.environ.copy()
         for key in credential_env_keys:
             _ = env.pop(key, None)
@@ -1057,7 +1022,7 @@ def test_grok_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
     assert marker in result.stdout
     assert auth_token not in combined
     assert "GET /v1/models?view=responses" in server_log
-    responses_count = _access_request_count(server_log, "POST", "/v1/responses")
+    responses_count = access_request_count(server_log, "POST", "/v1/responses")
     assert responses_count >= 1
     assert "POST /v1/chat/completions" not in server_log
     assert responses_count == len(provider_requests)
@@ -1080,7 +1045,7 @@ def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
     full_model = f"lmstudio/{model_id}"
     marker = "FCC_SMOKE_MUSE"
     auth_token = smoke_config.settings.proxy_auth_token
-    credential_env_keys = _provider_credential_env_keys()
+    credential_env_keys = provider_credential_env_keys()
 
     with (
         _successful_openai_provider(model_id=model_id, marker=marker) as (
@@ -1090,13 +1055,13 @@ def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
         SmokeServerDriver(
             smoke_config,
             name="product-muse-cli-headless",
-            env_overrides=_local_provider_overrides(full_model, provider_base_url),
+            env_overrides=local_provider_overrides(full_model, provider_base_url),
             env_unset=credential_env_keys,
         ).run() as server,
     ):
         isolated_home = tmp_path / "muse-home"
         isolated_home.mkdir()
-        _seed_client_auth(isolated_home, auth_token)
+        seed_client_auth(isolated_home, auth_token)
         env = os.environ.copy()
         for key in credential_env_keys:
             _ = env.pop(key, None)
@@ -1177,7 +1142,7 @@ def test_muse_cli_headless_e2e(smoke_config: SmokeConfig, tmp_path: Path) -> Non
     assert full_model in visible_models, "Muse hides the configured FCC model"
     assert object_payload(visible_models[full_model])["context_limit"] == 200000
     assert object_payload(visible_models[full_model])["output_limit"] == 81920
-    responses_count = _access_request_count(server_log, "POST", "/v1/responses")
+    responses_count = access_request_count(server_log, "POST", "/v1/responses")
     assert responses_count >= 1
     assert responses_count == len(provider_requests)
     assert "POST /v1/chat/completions" not in server_log
@@ -1285,7 +1250,7 @@ def test_claude_cli_web_search_e2e(smoke_config: SmokeConfig, tmp_path: Path) ->
     assert '"type": "server_tool_use"' in automatic_payload
     assert '"type": "web_search_tool_result"' in automatic_payload
     assert "github.com" in automatic_payload
-    log_rows = _trace_log_events(server_log)
+    log_rows = trace_log_events(server_log)
     assert (
         sum(
             row.get("event") == "free_claude_code.api.web_search.automatic_recognized"
@@ -1368,7 +1333,7 @@ def test_claude_auto_mode_openai_connected_e2e(
 
     assert run.timed_out is False, run.combined_output
     assert run.returncode == 0, run.combined_output
-    cli_events = _json_object_lines(run.stdout)
+    cli_events = json_object_lines(run.stdout)
     assert len(cli_events) > 0, run.stdout
     encoded_events = json.dumps(cli_events, sort_keys=True)
     assert '"type": "tool_use"' in encoded_events
@@ -1385,7 +1350,7 @@ def test_claude_auto_mode_openai_connected_e2e(
     ):
         assert unexpected not in combined_lower
 
-    log_rows = _trace_log_events(server_log)
+    log_rows = trace_log_events(server_log)
     policy_rows = [
         row
         for row in log_rows
@@ -1455,115 +1420,6 @@ def test_claude_cli_provider_error_e2e(
     assert provider_requests == ["/v1/chat/completions"]
 
 
-def _provider_credential_env_keys() -> set[str]:
-    return {
-        descriptor.credential_env
-        for descriptor in PROVIDER_CATALOG.values()
-        if descriptor.credential_env is not None
-    }
-
-
-def _local_provider_overrides(
-    full_model: str, provider_base_url: str
-) -> dict[str, str]:
-    return {
-        "MODEL": full_model,
-        "MODEL_FABLE": full_model,
-        "MODEL_OPUS": full_model,
-        "MODEL_SONNET": full_model,
-        "MODEL_HAIKU": full_model,
-        "LM_STUDIO_BASE_URL": provider_base_url,
-        "MESSAGING_PLATFORM": "none",
-    }
-
-
-def _isolated_dsh_env(
-    *,
-    tmp_path: Path,
-    server_port: int,
-    auth_token: str,
-    credential_env_keys: set[str],
-) -> dict[str, str]:
-    isolated_home = tmp_path / "home"
-    dsh_home = tmp_path / "dsh-home"
-    isolated_home.mkdir(exist_ok=True)
-    _seed_client_auth(isolated_home, auth_token)
-    dsh_home.mkdir(exist_ok=True)
-    # DSH otherwise resolves the OS Documents folder even with an isolated HOME.
-    storage = dsh_home / "storages"
-    storage.mkdir(exist_ok=True)
-    workspace_id = str(uuid.uuid4())
-    _ = (storage / "workspace.json").write_text(
-        json.dumps(
-            {
-                "unit": {"name": "workspace", "version": 2},
-                "global": {
-                    "initialized": True,
-                    "workspaceIds": [workspace_id],
-                    "archivedSessionIds": [],
-                    "pinnedSessionIds": [],
-                    "defaultWorkspaceId": workspace_id,
-                },
-                "tables": {
-                    "workspaces": {
-                        workspace_id: {
-                            "path": str(tmp_path),
-                            "title": "Smoke workspace",
-                            "sessionIds": [],
-                            "createdAt": "2026-01-01T00:00:00.000Z",
-                            "updatedAt": "2026-01-01T00:00:00.000Z",
-                        }
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    env = os.environ.copy()
-    for key in credential_env_keys:
-        _ = env.pop(key, None)
-    for key in tuple(env):
-        if key.startswith("FCC_DSH_"):
-            del env[key]
-    env.update(
-        {
-            "HOST": "127.0.0.1",
-            "PORT": str(server_port),
-            "FCC_OPEN_BROWSER": "0",
-            "ANTHROPIC_AUTH_TOKEN": auth_token,
-            "HOME": str(isolated_home),
-            "USERPROFILE": str(isolated_home),
-            "DSH_HOME": str(dsh_home),
-        }
-    )
-    return env
-
-
-def _start_attached_process(
-    command: list[str], *, cwd: Path, env: dict[str, str]
-) -> subprocess.Popen[str]:
-    if os.name == "nt":
-        return subprocess.Popen(
-            command,
-            cwd=cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
-        )
-    return subprocess.Popen(
-        command,
-        cwd=cwd,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-
-
 def _wait_for_web_root(
     process: subprocess.Popen[str], *, url: str, timeout_s: float
 ) -> None:
@@ -1585,29 +1441,6 @@ def _wait_for_web_root(
         "DeepSeek Harness Web did not become ready. "
         f"exit={process.poll()!r} last_error={last_error!r}"
     )
-
-
-def _stop_attached_process(process: subprocess.Popen[str]) -> tuple[str, str]:
-    if process.poll() is None:
-        try:
-            if os.name == "nt":
-                process.send_signal(signal.CTRL_BREAK_EVENT)
-            else:
-                os.killpg(process.pid, signal.SIGINT)
-        except ProcessLookupError:
-            pass
-    try:
-        return process.communicate(timeout=10)
-    except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            _ = subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                check=False,
-                capture_output=True,
-            )
-        else:
-            os.killpg(process.pid, signal.SIGKILL)
-        return process.communicate(timeout=5)
 
 
 @contextmanager

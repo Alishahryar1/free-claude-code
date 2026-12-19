@@ -23,11 +23,16 @@ from smoke.lib.child_process import (
     cmd_python_c,
     run_captured_text,
 )
+from smoke.lib.client_environment import isolated_dsh_env, provider_credential_env_keys
+from smoke.lib.client_output import (
+    access_request_count,
+    json_object_lines,
+    trace_log_events,
+)
 from smoke.lib.config import ProviderModel, SmokeConfig
 from smoke.lib.e2e import ConversationDriver
 from smoke.lib.http import collect_message_stream
 from smoke.lib.server import RunningServer
-from smoke.product import test_client_product_live as client_smoke
 from smoke.product import test_provider_product_live as provider_smoke
 
 
@@ -48,11 +53,11 @@ def test_isolated_smoke_client_uses_server_token_without_importing_legacy_config
     monkeypatch.setattr(env_migrations, "verified_checkout_env_path", lambda: legacy)
     monkeypatch.delenv("FCC_ENV_FILE", raising=False)
 
-    env = client_smoke._isolated_dsh_env(
+    env = isolated_dsh_env(
         tmp_path=tmp_path,
         server_port=4567,
         auth_token=server_settings.proxy_auth_token,
-        credential_env_keys=client_smoke._provider_credential_env_keys(),
+        credential_env_keys=provider_credential_env_keys(),
     )
     monkeypatch.setattr(paths, "config_dir_path", lambda: Path(env["HOME"]) / ".fcc")
     process = {"ANTHROPIC_AUTH_TOKEN": "conflicting-process-token"}
@@ -80,7 +85,7 @@ def test_smoke_counts_access_records_once_in_mixed_logs() -> None:
         + [json.dumps({"text": access, "record": {"message": "unrelated"}})]
     )
 
-    assert client_smoke._access_request_count(output, "POST", "/v1/responses") == 2
+    assert access_request_count(output, "POST", "/v1/responses") == 2
 
 
 def test_smoke_reads_native_trace_events_from_mixed_subprocess_output() -> None:
@@ -90,7 +95,7 @@ def test_smoke_reads_native_trace_events_from_mixed_subprocess_output() -> None:
         '{"text":"trace event\\n","record":{"extra":{"trace_payload":'
         '{"stage":"execution","event":"test.completed","source":"test","status":200}}}}\n'
     )
-    assert client_smoke._trace_log_events(output) == [
+    assert trace_log_events(output) == [
         {
             "stage": "execution",
             "event": "test.completed",
@@ -98,7 +103,7 @@ def test_smoke_reads_native_trace_events_from_mixed_subprocess_output() -> None:
             "status": 200,
         }
     ]
-    assert {"type": "result"} in client_smoke._json_object_lines(output)
+    assert {"type": "result"} in json_object_lines(output)
 
 
 def test_fcc_server_command_uses_cli_entrypoint() -> None:
@@ -317,7 +322,7 @@ def test_provider_responses_smoke_sends_conversation_identity(
 
     monkeypatch.setattr(
         provider_smoke,
-        "_server_for_provider",
+        "server_for_provider",
         replace_server_for_provider,
     )
     monkeypatch.setattr(provider_smoke.httpx, "stream", capture)
@@ -346,7 +351,7 @@ def test_disconnect_smoke_reuses_identity_for_followup(
 
     monkeypatch.setattr(
         provider_smoke,
-        "_server_for_provider",
+        "server_for_provider",
         replace_server_for_provider,
     )
     monkeypatch.setattr(provider_smoke.httpx, "stream", capture)
@@ -356,7 +361,7 @@ def test_disconnect_smoke_reuses_identity_for_followup(
 
     monkeypatch.setattr(provider_smoke.httpx, "get", replace_get)
     model = ProviderModel("opencode_go", "opencode_go/minimax-m2.7", "test")
-    provider_smoke._scenario_disconnect(_smoke_config(tmp_path), model)
+    provider_smoke.test_provider_disconnect_e2e(_smoke_config(tmp_path), model)
 
     assert len(captured) == 2
     assert captured[0]["x-opencode-session"] == captured[1]["x-opencode-session"]

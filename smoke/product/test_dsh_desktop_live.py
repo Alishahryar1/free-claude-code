@@ -17,16 +17,15 @@ from ruamel.yaml.comments import CommentedSeq
 from free_claude_code.application.model_catalog import CatalogModel, ModelCatalog
 from free_claude_code.harnesses import dsh_desktop_integration as desktop
 from free_claude_code.harnesses import dsh_files
+from smoke.lib.child_process import start_attached_process, stop_attached_process
+from smoke.lib.client_environment import (
+    isolated_dsh_env,
+    local_provider_overrides,
+    provider_credential_env_keys,
+)
 from smoke.lib.config import SmokeConfig
 from smoke.lib.dsh_provider import DshProvider, dsh_provider
 from smoke.lib.e2e import SmokeServerDriver
-from smoke.product.test_client_product_live import (
-    _isolated_dsh_env,
-    _local_provider_overrides,
-    _provider_credential_env_keys,
-    _start_attached_process,
-    _stop_attached_process,
-)
 from tests.wire_payload import decode_object
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("clients")]
@@ -213,8 +212,8 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
         pytest.skip(
             "missing_env: installed DSH Desktop and Node required; set FCC_SMOKE_DSH_DESKTOP_BIN for a custom installation"
         )
-    credentials = _provider_credential_env_keys()
-    env = _isolated_dsh_env(
+    credentials = provider_credential_env_keys()
+    env = isolated_dsh_env(
         tmp_path=tmp_path,
         server_port=0,
         auth_token="desktop-local-only",
@@ -236,12 +235,12 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
         str(config_file),
     ]
     _ = config_file.write_text(json.dumps(options), encoding="utf-8")
-    process = _start_attached_process(driver, cwd=tmp_path, env=env)
+    process = start_attached_process(driver, cwd=tmp_path, env=env)
     try:
         stdout, stderr = process.communicate(timeout=90)
         assert process.returncode == 0, stdout + stderr
     finally:
-        _ = _stop_attached_process(process)
+        _ = stop_attached_process(process)
     witness = tmp_path / "witness.txt"
     _ = witness.write_text("DESKTOP_TOOL_WITNESS", encoding="utf-8")
     model = "fcc-desktop-native"
@@ -256,7 +255,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
             f"FCC_CONFIG_SCHEMA=1\nANTHROPIC_AUTH_TOKEN={token}\nPROXY_AUTH_ENABLED=true\n",
             encoding="utf-8",
         )
-        return _local_provider_overrides(full_model, upstream) | {
+        return local_provider_overrides(full_model, upstream) | {
             "HOME": str(root),
             "USERPROFILE": str(root),
             # These inference servers must not refresh the driver's profile.
@@ -356,7 +355,7 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
             _ = process.wait(timeout=15)
             assert process.returncode == 0 and completed, "".join(transcript)
         finally:
-            _ = _stop_attached_process(process)
+            _ = stop_attached_process(process)
             reader.join(timeout=5)
             _ = (tmp_path / "desktop-driver.log").write_text(
                 "".join(transcript), encoding="utf-8"

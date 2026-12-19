@@ -8,8 +8,7 @@ from free_claude_code.application.routing import ModelRouter
 from free_claude_code.config.loader import clear_settings_cache, get_settings
 from free_claude_code.config.reasoning import ReasoningPreference
 from smoke.lib.config import ProviderModel, SmokeConfig
-from smoke.lib.e2e import SmokeServerDriver
-from smoke.product.test_provider_product_live import _server_for_provider
+from smoke.lib.e2e import SmokeServerDriver, server_for_provider
 from tests.assertions import require_present
 
 
@@ -29,7 +28,7 @@ def test_provider_smoke_isolates_tiers_and_reasoning(
 
     monkeypatch.setattr(SmokeServerDriver, "run", run)
     model = ProviderModel("nvidia_nim", "nvidia_nim/smoke-selected", "test")
-    with _server_for_provider(SmokeConfig.load(), model, "routing"):
+    with server_for_provider(SmokeConfig.load(), model, "routing"):
         pass
     with monkeypatch.context() as child:
         for key, value in captured.items():

@@ -9,15 +9,15 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
+from smoke.lib.client_environment import (
+    isolated_dsh_env,
+    local_provider_overrides,
+    provider_credential_env_keys,
+)
+from smoke.lib.client_output import json_object_lines
 from smoke.lib.config import SmokeConfig
 from smoke.lib.dsh_provider import DshProvider, dsh_provider
 from smoke.lib.e2e import SmokeServerDriver
-from smoke.product.test_client_product_live import (
-    _isolated_dsh_env,
-    _json_object_lines,
-    _local_provider_overrides,
-    _provider_credential_env_keys,
-)
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("clients")]
 
@@ -66,9 +66,9 @@ def test_dsh_native_operations_e2e(
     else:
         scenario.protocol = "responses"
         full_model = "custom_" + "d" * 32 + "/" + model
-    credentials = _provider_credential_env_keys()
+    credentials = provider_credential_env_keys()
     with dsh_provider(scenario) as upstream:
-        overrides = _local_provider_overrides(full_model, upstream)
+        overrides = local_provider_overrides(full_model, upstream)
         if operation == "vision_no_thinking":
             overrides.update(
                 ALIBABA_CLOUD_BASE_URL=upstream,
@@ -92,7 +92,7 @@ def test_dsh_native_operations_e2e(
             env_overrides=overrides,
             env_unset=credentials,
         ).run() as server:
-            env = _isolated_dsh_env(
+            env = isolated_dsh_env(
                 tmp_path=tmp_path,
                 server_port=server.port,
                 auth_token=smoke_config.settings.proxy_auth_token,
@@ -113,7 +113,7 @@ def test_dsh_native_operations_e2e(
         result.stdout + result.stderr, encoding="utf-8"
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    events = _json_object_lines(result.stdout)
+    events = json_object_lines(result.stdout)
     assert any(
         item.get("type") == "final" and item.get("text") == "FCC_NATIVE_DONE"
         for item in events
@@ -150,17 +150,17 @@ def test_dsh_native_settings_migration_and_dump_e2e(
     native = command(smoke_config)
     scenario = DshProvider("fcc-dsh-migration", "FCC_MIGRATED")
     full_model = "lmstudio/fcc-dsh-migration"
-    credentials = _provider_credential_env_keys()
+    credentials = provider_credential_env_keys()
     with (
         dsh_provider(scenario) as upstream,
         SmokeServerDriver(
             smoke_config,
             name="dsh-native-migration",
-            env_overrides=_local_provider_overrides(full_model, upstream),
+            env_overrides=local_provider_overrides(full_model, upstream),
             env_unset=credentials,
         ).run() as server,
     ):
-        env = _isolated_dsh_env(
+        env = isolated_dsh_env(
             tmp_path=tmp_path,
             server_port=server.port,
             auth_token=smoke_config.settings.proxy_auth_token,
