@@ -255,13 +255,9 @@ async def test_openrouter_numeric_sse_rejection_uses_classifier_correction(
             admission=immediate_admission(),
         )
     try:
-
-        def resolve_provider(_: str, _api_key_number: int):
-            return provider
-
         response = await MessagesHandler(
             Settings(),
-            provider_resolver=AsyncMock(side_effect=resolve_provider),
+            provider_resolver=AsyncMock(return_value=provider),
             web_tools=StubWebToolsClient(),
         ).create(classifier_request())
         assert isinstance(response, JSONResponse)
@@ -353,7 +349,9 @@ async def test_classifier_mandatory_reasoning_still_returns_verdict(
 
     try:
 
-        def resolve_provider(provider_id: str, _api_key_number: int):
+        def resolve_provider(
+            provider_id: str, _api_key_number: int
+        ) -> ControlledFallbackProvider | OpenRouterProvider:
             return primary if provider_id == "nvidia_nim" else provider
 
         handler = MessagesHandler(
@@ -414,13 +412,9 @@ async def test_handler_uses_cached_capabilities_for_the_selected_provider(
         return ClassifierStream()
 
     try:
-
-        def resolve_provider(_: str, _api_key_number: int):
-            return provider
-
         handler = MessagesHandler(
             Settings(),
-            provider_resolver=AsyncMock(side_effect=resolve_provider),
+            provider_resolver=AsyncMock(return_value=provider),
             model_info_lookup=lambda provider_id, model_id: next(
                 (
                     info
