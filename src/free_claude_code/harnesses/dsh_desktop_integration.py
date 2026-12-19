@@ -1,8 +1,13 @@
 """Write, compare, and remove FCC's entries in DSH Desktop's native files."""
 
-import copy
 import os
-from collections.abc import Generator
+from collections.abc import (
+    Generator,
+    Mapping,
+    MutableMapping,
+    MutableSequence,
+    Sequence,
+)
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -23,7 +28,7 @@ def config_home() -> Path:
         return Path.home()
     if value.startswith(("~/", "~\\")):
         return (Path.home() / value[2:]).resolve()
-    return Path(value).resolve() if value else Path.home() / ".dsh"
+    return Path(value).resolve() if value != "" else Path.home() / ".dsh"
 
 
 def _paths(home: Path) -> JsonObject:
@@ -44,7 +49,9 @@ def _read(home: Path) -> tuple[CommentedSeq, CommentedMap]:
     return rows, credentials
 
 
-def _rows(rows: CommentedSeq, identity: str) -> list[CommentedMap]:
+def _rows(
+    rows: Sequence[object], identity: str
+) -> list[MutableMapping[object, object]]:
     return [
         row
         for row in rows
@@ -53,27 +60,31 @@ def _rows(rows: CommentedSeq, identity: str) -> list[CommentedMap]:
 
 
 def _configs(
-    rows: CommentedSeq, identity: str, *, create: bool = False
+    rows: MutableSequence[object], identity: str, *, create: bool = False
 ) -> list[CommentedMap]:
     matches = _rows(rows, identity)
     configs = [mapping(row["config"]) for row in matches if "config" in row]
-    if not configs and create:
-        row = matches[-1] if matches else CommentedMap(id=identity)
-        if not matches:
-            rows.append(row)
-        row["config"] = CommentedMap()
-        configs.append(row["config"])
-    return configs
+    if len(configs) > 0 or not create:
+        return configs
+    if len(matches) > 0:
+        row = matches[-1]
+    else:
+        row = CommentedMap(id=identity)
+        rows.append(row)
+    config = CommentedMap()
+    row["config"] = config
+    return [config]
 
 
-def _providers(config: CommentedMap) -> CommentedMap:
-    return mapping(config["providers"]) if "providers" in config else CommentedMap()
+def _section(parent: Mapping[object, object], key: str) -> CommentedMap:
+    return mapping(parent[key]) if key in parent else CommentedMap()
 
 
 def has_provider(home: Path) -> bool:
     rows, _ = _read(home)
     return any(
-        DSH_PROVIDER_ID in _providers(config) for config in _configs(rows, "llm-pi-ai")
+        DSH_PROVIDER_ID in _section(config, "providers")
+        for config in _configs(rows, "llm-pi-ai")
     )
 
 
@@ -111,12 +122,12 @@ def status(
     rows, credentials = _read(home)
     providers = _configs(rows, "llm-pi-ai")
     defaults = _configs(rows, "agent-default-model")
-    refs = mapping(credentials["refs"]) if "refs" in credentials else CommentedMap()
-    connected = bool(
-        auth_token
-        and providers
-        and defaults
-        and _providers(providers[-1]).get(DSH_PROVIDER_ID)
+    refs = _section(credentials, "refs")
+    connected = (
+        auth_token != ""
+        and len(providers) > 0
+        and len(defaults) > 0
+        and _section(providers[-1], "providers").get(DSH_PROVIDER_ID)
         == _provider(catalog, proxy_root_url)
         and defaults[-1]
         == {"provider": DSH_PROVIDER_ID, "model": catalog.default_model_id}
@@ -135,7 +146,7 @@ def configure(
     only_existing: bool = False,
 ) -> JsonObject:
     home = home.resolve()
-    if not auth_token.strip():
+    if auth_token.strip() == "":
         raise DshConfigError(
             "Set an FCC proxy authentication token before connecting DSH Desktop."
         )
@@ -147,10 +158,11 @@ def configure(
                 "Install and open DeepSeek Harness Desktop once, then retry Connect."
             )
         rows, credentials = _read(home)
-        provider = _provider(catalog, proxy_root_url)
         for config in _configs(rows, "llm-pi-ai", create=True):
-            providers = _providers(config)
-            providers[DSH_PROVIDER_ID] = CommentedMap(copy.deepcopy(provider))
+            providers = _section(config, "providers")
+            providers[DSH_PROVIDER_ID] = CommentedMap(
+                _provider(catalog, proxy_root_url)
+            )
             config["providers"] = providers
         _configs(rows, "agent-default-model", create=True)
         for row in _rows(rows, "agent-default-model"):
@@ -158,7 +170,7 @@ def configure(
                 row["config"] = CommentedMap(
                     provider=DSH_PROVIDER_ID, model=catalog.default_model_id
                 )
-        refs = mapping(credentials["refs"]) if "refs" in credentials else CommentedMap()
+        refs = _section(credentials, "refs")
         refs[DSH_DESKTOP_API_KEY] = auth_token
         credentials["version"], credentials["refs"] = 1, refs
         changed = dsh_files.write_yaml(home / "profiles/desktop/cordis.patch.yml", rows)
@@ -179,7 +191,7 @@ def disconnect(home: Path) -> JsonObject:
         rows, credentials = _read(home)
         profile_changed = False
         for config in _configs(rows, "llm-pi-ai"):
-            providers = _providers(config)
+            providers = _section(config, "providers")
             if DSH_PROVIDER_ID in providers:
                 del providers[DSH_PROVIDER_ID]
                 profile_changed = True
@@ -193,7 +205,7 @@ def disconnect(home: Path) -> JsonObject:
                 profile_changed = True
         if profile_changed:
             dsh_files.write_yaml(home / "profiles/desktop/cordis.patch.yml", rows)
-        refs = mapping(credentials["refs"]) if "refs" in credentials else CommentedMap()
+        refs = _section(credentials, "refs")
         if DSH_DESKTOP_API_KEY in refs:
             del refs[DSH_DESKTOP_API_KEY]
             dsh_files.write_yaml(home / ".credentials.yaml", credentials, private=True)

@@ -1,6 +1,5 @@
 """FCC compares and changes only its native DSH Desktop entries."""
 
-import copy
 import json
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -48,6 +47,11 @@ def config(rows: YamlValue, identity: str) -> YamlMapping:
     )
 
 
+def fcc_provider(settings: YamlMapping) -> YamlMapping:
+    providers = object_payload(settings["providers"])
+    return object_payload(providers[ROUTE])
+
+
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     root = tmp_path / "dsh"
@@ -71,9 +75,7 @@ def test_connect_status_disconnect_and_reconnect(home: Path) -> None:
     result = connect(home)
     assert result["connected"] is True
     patch = home / "profiles/desktop/cordis.patch.yml"
-    provider = object_payload(
-        object_payload(config(read(patch), "llm-pi-ai")["providers"])[ROUTE]
-    )
+    provider = fcc_provider(config(read(patch), "llm-pi-ai"))
     assert provider["api"] == "openai-responses"
     assert provider["baseURL"] == URL + "/v1"
     assert object_array(provider["models"])[0]["id"] == "fixture/model"
@@ -204,10 +206,17 @@ def test_other_settings_accounts_comments_tags_and_peer_files_are_preserved(
 def test_disconnect_removes_all_fcc_copies_and_preserves_other_default(
     home: Path,
 ) -> None:
-    connect(home)
     patch = home / "profiles/desktop/cordis.patch.yml"
+    write(patch, [{"id": "llm-pi-ai", "config": {}} for _ in range(2)])
+    assert connect(home)["connected"] is True
     rows = object_array(read(patch))
-    rows.append(copy.deepcopy(rows[0]))
+    first, second = [
+        fcc_provider(object_payload(row["config"]))
+        for row in rows
+        if row.get("id") == "llm-pi-ai"
+    ]
+    assert first == second
+    assert first["models"] is not second["models"]
     rows.append(
         {
             "id": "agent-default-model",
