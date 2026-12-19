@@ -16,7 +16,12 @@ from free_claude_code.messaging.platforms.discord_inbound import (
     get_audio_attachment,
 )
 from free_claude_code.messaging.platforms.telegram import TelegramRuntime
-from tests.messaging.telegram_support import telegram_update
+from free_claude_code.messaging.platforms.voice_flow import VoiceNoteFlow
+from tests.messaging.telegram_support import (
+    dispatch,
+    start_telegram,
+    telegram_update,
+)
 
 
 @pytest.fixture
@@ -51,7 +56,8 @@ async def test_telegram_voice_disabled_sends_reply() -> None:
         12345, 6789, voice=Voice("f1", "v1", 1, mime_type="audio/ogg")
     )
     with patch.object(Message, "reply_text", new_callable=AsyncMock) as reply_text:
-        await telegram_platform._on_telegram_voice(update, MagicMock())
+        handlers = await start_telegram(telegram_platform)
+        assert await dispatch(handlers, update, MagicMock())
 
     reply_text.assert_awaited_once_with("Voice notes are disabled.")
 
@@ -66,7 +72,8 @@ async def test_telegram_voice_unauthorized_ignored(
         99999, 6789, voice=Voice("f1", "v1", 1, mime_type="audio/ogg")
     )
     with patch.object(Message, "reply_text", new_callable=AsyncMock) as reply_text:
-        await platform._on_telegram_voice(update, MagicMock())
+        handlers = await start_telegram(platform)
+        assert await dispatch(handlers, update, MagicMock())
 
     reply_text.assert_not_awaited()
     transcribe.assert_not_awaited()
@@ -98,7 +105,8 @@ async def test_telegram_voice_success_invokes_handler(
         "queue_send_message",
         mock_queue_send,
     ):
-        await platform._on_telegram_voice(update, mock_context)
+        handlers = await start_telegram(platform)
+        assert await dispatch(handlers, update, mock_context)
 
     mock_queue_send.assert_called_once()
     call_args, call_kw = (
@@ -127,7 +135,7 @@ async def test_telegram_bulk_voice_cancellation_delegates(
 ) -> None:
     platform, _transcriber = telegram_platform
     cancel = AsyncMock(return_value=())
-    monkeypatch.setattr(platform._voice_flow, "cancel_all_pending_voices", cancel)
+    monkeypatch.setattr(VoiceNoteFlow, "cancel_all_pending_voices", cancel)
 
     assert await platform.cancel_all_pending_voices() == ()
 
@@ -204,7 +212,7 @@ async def test_discord_bulk_voice_cancellation_delegates(
     )
     mock_cancel_all_pending_voices = AsyncMock(return_value=())
     monkeypatch.setattr(
-        platform._voice_flow,
+        VoiceNoteFlow,
         "cancel_all_pending_voices",
         mock_cancel_all_pending_voices,
     )

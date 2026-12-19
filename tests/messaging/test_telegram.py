@@ -7,10 +7,13 @@ from telegram.error import TelegramError
 from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.models import IncomingMessage
 from free_claude_code.messaging.platforms.telegram import TelegramRuntime
+from free_claude_code.messaging.platforms.voice_flow import VoiceNoteFlow
 from free_claude_code.messaging.voice import Transcriber
 from tests.messaging.telegram_support import (
     MockApplicationBuilder,
     connected_bot,
+    dispatch,
+    start_telegram,
     telegram_runtime,
     telegram_update,
 )
@@ -32,9 +35,11 @@ def test_telegram_platform_init_no_token() -> None:
 
 
 @pytest.mark.asyncio
-async def test_telegram_platform_start_success(
-    monkeypatch: pytest.MonkeyPatch, telegram_platform: TelegramRuntime
-) -> None:
+async def test_telegram_platform_start_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = MagicMock()
+    telegram_platform = telegram_runtime(
+        "test_token", "12345", limiter=MagicMock(spec=MessagingRateLimiter, start=start)
+    )
     mock_send_message = AsyncMock()
     monkeypatch.setattr(telegram_platform.outbound, "send_message", mock_send_message)
     with patch("telegram.ext.Application.builder") as mock_builder:
@@ -47,11 +52,9 @@ async def test_telegram_platform_start_success(
 
         await telegram_platform.start()
 
-        assert telegram_platform._connected is True
+        assert telegram_platform.is_connected is True
         mock_app.initialize.assert_called_once()
         mock_app.start.assert_called_once()
-        start = telegram_platform._limiter.start
-        assert isinstance(start, MagicMock)
         start.assert_called_once_with()
         mock_send_message.assert_not_awaited()
 
@@ -97,7 +100,7 @@ async def test_telegram_platform_start_with_proxy() -> None:
         )
         builder.request.assert_called_once_with(request)
         builder.get_updates_request.assert_called_once_with(update_request)
-        assert platform._connected is True
+        assert platform.is_connected is True
         limiter_start.assert_called_once_with()
 
 
@@ -105,7 +108,7 @@ async def test_telegram_platform_start_with_proxy() -> None:
 async def test_telegram_platform_send_message_success(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
     mock_msg = MagicMock()
     mock_msg.message_id = 999
     mock_bot.send_message.return_value = mock_msg
@@ -125,7 +128,7 @@ async def test_telegram_platform_send_message_success(
 async def test_telegram_platform_edit_message_success(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
 
     await telegram_platform.outbound.edit_message("chat_1", "999", "new text")
 
@@ -138,7 +141,7 @@ async def test_telegram_platform_edit_message_success(
 async def test_telegram_platform_delete_messages_uses_batch_api(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
 
     await telegram_platform.outbound.delete_messages("chat_1", ["1", "2", "bad"])
 
@@ -153,7 +156,7 @@ async def test_telegram_platform_delete_messages_uses_batch_api(
 async def test_telegram_platform_delete_messages_chunks_batch_api(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
 
     await telegram_platform.outbound.delete_messages(
         "chat_1",
@@ -178,7 +181,7 @@ async def test_telegram_platform_delete_messages_falls_back_without_batch(
             self.delete_message = AsyncMock()
 
     bot = BotWithoutBatch()
-    telegram_platform._application = MagicMock(bot=bot)
+    await start_telegram(telegram_platform, MagicMock(bot=bot, updater=None))
 
     await telegram_platform.outbound.delete_messages("chat_1", ["1", "2"])
 
@@ -196,7 +199,7 @@ async def test_telegram_platform_delete_messages_falls_back_without_batch(
 async def test_telegram_platform_delete_messages_falls_back_after_batch_failure(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
     mock_bot.delete_messages.side_effect = RuntimeError("bulk failed")
 
     await telegram_platform.outbound.delete_messages("chat_1", ["1", "2"])
@@ -219,7 +222,7 @@ async def test_telegram_platform_delete_messages_falls_back_after_batch_failure(
 async def test_telegram_platform_delete_messages_falls_back_after_swallowed_error(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
     mock_bot.delete_messages.side_effect = TelegramError("message can't be deleted")
 
     await telegram_platform.outbound.delete_messages("chat_1", ["1", "2"])
@@ -242,7 +245,7 @@ async def test_telegram_platform_delete_messages_falls_back_after_swallowed_erro
 async def test_telegram_platform_single_delete_still_swallows_known_error(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
     mock_bot.delete_message.side_effect = TelegramError("message can't be deleted")
 
     await telegram_platform.outbound.delete_message("chat_1", "1")
@@ -254,12 +257,13 @@ async def test_telegram_platform_single_delete_still_swallows_known_error(
 
 
 @pytest.mark.asyncio
-async def test_telegram_platform_queue_send_message(
-    monkeypatch: pytest.MonkeyPatch, telegram_platform: TelegramRuntime
-) -> None:
-    mock_limiter = telegram_platform._limiter
+async def test_telegram_platform_queue_send_message() -> None:
     mock_enqueue = AsyncMock(return_value="message")
-    monkeypatch.setattr(mock_limiter, "enqueue", mock_enqueue)
+    telegram_platform = telegram_runtime(
+        "test_token",
+        "12345",
+        limiter=MagicMock(spec=MessagingRateLimiter, enqueue=mock_enqueue),
+    )
 
     await telegram_platform.outbound.queue_send_message(
         "chat_1", "hello", fire_and_forget=False
@@ -276,7 +280,8 @@ async def test_on_telegram_message_authorized(
     telegram_platform.on_message(handler)
 
     mock_update = telegram_update(12345, 6789, text="hello")
-    await telegram_platform._on_telegram_message(mock_update, MagicMock())
+    handlers = await start_telegram(telegram_platform)
+    assert await dispatch(handlers, mock_update)
 
     handler.assert_called_once()
     assert handler.call_args is not None
@@ -293,7 +298,8 @@ async def test_on_telegram_message_unauthorized(
     telegram_platform.on_message(handler)
 
     mock_update = telegram_update(99999, 6789, text="hello")
-    await telegram_platform._on_telegram_message(mock_update, MagicMock())
+    handlers = await start_telegram(telegram_platform)
+    assert await dispatch(handlers, mock_update)
 
     handler.assert_not_called()
 
@@ -316,13 +322,12 @@ async def test_telegram_ignores_everyone_but_the_allowed_user(
 
     with (
         patch.object(Message, "reply_text", new_callable=AsyncMock) as reply_text,
-        patch.object(
-            platform._voice_flow, "handle", new_callable=AsyncMock
-        ) as handle_voice,
+        patch.object(VoiceNoteFlow, "handle", new_callable=AsyncMock) as handle_voice,
     ):
-        await platform._on_telegram_message(update, MagicMock())
-        await platform._on_start_command(update, MagicMock())
-        await platform._on_telegram_voice(voice, MagicMock())
+        handlers = await start_telegram(platform)
+        assert await dispatch(handlers, telegram_update(99999, 99999, text="hello"))
+        assert await dispatch(handlers, update)
+        assert await dispatch(handlers, voice)
 
     handler.assert_not_awaited()
     handle_voice.assert_not_awaited()

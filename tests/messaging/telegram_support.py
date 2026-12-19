@@ -2,9 +2,10 @@
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
-from telegram import Chat, Message, PhotoSize, Update, User, Voice
+from telegram import Chat, Message, MessageEntity, PhotoSize, Update, User, Voice
+from telegram.ext import BaseHandler, ContextTypes
 
 from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.platforms.telegram import TelegramRuntime
@@ -19,10 +20,48 @@ class MockBot:
         self.delete_message = AsyncMock()
 
 
-def connected_bot(platform: TelegramRuntime) -> MockBot:
+async def connected_bot(platform: TelegramRuntime) -> MockBot:
     bot = MockBot()
-    platform._application = MagicMock(bot=bot)
+    await start_telegram(platform, MagicMock(bot=bot, updater=None))
     return bot
+
+
+type TelegramHandler = BaseHandler[Update, ContextTypes.DEFAULT_TYPE, None]
+
+
+async def start_telegram(
+    platform: TelegramRuntime, application: MagicMock | None = None
+) -> list[TelegramHandler]:
+    """Keep the SDK's real handler registrations while replacing network startup."""
+    handlers: list[TelegramHandler] = []
+    if application is None:
+        application = MagicMock(updater=None)
+    application.add_handler = handlers.append
+    application.initialize = AsyncMock()
+    application.start = AsyncMock()
+    with (
+        patch("free_claude_code.messaging.platforms.telegram.HTTPXRequest"),
+        patch(
+            "telegram.ext.Application.builder",
+            return_value=MockApplicationBuilder(application),
+        ),
+    ):
+        await platform.start()
+    return handlers
+
+
+async def dispatch(
+    handlers: list[TelegramHandler], update: Update, context: MagicMock | None = None
+) -> bool:
+    """Match the first registered handler, like the single Telegram handler group."""
+    for handler in handlers:
+        match = handler.check_update(update)
+        if match is not None and match is not False:
+            await handler.callback(
+                update, context if context is not None else MagicMock()
+            )
+            return True
+    return False
 
 
 class MockApplicationBuilder:
@@ -42,7 +81,13 @@ def telegram_update(
     voice: Voice | None = None,
     photo: Sequence[PhotoSize] | None = None,
 ) -> Update:
+    entities: list[MessageEntity] = []
+    if text is not None and text.startswith("/"):
+        entities.append(
+            MessageEntity(MessageEntity.BOT_COMMAND, 0, len(text.split()[0]))
+        )
     message = Message(
+        entities=entities,
         message_id=message_id,
         date=datetime(2025, 1, 1, tzinfo=UTC),
         chat=Chat(id=chat_id, type="private"),
@@ -51,6 +96,8 @@ def telegram_update(
         voice=voice,
         photo=photo,
     )
+    if len(entities) > 0:
+        message.set_bot(MagicMock(username="test_bot"))
     return Update(update_id=1, message=message)
 
 

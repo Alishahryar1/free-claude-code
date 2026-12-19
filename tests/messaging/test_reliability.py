@@ -16,7 +16,7 @@ def telegram_platform() -> TelegramRuntime:
         platform = TelegramRuntime(
             bot_token="test_token",
             allowed_user_id="12345",
-            limiter=MessagingRateLimiter(rate_limit=1, rate_window=1.0),
+            limiter=MagicMock(spec=MessagingRateLimiter),
             transcriber=None,
         )
         return platform
@@ -26,7 +26,7 @@ def telegram_platform() -> TelegramRuntime:
 async def test_telegram_retry_on_network_error(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
     mock_msg = MagicMock()
     mock_msg.message_id = 999
 
@@ -50,7 +50,7 @@ async def test_telegram_retry_on_network_error(
 async def test_telegram_retry_on_retry_after(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
     mock_msg = MagicMock()
     mock_msg.message_id = 1000
 
@@ -69,7 +69,7 @@ async def test_telegram_retry_on_retry_after(
 async def test_telegram_no_retry_on_bad_request(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = connected_bot(telegram_platform)
+    mock_bot = await connected_bot(telegram_platform)
 
     # Fail with generic TelegramError (should not retry unless specific conditions met)
     mock_bot.send_message.side_effect = TelegramError("Bad Request: some error")
