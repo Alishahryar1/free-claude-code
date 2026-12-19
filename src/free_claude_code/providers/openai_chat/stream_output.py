@@ -523,7 +523,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
                 reasoning_output_item(state, status="in_progress"),
             )
         ]
-        self._ledger.pop_active_block(state.index)
+        self._ledger.discard_active_block(state.index)
         events.extend(self._completer.complete_block(state))
         return events
 
@@ -536,7 +536,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         state = self._reasoning_states.pop(source, None)
         if state is None:
             return []
-        self._ledger.pop_active_block(state.index)
+        self._ledger.discard_active_block(state.index)
         return self._completer.complete_block(state)
 
     def _start_text_block(self) -> list[str]:
@@ -574,7 +574,7 @@ class ResponsesChatStreamOutput(ChatStreamOutput):
         self._text_state = None
         if state is None:
             return []
-        self._ledger.pop_active_block(state.index)
+        self._ledger.discard_active_block(state.index)
         return self._completer.complete_block(state)
 
     def _emit_complete_tool(

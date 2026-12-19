@@ -18,8 +18,8 @@ class ResponsesOutputLedger:
     def set_active_block(self, state: BlockState) -> None:
         self._active_blocks[state.index] = state
 
-    def pop_active_block(self, index: int) -> BlockState | None:
-        return self._active_blocks.pop(index, None)
+    def discard_active_block(self, index: int) -> None:
+        _ = self._active_blocks.pop(index, None)
 
     def pop_active_blocks_by_output_order(self) -> list[BlockState]:
         states = sorted(

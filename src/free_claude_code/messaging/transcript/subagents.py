@@ -27,7 +27,9 @@ class SubagentState:
         return self._segments[-1] if len(self._segments) > 0 else None
 
     def push(self, tool_id: str, segment: SubagentSegment) -> None:
-        marker = (tool_id).strip() or f"__task_{len(self._stack) + 1}"
+        marker = tool_id.strip()
+        if marker == "":
+            marker = f"__task_{len(self._stack) + 1}"
         self._stack.append(marker)
         self._segments.append(segment)
         if self._debug:
@@ -38,42 +40,23 @@ class SubagentState:
                 segment.description,
             )
 
-    def close_for_tool_result(self, tool_id: str, *, tool_name: str | None) -> bool:
-        tool_id = (tool_id).strip()
-        popped = self._pop(tool_id)
-        top = self._stack[-1] if len(self._stack) > 0 else ""
-        looks_like_task_id = "task" in tool_id.lower()
-
-        if (
-            not popped
-            and tool_id != ""
-            and top.startswith("__task_")
-            and tool_name in (None, "Task")
-            and looks_like_task_id
-        ):
-            return self._pop("")
-        return popped
-
-    def _pop(self, tool_id: str) -> bool:
-        tool_id = (tool_id).strip()
+    def close_for_tool_result(self, tool_id: str, *, tool_name: str | None) -> None:
         if len(self._stack) == 0:
-            return False
-
+            return
+        tool_id = tool_id.strip()
+        top = len(self._stack) - 1
         if tool_id != "":
-            if _ids_roughly_match(self._stack[-1], tool_id):
-                self._pop_to_depth(len(self._stack) - 1, tool_id, "LIFO")
-                return True
-
-            for idx in range(len(self._stack) - 1, -1, -1):
+            for idx in range(top, -1, -1):
                 if _ids_roughly_match(self._stack[idx], tool_id):
-                    self._pop_to_depth(idx, tool_id, "matched")
-                    return True
-            return False
+                    self._pop_to_depth(
+                        idx, tool_id, "LIFO" if idx == top else "matched"
+                    )
+                    return
+            if tool_name not in (None, "Task") or "task" not in tool_id.lower():
+                return
 
-        if self._stack[-1].startswith("__task_"):
-            self._pop_to_depth(len(self._stack) - 1, self._stack[-1], "synthetic")
-            return True
-        return False
+        if self._stack[top].startswith("__task_"):
+            self._pop_to_depth(top, self._stack[top], "synthetic")
 
     def _pop_to_depth(self, idx: int, requested_id: str, reason: str) -> None:
         while len(self._stack) > idx:

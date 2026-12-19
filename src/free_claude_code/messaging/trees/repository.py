@@ -72,20 +72,15 @@ class TreeRepository:
             if self._reference_to_tree.get(key) == identity:
                 del self._reference_to_tree[key]
 
-    def remove_tree(
-        self,
-        identity: TreeIdentity,
-    ) -> MessageTree | None:
-        tree = self._trees.pop(identity, None)
-        if tree is None:
-            return None
+    def remove_tree(self, identity: TreeIdentity) -> None:
+        if self._trees.pop(identity, None) is None:
+            return
         self._reference_to_tree = {
             key: owner
             for key, owner in self._reference_to_tree.items()
             if owner != identity
         }
         logger.debug("TREE_REPO: remove_tree identity={}", identity)
-        return tree
 
     def trees(self) -> tuple[MessageTree, ...]:
         return tuple(self._trees.values())

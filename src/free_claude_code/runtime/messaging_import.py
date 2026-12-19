@@ -111,11 +111,15 @@ async def import_legacy(database: SQLiteDatabase, path: Path) -> str | None:
     return await database.work(lambda: _import_legacy(database, path))
 
 
-def _try_import(connection: sqlite3.Connection, write: Callable[[], object]) -> bool:
+def _try_import(
+    connection: sqlite3.Connection, write: Callable[[], sqlite3.Cursor | None]
+) -> bool:
     """Reject one damaged unit without publishing part of a tree or its references."""
     connection.execute("SAVEPOINT legacy_record").close()
     try:
-        write()
+        cursor = write()
+        if cursor is not None:
+            cursor.close()
     except sqlite3.IntegrityError, UnicodeEncodeError:
         connection.execute("ROLLBACK TO legacy_record").close()
         connection.execute("RELEASE legacy_record").close()

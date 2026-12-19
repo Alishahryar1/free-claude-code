@@ -363,7 +363,7 @@ class AnthropicToResponsesStream:
                     )
             state.arguments = arguments
         events = self._completer.complete_block(state)
-        self._ledger.pop_active_block(index)
+        self._ledger.discard_active_block(index)
         return events
 
     def failure_payload(self, failure: ExecutionFailure) -> JsonObject:
