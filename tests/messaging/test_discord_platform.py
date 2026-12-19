@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from discord import HTTPException
 
+from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.models import IncomingMessage
 from free_claude_code.messaging.platforms.discord import (
     DISCORD_AVAILABLE,
@@ -25,13 +26,6 @@ from free_claude_code.messaging.voice import Transcriber
 from tests.messaging.doubles import run_immediately
 
 
-def _limiter_mock() -> MagicMock:
-    limiter = MagicMock()
-    limiter.start = MagicMock()
-    limiter.shutdown = AsyncMock()
-    return limiter
-
-
 def _discord_runtime(
     bot_token: str | None = None,
     allowed_channel_ids: str | None = None,
@@ -44,7 +38,9 @@ def _discord_runtime(
     return DiscordRuntime(
         bot_token,
         allowed_channel_ids,
-        limiter=limiter or _limiter_mock(),
+        limiter=limiter
+        if limiter is not None
+        else MagicMock(spec=MessagingRateLimiter),
         transcriber=transcriber,
         log_raw_messaging_content=log_raw_messaging_content,
         log_api_error_tracebacks=log_api_error_tracebacks,
@@ -88,15 +84,27 @@ class TestParseAllowedChannels:
         assert parse_allowed_channels("111,,222,") == {"111", "222"}
 
 
+def _text_message(
+    content: str,
+    *,
+    bot: bool = False,
+    channel_id: int = 123,
+    message_id: int = 789,
+    reply_to: int | None = None,
+) -> MagicMock:
+    return MagicMock(
+        id=message_id,
+        content=content,
+        attachments=[],
+        author=MagicMock(id=456, display_name="User", bot=bot),
+        channel=MagicMock(id=channel_id),
+        reference=MagicMock(message_id=reply_to) if reply_to is not None else None,
+    )
+
+
 class TestDiscordInbound:
     def test_text_message_normalizes_accepted_event(self) -> None:
-        msg = MagicMock()
-        msg.author.id = 456
-        msg.author.display_name = "User"
-        msg.content = "hello"
-        msg.channel.id = 123
-        msg.id = 789
-        msg.reference.message_id = 555
+        msg = _text_message("hello", reply_to=555)
 
         incoming = discord_text_message_from_event(
             msg,
@@ -174,7 +182,8 @@ class TestDiscordRuntime:
     @pytest.mark.asyncio
     async def test_edit_message(self) -> None:
         platform = _discord_runtime(bot_token="token")
-        mock_msg = AsyncMock()
+        edit = AsyncMock()
+        mock_msg = MagicMock(edit=edit)
         mock_channel = AsyncMock()
         mock_channel.fetch_message = AsyncMock(return_value=mock_msg)
         platform._connected = True
@@ -182,7 +191,7 @@ class TestDiscordRuntime:
             platform._client, "get_channel", MagicMock(return_value=mock_channel)
         ):
             await platform.outbound.edit_message("123", "456", "Updated text")
-        mock_msg.edit.assert_called_once_with(content="Updated text")
+        edit.assert_awaited_once_with(content="Updated text")
 
     @pytest.mark.asyncio
     async def test_send_message_channel_not_found_raises(self) -> None:
@@ -239,7 +248,8 @@ class TestDiscordRuntime:
         mock_enqueue_next = AsyncMock(side_effect=run_immediately)
         monkeypatch.setattr(platform._limiter, "enqueue", mock_enqueue_next)
         platform._connected = True
-        mock_msg = AsyncMock()
+        edit = AsyncMock()
+        mock_msg = MagicMock(edit=edit)
         mock_channel = AsyncMock()
         mock_channel.fetch_message = AsyncMock(return_value=mock_msg)
         with patch.object(
@@ -249,17 +259,14 @@ class TestDiscordRuntime:
                 "123", "456", "Updated", fire_and_forget=False
             )
         mock_enqueue_next.assert_awaited_once()
-        mock_msg.edit.assert_called_once_with(content="Updated")
+        edit.assert_awaited_once_with(content="Updated")
 
     @pytest.mark.asyncio
     async def test_on_discord_message_bot_ignored(self) -> None:
         platform = _discord_runtime(bot_token="token", allowed_channel_ids="123")
         handler = AsyncMock()
         platform.on_message(handler)
-        msg = MagicMock()
-        msg.author.bot = True
-        msg.content = "hello"
-        msg.channel.id = 123
+        msg = _text_message("hello", bot=True)
         await platform._on_discord_message(msg)
         handler.assert_not_called()
 
@@ -268,10 +275,7 @@ class TestDiscordRuntime:
         platform = _discord_runtime(bot_token="token", allowed_channel_ids="123")
         handler = AsyncMock()
         platform.on_message(handler)
-        msg = MagicMock()
-        msg.author.bot = False
-        msg.content = ""
-        msg.channel.id = 123
+        msg = _text_message("")
         await platform._on_discord_message(msg)
         handler.assert_not_called()
 
@@ -280,10 +284,7 @@ class TestDiscordRuntime:
         platform = _discord_runtime(bot_token="token", allowed_channel_ids="123")
         handler = AsyncMock()
         platform.on_message(handler)
-        msg = MagicMock()
-        msg.author.bot = False
-        msg.content = "hello"
-        msg.channel.id = 999
+        msg = _text_message("hello", channel_id=999)
         await platform._on_discord_message(msg)
         handler.assert_not_called()
 
@@ -292,14 +293,7 @@ class TestDiscordRuntime:
         platform = _discord_runtime(bot_token="token", allowed_channel_ids="123")
         handler = AsyncMock()
         platform.on_message(handler)
-        msg = MagicMock()
-        msg.author.bot = False
-        msg.author.id = 456
-        msg.author.display_name = "User"
-        msg.content = "hello"
-        msg.channel.id = 123
-        msg.id = 789
-        msg.reference = None
+        msg = _text_message("hello")
         await platform._on_discord_message(msg)
         handler.assert_awaited_once()
         awaited = handler.await_args
@@ -360,7 +354,8 @@ class TestDiscordRuntime:
     @pytest.mark.asyncio
     async def test_delete_message(self) -> None:
         platform = _discord_runtime(bot_token="token")
-        mock_msg = AsyncMock()
+        delete = AsyncMock()
+        mock_msg = MagicMock(delete=delete)
         mock_channel = AsyncMock()
         mock_channel.fetch_message = AsyncMock(return_value=mock_msg)
         platform._connected = True
@@ -375,7 +370,7 @@ class TestDiscordRuntime:
             mock_get.return_value = MagicMock()
             platform.outbound._get_discord = mock_get
             await platform.outbound.delete_message("123", "456")
-        mock_msg.delete.assert_awaited_once()
+        delete.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_fire_and_forget_with_coroutine(self) -> None:
@@ -405,11 +400,14 @@ class TestDiscordRuntime:
 
     @pytest.mark.asyncio
     async def test_start_connects(self) -> None:
-        limiter = _limiter_mock()
-        platform = _discord_runtime(bot_token="token", limiter=limiter)
+        limiter_start = MagicMock()
+        platform = _discord_runtime(
+            bot_token="token",
+            limiter=MagicMock(spec=MessagingRateLimiter, start=limiter_start),
+        )
         keep_running = asyncio.Event()
 
-        async def _fake_start(_token) -> None:
+        async def _fake_start(_token: str) -> None:
             platform._mark_connected()
             await keep_running.wait()
 
@@ -421,7 +419,7 @@ class TestDiscordRuntime:
         ):
             await platform.start()
         assert platform.is_connected is True
-        limiter.start.assert_called_once_with()
+        limiter_start.assert_called_once_with()
         await platform.quiesce()
         await platform.close()
 
@@ -429,11 +427,10 @@ class TestDiscordRuntime:
     async def test_client_failure_after_readiness_marks_runtime_disconnected(
         self,
     ) -> None:
-        limiter = _limiter_mock()
-        platform = _discord_runtime(bot_token="token", limiter=limiter)
+        platform = _discord_runtime(bot_token="token")
         fail_client = asyncio.Event()
 
-        async def _fake_start(_token) -> Never:
+        async def _fake_start(_token: str) -> Never:
             platform._mark_connected()
             await fail_client.wait()
             raise RuntimeError("connection lost")
@@ -462,24 +459,30 @@ class TestDiscordRuntime:
 
     @pytest.mark.asyncio
     async def test_quiesce_when_client_already_closed_then_close_delivery(self) -> None:
-        limiter = _limiter_mock()
-        platform = _discord_runtime(bot_token="token", limiter=limiter)
+        limiter_shutdown = AsyncMock()
+        platform = _discord_runtime(
+            bot_token="token",
+            limiter=MagicMock(spec=MessagingRateLimiter, shutdown=limiter_shutdown),
+        )
         platform._connected = True
         with patch.object(
             platform._client, "is_closed", new_callable=MagicMock, return_value=True
         ):
             await platform.quiesce()
         assert platform.is_connected is False
-        limiter.shutdown.assert_not_awaited()
+        limiter_shutdown.assert_not_awaited()
 
         await platform.close()
 
-        limiter.shutdown.assert_awaited_once_with()
+        limiter_shutdown.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_quiesce_closes_client_without_closing_delivery(self) -> None:
-        limiter = _limiter_mock()
-        platform = _discord_runtime(bot_token="token", limiter=limiter)
+        limiter_shutdown = AsyncMock()
+        platform = _discord_runtime(
+            bot_token="token",
+            limiter=MagicMock(spec=MessagingRateLimiter, shutdown=limiter_shutdown),
+        )
         platform._connected = True
         mock_close = AsyncMock()
         with (
@@ -495,16 +498,19 @@ class TestDiscordRuntime:
             await platform.quiesce()
         mock_close.assert_awaited_once()
         assert platform.is_connected is False
-        limiter.shutdown.assert_not_awaited()
+        limiter_shutdown.assert_not_awaited()
 
         await platform.close()
 
-        limiter.shutdown.assert_awaited_once_with()
+        limiter_shutdown.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_quiesce_drains_start_task_when_client_close_fails(self) -> None:
-        limiter = _limiter_mock()
-        platform = _discord_runtime(bot_token="token", limiter=limiter)
+        limiter_shutdown = AsyncMock()
+        platform = _discord_runtime(
+            bot_token="token",
+            limiter=MagicMock(spec=MessagingRateLimiter, shutdown=limiter_shutdown),
+        )
         platform._connected = True
         started = asyncio.Event()
 
@@ -532,17 +538,16 @@ class TestDiscordRuntime:
             await platform.quiesce()
 
         assert platform._start_task is None
-        limiter.shutdown.assert_not_awaited()
+        limiter_shutdown.assert_not_awaited()
         assert platform.is_connected is False
 
         await platform.close()
 
-        limiter.shutdown.assert_awaited_once_with()
+        limiter_shutdown.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_start_propagates_client_failure_immediately(self) -> None:
-        limiter = _limiter_mock()
-        platform = _discord_runtime(bot_token="token", limiter=limiter)
+        platform = _discord_runtime(bot_token="token")
 
         with (
             patch.object(
@@ -567,7 +572,7 @@ class TestDiscordRuntime:
         entered = asyncio.Event()
         release = asyncio.Event()
 
-        async def handle(_message) -> None:
+        async def handle(_message: object) -> None:
             entered.set()
             await release.wait()
 
@@ -639,7 +644,7 @@ def _messenger(channel: MagicMock) -> DiscordMessenger:
     return DiscordMessenger(
         get_client=lambda: client,
         get_discord=lambda: discord_pkg,
-        limiter=_limiter_mock(),
+        limiter=MagicMock(spec=MessagingRateLimiter),
     )
 
 
@@ -733,19 +738,19 @@ class TestDiscordDeliveryRetry:
     ) -> None:
         import aiohttp
 
-        msg = AsyncMock()
+        edit = AsyncMock()
         channel = AsyncMock()
         channel.fetch_message = AsyncMock(
             side_effect=[
                 aiohttp.ClientPayloadError("Response payload is not completed"),
-                msg,
+                MagicMock(edit=edit),
             ]
         )
 
         await _messenger(channel).edit_message("123", "456", "Stopped.")
 
         assert channel.fetch_message.await_count == 2
-        msg.edit.assert_awaited_once_with(content="Stopped.")
+        edit.assert_awaited_once_with(content="Stopped.")
 
     @pytest.mark.asyncio
     async def test_certificate_failure_is_not_retried(
@@ -772,12 +777,7 @@ class TestDiscordDeliveryRetry:
 async def test_handler_error_reply_uses_the_shared_error_status() -> None:
     platform = _discord_runtime("token", "123")
     platform._message_handler = AsyncMock(side_effect=RuntimeError("boom"))
-    message = MagicMock()
-    message.author.bot = False
-    message.channel.id = 123
-    message.id = 7
-    message.content = "hello"
-    message.reference = None
+    message = _text_message("hello", message_id=7)
 
     with patch.object(platform.outbound, "send_message", AsyncMock()) as send:
         await platform._on_discord_message(message)

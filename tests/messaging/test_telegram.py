@@ -1,48 +1,32 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from telegram import Message, Voice
 from telegram.error import TelegramError
 
+from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.models import IncomingMessage
 from free_claude_code.messaging.platforms.telegram import TelegramRuntime
 from free_claude_code.messaging.voice import Transcriber
+from tests.messaging.telegram_support import (
+    MockApplicationBuilder,
+    telegram_runtime,
+    telegram_update,
+)
 
 
-def _mock_application_builder(mock_app: MagicMock) -> MagicMock:
-    builder = MagicMock()
-    builder.token.return_value = builder
-    builder.request.return_value = builder
-    builder.get_updates_request.return_value = builder
-    builder.build.return_value = mock_app
-    return builder
+class MockBot:
+    def __init__(self) -> None:
+        self.send_message = AsyncMock()
+        self.edit_message_text = AsyncMock()
+        self.delete_messages = AsyncMock()
+        self.delete_message = AsyncMock()
 
 
-def _limiter_mock() -> MagicMock:
-    limiter = MagicMock()
-    limiter.start = MagicMock()
-    limiter.shutdown = AsyncMock()
-    return limiter
-
-
-def _telegram_runtime(
-    bot_token: str | None = None,
-    allowed_user_id: str | None = None,
-    *,
-    telegram_proxy_url: str | None = None,
-    limiter: MagicMock | None = None,
-    transcriber: Transcriber | None = None,
-    log_raw_messaging_content: bool = False,
-    log_api_error_tracebacks: bool = False,
-) -> TelegramRuntime:
-    return TelegramRuntime(
-        bot_token,
-        allowed_user_id,
-        limiter=limiter or _limiter_mock(),
-        transcriber=transcriber,
-        telegram_proxy_url=telegram_proxy_url,
-        log_raw_messaging_content=log_raw_messaging_content,
-        log_api_error_tracebacks=log_api_error_tracebacks,
-    )
+def connected_bot(platform: TelegramRuntime) -> MockBot:
+    bot = MockBot()
+    platform._application = MagicMock(bot=bot)
+    return bot
 
 
 @pytest.fixture
@@ -50,13 +34,13 @@ def telegram_platform() -> TelegramRuntime:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="test_token", allowed_user_id="12345")
+        platform = telegram_runtime(bot_token="test_token", allowed_user_id="12345")
         return platform
 
 
 def test_telegram_platform_init_no_token() -> None:
     with patch.dict("os.environ", {}, clear=True):
-        platform = _telegram_runtime(bot_token=None)
+        platform = telegram_runtime(bot_token=None)
         assert platform.bot_token is None
 
 
@@ -70,9 +54,9 @@ async def test_telegram_platform_start_success(
         mock_app = MagicMock()
         mock_app.initialize = AsyncMock()
         mock_app.start = AsyncMock()
-        mock_app.updater.start_polling = AsyncMock()
+        mock_app.updater = MagicMock(start_polling=AsyncMock())
 
-        mock_builder.return_value = _mock_application_builder(mock_app)
+        mock_builder.return_value = MockApplicationBuilder(mock_app)
 
         await telegram_platform.start()
 
@@ -87,15 +71,15 @@ async def test_telegram_platform_start_success(
 
 @pytest.mark.asyncio
 async def test_telegram_platform_start_with_proxy() -> None:
-    limiter = _limiter_mock()
+    limiter_start = MagicMock()
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(
+        platform = telegram_runtime(
             bot_token="test_token",
             allowed_user_id="12345",
             telegram_proxy_url="socks5://127.0.0.1:1080",
-            limiter=limiter,
+            limiter=MagicMock(spec=MessagingRateLimiter, start=limiter_start),
         )
 
     with (
@@ -107,9 +91,9 @@ async def test_telegram_platform_start_with_proxy() -> None:
         mock_app = MagicMock()
         mock_app.initialize = AsyncMock()
         mock_app.start = AsyncMock()
-        mock_app.updater.start_polling = AsyncMock()
+        mock_app.updater = MagicMock(start_polling=AsyncMock())
 
-        builder = _mock_application_builder(mock_app)
+        builder = MockApplicationBuilder(mock_app)
         mock_builder.return_value = builder
         request = MagicMock()
         update_request = MagicMock()
@@ -127,20 +111,17 @@ async def test_telegram_platform_start_with_proxy() -> None:
         builder.request.assert_called_once_with(request)
         builder.get_updates_request.assert_called_once_with(update_request)
         assert platform._connected is True
-        limiter.start.assert_called_once_with()
+        limiter_start.assert_called_once_with()
 
 
 @pytest.mark.asyncio
 async def test_telegram_platform_send_message_success(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = AsyncMock()
+    mock_bot = connected_bot(telegram_platform)
     mock_msg = MagicMock()
     mock_msg.message_id = 999
     mock_bot.send_message.return_value = mock_msg
-
-    telegram_platform._application = MagicMock()
-    telegram_platform._application.bot = mock_bot
 
     msg_id = await telegram_platform.outbound.send_message("chat_1", "hello")
 
@@ -157,9 +138,7 @@ async def test_telegram_platform_send_message_success(
 async def test_telegram_platform_edit_message_success(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = AsyncMock()
-    telegram_platform._application = MagicMock()
-    telegram_platform._application.bot = mock_bot
+    mock_bot = connected_bot(telegram_platform)
 
     await telegram_platform.outbound.edit_message("chat_1", "999", "new text")
 
@@ -172,9 +151,7 @@ async def test_telegram_platform_edit_message_success(
 async def test_telegram_platform_delete_messages_uses_batch_api(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = AsyncMock()
-    telegram_platform._application = MagicMock()
-    telegram_platform._application.bot = mock_bot
+    mock_bot = connected_bot(telegram_platform)
 
     await telegram_platform.outbound.delete_messages("chat_1", ["1", "2", "bad"])
 
@@ -189,9 +166,7 @@ async def test_telegram_platform_delete_messages_uses_batch_api(
 async def test_telegram_platform_delete_messages_chunks_batch_api(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = AsyncMock()
-    telegram_platform._application = MagicMock()
-    telegram_platform._application.bot = mock_bot
+    mock_bot = connected_bot(telegram_platform)
 
     await telegram_platform.outbound.delete_messages(
         "chat_1",
@@ -216,8 +191,7 @@ async def test_telegram_platform_delete_messages_falls_back_without_batch(
             self.delete_message = AsyncMock()
 
     bot = BotWithoutBatch()
-    telegram_platform._application = MagicMock()
-    telegram_platform._application.bot = bot
+    telegram_platform._application = MagicMock(bot=bot)
 
     await telegram_platform.outbound.delete_messages("chat_1", ["1", "2"])
 
@@ -235,10 +209,8 @@ async def test_telegram_platform_delete_messages_falls_back_without_batch(
 async def test_telegram_platform_delete_messages_falls_back_after_batch_failure(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = AsyncMock()
+    mock_bot = connected_bot(telegram_platform)
     mock_bot.delete_messages.side_effect = RuntimeError("bulk failed")
-    telegram_platform._application = MagicMock()
-    telegram_platform._application.bot = mock_bot
 
     await telegram_platform.outbound.delete_messages("chat_1", ["1", "2"])
 
@@ -260,10 +232,8 @@ async def test_telegram_platform_delete_messages_falls_back_after_batch_failure(
 async def test_telegram_platform_delete_messages_falls_back_after_swallowed_error(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = AsyncMock()
+    mock_bot = connected_bot(telegram_platform)
     mock_bot.delete_messages.side_effect = TelegramError("message can't be deleted")
-    telegram_platform._application = MagicMock()
-    telegram_platform._application.bot = mock_bot
 
     await telegram_platform.outbound.delete_messages("chat_1", ["1", "2"])
 
@@ -285,10 +255,8 @@ async def test_telegram_platform_delete_messages_falls_back_after_swallowed_erro
 async def test_telegram_platform_single_delete_still_swallows_known_error(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_bot = AsyncMock()
+    mock_bot = connected_bot(telegram_platform)
     mock_bot.delete_message.side_effect = TelegramError("message can't be deleted")
-    telegram_platform._application = MagicMock()
-    telegram_platform._application.bot = mock_bot
 
     await telegram_platform.outbound.delete_message("chat_1", "1")
 
@@ -320,13 +288,7 @@ async def test_on_telegram_message_authorized(
     handler = AsyncMock()
     telegram_platform.on_message(handler)
 
-    mock_update = MagicMock()
-    mock_update.message.text = "hello"
-    mock_update.message.message_id = 1
-    mock_update.effective_user.id = 12345
-    mock_update.effective_chat.id = 6789
-    mock_update.message.reply_to_message = None
-
+    mock_update = telegram_update(12345, 6789, text="hello")
     await telegram_platform._on_telegram_message(mock_update, MagicMock())
 
     handler.assert_called_once()
@@ -343,10 +305,7 @@ async def test_on_telegram_message_unauthorized(
     handler = AsyncMock()
     telegram_platform.on_message(handler)
 
-    mock_update = MagicMock()
-    mock_update.message.text = "hello"
-    mock_update.effective_user.id = 99999  # Unauthorized
-
+    mock_update = telegram_update(99999, 6789, text="hello")
     await telegram_platform._on_telegram_message(mock_update, MagicMock())
 
     handler.assert_not_called()
@@ -358,26 +317,26 @@ async def test_on_telegram_message_unauthorized(
 async def test_telegram_ignores_everyone_but_the_allowed_user(
     allowed_user_id: str | None, transcriber: Transcriber | None
 ) -> None:
-    platform = _telegram_runtime(
+    platform = telegram_runtime(
         bot_token="test_token",
         allowed_user_id=allowed_user_id,
         transcriber=transcriber,
     )
     handler = AsyncMock()
     platform.on_message(handler)
-    update = MagicMock()
-    update.message.text = "/start"
-    update.message.reply_text = AsyncMock()
-    update.effective_user.id = 99999
-    update.effective_chat.id = 99999
+    update = telegram_update(99999, 99999, text="/start")
+    voice = telegram_update(99999, 99999, voice=Voice("f1", "v1", 1))
 
-    with patch.object(
-        platform._voice_flow, "handle", new_callable=AsyncMock
-    ) as handle_voice:
+    with (
+        patch.object(Message, "reply_text", new_callable=AsyncMock) as reply_text,
+        patch.object(
+            platform._voice_flow, "handle", new_callable=AsyncMock
+        ) as handle_voice,
+    ):
         await platform._on_telegram_message(update, MagicMock())
         await platform._on_start_command(update, MagicMock())
-        await platform._on_telegram_voice(update, MagicMock())
+        await platform._on_telegram_voice(voice, MagicMock())
 
     handler.assert_not_awaited()
     handle_voice.assert_not_awaited()
-    update.message.reply_text.assert_not_awaited()
+    reply_text.assert_not_awaited()

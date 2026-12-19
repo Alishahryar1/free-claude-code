@@ -25,7 +25,7 @@ from telegram.error import (
 from free_claude_code.messaging.delivery_failures import PlatformRateLimited
 from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.platforms import telegram_io
-from tests.messaging.test_telegram_edge_cases import _telegram_runtime
+from tests.messaging.telegram_support import telegram_runtime
 
 OK = object()
 
@@ -44,7 +44,7 @@ async def _run(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        messenger = _telegram_runtime(bot_token="t").outbound
+        messenger = telegram_runtime(bot_token="t").outbound
     calls: list[str | None] = []
     script = iter(outcomes)
 

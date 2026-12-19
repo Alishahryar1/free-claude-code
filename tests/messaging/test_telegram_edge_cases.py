@@ -5,42 +5,17 @@ from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from telegram import Message, PhotoSize
 from telegram.error import NetworkError, RetryAfter, TelegramError
 
-from free_claude_code.messaging.platforms.telegram import TelegramRuntime
-from free_claude_code.messaging.voice import Transcriber
+from free_claude_code.messaging.limiter import MessagingRateLimiter
+from free_claude_code.messaging.models import IncomingMessage
 from tests.messaging.doubles import run_immediately
-from tests.messaging.test_telegram import _mock_application_builder
-
-
-def _limiter_mock() -> MagicMock:
-    limiter = MagicMock()
-    limiter.start = MagicMock()
-    limiter.shutdown = AsyncMock()
-    return limiter
-
-
-def _telegram_runtime(
-    bot_token: str | None = None,
-    allowed_user_id: str | None = None,
-    *,
-    telegram_proxy_url: str | None = None,
-    limiter: MagicMock | None = None,
-    transcriber: Transcriber | None = None,
-    log_raw_messaging_content: bool = False,
-    log_api_error_tracebacks: bool = False,
-) -> TelegramRuntime:
-    from free_claude_code.messaging.platforms.telegram import TelegramRuntime
-
-    return TelegramRuntime(
-        bot_token,
-        allowed_user_id,
-        limiter=limiter or _limiter_mock(),
-        transcriber=transcriber,
-        telegram_proxy_url=telegram_proxy_url,
-        log_raw_messaging_content=log_raw_messaging_content,
-        log_api_error_tracebacks=log_api_error_tracebacks,
-    )
+from tests.messaging.telegram_support import (
+    MockApplicationBuilder,
+    telegram_runtime,
+    telegram_update,
+)
 
 
 def test_telegram_platform_init_raises_when_dependency_missing() -> None:
@@ -50,7 +25,7 @@ def test_telegram_platform_init_raises_when_dependency_missing() -> None:
         ),
         pytest.raises(ImportError),
     ):
-        _telegram_runtime(bot_token="x")
+        telegram_runtime(bot_token="x")
 
 
 @pytest.mark.asyncio
@@ -59,7 +34,7 @@ async def test_telegram_platform_start_requires_token() -> None:
         patch.dict("os.environ", {}, clear=True),
         patch("free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True),
     ):
-        platform = _telegram_runtime(bot_token=None)
+        platform = telegram_runtime(bot_token=None)
         with pytest.raises(ValueError):
             await platform.start()
 
@@ -69,14 +44,17 @@ async def test_telegram_platform_quiesce_and_close_without_application() -> None
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        limiter = _limiter_mock()
-        platform = _telegram_runtime(bot_token="t", limiter=limiter)
+        limiter_shutdown = AsyncMock()
+        platform = telegram_runtime(
+            bot_token="t",
+            limiter=MagicMock(spec=MessagingRateLimiter, shutdown=limiter_shutdown),
+        )
         platform._application = None
         platform._connected = True
         await platform.quiesce()
         await platform.close()
         assert platform.is_connected is False
-        limiter.shutdown.assert_awaited_once_with()
+        limiter_shutdown.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
@@ -86,25 +64,31 @@ async def test_telegram_close_cleans_up_partially_initialized_application(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        limiter = _limiter_mock()
-        platform = _telegram_runtime(bot_token="t", limiter=limiter)
-        platform._application = MagicMock()
-        platform._application.running = False
-        platform._application.updater.running = False
-        platform._application.updater.stop = AsyncMock()
-        platform._application.stop = AsyncMock()
-        platform._application.shutdown = AsyncMock()
+        limiter_shutdown = AsyncMock()
+        platform = telegram_runtime(
+            bot_token="t",
+            limiter=MagicMock(spec=MessagingRateLimiter, shutdown=limiter_shutdown),
+        )
+        updater_stop = AsyncMock()
+        app_stop = AsyncMock()
+        shutdown = AsyncMock()
+        platform._application = MagicMock(
+            running=False,
+            updater=MagicMock(running=False, stop=updater_stop),
+            stop=app_stop,
+            shutdown=shutdown,
+        )
         mock_close = AsyncMock()
         monkeypatch.setattr(platform.outbound, "close", mock_close)
 
         await platform.quiesce()
         await platform.close()
 
-        platform._application.updater.stop.assert_not_awaited()
-        platform._application.stop.assert_not_awaited()
+        updater_stop.assert_not_awaited()
+        app_stop.assert_not_awaited()
         mock_close.assert_awaited_once_with()
-        limiter.shutdown.assert_awaited_once_with()
-        platform._application.shutdown.assert_awaited_once_with()
+        limiter_shutdown.assert_awaited_once_with()
+        shutdown.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
@@ -114,13 +98,14 @@ async def test_telegram_two_phase_lifecycle_drains_before_delivery_close(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
         order: list[str] = []
-        platform._application = MagicMock()
-        platform._application.running = True
-        platform._application.updater.running = True
-        platform._application.updater.stop = AsyncMock(
-            side_effect=lambda: order.append("updater.stop")
+        platform._application = MagicMock(
+            running=True,
+            updater=MagicMock(
+                running=True,
+                stop=AsyncMock(side_effect=lambda: order.append("updater.stop")),
+            ),
         )
         platform._application.stop = AsyncMock(
             side_effect=lambda: order.append("application.stop")
@@ -165,7 +150,7 @@ async def test_telegram_quiesce_attempts_all_steps_after_failure(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
         order: list[str] = []
 
         async def record(step: str) -> None:
@@ -179,11 +164,11 @@ async def test_telegram_quiesce_attempts_all_steps_after_failure(
 
             return run
 
-        platform._application = MagicMock()
-        platform._application.running = True
-        platform._application.updater.running = True
-        platform._application.updater.stop = AsyncMock(
-            side_effect=action("updater.stop")
+        platform._application = MagicMock(
+            running=True,
+            updater=MagicMock(
+                running=True, stop=AsyncMock(side_effect=action("updater.stop"))
+            ),
         )
         platform._application.stop = AsyncMock(side_effect=action("application.stop"))
         monkeypatch.setattr(
@@ -216,7 +201,7 @@ async def test_telegram_close_attempts_all_steps_after_failure(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
         order: list[str] = []
 
         async def record(step: str) -> None:
@@ -260,7 +245,7 @@ async def test_with_retry_returns_none_when_message_not_modified_network_error()
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
 
         async def _f(_parse_mode: str | None = None) -> Never:
             raise NetworkError("Message is not modified")
@@ -275,7 +260,7 @@ async def test_with_retry_retries_network_error_then_succeeds(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
 
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
 
@@ -298,7 +283,7 @@ async def test_with_retry_honors_retry_after_timedelta(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
 
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
 
@@ -319,7 +304,7 @@ async def test_with_retry_drops_parse_mode_on_markdown_entity_error() -> None:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
 
         calls = []
 
@@ -338,7 +323,7 @@ async def test_with_retry_can_raise_known_message_errors_for_bulk_fallback() -> 
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
 
         async def _f(_parse_mode: str | None = None) -> Never:
             raise TelegramError("message can't be deleted")
@@ -357,7 +342,7 @@ async def test_queue_send_message_uses_required_limiter(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
         platform._application = MagicMock()
         mock_msg = MagicMock()
         mock_msg.message_id = 1
@@ -381,7 +366,7 @@ async def test_queue_edit_message_uses_required_limiter(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
         platform._application = MagicMock()
         platform._application.bot = AsyncMock()
         platform._application.bot.edit_message_text = AsyncMock()
@@ -399,7 +384,7 @@ def test_fire_and_forget_non_coroutine_uses_ensure_future(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
 
         ef = MagicMock()
         monkeypatch.setattr(asyncio, "ensure_future", ef)
@@ -413,16 +398,16 @@ async def test_on_start_command_replies_and_forwards() -> None:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t", allowed_user_id="12345")
+        platform = telegram_runtime(bot_token="t", allowed_user_id="12345")
         with patch.object(
             platform, "_on_telegram_message", new_callable=AsyncMock
         ) as mock_msg:
-            update = MagicMock()
-            update.effective_user.id = 12345
-            update.message.reply_text = AsyncMock()
-
-            await platform._on_start_command(update, MagicMock())
-            update.message.reply_text.assert_awaited_once()
+            update = telegram_update(12345, 6789, text="/start")
+            with patch.object(
+                Message, "reply_text", new_callable=AsyncMock
+            ) as reply_text:
+                await platform._on_start_command(update, MagicMock())
+            reply_text.assert_awaited_once()
             mock_msg.assert_awaited_once()
 
 
@@ -431,23 +416,17 @@ async def test_on_telegram_message_handler_error_sends_error_message() -> None:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t", allowed_user_id="123")
+        platform = telegram_runtime(bot_token="t", allowed_user_id="123")
         with patch.object(
             platform.outbound, "send_message", new_callable=AsyncMock
         ) as mock_send:
 
-            async def _boom(_incoming) -> Never:
+            async def _boom(_incoming: IncomingMessage) -> Never:
                 raise RuntimeError("bad")
 
             platform.on_message(_boom)
 
-            update = MagicMock()
-            update.message.text = "hello"
-            update.message.message_id = 7
-            update.message.reply_to_message = None
-            update.effective_user.id = 123
-            update.effective_chat.id = 456
-
+            update = telegram_update(123, 456, message_id=7, text="hello")
             await platform._on_telegram_message(update, MagicMock())
             mock_send.assert_awaited_once()
 
@@ -459,9 +438,11 @@ async def test_telegram_start_retries_on_network_error(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        limiter = _limiter_mock()
-        platform = _telegram_runtime(
-            bot_token="token", allowed_user_id=None, limiter=limiter
+        limiter_start = MagicMock()
+        platform = telegram_runtime(
+            bot_token="token",
+            allowed_user_id=None,
+            limiter=MagicMock(spec=MessagingRateLimiter, start=limiter_start),
         )
 
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
@@ -472,13 +453,13 @@ async def test_telegram_start_retries_on_network_error(
             mock_app.start = AsyncMock()
             mock_app.updater = None
 
-            mock_builder.return_value = _mock_application_builder(mock_app)
+            mock_builder.return_value = MockApplicationBuilder(mock_app)
 
             await platform.start()
             assert platform.is_connected is True
             assert mock_app.initialize.await_count == 2
             mock_app.start.assert_awaited_once_with()
-            limiter.start.assert_called_once_with()
+            limiter_start.assert_called_once_with()
 
 
 @pytest.mark.asyncio
@@ -488,9 +469,11 @@ async def test_telegram_polling_retry_does_not_restart_running_application(
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        limiter = _limiter_mock()
-        platform = _telegram_runtime(
-            bot_token="token", allowed_user_id=None, limiter=limiter
+        limiter_start = MagicMock()
+        platform = telegram_runtime(
+            bot_token="token",
+            allowed_user_id=None,
+            limiter=MagicMock(spec=MessagingRateLimiter, start=limiter_start),
         )
 
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
@@ -499,18 +482,19 @@ async def test_telegram_polling_retry_does_not_restart_running_application(
             mock_app = MagicMock()
             mock_app.initialize = AsyncMock()
             mock_app.start = AsyncMock()
-            mock_app.updater.start_polling = AsyncMock(
+            start_polling = AsyncMock(
                 side_effect=[NetworkError("temporary polling failure"), None]
             )
-            mock_builder.return_value = _mock_application_builder(mock_app)
+            mock_app.updater = MagicMock(start_polling=start_polling)
+            mock_builder.return_value = MockApplicationBuilder(mock_app)
 
             await platform.start()
 
             assert platform.is_connected is True
             mock_app.initialize.assert_awaited_once_with()
             mock_app.start.assert_awaited_once_with()
-            assert mock_app.updater.start_polling.await_count == 2
-            limiter.start.assert_called_once_with()
+            assert start_polling.await_count == 2
+            limiter_start.assert_called_once_with()
 
 
 @pytest.mark.asyncio
@@ -519,7 +503,7 @@ async def test_edit_message_with_text_exceeding_4096_raises() -> None:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
         platform._application = MagicMock()
         platform._application.bot = AsyncMock()
         platform._application.bot.edit_message_text = AsyncMock(
@@ -536,7 +520,7 @@ async def test_edit_message_empty_string() -> None:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
         platform._application = MagicMock()
         platform._application.bot = AsyncMock()
         platform._application.bot.edit_message_text = AsyncMock()
@@ -553,7 +537,7 @@ async def test_send_message_empty_string() -> None:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
         platform._application = MagicMock()
         mock_msg = MagicMock()
         mock_msg.message_id = 1
@@ -571,18 +555,13 @@ async def test_on_telegram_message_non_text_update_ignored() -> None:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t", allowed_user_id="123")
+        platform = telegram_runtime(bot_token="t", allowed_user_id="123")
         handler = AsyncMock()
         platform.on_message(handler)
 
-        update = MagicMock()
-        update.message.text = None
-        update.message.photo = [MagicMock()]
-        update.message.message_id = 7
-        update.message.reply_to_message = None
-        update.effective_user.id = 123
-        update.effective_chat.id = 456
-
+        update = telegram_update(
+            123, 456, message_id=7, photo=[PhotoSize("photo", "p1", 8, 8)]
+        )
         await platform._on_telegram_message(update, MagicMock())
         handler.assert_not_called()
 
@@ -593,7 +572,7 @@ async def test_with_retry_message_not_found_returns_none() -> None:
     with patch(
         "free_claude_code.messaging.platforms.telegram.TELEGRAM_AVAILABLE", True
     ):
-        platform = _telegram_runtime(bot_token="t")
+        platform = telegram_runtime(bot_token="t")
 
         async def _f(_parse_mode: str | None = None) -> Never:
             raise TelegramError("message to edit not found")
