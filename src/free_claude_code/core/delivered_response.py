@@ -29,7 +29,7 @@ from .stream_recovery import CompletedCall, ContinuationSeed, DeliveredPrefix
 from .token_estimation import estimate_text_tokens
 
 
-def is_structured_text_format(value: object) -> bool:
+def is_structured_text_format(value: DecimalJsonValue) -> bool:
     return isinstance(value, dict) and value.get("type") in (
         "json_schema",
         "json_object",

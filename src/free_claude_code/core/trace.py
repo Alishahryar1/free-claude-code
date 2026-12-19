@@ -14,6 +14,7 @@ from typing import Protocol
 from loguru import logger
 
 from free_claude_code.core.async_iterators import try_close_async_iterator
+from free_claude_code.core.json_types import is_list_or_tuple, is_wire_mapping
 
 
 class _FramedOutput(Protocol):
@@ -46,7 +47,7 @@ _SECRET_VALUE_KEYS = frozenset(
 
 def sanitize_trace_value(obj: object) -> object:
     """Recursively copy JSON-like structures redacting credential-shaped keys."""
-    if isinstance(obj, Mapping):
+    if is_wire_mapping(obj):
         out: dict[str, object] = {}
         for k, v in obj.items():
             name = str(k).lower()
@@ -64,7 +65,7 @@ def sanitize_trace_value(obj: object) -> object:
             else:
                 out[str(k)] = sanitize_trace_value(v)
         return out
-    if isinstance(obj, (tuple, list)):
+    if is_list_or_tuple(obj):
         return [sanitize_trace_value(x) for x in obj]
     return obj
 

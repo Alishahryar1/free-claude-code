@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.core.anthropic import MessagesRequest, Tool
+from free_claude_code.core.anthropic.content import get_block_attr
 from free_claude_code.core.anthropic.conversion import (
     unrepresentable_client_tool_constraints,
 )
@@ -22,6 +23,7 @@ from free_claude_code.core.anthropic.models import (
 from free_claude_code.core.anthropic.server_tool_types import HIDDEN_WEB_SEARCH_NAME
 from free_claude_code.core.gemini.web_search_replay import signed_gemini_turn
 from free_claude_code.core.history_replay import HistoryReplayError
+from free_claude_code.core.json_types import is_wire_list
 
 WEB_SEARCH_TYPE = "web_search_20250305"
 WEB_FETCH_TYPE = "web_fetch_20250910"
@@ -419,7 +421,7 @@ def _validate_max_uses(value: object) -> int | None:
 def _parse_domains(value: object, *, field: str) -> tuple[str, ...]:
     if value is None:
         return ()
-    if not isinstance(value, list):
+    if not is_wire_list(value):
         raise InvalidRequestError(f"{field} must be a list of literal hostnames.")
 
     domains: list[str] = []
@@ -448,18 +450,11 @@ def _parse_domains(value: object, *, field: str) -> tuple[str, ...]:
     return tuple(domains)
 
 
-def content_text(content: object) -> str:
+def content_text(content: str | list[MessageContentBlock]) -> str:
     if isinstance(content, str):
         return content
-    if isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, dict):
-                parts.append(str(item.get("text", "")))
-            else:
-                parts.append(str(getattr(item, "text", "")))
-        return "\n".join(part for part in parts if part)
-    return str(content)
+    parts = (str(get_block_attr(item, "text", "")) for item in content)
+    return "\n".join(part for part in parts if part != "")
 
 
 def extract_query(text: str) -> str:

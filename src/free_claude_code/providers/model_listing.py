@@ -7,7 +7,11 @@ from typing import TypeIs
 from free_claude_code.application.model_metadata import (
     ProviderModelInfo as _ProviderModelInfo,
 )
-from free_claude_code.core.json_types import is_wire_mapping, wire_field
+from free_claude_code.core.json_types import (
+    is_list_or_tuple,
+    is_wire_mapping,
+    wire_field,
+)
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningCapability
 
@@ -277,7 +281,7 @@ def reasoning_capability_from_options(options: object) -> ReasoningCapability:
         return ReasoningCapability.UNKNOWN
     if efforts is not None and _optional_string_sequence(efforts) is None:
         return ReasoningCapability.UNKNOWN
-    can_disable = isinstance(efforts, (list, tuple)) and "none" in efforts
+    can_disable = is_list_or_tuple(efforts) and "none" in efforts
     if mandatory is True:
         return (
             ReasoningCapability.UNKNOWN if can_disable else ReasoningCapability.REQUIRED

@@ -5,6 +5,8 @@ from typing import Annotated
 
 from pydantic import BeforeValidator, SecretStr
 
+from free_claude_code.core.json_types import is_list_or_tuple
+
 
 def normalize_api_keys(value: object) -> tuple[SecretStr, ...]:
     """Accept a single key or array without discarding invalid entries."""
@@ -21,7 +23,7 @@ def normalize_api_keys(value: object) -> tuple[SecretStr, ...]:
                 raise ValueError("API keys must be a valid JSON array") from None
         else:
             value = [value]
-    if not isinstance(value, (list, tuple)):
+    if not is_list_or_tuple(value):
         raise ValueError("API keys must be a key or an array of keys")
     keys: list[SecretStr] = []
     seen: dict[str, int] = {}

@@ -5,7 +5,7 @@ import re
 import traceback
 from dataclasses import dataclass
 
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import is_wire_dict, load_json_value
 
 from .failures import ExecutionFailure
 
@@ -298,9 +298,9 @@ def _category_hint_from_body(body: object) -> str | None:
             parsed = load_json_value(parsed)
         except ValueError:
             parsed = None
-    if isinstance(parsed, dict):
+    if is_wire_dict(parsed):
         error = parsed.get("error")
-        if isinstance(error, dict):
+        if is_wire_dict(error):
             for key in ("type", "code"):
                 value = error.get(key)
                 if isinstance(value, str) and value.strip():

@@ -8,14 +8,17 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Literal, TypeGuard, cast
 
-from free_claude_code.core.json_types import (
+from .json_types import (
+    DecimalJsonValue,
+    JsonObject,
+    JsonValue,
+    is_wire_list,
+    is_wire_mapping,
     json_array,
     json_object,
     json_objects,
     load_json_value,
 )
-
-from .json_types import DecimalJsonValue, JsonObject, JsonValue
 from .openai_chat import ChatToolResultImages
 from .recovery_limits import RECOVERY_RETENTION_BYTES
 
@@ -82,24 +85,20 @@ class AssociatedReplayRecord(ReplayRecord):
 
 
 def _json_copy(value: object) -> JsonObject:
-    if not isinstance(value, Mapping):
+    if not is_wire_mapping(value):
         raise HistoryReplayError("History replay must contain a native object.")
     pending: list[tuple[object, int]] = [(value, 0)]
     while pending:
         item, depth = pending.pop()
         if depth > 128:
             raise HistoryReplayError("History replay is too deeply nested.")
-        if isinstance(item, Mapping):
+        if is_wire_mapping(item):
             pending.extend((child, depth + 1) for child in item.values())
-        elif isinstance(item, list):
+        elif is_wire_list(item):
             pending.extend((child, depth + 1) for child in item)
     try:
-        return cast(
-            JsonObject,
-            json.loads(
-                json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            ),
-        )
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        return json_object(load_json_value(encoded))
     except (TypeError, ValueError, RecursionError) as exc:
         raise HistoryReplayError(
             "History replay requires finite, representable JSON."

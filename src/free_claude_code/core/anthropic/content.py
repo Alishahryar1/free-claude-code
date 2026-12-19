@@ -2,14 +2,14 @@
 
 import json
 
-from free_claude_code.core.json_types import is_wire_list
+from free_claude_code.core.json_types import is_wire_dict, is_wire_list
 
 
 def get_block_attr(block: object, attr: str, default: object = None) -> object:
     """Get an attribute from a Pydantic model, lightweight object, or dict."""
     if hasattr(block, attr):
         return getattr(block, attr)
-    if isinstance(block, dict):
+    if is_wire_dict(block):
         return block.get(attr, default)
     return default
 

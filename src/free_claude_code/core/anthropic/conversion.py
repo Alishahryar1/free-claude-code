@@ -20,6 +20,7 @@ from free_claude_code.core.history_replay import (
 from free_claude_code.core.json_types import (
     JsonObject,
     JsonValue,
+    is_wire_dict,
     is_wire_list,
     json_objects,
     json_text,
@@ -145,7 +146,7 @@ def _tool_call_from_tool_use(block: object) -> JsonObject:
         "function": {
             "name": json_text(get_block_attr(block, "name")),
             "arguments": json.dumps(tool_input)
-            if isinstance(tool_input, dict)
+            if is_wire_dict(tool_input)
             else str(tool_input),
         },
     }

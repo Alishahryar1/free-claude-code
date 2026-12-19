@@ -13,6 +13,7 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import (
     JsonObject,
     JsonValue,
+    is_list_or_tuple,
     is_wire_mapping,
     load_json_value,
 )
@@ -337,11 +338,11 @@ def _body_error_candidates(value: object) -> Iterator[_ErrorCandidate]:
             if str(key).lower() in {"message", "detail"} and isinstance(child, str):
                 yield _ErrorCandidate(child, local_context)
         for child in value.values():
-            if isinstance(child, (Mapping, list, tuple)):
+            if is_wire_mapping(child) or is_list_or_tuple(child):
                 yield from _body_error_candidates(child)
         return
 
-    if isinstance(value, (list, tuple)):
+    if is_list_or_tuple(value):
         for child in value:
             yield from _body_error_candidates(child)
 

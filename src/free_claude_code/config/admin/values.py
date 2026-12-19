@@ -9,7 +9,7 @@ from free_claude_code.config.loader import ConfigSource, ManagedConfigSnapshot
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import env_api_keys, env_setting
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, is_list_or_tuple
 
 from .credentials import credential_projection
 from .manifest import FIELDS, SECTIONS
@@ -30,9 +30,9 @@ def normalize_for_env(value: object, *, key: str | None = None) -> str | None:
 
     if value is None:
         return None
-    if key in _CREDENTIAL_KEYS and isinstance(value, (list, tuple)):
+    if key in _CREDENTIAL_KEYS and is_list_or_tuple(value):
         return encode_api_keys(normalize_api_keys(value))
-    if key == "MODEL_FALLBACKS" and isinstance(value, (list, tuple)):
+    if key == "MODEL_FALLBACKS" and is_list_or_tuple(value):
         return (
             json.dumps(
                 [

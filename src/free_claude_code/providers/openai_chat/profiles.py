@@ -9,7 +9,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.json_types import JsonObject, wire_field
+from free_claude_code.core.json_types import JsonObject, JsonValue, wire_field
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import (
@@ -183,21 +183,21 @@ _COHERE_EXTRA_BODY_KEYS = frozenset(
 )
 
 
-def _merge_allowed_cohere_extra_body(body: JsonObject, extra_body: object) -> None:
+def _merge_allowed_cohere_extra_body(body: JsonObject, extra_body: JsonValue) -> None:
     if extra_body in (None, {}):
         return
     if not isinstance(extra_body, Mapping):
         raise InvalidRequestError("Cohere extra_body must be an object when provided.")
 
     unsupported = sorted(
-        str(key) for key in extra_body if key not in _COHERE_EXTRA_BODY_KEYS
+        key for key in extra_body if key not in _COHERE_EXTRA_BODY_KEYS
     )
     if unsupported:
         raise InvalidRequestError(
             "Cohere extra_body supports only these keys: "
             f"{sorted(_COHERE_EXTRA_BODY_KEYS)}. Unsupported: {unsupported}"
         )
-    body.update({str(key): deepcopy(value) for key, value in extra_body.items()})
+    body.update({key: deepcopy(value) for key, value in extra_body.items()})
 
 
 def _zai_profile(provider_name: str) -> OpenAIChatProfile:

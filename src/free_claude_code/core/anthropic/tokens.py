@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 
 from loguru import logger
 
-from free_claude_code.core.json_types import is_wire_list
+from free_claude_code.core.json_types import is_wire_dict, is_wire_list
 from free_claude_code.core.token_estimation import (
     estimate_image_tokens,
     estimate_text_tokens,
@@ -27,7 +27,7 @@ def _image_tokens(block: object) -> int:
     only a string has a meaningful size, anything else gets the flat cost.
     """
     source = get_block_attr(block, "source")
-    if isinstance(source, dict):
+    if is_wire_dict(source):
         data = source.get("data") or source.get("base64") or ""
         if isinstance(data, str) and data:
             return estimate_image_tokens(len(data))

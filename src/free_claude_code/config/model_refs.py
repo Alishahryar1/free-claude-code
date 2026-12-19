@@ -15,6 +15,8 @@ from pydantic import (
     field_validator,
 )
 
+from free_claude_code.core.json_types import is_list_or_tuple
+
 from .constants import DEFAULT_MODEL
 from .reasoning import ReasoningPreference
 
@@ -66,7 +68,7 @@ def parse_model_fallbacks(value: object) -> object:
                 ) from None
         else:
             value = value.split(",")
-    if isinstance(value, (list, tuple)):
+    if is_list_or_tuple(value):
         return (
             tuple({"model": item} if isinstance(item, str) else item for item in value)
             or None

@@ -68,6 +68,15 @@ def optional_string(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def is_wire_dict(value: object) -> TypeGuard[Mapping[object, object]]:
+    """Recognize a concrete dictionary without assuming its contents are JSON."""
+    return isinstance(value, dict)
+
+
+def is_list_or_tuple(value: object) -> TypeGuard[Sequence[object]]:
+    return isinstance(value, (list, tuple))
+
+
 def is_wire_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
     """Recognize a mapping from an SDK without assuming its keys or values are JSON."""
     return isinstance(value, Mapping)

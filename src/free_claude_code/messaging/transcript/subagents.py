@@ -2,6 +2,8 @@
 
 from loguru import logger
 
+from free_claude_code.core.json_types import is_wire_dict
+
 from .segments import SubagentSegment
 
 
@@ -88,7 +90,7 @@ class SubagentState:
 
 
 def task_heading_from_input(input_value: object) -> str:
-    if isinstance(input_value, dict):
+    if is_wire_dict(input_value):
         for key in ("description", "subagent_type", "type"):
             value = str(input_value.get(key, "") or "").strip()
             if value:

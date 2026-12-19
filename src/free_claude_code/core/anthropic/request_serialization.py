@@ -3,9 +3,7 @@
 import json
 from collections.abc import Mapping
 
-from free_claude_code.core.json_types import is_wire_list
-
-from ..json_types import JsonObject
+from ..json_types import JsonObject, is_wire_dict, is_wire_list
 from .models import MessagesRequest
 
 _MESSAGES_REQUEST_FIELDS = (
@@ -45,17 +43,17 @@ def serialize_tool_result_content(content: object) -> str:
         return ""
     if isinstance(content, str):
         return content
-    if isinstance(content, dict):
+    if is_wire_dict(content):
         return json.dumps(content, ensure_ascii=False)
     if is_wire_list(content):
         parts: list[str] = []
         for item in content:
-            if isinstance(item, dict) and item.get("type") == "text":
-                parts.append(str(item.get("text", "")))
-            elif isinstance(item, dict):
-                parts.append(json.dumps(item, ensure_ascii=False))
-            else:
+            if not is_wire_dict(item):
                 parts.append(str(item))
+            elif item.get("type") == "text":
+                parts.append(str(item.get("text", "")))
+            else:
+                parts.append(json.dumps(item, ensure_ascii=False))
         return "\n".join(parts)
     return str(content)
 

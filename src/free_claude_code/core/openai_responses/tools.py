@@ -7,7 +7,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    is_wire_mapping,
+    load_json_value,
+)
 
 from .errors import ResponsesConversionError
 from .ids import new_call_id
@@ -50,7 +55,7 @@ def custom_tool_input_text(value: object) -> str:
 
 
 def custom_tool_input_text_from_wrapper(value: object) -> str:
-    if isinstance(value, Mapping):
+    if is_wire_mapping(value):
         raw_input = value.get("input")
         if isinstance(raw_input, str):
             return raw_input

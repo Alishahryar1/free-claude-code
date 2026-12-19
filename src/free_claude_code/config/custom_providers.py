@@ -13,7 +13,12 @@ from pydantic import (
     model_validator,
 )
 
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import (
+    JsonObject,
+    JsonValue,
+    is_wire_dict,
+    load_json_value,
+)
 
 from .api_keys import ApiKeyList, api_key_values, first_api_key
 
@@ -74,7 +79,7 @@ class CustomProviderDefinition(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def normalize_legacy_key(cls, value: object) -> object:
-        if not isinstance(value, dict) or "api_key" not in value:
+        if not is_wire_dict(value) or "api_key" not in value:
             return value
         if "api_keys" in value:
             raise ValueError("Supply api_keys only, not both credential forms")
@@ -118,12 +123,12 @@ class CustomProviderDefinition(BaseModel):
         ) == first_api_key(other.api_keys)
 
 
-def decode_custom_providers(value: object) -> object:
+def decode_custom_providers[T](value: T) -> T | JsonValue:
     if isinstance(value, str):
         try:
             if not value.strip():
-                return list[CustomProviderDefinition]()
-            return json.loads(value)
+                return []
+            return load_json_value(value)
         except ValueError:
             raise ValueError("Custom providers must be a JSON array") from None
     return value
