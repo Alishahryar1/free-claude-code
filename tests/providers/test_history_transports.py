@@ -5,12 +5,11 @@ from collections.abc import (
     AsyncIterator,
 )
 from copy import deepcopy
-from typing import override
+from typing import Literal, override
 from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.execution import ProviderExecutor
 from free_claude_code.application.ports import ProviderCall
@@ -45,6 +44,7 @@ from tests.providers.history_support import (
     chat_reasoning_events,
     events_for,
     history_harness,
+    legacy_openai_origin,
     native_reasoning,
     reasoning_carrier,
     saved_reply,
@@ -261,9 +261,10 @@ async def test_old_raw_thinking_recovers_named_rejections_within_budget(
 @pytest.mark.parametrize("protocol", ["responses", "messages", "chat"])
 @pytest.mark.parametrize("wire", ["responses", "messages"])
 async def test_legacy_provider_a_b_a_preserves_exact_native_history(
-    protocol: WireProtocol, wire: WireProtocol
+    protocol: Literal["responses", "messages", "chat"],
+    wire: Literal["responses", "messages"],
 ) -> None:
-    async with history_harness(protocol) as (send, bodies, provider):
+    async with history_harness(protocol) as (send, bodies, _):
         if protocol == "messages":
             endpoint = Endpoint()
             endpoint.token = "a"
@@ -274,14 +275,7 @@ async def test_legacy_provider_a_b_a_preserves_exact_native_history(
                 endpoint=await endpoint.endpoint(),
             )
         else:
-            origin = replay_origin(
-                "TEST_RESPONSES" if protocol == "responses" else "OPENROUTER",
-                protocol,
-                "actual-returned",
-                client=provider._client
-                if isinstance(provider._client, AsyncOpenAI)
-                else None,
-            )
+            origin = legacy_openai_origin(protocol)
         carrier = encode_replay(ReplayRecord(origin, native_reasoning(protocol)))
         saved = (
             [{**native_reasoning(protocol), "encrypted_content": carrier}]
@@ -556,7 +550,7 @@ async def test_successful_fallback_preserves_raw_state_and_gets_unmodified_input
         assert object_array(bodies[0]["messages"])[0]["content"] == "hello"
         assert routed.request.model_dump() == original
     finally:
-        await provider._client.close()
+        await provider.cleanup()
 
 
 @pytest.mark.asyncio
@@ -839,15 +833,13 @@ async def test_chat_plaintext_beside_encrypted_details_survives_switching(
     async with history_harness("chat", lambda bodies: (200, events)) as (
         source,
         sent,
-        provider,
+        _,
     ):
         saved = await saved_reply(
             source(wire, [{"role": "user", "content": "hello"}]), wire
         )
         if incomplete_saved_record:
-            origin = replay_origin(
-                "OPENROUTER", "chat", "actual-returned", client=provider._client
-            )
+            origin = legacy_openai_origin("chat")
             carrier = encode_replay(
                 ReplayRecord(origin, {"reasoning_details": details})
             )

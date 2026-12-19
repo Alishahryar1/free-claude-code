@@ -15,7 +15,6 @@ from free_claude_code.core.history_replay import (
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.history_replay import (
     normalize_messages_history,
-    replay_origin,
 )
 from free_claude_code.providers.openai_chat import CompletedToolCall
 from free_claude_code.providers.openai_chat.reasoning_details import (
@@ -28,6 +27,7 @@ from free_claude_code.providers.openai_chat.stream_output import (
 from tests.providers.history_support import (
     chat_reasoning_events,
     history_harness,
+    legacy_openai_origin,
     reasoning_carrier,
     saved_reply,
 )
@@ -158,10 +158,7 @@ async def test_legacy_associated_messages_replay_into_every_transport(
     }
     if readable:
         first["reasoning_content"] = "Plan."
-    async with history_harness("chat") as (_, _, provider):
-        origin = replay_origin(
-            "OPENROUTER", "chat", "actual-returned", client=provider._client
-        )
+    origin = legacy_openai_origin("chat")
     final: JsonObject = {
         **first,
         "reasoning_details": [

@@ -23,7 +23,11 @@ from free_claude_code.providers.history_replay import replay_origin
 from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
 from tests.providers.messages_support import Wire, messages_events, messages_sse
-from tests.providers.test_anthropic_provider import native_body, provider
+from tests.providers.test_anthropic_provider import (
+    ANTHROPIC_ENDPOINT,
+    native_body,
+    provider,
+)
 from tests.wire_payload import decode_object, object_array, object_payload
 
 
@@ -469,7 +473,9 @@ async def test_native_history_restores_matching_fcc_carriers_and_rejects_foreign
         "thinking": "native",
         "signature": "original-signature",
     }
-    origin = replay_origin("anthropic", "messages", "claude-test", endpoint=p._snapshot)
+    origin = replay_origin(
+        "anthropic", "messages", "claude-test", endpoint=ANTHROPIC_ENDPOINT
+    )
     body = native_body()
     body["messages"] = [
         {

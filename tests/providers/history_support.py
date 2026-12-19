@@ -24,6 +24,7 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import (
     HistoryProtocol,
+    ReplayOrigin,
     resolve_messages_replay,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
@@ -38,7 +39,8 @@ from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
-from free_claude_code.providers.endpoint_types import EndpointContext
+from free_claude_code.providers.endpoint_types import EndpointContext, HttpEndpoint
+from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.open_router import OpenRouterProvider
 from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
 from free_claude_code.providers.openai_responses.transport import (
@@ -51,6 +53,7 @@ from tests.providers.messages_support import (
     messages_transport,
 )
 from tests.providers.responses_support import (
+    TEST_OPENAI_BASE_URL,
     completed_response,
     responses_client,
     responses_transport,
@@ -66,6 +69,18 @@ from tests.wire_payload import (
     object_payload,
     string_payload,
 )
+
+_DEFAULT_KEY = "a"
+
+
+def legacy_openai_origin(protocol: Literal["chat", "responses"]) -> ReplayOrigin:
+    """Match legacy records to the default SDK connection in history_harness."""
+    return replay_origin(
+        "TEST_RESPONSES" if protocol == "responses" else "OPENROUTER",
+        protocol,
+        "actual-returned",
+        endpoint=HttpEndpoint(TEST_OPENAI_BASE_URL, {}, api_key=_DEFAULT_KEY),
+    )
 
 
 def native_reasoning(protocol: str) -> JsonObject:
@@ -193,7 +208,7 @@ def history_harness(
     protocol: Literal["messages"],
     responder: _Responder | None = None,
     *,
-    key: str = "a",
+    key: str = _DEFAULT_KEY,
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
     admission: ProviderAdmission | None = None,
@@ -206,7 +221,7 @@ def history_harness(
     protocol: Literal["responses"],
     responder: _Responder | None = None,
     *,
-    key: str = "a",
+    key: str = _DEFAULT_KEY,
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
     tool_policy: ResponsesToolPolicy = ResponsesToolPolicy(),
@@ -220,7 +235,7 @@ def history_harness[T: OpenAIChatProvider](
     protocol: Literal["chat"],
     responder: _Responder | None = None,
     *,
-    key: str = "a",
+    key: str = _DEFAULT_KEY,
     chat_provider_factory: Callable[[], T],
     max_attempts: int = 5,
     admission: ProviderAdmission | None = None,
@@ -233,7 +248,7 @@ def history_harness(
     protocol: Literal["chat"],
     responder: _Responder | None = None,
     *,
-    key: str = "a",
+    key: str = _DEFAULT_KEY,
     chat_provider_factory: None = None,
     max_attempts: int = 5,
     admission: ProviderAdmission | None = None,
@@ -246,7 +261,7 @@ def history_harness(
     protocol: str,
     responder: _Responder | None = None,
     *,
-    key: str = "a",
+    key: str = _DEFAULT_KEY,
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
     admission: ProviderAdmission | None = None,
@@ -260,7 +275,7 @@ async def history_harness(
     protocol: str,
     responder: _Responder | None = None,
     *,
-    key: str = "a",
+    key: str = _DEFAULT_KEY,
     chat_provider_factory: Callable[[], OpenAIChatProvider] | None = None,
     max_attempts: int = 5,
     tool_policy: ResponsesToolPolicy = ResponsesToolPolicy(),
@@ -345,7 +360,7 @@ async def history_harness(
                     if chat_provider_factory is not None
                     else OpenRouterProvider(
                         make_provider_config(
-                            api_key=key, base_url="https://provider.invalid/v1"
+                            api_key=key, base_url=TEST_OPENAI_BASE_URL
                         ),
                         admission=admission
                         if admission is not None

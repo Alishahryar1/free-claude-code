@@ -96,6 +96,9 @@ def responses_sse(*events: Mapping[str, object]) -> str:
     return "".join(f"data: {json.dumps(event)}\n\n" for event in events)
 
 
+TEST_OPENAI_BASE_URL = "https://provider.invalid/v1"
+
+
 def responses_client(
     handler: Callable[[httpx2.Request], httpx2.Response],
     *,
@@ -103,7 +106,7 @@ def responses_client(
 ) -> AsyncOpenAI:
     return AsyncOpenAI(
         api_key=api_key,
-        base_url="https://provider.invalid/v1",
+        base_url=TEST_OPENAI_BASE_URL,
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
     )

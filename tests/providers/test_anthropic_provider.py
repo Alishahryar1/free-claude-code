@@ -10,6 +10,7 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.stream_delivery import current_stream_delivery
 from free_claude_code.providers.anthropic import AnthropicProvider
+from free_claude_code.providers.endpoint_types import HttpEndpoint
 from tests.provider_calls import provider_call
 from tests.providers.support import (
     immediate_admission,
@@ -17,6 +18,10 @@ from tests.providers.support import (
     without_empty_reasoning,
 )
 from tests.wire_payload import decode_object, object_array, object_payload
+
+ANTHROPIC_ENDPOINT = HttpEndpoint(
+    "https://api.anthropic.com/v1", {}, api_key="upstream-secret"
+)
 
 
 def provider(
@@ -26,7 +31,7 @@ def provider(
     max_attempts: int = 2,
 ) -> AnthropicProvider:
     return AnthropicProvider(
-        make_provider_config("upstream-secret", "https://api.anthropic.com/v1"),
+        make_provider_config(ANTHROPIC_ENDPOINT.api_key, ANTHROPIC_ENDPOINT.base_url),
         workspace_id="wrkspc_test",
         admission=immediate_admission(max_attempts=max_attempts),
         transport=httpx.MockTransport(handler),

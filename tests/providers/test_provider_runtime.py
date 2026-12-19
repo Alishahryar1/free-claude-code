@@ -841,7 +841,7 @@ async def test_local_provider_factory_resolves_catalog_static_credential(
     settings = _make_settings()
 
     config = build_provider_config(descriptor, settings)
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
+    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI") as sdk:
         provider = await create_provider(
             provider_id,
             settings,
@@ -850,7 +850,7 @@ async def test_local_provider_factory_resolves_catalog_static_credential(
 
     assert config.api_key == expected_api_key
     assert isinstance(provider, OpenAIChatProvider)
-    assert provider._api_key == expected_api_key
+    assert sdk.call_args.kwargs["api_key"] == expected_api_key
 
 
 def test_zai_coding_descriptor_uses_fixed_cloud_base_url() -> None:

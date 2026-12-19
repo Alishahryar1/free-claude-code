@@ -389,10 +389,11 @@ async def test_auth_refresh_uses_new_endpoint_mode_with_same_attempt_budget(
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-        adapter = messages_transport(client)
+        cache = HistoryModeCache()
+        adapter = messages_transport(client, history_cache=cache)
         for endpoint, mode in [("old", HistoryMode.NONE), ("new", HistoryMode.ALL)]:
             assert (
-                adapter._history_cache.update(
+                cache.update(
                     (
                         "test/messages",
                         f"https://{endpoint}.test/v1",
@@ -417,7 +418,7 @@ async def test_auth_refresh_uses_new_endpoint_mode_with_same_attempt_budget(
         else:
             await saved_reply(stream, "messages")
             assert (
-                adapter._history_cache.read(
+                cache.read(
                     ("test/messages", "https://new.test/v1", "messages", "route")
                 ).mode
                 is HistoryMode.ALL

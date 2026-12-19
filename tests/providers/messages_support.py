@@ -21,6 +21,7 @@ from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
 from free_claude_code.providers.endpoint_types import HttpEndpoint
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.provider_calls import provider_call
 from tests.providers.support import immediate_admission
 
@@ -117,9 +118,12 @@ def messages_transport(
     client: httpx.AsyncClient,
     admission: ProviderAdmission | None = None,
     capabilities: MessagesModelCapabilities = MessagesModelCapabilities(),
+    *,
+    history_cache: HistoryModeCache | None = None,
 ) -> AnthropicMessagesTransport:
     return AnthropicMessagesTransport(
         client=client,
+        history_cache=history_cache,
         admission=admission
         if admission is not None
         else immediate_admission(max_attempts=2),
