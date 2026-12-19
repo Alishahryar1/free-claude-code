@@ -27,6 +27,14 @@ def test_messages_request_parses_without_model_mapping_side_effects() -> None:
     assert request.stream is False
 
 
+@pytest.mark.parametrize("fields", [{}, {"tools": None}, {"tools": []}])
+def test_reading_listed_tools_preserves_wire_presence(fields: JsonObject) -> None:
+    body: JsonObject = {"model": "m", "messages": [], **fields}
+    request = MessagesRequest.model_validate(body)
+    assert list(request.listed_tools) == []
+    assert request.model_dump(exclude_unset=True) == body
+
+
 def test_messages_request_rejects_null_stream() -> None:
     with pytest.raises(ValidationError):
         MessagesRequest.model_validate(

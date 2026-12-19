@@ -84,7 +84,8 @@ def forced_server_tool_name(request: MessagesRequest) -> str | None:
         return None
     expected_type = _SERVER_TOOL_TYPES[name]
     if any(
-        tool.name == name and tool.type == expected_type for tool in request.tools or []
+        tool.name == name and tool.type == expected_type
+        for tool in request.listed_tools
     ):
         return name
     return None
@@ -99,7 +100,7 @@ def is_anthropic_server_tool_definition(tool: Tool) -> bool:
 def has_listed_anthropic_server_tools(request: MessagesRequest) -> bool:
     """True when tools include a typed Anthropic web server-tool definition."""
     return any(
-        is_anthropic_server_tool_definition(tool) for tool in request.tools or []
+        is_anthropic_server_tool_definition(tool) for tool in request.listed_tools
     )
 
 
@@ -117,7 +118,7 @@ def plan_automatic_web_search(
     ):
         return None
 
-    tools = request.tools or []
+    tools = request.listed_tools
     server_tools = [tool for tool in tools if is_anthropic_server_tool_definition(tool)]
     if len(server_tools) == 0:
         return None

@@ -71,7 +71,7 @@ def test_hosted_discovery_restores_definitions_and_replays_flat_names(
     wire_definition = deepcopy(
         next(
             tool
-            for tool in adapter.request.tools or []
+            for tool in adapter.request.listed_tools
             if tool.get("name") == "crm__lookup"
         )
     )

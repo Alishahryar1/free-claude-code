@@ -1,5 +1,6 @@
 """Pydantic models for the Anthropic Messages protocol."""
 
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -141,6 +142,11 @@ class MessagesRequest(BaseModel):
     # Only native Anthropic passthrough can carry Claude Code's server review.
     safeguards: list[JsonObject] | None = Field(default=None, exclude=True)
     betas: list[str] | None = Field(default=None, exclude=True)
+
+    @property
+    def listed_tools(self) -> Sequence[Tool]:
+        """Read the tool list without changing omission or null on the wire."""
+        return self.tools if self.tools is not None else ()
 
     @field_validator("max_tokens", mode="before")
     @classmethod

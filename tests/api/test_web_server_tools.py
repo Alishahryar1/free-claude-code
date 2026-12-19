@@ -794,7 +794,7 @@ async def test_automatic_web_search_uses_distinct_name_from_client_tool(
     request = automatic_search_request(stream=False)
     request.tools = [
         Tool(name=HIDDEN_WEB_SEARCH_NAME, input_schema={"type": "object"}),
-        *(request.tools or []),
+        *request.listed_tools,
     ]
     request.tool_choice = None
     response = await automatic_search_service(provider).create(request)

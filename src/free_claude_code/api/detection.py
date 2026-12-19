@@ -17,7 +17,7 @@ def detect_safety_classifier_stop_sequence(
     request_data: MessagesRequest,
 ) -> str | None:
     """Return the stop hint owned by a known Claude auto-mode classifier."""
-    if request_data.tools is not None and len(request_data.tools) > 0:
+    if len(request_data.listed_tools) > 0:
         return None
 
     messages_text = "\n".join(

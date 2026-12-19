@@ -284,7 +284,7 @@ class GitHubCopilotProvider(BaseProvider):
                                     resolved_call,
                                     endpoint_context=lease,
                                     can_disable_reasoning="none"
-                                    in (lease.model.supported_efforts or ()),
+                                    in lease.model.advertised_efforts,
                                 )
                             else:
                                 selected = self._chat(lease.model).stream_messages(

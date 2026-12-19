@@ -257,7 +257,7 @@ class ProviderExecutor:
             request_snapshot=lambda: {
                 "model": routed.request.model,
                 "input_item_count": input_item_count,
-                "tool_count": len(routed.request.tools or ()),
+                "tool_count": len(routed.request.listed_tools),
             },
             ingress_count_name="input_item_count",
             ingress_count=input_item_count,

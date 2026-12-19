@@ -188,7 +188,7 @@ class WebToolService:
                 request_id=request_id,
             )
         completed = {call for packet in packets for call in packet.completed_calls}
-        names = {tool.name for tool in plan.request.tools or ()}
+        names = {tool.name for tool in plan.request.listed_tools}
         searches: dict[int, str] = {}
         client_calls: dict[int, CompletedCall] = {}
         seen_ids: set[str] = set()

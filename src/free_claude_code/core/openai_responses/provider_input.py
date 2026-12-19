@@ -89,7 +89,7 @@ def build_responses_provider_request(
         body["top_p"] = request.top_p
     if request.metadata is not None:
         body["metadata"] = request.metadata
-    if request.tools is not None and len(request.tools) > 0:
+    if len(request.listed_tools) > 0:
         body["tools"] = [
             {
                 "type": "function",
@@ -100,7 +100,7 @@ def build_responses_provider_request(
                 ),
                 "strict": False,
             }
-            for tool in request.tools
+            for tool in request.listed_tools
         ]
     tool_choice = resolve_anthropic_tool_choice(request.tools, request.tool_choice)
     if tool_choice is not None:
@@ -121,7 +121,7 @@ def _validate_supported_request(request: MessagesRequest) -> None:
     provider_tool_types = sorted(
         {
             tool.type
-            for tool in request.tools or ()
+            for tool in request.listed_tools
             if tool.type is not None
             and (tool.type != "custom" or tool.input_schema is None)
         }
@@ -131,7 +131,7 @@ def _validate_supported_request(request: MessagesRequest) -> None:
             "OpenAI Responses cannot represent provider-managed tool types: "
             f"{provider_tool_types}."
         )
-    for tool in request.tools or ():
+    for tool in request.listed_tools:
         if tool.type == "custom" and (
             len(constraints := unrepresentable_client_tool_constraints(tool)) > 0
         ):

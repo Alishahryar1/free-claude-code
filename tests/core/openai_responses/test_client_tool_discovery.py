@@ -449,7 +449,7 @@ def test_interrupted_discovery_is_excluded_before_tool_activation(
             ResponsesToolPolicy(client_tool_search=True, flatten_namespaces=True),
         ).request
         assert prepared.input == [user, retry]
-        assert [tool["name"] for tool in prepared.tools or []] == ["fcc_tool_search"]
+        assert [tool["name"] for tool in prepared.listed_tools] == ["fcc_tool_search"]
     else:
         body = build_responses_chat_request(
             request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
@@ -511,7 +511,7 @@ def test_interrupted_discovery_keeps_completed_occurrences_of_reused_id(
             for item in items
             if item.get("type") == "function_call_output"
         ]
-        names = [tool["name"] for tool in prepared.tools or []]
+        names = [tool["name"] for tool in prepared.listed_tools]
     else:
         body = build_responses_chat_request(
             request, reasoning_replay=ReasoningReplayMode.REASONING_CONTENT
@@ -800,7 +800,7 @@ def test_interrupted_discovery_snapshot_can_be_followed_by_completed_call() -> N
         object_array(load_json_value(string_payload(items[2]["output"])))[0]["name"]
         == "agents__spawn_agent"
     )
-    assert "agents__spawn_agent" in [tool["name"] for tool in prepared.tools or []]
+    assert "agents__spawn_agent" in [tool["name"] for tool in prepared.listed_tools]
 
 
 def test_search_lowering_does_not_shadow_a_real_function() -> None:
@@ -814,7 +814,7 @@ def test_search_lowering_does_not_shadow_a_real_function() -> None:
             },
         ]
     )
-    assert len({tool["name"] for tool in (adapter.request.tools or [])}) == 2
+    assert len({tool["name"] for tool in (adapter.request.listed_tools)}) == 2
     result = adapter.restore_item(
         {
             "type": "function_call",
@@ -902,7 +902,7 @@ def test_latest_discovery_and_explicit_definitions_have_stable_precedence() -> N
     adapter = ResponsesToolAdapter(
         request, ResponsesToolPolicy(client_tool_search=True)
     )
-    definitions = adapter.request.tools or []
+    definitions = adapter.request.listed_tools
     assert len(definitions) == 2
     assert (
         next(t for t in definitions if t.get("name") == "lookup")["description"]
@@ -962,7 +962,7 @@ def test_native_custom_namespace_is_removed_from_provider_definition() -> None:
             }
         ]
     )
-    tool = (adapter.request.tools or [])[0]
+    tool = adapter.request.listed_tools[0]
     assert tool["name"] == "editor__edit"
     assert "namespace" not in tool
 
@@ -1235,7 +1235,7 @@ def test_discovery_optional_status_preserves_valid_tools(
             request,
             ResponsesToolPolicy(client_tool_search=True, flatten_namespaces=True),
         )
-        definitions = adapter.request.tools or []
+        definitions = adapter.request.listed_tools
         names = [tool.get("name") for tool in definitions]
         items = object_array(adapter.request.input)
         payload = load_json_value(string_payload(items[-1]["output"]))
@@ -1298,7 +1298,7 @@ def test_discovery_execution_is_inferred_from_the_matching_record(
         assert items[-1]["type"] == "function_call_output"
         assert items[-2]["call_id"] == items[-1]["call_id"] == "search"
         assert "agents__spawn_agent" in [
-            tool.get("name") for tool in prepared.tools or []
+            tool.get("name") for tool in prepared.listed_tools
         ]
         assert "spawn_agent" in string_payload(items[-1]["output"])
     else:
@@ -1343,7 +1343,7 @@ def test_discovery_call_id_does_not_imply_client_execution(execution: str) -> No
         "tool_search_output",
     ]
     assert "agents__spawn_agent" not in [
-        tool.get("name") for tool in prepared.tools or []
+        tool.get("name") for tool in prepared.listed_tools
     ]
 
 
@@ -1496,7 +1496,7 @@ def test_search_name_reserves_ordinary_calls_from_history() -> None:
             flatten_namespaces=True,
         ),
     )
-    helper = (adapter.request.tools or [])[0]
+    helper = adapter.request.listed_tools[0]
     replay = object_array(adapter.request.input)[0]
     assert helper["name"] != replay["name"]
     restored = object_payload(adapter.restore_item({**replay, "status": "completed"}))
@@ -1531,7 +1531,7 @@ def test_nested_function_definition_and_choice_use_one_provider_name(
         prepared = ResponsesToolAdapter(
             request, ResponsesToolPolicy(flatten_namespaces=True)
         ).request
-        definition = (prepared.tools or [])[0]
+        definition = prepared.listed_tools[0]
         assert "function" not in definition
         assert definition["name"] == "group__lookup"
         assert prepared.tool_choice == {"type": "function", "name": "group__lookup"}
@@ -1599,7 +1599,7 @@ def test_discovery_preserves_outer_namespace_in_nested_tools(
                 flatten_namespaces=True,
             ),
         ).request
-        assert {tool["name"] for tool in prepared.tools or []} == {
+        assert {tool["name"] for tool in prepared.listed_tools} == {
             "fcc_tool_search",
             "agents__run",
         }

@@ -397,8 +397,7 @@ def _model(model: Model) -> CopilotModel:
             supported_efforts=efforts,
             supports_vision=vision,
         ),
-        efforts,
-        model.default_reasoning_effort,
+        default_effort=model.default_reasoning_effort,
     )
 
 

@@ -98,8 +98,8 @@ class ResponsesToolAdapter:
         if policy == ResponsesToolPolicy():
             return
         client_search = policy.client_tool_search and (
-            self._search_history.client_items
-            or any(is_client_search(tool) for tool in request.tools or [])
+            len(self._search_history.client_items) > 0
+            or any(is_client_search(tool) for tool in request.listed_tools)
         )
         if client_search:
             self.request.tools = active_client_tools(

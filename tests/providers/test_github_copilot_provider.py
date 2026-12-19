@@ -171,10 +171,9 @@ class Runtime(FakeRuntime):
                     max_output_tokens=4096,
                     adaptive_thinking="optional",
                     supports_output_effort=True,
-                    supported_efforts=("low", "high"),
+                    supported_efforts=("none", "low", "high"),
                 ),
-                ("none", "low", "high"),
-                "low",
+                default_effort="low",
             ),
         )
 
@@ -345,7 +344,7 @@ async def test_classifier_uses_current_lease_controls_and_clears_raw_hints(
     harness.runtime.available = (
         replace(
             current,
-            supported_efforts=efforts,
+            messages=replace(current.messages, supported_efforts=efforts),
             info=replace(
                 current.info,
                 reasoning_capability=ReasoningCapability.OPTIONAL
@@ -623,10 +622,11 @@ async def test_unrepresentable_controls_reject_before_inference(
     tmp_path: Path, egress: CopilotEgress, policy: ReasoningPolicy
 ) -> None:
     harness = Harness(tmp_path, egress)
+    current = harness.runtime.available[0]
     harness.runtime.available = (
         replace(
-            harness.runtime.available[0],
-            supported_efforts=("low",),
+            current,
+            messages=replace(current.messages, supported_efforts=("low",)),
             default_effort=None,
         ),
     )
