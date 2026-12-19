@@ -2,10 +2,10 @@
 
 import json
 from collections.abc import Callable, Sequence
-from typing import Any
 
 from loguru import logger
 
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.token_estimation import (
     estimate_image_tokens,
     estimate_text_tokens,
@@ -15,8 +15,8 @@ from .content import get_block_attr, get_block_type
 from .models import Message, NativeTokenCountMessage, SystemContent, Tool
 
 type CountMessages = Sequence[Message | NativeTokenCountMessage]
-type CountSystem = str | Sequence[SystemContent | dict[str, Any]] | None
-type CountTools = Sequence[Tool | dict[str, Any]] | None
+type CountSystem = str | Sequence[SystemContent | JsonObject] | None
+type CountTools = Sequence[Tool | JsonObject] | None
 type TokenCounter = Callable[[CountMessages, CountSystem, CountTools], int]
 
 

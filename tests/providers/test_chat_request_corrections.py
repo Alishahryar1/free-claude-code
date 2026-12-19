@@ -22,8 +22,8 @@ from free_claude_code.core.stream_delivery import (
 )
 from free_claude_code.providers.groq import GroqProvider
 from tests.provider_calls import provider_call
+from tests.providers.responses_support import responses_client
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_openai_responses_transport import _client
 from tests.wire_payload import decode_object, int_payload
 
 MODEL = "opaque-model-a"
@@ -96,7 +96,7 @@ def _groq(reply: Reply, bodies: list[JsonObject]) -> GroqProvider:
 
     with patch(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-        return_value=_client(handle),
+        return_value=responses_client(handle),
     ):
         return GroqProvider(
             make_provider_config(api_key="key", base_url=GROQ_DEFAULT_BASE),

@@ -206,7 +206,9 @@ def test_failed_smoke_start_cleans_private_state(
 class WindowsPermissionError(PermissionError):
     """Model Windows sharing errors even when these tests run on Unix."""
 
-    winerror: int
+    def __init__(self, message: str, winerror: int) -> None:
+        super().__init__(message)
+        self.winerror = winerror
 
 
 def test_smoke_cleanup_waits_for_windows_handle_release(
@@ -220,9 +222,7 @@ def test_smoke_cleanup_waits_for_windows_handle_release(
     def sharing_violation_once(directory: TemporaryDirectory[str]) -> None:
         attempts.append(directory.name)
         if len(attempts) == 1:
-            error = WindowsPermissionError("file is still held by terminating child")
-            error.winerror = 32
-            raise error
+            raise WindowsPermissionError("file is still held by terminating child", 32)
         cleanup(directory)
 
     monkeypatch.setattr(
@@ -246,9 +246,7 @@ def test_smoke_cleanup_does_not_hide_permanent_failures(
 
     def fail(directory: TemporaryDirectory[str]) -> Never:
         retained.append(directory)
-        error = WindowsPermissionError("cleanup failed")
-        error.winerror = winerror
-        raise error
+        raise WindowsPermissionError("cleanup failed", winerror)
 
     clock = iter([0.0, 6.0])
     monkeypatch.setattr(server_runtime.TemporaryDirectory, "cleanup", fail)

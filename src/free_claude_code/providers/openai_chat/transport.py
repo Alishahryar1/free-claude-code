@@ -894,7 +894,7 @@ class _ChatAttempt(TransportAttempt):
         return self._presenter.output.failure_payload(failure)
 
     @override
-    def completed_fields(self) -> dict[str, Any]:
+    def completed_fields(self) -> JsonObject:
         completion = self._presenter.completion
         return {
             "finish_reason": completion.finish_reason,

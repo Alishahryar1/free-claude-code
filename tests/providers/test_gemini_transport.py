@@ -32,6 +32,7 @@ from free_claude_code.providers.openai_responses.transport import (
 )
 from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.provider_calls import provider_call
+from tests.providers.responses_support import responses_sse, responses_transport
 from tests.providers.support import immediate_admission
 from tests.providers.test_anthropic_messages_transport import (
     Endpoint,
@@ -48,12 +49,6 @@ from tests.providers.test_anthropic_messages_transport import (
 from tests.providers.test_history_transports import _events_for, _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.providers.test_openai_chat_transport import _transport
-from tests.providers.test_openai_responses_transport import (
-    _sse as responses_sse,
-)
-from tests.providers.test_openai_responses_transport import (
-    _transport as responses_transport,
-)
 from tests.wire_payload import (
     array_payload,
     decode_object,

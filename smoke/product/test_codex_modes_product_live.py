@@ -21,10 +21,10 @@ import pytest
 from free_claude_code.config.api_keys import first_api_key
 from free_claude_code.config.env_migrations import (
     atomic_write_managed_config,
-    settings_env_keys,
 )
 from free_claude_code.config.paths import FCC_DATABASE_FILENAME
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
+from free_claude_code.config.settings import settings_env_keys
 from free_claude_code.core.json_types import JsonObject
 from smoke.lib.child_process import run_captured_text
 from smoke.lib.config import SmokeConfig

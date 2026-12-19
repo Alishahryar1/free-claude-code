@@ -26,7 +26,6 @@ from free_claude_code.application.web_tools.ports import (
     WebFetchEgressViolation,
 )
 from free_claude_code.application.web_tools.request import (
-    HIDDEN_WEB_SEARCH_NAME,
     forced_server_tool_name,
     plan_automatic_web_search,
     unsupported_server_tool_error,
@@ -46,6 +45,7 @@ from free_claude_code.core.anthropic.native import (
     NativeMessagesOptions,
     build_native_messages_request,
 )
+from free_claude_code.core.anthropic.server_tool_types import HIDDEN_WEB_SEARCH_NAME
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.sse_aggregation import (
     aggregate_anthropic_sse_to_message,

@@ -20,6 +20,7 @@ from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
 from tests.provider_calls import provider_call
+from tests.providers.responses_support import completed_response
 from tests.providers.test_anthropic_messages_transport import Endpoint, _events
 from tests.providers.test_history_transports import _events_for, _harness, _native
 from tests.providers.test_native_tool_arguments import tool_events
@@ -236,7 +237,6 @@ async def test_chat_round_trip_keeps_multiple_summary_parts() -> None:
 
 @pytest.mark.asyncio
 async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> None:
-    from tests.providers.test_openai_responses_transport import _completed_response
 
     item = {
         "type": "message",
@@ -245,7 +245,7 @@ async def test_chat_refusal_round_trip_preserves_responses_refusal_part() -> Non
         "status": "completed",
         "content": [{"type": "refusal", "refusal": "I cannot help with that."}],
     }
-    completed = _completed_response(model="m")
+    completed = completed_response(model="m")
     completed["output"] = [item]
     events: list[dict[str, Any]] = [
         {

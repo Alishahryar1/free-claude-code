@@ -19,17 +19,17 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.openai_api.provider import OpenAIAPIProvider
 from tests.api.test_hidden_stream_retries import delivered
 from tests.provider_calls import provider_call
+from tests.providers.responses_support import (
+    collect_native,
+    responses_client,
+    responses_transport,
+)
 from tests.providers.support import without_empty_reasoning
 from tests.providers.test_openai_api_provider import (
     _collect,
     _complete_stream,
     _provider,
     _sse,
-)
-from tests.providers.test_openai_responses_transport import (
-    _client,
-    _collect_native,
-    _transport,
 )
 from tests.stream_contracts import text_content
 from tests.wire_payload import array_payload, decode_object
@@ -511,11 +511,11 @@ async def test_shared_transport_does_not_apply_openai_api_sampling_correction() 
         bodies.append(decode_object(request.content))
         return _failure(_rejection("temperature"))
 
-    client = _client(handler)
+    client = responses_client(handler)
     try:
         with pytest.raises(ExecutionFailure):
-            await _collect_native(
-                _transport(client, max_attempts=3), _request("responses")
+            await collect_native(
+                responses_transport(client, max_attempts=3), _request("responses")
             )
     finally:
         await client.close()

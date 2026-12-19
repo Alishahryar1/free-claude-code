@@ -15,7 +15,7 @@ from free_claude_code.core.stream_output import StreamOutput
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_midstream_model_fallback import delivered_candidates
 from tests.api.test_response_streams import _json_error
-from tests.core.openai_responses.test_client_tool_discovery import SEARCH
+from tests.core.openai_responses.discovery_tools import SEARCH
 from tests.providers.test_history_transports import _harness
 from tests.wire_payload import array_payload, object_payload, string_payload
 

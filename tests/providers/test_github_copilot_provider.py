@@ -54,6 +54,7 @@ from free_claude_code.providers.openai_responses.transport import (
 )
 from tests.provider_calls import provider_call
 from tests.providers.copilot_support import FakeRuntime, FakeSession
+from tests.providers.responses_support import completed_event, responses_sse, text_delta
 from tests.providers.support import (
     continuation_seed,
     immediate_admission,
@@ -61,13 +62,6 @@ from tests.providers.support import (
 )
 from tests.providers.test_anthropic_messages_transport import _events as messages_events
 from tests.providers.test_anthropic_messages_transport import _sse as messages_sse
-from tests.providers.test_openai_responses_transport import (
-    _completed_event,
-    _text_delta,
-)
-from tests.providers.test_openai_responses_transport import (
-    _sse as responses_sse,
-)
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
 from tests.wire_payload import (
     array_payload,
@@ -225,7 +219,7 @@ class Harness:
         self.block_read = False
         self.messages_content = messages_sse(*messages_events("ok"))
         self.responses_content = responses_sse(
-            _text_delta("ok"), _completed_event()
+            text_delta("ok"), completed_event()
         ).encode()
         self.chat_content = (
             "data: "

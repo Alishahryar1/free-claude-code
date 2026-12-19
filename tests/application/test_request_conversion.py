@@ -19,11 +19,11 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
     OpenAIChatRequestPolicy,
 )
+from free_claude_code.providers.openai_codex.provider import OpenAICodexProvider
 from tests.application.test_execution import _routed_request, _routed_responses_request
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.providers.test_openai_chat_transport import _success
 from tests.providers.test_openai_codex_provider import (
-    OpenAICodexProvider,
     _complete_stream,
     _config,
     _FakeAuth,

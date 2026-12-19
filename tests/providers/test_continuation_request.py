@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
+from free_claude_code.core.continuation_request import ContinuationRequest
 from free_claude_code.core.history_replay import (
     HistoryMode,
     ReplayOrigin,
@@ -16,7 +17,6 @@ from free_claude_code.core.history_replay import (
 )
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.continuation import ContinuationRequest
 from tests.providers.support import assistant_history_text, continuation_seed
 from tests.wire_payload import array_payload, object_array, object_payload
 

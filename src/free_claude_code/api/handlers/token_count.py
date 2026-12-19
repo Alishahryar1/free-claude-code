@@ -10,7 +10,6 @@ from free_claude_code.api.request_errors import (
 )
 from free_claude_code.api.request_ids import new_request_id
 from free_claude_code.application.errors import ApplicationError
-from free_claude_code.application.execution import TokenCounter
 from free_claude_code.application.routing import ModelRouter, ResolvedModelRoute
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
@@ -20,6 +19,7 @@ from free_claude_code.core.anthropic import (
     anthropic_request_snapshot,
     get_token_count,
 )
+from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.diagnostics import safe_exception_message
 from free_claude_code.core.trace import trace_event
 

@@ -22,7 +22,7 @@ from free_claude_code.api.response_streams import (
     trace_terminal_execution_error,
 )
 from free_claude_code.application.errors import ApplicationError, InvalidRequestError
-from free_claude_code.application.execution import ProviderExecutor, TokenCounter
+from free_claude_code.application.execution import ProviderExecutor
 from free_claude_code.application.ports import ModelInfoLookup, ProviderResolver
 from free_claude_code.application.response_collection import (
     collect_response,
@@ -45,6 +45,7 @@ from free_claude_code.core.anthropic import (
     anthropic_status_for_error_type,
     get_token_count,
 )
+from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.diagnostics import safe_exception_message
 from free_claude_code.core.failures import ExecutionFailure, find_execution_failure
 from free_claude_code.core.reasoning import ReasoningControl, ReasoningPolicy

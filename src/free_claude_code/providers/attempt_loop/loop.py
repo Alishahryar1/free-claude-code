@@ -12,7 +12,6 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
 
 from loguru import logger
 
@@ -95,8 +94,8 @@ class AttemptPlan:
     # The credential owner a rejected attempt may refresh, once per request.
     refreshable: RequestEndpoint | None = None
     # Trace fields and payload, read from the body before any attempt prepares it.
-    sent_fields: Callable[[JsonObject], Mapping[str, Any]] | None = None
-    sent_payload: Callable[[JsonObject], Mapping[str, Any]] | None = None
+    sent_fields: Callable[[JsonObject], Mapping[str, object]] | None = None
+    sent_payload: Callable[[JsonObject], Mapping[str, object]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -427,7 +426,7 @@ class _Shell:
             provider_failure_override=reporting.failure_override,
             upstream_evidence=reporting.upstream_evidence,
         )
-        fields: dict[str, Any] = {
+        fields: JsonObject = {
             "exc_type": type(reported).__name__,
             "failure_kind": finalized.kind.value,
             "status_code": finalized.status_code,
@@ -447,7 +446,7 @@ class _Shell:
             responses_failure_payload=attempt.failure_payload(raw_error, finalized),
         )
 
-    def trace(self, event: str, fields: Mapping[str, Any]) -> None:
+    def trace(self, event: str, fields: Mapping[str, object]) -> None:
         plan = self._plan
         trace_event(
             stage="provider",

@@ -21,11 +21,8 @@ from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.github_copilot.types import CopilotEgress
 from tests.provider_calls import provider_call
-from tests.providers.test_github_copilot_provider import Harness, responses_sse
-from tests.providers.test_openai_responses_transport import (
-    _completed_event,
-    _text_delta,
-)
+from tests.providers.responses_support import completed_event, responses_sse, text_delta
+from tests.providers.test_github_copilot_provider import Harness
 from tests.public_stream import delivered
 from tests.stream_contracts import assert_anthropic_stream_contract
 from tests.wire_payload import (
@@ -216,7 +213,7 @@ async def test_captured_copilot_tool_identity_survives_stream_and_result_continu
                 }
             )
         harness.responses_content = responses_sse(
-            _text_delta("FCC_TOOL_OK"), _completed_event()
+            text_delta("FCC_TOOL_OK"), completed_event()
         ).encode()
         await _run(harness, followup)
         body = decode_object(harness.seen[-1].content)
@@ -438,7 +435,7 @@ async def test_copilot_interleaved_tools_use_output_positions_and_preserve_final
             }
         )
         harness.responses_content = responses_sse(
-            _text_delta("done"), _completed_event()
+            text_delta("done"), completed_event()
         ).encode()
         await _run(harness, followup)
         body = decode_object(harness.seen[-1].content)

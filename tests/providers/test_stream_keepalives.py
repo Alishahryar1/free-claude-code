@@ -39,11 +39,8 @@ from free_claude_code.providers.openai_chat import (
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
+from tests.providers.responses_support import completed_event, text_delta
 from tests.providers.test_anthropic_messages_transport import Endpoint, _events, _sse
-from tests.providers.test_openai_responses_transport import (
-    _completed_event,
-    _text_delta,
-)
 from tests.providers.test_sdk_stream_lifecycle import _chat_chunk
 
 EGRESSES = ("chat", "responses", "messages", "native_messages", "gemini")
@@ -295,7 +292,7 @@ def successful_frames(egress: str):
     if egress == "responses":
         return [
             b"data: " + json.dumps(event).encode() + b"\n\n"
-            for event in (_text_delta("hello"), _completed_event())
+            for event in (text_delta("hello"), completed_event())
         ]
     if egress in {"messages", "native_messages"}:
         return [_sse(event) for event in _events()]

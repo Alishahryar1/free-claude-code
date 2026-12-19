@@ -38,12 +38,8 @@ from free_claude_code.providers.recovery_errors import RetryableProviderProtocol
 from tests.api.test_response_streams import _json_error, _serve
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
+from tests.providers.responses_support import completed_event, responses_sse, text_delta
 from tests.providers.support import make_provider_config, profiled_provider
-from tests.providers.test_openai_responses_transport import (
-    _completed_event,
-    _sse,
-    _text_delta,
-)
 
 
 @pytest.mark.asyncio
@@ -141,7 +137,7 @@ class ResponseBody(httpx2.AsyncByteStream):
 
 
 def _chat_chunk(text: bool | int | str, *, finish_reason: str | None = None):
-    return _sse(
+    return responses_sse(
         {
             "id": "chat_test",
             "object": "chat.completion.chunk",
@@ -156,7 +152,9 @@ def _chat_chunk(text: bool | int | str, *, finish_reason: str | None = None):
 
 def _chunks(kind: str, text: str):
     if kind == "responses":
-        return _sse(_text_delta(text)).encode(), _sse(_completed_event()).encode()
+        return responses_sse(text_delta(text)).encode(), responses_sse(
+            completed_event()
+        ).encode()
     return _chat_chunk(text), _chat_chunk(
         "", finish_reason="stop"
     ) + b"data: [DONE]\n\n"

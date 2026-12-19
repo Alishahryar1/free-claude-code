@@ -36,6 +36,7 @@ from free_claude_code.providers.openai_chat.stream_output import (
 from free_claude_code.providers.openai_responses.presentation import (
     NativeResponsesPresenter,
 )
+from tests.core.openai_responses.discovery_tools import AGENTS, SEARCH
 from tests.providers.test_opencode import _responses_event_stream
 from tests.wire_payload import (
     array_payload,
@@ -44,34 +45,6 @@ from tests.wire_payload import (
     object_payload,
     string_payload,
 )
-
-SEARCH: JsonObject = {
-    "type": "tool_search",
-    "execution": "client",
-    "description": "Find callable tools.",
-    "parameters": {
-        "type": "object",
-        "properties": {"query": {"type": "string"}},
-        "required": ["query"],
-        "additionalProperties": False,
-    },
-}
-AGENTS: JsonObject = {
-    "type": "namespace",
-    "name": "agents",
-    "tools": [
-        {
-            "type": "function",
-            "name": "spawn_agent",
-            "defer_loading": True,
-            "parameters": {
-                "type": "object",
-                "properties": {"message": {"type": "string"}},
-                "required": ["message"],
-            },
-        }
-    ],
-}
 
 
 def test_chat_exposes_client_search_as_a_callable_function() -> None:

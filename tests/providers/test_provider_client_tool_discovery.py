@@ -15,7 +15,7 @@ from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from free_claude_code.providers.runtime.runtime import create_provider
-from tests.core.openai_responses.test_client_tool_discovery import AGENTS, SEARCH
+from tests.core.openai_responses.discovery_tools import AGENTS, SEARCH
 from tests.provider_calls import provider_call
 from tests.providers.test_opencode import (
     _catalog_payload,

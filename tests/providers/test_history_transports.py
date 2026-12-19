@@ -59,6 +59,11 @@ from tests.application.test_execution import (
     _target,
 )
 from tests.provider_calls import provider_call
+from tests.providers.responses_support import (
+    completed_response,
+    responses_client,
+    responses_transport,
+)
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
@@ -67,10 +72,6 @@ from tests.providers.support import (
 from tests.providers.test_anthropic_messages_transport import Endpoint, _events
 from tests.providers.test_anthropic_messages_transport import (
     _transport as messages_transport,
-)
-from tests.providers.test_openai_responses_transport import _client, _completed_response
-from tests.providers.test_openai_responses_transport import (
-    _transport as responses_transport,
 )
 from tests.wire_payload import (
     array_payload,
@@ -123,7 +124,7 @@ def _events_for(protocol: str) -> list[JsonObject]:
             *events[-2:],
         ]
     if protocol == "responses":
-        completed = _completed_response(model="actual-returned")
+        completed = completed_response(model="actual-returned")
         completed["output"] = [native]
         return [
             {
@@ -326,7 +327,7 @@ async def _harness(
         messages_endpoint = Endpoint()
         messages_endpoint.token = key
     else:
-        client = _client(reply_openai, api_key=key)
+        client = responses_client(reply_openai, api_key=key)
         if protocol == "responses":
             provider = responses_transport(
                 client, max_attempts=max_attempts, admission=admission
@@ -518,7 +519,7 @@ async def test_responses_messages_roundtrip_preserves_bound_reasoning(
         }
         for i in range(2)
     ]
-    completed = _completed_response(model="requested")
+    completed = completed_response(model="requested")
     completed["output"] = native
     events: list[JsonObject] = [
         {"type": "response.created", "response": {**completed, "output": []}},
@@ -901,7 +902,7 @@ async def test_successful_fallback_preserves_raw_state_and_gets_unmodified_input
 
     with patch(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-        return_value=_client(reply),
+        return_value=responses_client(reply),
     ):
         provider = OpenRouterProvider(
             make_provider_config(

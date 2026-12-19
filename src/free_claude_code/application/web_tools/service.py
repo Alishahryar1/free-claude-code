@@ -10,7 +10,7 @@ from urllib.parse import urlparse, urlsplit
 from loguru import logger
 
 from free_claude_code.application.errors import InvalidRequestError
-from free_claude_code.application.execution import ProviderExecutor, TokenCounter
+from free_claude_code.application.execution import ProviderExecutor
 from free_claude_code.application.response_collection import collect_response_packets
 from free_claude_code.application.routing import RoutedMessagesRequest
 from free_claude_code.config.settings import Settings
@@ -33,6 +33,7 @@ from free_claude_code.core.anthropic.server_tool_sse import (
 from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
+from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.gemini.web_search_replay import signed_gemini_turn
 from free_claude_code.core.json_types import (

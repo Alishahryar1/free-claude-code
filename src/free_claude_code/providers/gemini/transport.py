@@ -12,7 +12,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
-from free_claude_code.core.history_replay import HistoryReplayError
+from free_claude_code.core.history_replay import HistoryReplayError, ReplayOrigin
 from free_claude_code.core.json_types import JsonObject, normalize_empty_array_field
 from free_claude_code.core.stream_output import StreamOutput, completed_output
 from free_claude_code.providers.admission import ProviderAdmission
@@ -26,7 +26,7 @@ from free_claude_code.providers.attempt_loop import (
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.history_negotiation import HistoryModeCache
-from free_claude_code.providers.history_replay import ReplayOrigin, replay_origin
+from free_claude_code.providers.history_replay import replay_origin
 from free_claude_code.providers.http import ProviderAttemptScope, maybe_await_aclose
 from free_claude_code.providers.openai_chat import (
     ChatStreamOutput,
