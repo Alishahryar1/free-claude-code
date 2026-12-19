@@ -28,6 +28,7 @@ from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.deepseek import DeepSeekProvider
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
 from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_OFF,
@@ -91,9 +92,7 @@ def test_init(deepseek_config: ProviderConfig) -> None:
     )
 
 
-def test_responses_request_uses_deepseek_chat_policy(
-    deepseek_provider: DeepSeekProvider,
-) -> None:
+def test_responses_request_uses_deepseek_chat_policy() -> None:
     request = OpenAIResponsesRequest.model_validate(
         {
             "model": "deepseek-chat",
@@ -125,7 +124,7 @@ def test_responses_request_uses_deepseek_chat_policy(
         }
     )
 
-    translated = deepseek_provider._chat._build_responses_request_body(
+    translated = DeepSeekChatBehavior().build_responses_body(
         request, reasoning=REASONING_ON
     )
 
@@ -134,9 +133,7 @@ def test_responses_request_uses_deepseek_chat_policy(
     assert translated.body["extra_body"] == {"thinking": {"type": "enabled"}}
 
 
-def test_responses_tool_history_keeps_deepseek_replayable_reasoning(
-    deepseek_provider: DeepSeekProvider,
-) -> None:
+def test_responses_tool_history_keeps_deepseek_replayable_reasoning() -> None:
     request = OpenAIResponsesRequest.model_validate(
         {
             "model": "deepseek-chat",
@@ -160,7 +157,7 @@ def test_responses_tool_history_keeps_deepseek_replayable_reasoning(
         }
     )
 
-    translated = deepseek_provider._chat._build_responses_request_body(
+    translated = DeepSeekChatBehavior().build_responses_body(
         request, reasoning=REASONING_ON
     )
 
@@ -271,15 +268,13 @@ def test_responses_tool_history_keeps_deepseek_replayable_reasoning(
     ],
 )
 def test_maps_only_complete_consistent_cache_usage(
-    deepseek_provider: DeepSeekProvider,
     usage: JsonObject,
     anthropic_expected: JsonObject,
     responses_cached: int | None,
 ) -> None:
-    assert (
-        deepseek_provider._behavior.anthropic_usage_fields(usage) == anthropic_expected
-    )
-    assert deepseek_provider._behavior.cached_input_tokens(usage) == responses_cached
+    behavior = DeepSeekChatBehavior()
+    assert behavior.anthropic_usage_fields(usage) == anthropic_expected
+    assert behavior.cached_input_tokens(usage) == responses_cached
 
 
 def test_build_request_body_openai_chat_shape(

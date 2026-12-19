@@ -21,6 +21,7 @@ from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import (
     OPENAI_CHAT_PROFILES,
+    OpenAIChatBehavior,
     OpenAIChatProvider,
 )
 from tests.provider_calls import provider_call
@@ -335,9 +336,13 @@ def test_image_and_named_effort_translation(
                 }
             ],
         )
-        body = xkiro_provider._chat._build_responses_request_body(
-            request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.XHIGH)
-        ).body
+        body = (
+            OpenAIChatBehavior(xkiro_provider.profile)
+            .build_responses_body(
+                request, reasoning=ReasoningPolicy.on(effort=ReasoningEffort.XHIGH)
+            )
+            .body
+        )
     assert body["reasoning_effort"] == "xhigh"
     assert body["model"] == _MODEL
     messages = body["messages"]

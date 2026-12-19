@@ -53,6 +53,9 @@ def _deepseek_cache_partition(
 class DeepSeekChatBehavior(OpenAIChatBehavior):
     """DeepSeek Chat adaptation without HTTP ownership."""
 
+    def __init__(self, profile: OpenAIChatProfile = _PROFILE) -> None:
+        super().__init__(profile)
+
     @property
     @override
     def reasoning_off_fields(self) -> tuple[tuple[str, ...], ...]:
@@ -118,7 +121,7 @@ class DeepSeekProvider(OpenAIChatProvider):
     ):
         super().__init__(
             config,
-            behavior=DeepSeekChatBehavior(_PROFILE),
+            behavior=DeepSeekChatBehavior(),
             admission=admission,
             history_cache=history_cache,
         )

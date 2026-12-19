@@ -43,13 +43,9 @@ from free_claude_code.core.json_types import (
 )
 from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
-    ResponsesChatRequest,
-    ResponsesConversionError,
-    build_responses_chat_request,
 )
 from free_claude_code.core.openai_tool_names import (
     OpenAIToolNameCodec,
-    encode_openai_chat_tool_names,
 )
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
@@ -275,20 +271,9 @@ class OpenAIChatTransport:
         *,
         reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
         model_info: ProviderModelInfo | None = None,
-    ) -> JsonObject:
-        """Build a provider request from the immutable profile."""
-        request, reasoning = self._prepare_messages_reasoning(
-            request, reasoning, model_info
-        )
-        return self._behavior.build_messages_body(request, reasoning=reasoning)
-
-    def _prepare_messages_reasoning(
-        self,
-        request: MessagesRequest,
-        reasoning: ReasoningPolicy,
-        model_info: ProviderModelInfo | None,
-    ) -> tuple[MessagesRequest, ReasoningPolicy]:
-        return prepare_messages_reasoning(
+    ) -> tuple[JsonObject, ReasoningPolicy]:
+        """Resolve tolerant reasoning once and keep the policy used on the wire."""
+        prepared, wire_reasoning = prepare_messages_reasoning(
             request,
             reasoning,
             model_info=model_info,
@@ -296,35 +281,9 @@ class OpenAIChatTransport:
             normal_max_tokens=self._behavior.normal_max_tokens,
         )
 
-    def _build_responses_request_body(
-        self,
-        request: OpenAIResponsesRequest,
-        *,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-    ) -> ResponsesChatRequest:
-        """Build a Chat body directly from Responses ingress."""
-        validate_history(request.model_dump(mode="json"))
-        try:
-            translated = build_responses_chat_request(
-                request,
-                reasoning_replay=self._behavior.profile.request_policy.reasoning_replay,
-                structured_reasoning_details=(
-                    self._behavior.profile.structured_reasoning_details
-                ),
-            )
-        except ResponsesConversionError as exc:
-            raise InvalidRequestError(str(exc)) from exc
-        body = translated.body
-        apply_openai_chat_body_policy(body, self._behavior.profile.request_policy)
-        self._behavior.profile.apply_reasoning_to_body(body, reasoning)
-        body = self._behavior.finalize_chat_body(body, reasoning=reasoning)
-        encode_openai_chat_tool_names(body, translated.tool_names)
-        return ResponsesChatRequest(
-            body=body,
-            tool_names=translated.tool_names,
-            reserved_tool_ids=translated.reserved_tool_ids,
-            tool_adapter=translated.tool_adapter,
-        )
+        return self._behavior.build_messages_body(
+            prepared, reasoning=wire_reasoning
+        ), wire_reasoning
 
     def _corrector(
         self, reasoning: ReasoningCorrection | None = None
@@ -391,10 +350,9 @@ class OpenAIChatTransport:
     ) -> AsyncIterator[StreamOutput]:
         """Stream response in Anthropic SSE format."""
         reasoning = call.reasoning
-        prepared_request, wire_reasoning = self._prepare_messages_reasoning(
-            request, reasoning, call.model_info
+        body, wire_reasoning = self._build_request_body(
+            request, reasoning=reasoning, model_info=call.model_info
         )
-        body = self._build_request_body(prepared_request, reasoning=wire_reasoning)
         off_fields = self._behavior.reasoning_off_fields
         correction = (
             ReasoningCorrection(
@@ -479,7 +437,7 @@ class OpenAIChatTransport:
         extra_headers: Mapping[str, str] | None = None,
     ) -> AsyncIterator[StreamOutput]:
         """Stream a Chat upstream directly as OpenAI Responses SSE."""
-        translated = self._build_responses_request_body(
+        translated = self._behavior.build_responses_body(
             request, reasoning=call.reasoning
         )
         return self._run_stream(

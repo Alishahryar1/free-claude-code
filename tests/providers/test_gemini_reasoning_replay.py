@@ -9,7 +9,7 @@ from openai import AsyncOpenAI
 from free_claude_code.core.gemini.replay import decode_bundle
 from free_claude_code.core.history_replay import readable_reasoning
 from free_claude_code.core.reasoning import ReasoningPolicy
-from free_claude_code.providers.deepseek.client import _PROFILE, DeepSeekChatBehavior
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
 from tests.provider_calls import provider_call
 from tests.providers.gemini_support import (
     chat_response,
@@ -39,7 +39,7 @@ async def test_native_fallback_field_and_computation_policy(
     visible: bool, structured: bool, policy: ReasoningPolicy
 ) -> None:
     profile = replace(
-        _PROFILE,
+        DeepSeekChatBehavior().profile,
         reasoning_delta_field="reasoning",
         reasoning_delta_fallback_field="reasoning_content",
         structured_reasoning_details=structured,
@@ -96,7 +96,7 @@ async def test_native_fallback_field_and_computation_policy(
 async def test_mixed_native_and_structured_reasoning_retains_distinct_text(
     native: str,
 ) -> None:
-    profile = replace(_PROFILE, structured_reasoning_details=True)
+    profile = replace(DeepSeekChatBehavior().profile, structured_reasoning_details=True)
 
     def reply(request: object) -> httpx2.Response:
         return chat_response(
@@ -149,7 +149,9 @@ async def test_mixed_native_and_structured_reasoning_retains_distinct_text(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("structured", [False, True])
 async def test_equal_independent_groups_are_not_deduplicated(structured: bool) -> None:
-    profile = replace(_PROFILE, structured_reasoning_details=structured)
+    profile = replace(
+        DeepSeekChatBehavior().profile, structured_reasoning_details=structured
+    )
 
     def reply(request: object) -> httpx2.Response:
         return chat_response(
@@ -192,7 +194,7 @@ async def test_parsed_think_tags_do_not_become_native_reasoning_fields() -> None
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         value, _ = await collect(
-            transport(client, DeepSeekChatBehavior(_PROFILE)).stream_gemini(
+            transport(client, DeepSeekChatBehavior()).stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}}
                 ),
@@ -230,7 +232,7 @@ async def test_abandoned_invisible_attempt_does_not_publish_its_reasoning(
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         value, chunks = await collect(
-            transport(client, DeepSeekChatBehavior(_PROFILE)).stream_gemini(
+            transport(client, DeepSeekChatBehavior()).stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}}
                 ),

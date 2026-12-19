@@ -48,7 +48,10 @@ from free_claude_code.providers.github_copilot.types import (
     CopilotEndpoint,
     CopilotModel,
 )
-from free_claude_code.providers.openai_chat import OpenAIChatTransport
+from free_claude_code.providers.openai_chat import (
+    OpenAIChatBehavior,
+    OpenAIChatTransport,
+)
 from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
@@ -82,8 +85,8 @@ async def test_conversion_runs_once_under_current_account_lease(
     cls, name = {
         (CopilotEgress.CHAT, False): (OpenAIChatTransport, "_build_request_body"),
         (CopilotEgress.CHAT, True): (
-            OpenAIChatTransport,
-            "_build_responses_request_body",
+            OpenAIChatBehavior,
+            "build_responses_body",
         ),
         (CopilotEgress.RESPONSES, False): (
             OpenAIResponsesTransport,
@@ -101,6 +104,7 @@ async def test_conversion_runs_once_under_current_account_lease(
     def build(
         transport: AnthropicMessagesTransport
         | OpenAIChatTransport
+        | OpenAIChatBehavior
         | OpenAIResponsesTransport,
         *args: object,
         **kwargs: object,

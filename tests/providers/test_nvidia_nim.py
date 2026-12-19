@@ -25,7 +25,6 @@ from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
-from free_claude_code.providers.nvidia_nim.client import _PROFILE as NIM_PROFILE
 from free_claude_code.providers.nvidia_nim.client import NvidiaNimChatBehavior
 from free_claude_code.providers.nvidia_nim.tool_schema import (
     NIM_TOOL_ARGUMENT_ALIASES_KEY,
@@ -169,7 +168,7 @@ async def test_argument_aliases_survive_shared_history_correction(
     def provider_factory() -> NvidiaNimProvider:
         with patch(
             "free_claude_code.providers.nvidia_nim.client._PROFILE",
-            replace(NIM_PROFILE, structured_reasoning_details=True),
+            replace(NvidiaNimChatBehavior().profile, structured_reasoning_details=True),
         ):
             return alias_provider()
 
@@ -367,14 +366,8 @@ async def test_build_request_body(provider_config: ProviderConfig) -> None:
     assert body["reasoning_effort"] == "high"
 
 
-def test_responses_request_uses_nim_chat_policy(
-    provider_config: ProviderConfig,
-) -> None:
+def test_responses_request_uses_nim_chat_policy() -> None:
     original_name = "mcp__responses__" + "x" * 80
-    provider = NvidiaNimProvider(
-        provider_config,
-        admission=immediate_admission(),
-    )
     request = OpenAIResponsesRequest.model_validate(
         {
             "model": "test-model",
@@ -396,7 +389,7 @@ def test_responses_request_uses_nim_chat_policy(
         }
     )
 
-    translated = provider._chat._build_responses_request_body(
+    translated = NvidiaNimChatBehavior().build_responses_body(
         request, reasoning=REASONING_ON
     )
 
@@ -423,9 +416,8 @@ def test_responses_request_uses_nim_chat_policy(
     [(None, ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS), (128, 128)],
 )
 def test_responses_request_omits_sampling_defaults(
-    provider_config: ProviderConfig, requested: int | None, expected: int
+    requested: int | None, expected: int
 ) -> None:
-    provider = NvidiaNimProvider(provider_config, admission=immediate_admission())
     request = OpenAIResponsesRequest(
         model="test-model",
         input="Hello",
@@ -435,9 +427,11 @@ def test_responses_request_omits_sampling_defaults(
         ],
     )
 
-    body = provider._chat._build_responses_request_body(
-        request, reasoning=ReasoningPolicy.provider_default()
-    ).body
+    body = (
+        NvidiaNimChatBehavior()
+        .build_responses_body(request, reasoning=ReasoningPolicy.provider_default())
+        .body
+    )
 
     assert body["max_tokens"] == expected
     assert "temperature" not in body

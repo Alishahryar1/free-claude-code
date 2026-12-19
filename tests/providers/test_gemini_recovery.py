@@ -27,7 +27,7 @@ from free_claude_code.core.stream_output import StreamOutput, completed_output
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
-from free_claude_code.providers.deepseek.client import _PROFILE, DeepSeekChatBehavior
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
 from tests.api.asgi_support import serve_response
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
@@ -252,7 +252,7 @@ async def test_public_continuation_uses_delivered_thinking_without_native_copies
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
-        adapter = transport(client, DeepSeekChatBehavior(_PROFILE))
+        adapter = transport(client, DeepSeekChatBehavior())
         response = await gemini_sse_streaming_response(
             adapter.stream_gemini(
                 gemini_request(
@@ -305,7 +305,7 @@ async def test_large_delivered_reasoning_prevents_unsafe_public_continuation() -
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
-        adapter = transport(client, DeepSeekChatBehavior(_PROFILE))
+        adapter = transport(client, DeepSeekChatBehavior())
         response = await gemini_sse_streaming_response(
             adapter.stream_gemini(
                 gemini_request(

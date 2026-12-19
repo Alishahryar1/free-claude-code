@@ -136,7 +136,7 @@ def track_conversion(egress: str, wire: str) -> Generator[MagicMock]:
     # Count actual translations, regardless of which provider owns the transport.
     module, converter = {
         ("chat", "messages"): ("openai_chat.behavior", build_openai_chat_request_body),
-        ("chat", "responses"): ("openai_chat.transport", build_responses_chat_request),
+        ("chat", "responses"): ("openai_chat.behavior", build_responses_chat_request),
         ("responses", "messages"): (
             "openai_responses.transport",
             build_responses_provider_request,

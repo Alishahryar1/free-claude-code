@@ -20,7 +20,7 @@ from free_claude_code.core.openai_responses.chat_request import (
 )
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
-from free_claude_code.providers.deepseek.client import DeepSeekProvider
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
 from free_claude_code.providers.deepseek.compat import finalize_deepseek_chat_body
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.provider_calls import provider_call
@@ -203,10 +203,7 @@ def test_deepseek_tools_require_reasoning_on_earlier_plain_assistant_turns() -> 
 def test_deepseek_off_to_on_preserves_effort_and_all_available_history(
     wire: str,
 ) -> None:
-    provider = DeepSeekProvider(
-        make_provider_config(api_key="synthetic", base_url="https://example.invalid"),
-        admission=immediate_admission(),
-    )
+    behavior = DeepSeekChatBehavior()
     function: JsonObject = {"type": "object", "properties": {}}
     if wire == "messages":
         request = MessagesRequest.model_validate(
@@ -250,7 +247,7 @@ def test_deepseek_off_to_on_preserves_effort_and_all_available_history(
             }
         )
         original = deepcopy(request.model_dump())
-        body = messages_chat_body(provider, request, reasoning=ReasoningPolicy.on())
+        body = behavior.build_messages_body(request, reasoning=ReasoningPolicy.on())
     else:
         request = OpenAIResponsesRequest(
             model="synthetic",
@@ -270,7 +267,7 @@ def test_deepseek_off_to_on_preserves_effort_and_all_available_history(
             tools=[{"type": "function", "name": "lookup", "parameters": function}],
         )
         original = deepcopy(request.model_dump())
-        body = provider._chat._build_responses_request_body(
+        body = behavior.build_responses_body(
             request, reasoning=ReasoningPolicy.on()
         ).body
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}

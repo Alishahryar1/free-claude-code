@@ -397,7 +397,8 @@ def messages_chat_body(
     """Build the Chat body using client intent unless a test supplies the policy."""
     if reasoning is None:
         reasoning = client_reasoning_policy(request)
-    return provider._chat._build_request_body(request, reasoning=reasoning)
+    body, _ = provider._chat._build_request_body(request, reasoning=reasoning)
+    return body
 
 
 def without_empty_reasoning(value: JsonValue) -> JsonValue:

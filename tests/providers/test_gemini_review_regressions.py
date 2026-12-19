@@ -14,7 +14,7 @@ from free_claude_code.core.gemini.replay import (
     encode_bundle,
 )
 from free_claude_code.core.history_replay import ReplayOrigin, ReplayRecord
-from free_claude_code.providers.deepseek.client import _PROFILE, DeepSeekChatBehavior
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
 from tests.provider_calls import provider_call
 from tests.providers.gemini_support import (
     CALL,
@@ -66,7 +66,10 @@ async def test_plain_reasoning_survives_gemini_round_trip(
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         adapter = transport(
-            client, DeepSeekChatBehavior(replace(_PROFILE, reasoning_delta_field=field))
+            client,
+            DeepSeekChatBehavior(
+                replace(DeepSeekChatBehavior().profile, reasoning_delta_field=field)
+            ),
         )
         request = gemini_request(
             tools=TOOLS,
