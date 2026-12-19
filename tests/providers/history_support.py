@@ -177,7 +177,8 @@ class HistorySend(Protocol):
 type _CapturedRequests = list[JsonObject]
 
 
-type _Responder = Callable[[_CapturedRequests], tuple[int, object]]
+type _ResponseBody = JsonValue | httpx.AsyncByteStream | httpx2.AsyncByteStream
+type _Responder = Callable[[_CapturedRequests], tuple[int, _ResponseBody]]
 
 
 type _Harness[T] = tuple[HistorySend, _CapturedRequests, T]
@@ -264,11 +265,15 @@ async def history_harness(
 ]:
     bodies: _CapturedRequests = []
 
-    def response_parts(request: httpx.Request | httpx2.Request) -> tuple[int, object]:
+    def response_parts(
+        request: httpx.Request | httpx2.Request,
+    ) -> tuple[int, _ResponseBody]:
         bodies.append(object_payload(decode_object(request.content)))
-        return responder(bodies) if responder else (200, events_for(protocol))
+        return (
+            responder(bodies) if responder is not None else (200, events_for(protocol))
+        )
 
-    def sse_text(payload: object) -> str:
+    def sse_text(payload: _ResponseBody) -> str:
         assert isinstance(payload, Iterable)
         frames: list[str] = []
         for event in payload:
