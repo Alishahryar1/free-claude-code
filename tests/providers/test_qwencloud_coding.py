@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import QWENCLOUD_CODING_DEFAULT_BASE
@@ -16,6 +15,7 @@ from tests.providers.support import (
     REASONING_ON,
     assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -193,45 +193,35 @@ def test_build_request_body_replays_prior_reasoning_content(
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_standard_endpoint_base_url_and_auth(
-    qwencloud_coding_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": "qwen3.7-plus",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "qwencloud",
-                    },
-                    {
-                        "id": "kimi-k2.5",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "qwencloud",
-                    },
-                ],
-            },
-        )
-
-    await qwencloud_coding_provider._client.close()
-    qwencloud_coding_provider._client = AsyncOpenAI(
-        api_key="wire-qwencloud-coding-key",
-        base_url=QWENCLOUD_CODING_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_standard_endpoint_base_url_and_auth() -> None:
+    provider = profiled_provider(
+        "qwencloud_coding",
+        make_provider_config(
+            api_key="wire-qwencloud-coding-key", base_url=QWENCLOUD_CODING_DEFAULT_BASE
+        ),
     )
-    try:
-        model_infos = await qwencloud_coding_provider.list_model_infos()
-    finally:
-        await qwencloud_coding_provider.cleanup()
+    response = httpx2.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": "qwen3.7-plus",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "qwencloud",
+                },
+                {
+                    "id": "kimi-k2.5",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "qwencloud",
+                },
+            ],
+        },
+    )
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset(
         {
@@ -239,8 +229,9 @@ async def test_model_catalog_uses_standard_endpoint_base_url_and_auth(
             ProviderModelInfo("kimi-k2.5"),
         }
     )
-    assert len(requests) == 1
-    assert str(requests[0].url) == (
+    assert str(response.request.url) == (
         "https://coding-intl.dashscope.aliyuncs.com/v1/models"
     )
-    assert requests[0].headers["authorization"] == ("Bearer wire-qwencloud-coding-key")
+    assert response.request.headers["authorization"] == (
+        "Bearer wire-qwencloud-coding-key"
+    )

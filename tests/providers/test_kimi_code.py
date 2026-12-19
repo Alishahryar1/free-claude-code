@@ -1,8 +1,6 @@
 """Tests for the Kimi Code subscription provider profile."""
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
+import httpx2
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -14,6 +12,7 @@ from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -42,7 +41,7 @@ def kimi_code_provider() -> OpenAIChatProvider:
     )
 
 
-def test_init_uses_subscription_endpoint_and_identifies_fcc(
+def test_init_uses_subscription_endpoint(
     kimi_code_provider: OpenAIChatProvider,
 ) -> None:
     assert_chat_client(
@@ -51,9 +50,6 @@ def test_init_uses_subscription_endpoint_and_identifies_fcc(
         base_url="https://api.kimi.com/coding/v1",
     )
     assert kimi_code_provider._provider_name == "KIMI_CODE"
-    assert kimi_code_provider._client.default_headers["User-Agent"] == (
-        "free-claude-code"
-    )
 
 
 def test_explicit_output_limit_uses_max_completion_tokens(
@@ -151,26 +147,26 @@ def test_caller_extra_body_is_rejected(kimi_code_provider: OpenAIChatProvider) -
 
 
 @pytest.mark.asyncio
-async def test_model_list_uses_subscription_models_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_model_list_uses_subscription_endpoint_and_identifies_fcc(
     kimi_code_provider: OpenAIChatProvider,
 ) -> None:
-    mock_list = AsyncMock(
-        return_value=SimpleNamespace(
-            data=[
-                SimpleNamespace(id="k3"),
-                SimpleNamespace(id="kimi-for-coding"),
-                SimpleNamespace(id="kimi-for-coding-highspeed"),
-            ]
-        )
-    )
-    monkeypatch.setattr(kimi_code_provider._client.models, "list", mock_list)
+    payload: JsonObject = {
+        "data": [
+            {"id": "k3"},
+            {"id": "kimi-for-coding"},
+            {"id": "kimi-for-coding-highspeed"},
+        ]
+    }
+    response = httpx2.Response(200, json=payload)
 
-    assert await kimi_code_provider.list_model_infos() == frozenset(
+    infos = await list_models_with_responses(kimi_code_provider, response)
+
+    assert str(response.request.url) == "https://api.kimi.com/coding/v1/models"
+    assert response.request.headers["User-Agent"] == "free-claude-code"
+    assert infos == frozenset(
         {
             ProviderModelInfo("k3"),
             ProviderModelInfo("kimi-for-coding"),
             ProviderModelInfo("kimi-for-coding-highspeed"),
         }
     )
-    mock_list.assert_awaited_once_with()

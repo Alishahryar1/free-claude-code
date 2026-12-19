@@ -28,6 +28,7 @@ from tests.providers.support import (
     assert_chat_client_created,
     assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     sdk_chat_chunk,
@@ -64,36 +65,22 @@ def test_default_base_url() -> None:
 
 @pytest.mark.asyncio
 async def test_model_catalog_extracts_exact_input_modalities(
-    monkeypatch: pytest.MonkeyPatch,
     mistral_provider: MistralProvider,
 ) -> None:
-    monkeypatch.setattr(
-        mistral_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value={
-                "data": [
-                    {
-                        "id": "vision-model",
-                        "max_context_length": 131072,
-                        "capabilities": {
-                            "completion_chat": True,
-                            "vision": True,
-                        },
-                    },
-                    {
-                        "id": "text-model",
-                        "capabilities": {
-                            "completion_chat": True,
-                            "vision": False,
-                        },
-                    },
-                ]
-            }
-        ),
-    )
-
-    assert await mistral_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {
+        "data": [
+            {
+                "id": "vision-model",
+                "max_context_length": 131072,
+                "capabilities": {"completion_chat": True, "vision": True},
+            },
+            {
+                "id": "text-model",
+                "capabilities": {"completion_chat": True, "vision": False},
+            },
+        ]
+    }
+    assert await list_standard_models(mistral_provider, payload) == frozenset(
         {
             ProviderModelInfo(
                 "vision-model",
@@ -121,20 +108,13 @@ async def test_model_catalog_extracts_exact_input_modalities(
 )
 @pytest.mark.asyncio
 async def test_model_catalog_degrades_incomplete_capabilities_to_unknown(
-    monkeypatch: pytest.MonkeyPatch,
-    mistral_provider: MistralProvider,
-    capabilities: JsonObject | None,
+    mistral_provider: MistralProvider, capabilities: JsonObject | None
 ) -> None:
     model: JsonObject = {"id": "model"}
     if capabilities is not None:
         model["capabilities"] = capabilities
-    monkeypatch.setattr(
-        mistral_provider._client.models,
-        "list",
-        AsyncMock(return_value={"data": [model]}),
-    )
-
-    assert await mistral_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {"data": [model]}
+    assert await list_standard_models(mistral_provider, payload) == frozenset(
         {ProviderModelInfo("model")}
     )
 

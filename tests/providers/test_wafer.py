@@ -1,13 +1,12 @@
 """Tests for the Wafer OpenAI-chat provider."""
 
-from unittest.mock import AsyncMock, MagicMock
-
 import pytest
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import WAFER_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import Message, MessagesRequest, Tool
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.openai_chat import (
     OpenAIChatProvider,
@@ -17,6 +16,7 @@ from tests.providers.support import (
     assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -133,21 +133,12 @@ def test_build_request_body_uses_resolved_policy_without_inspecting_model(
 
 @pytest.mark.asyncio
 async def test_lists_models_from_openai_models_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
     wafer_provider: OpenAIChatProvider,
 ) -> None:
-    mock_list = AsyncMock(
-        return_value=MagicMock(
-            data=[MagicMock(id="DeepSeek-V4-Pro"), MagicMock(id="MiniMax-M2.7")]
-        )
-    )
-    monkeypatch.setattr(wafer_provider._client.models, "list", mock_list)
-
-    assert await wafer_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {"data": [{"id": "DeepSeek-V4-Pro"}, {"id": "MiniMax-M2.7"}]}
+    assert await list_standard_models(wafer_provider, payload) == frozenset(
         {ProviderModelInfo("DeepSeek-V4-Pro"), ProviderModelInfo("MiniMax-M2.7")}
     )
-
-    mock_list.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio

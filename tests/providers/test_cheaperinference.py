@@ -1,10 +1,7 @@
 """Tests for the Cheaper Inference OpenAI-chat provider profile."""
 
-from unittest.mock import AsyncMock
-
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -14,10 +11,10 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
-from free_claude_code.providers.openai_chat.profiles import OPENAI_CHAT_PROFILES
 from tests.providers.support import (
     assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -179,14 +176,13 @@ def test_replays_reasoning_content_with_tool_history(
 
 @pytest.mark.asyncio
 async def test_model_catalog_keeps_text_models_with_token_limits(
-    monkeypatch: pytest.MonkeyPatch,
     cheaperinference_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        cheaperinference_provider._client,
-        "get",
-        AsyncMock(
-            return_value={
+    assert await list_models_with_responses(
+        cheaperinference_provider,
+        httpx2.Response(
+            200,
+            json={
                 "data": [
                     {
                         "id": _MODEL,
@@ -203,11 +199,9 @@ async def test_model_catalog_keeps_text_models_with_token_limits(
                     {"id": "image-model", "type": "image"},
                     {"id": "video-model", "type": "video"},
                 ]
-            }
+            },
         ),
-    )
-
-    assert await cheaperinference_provider.list_model_infos() == frozenset(
+    ) == frozenset(
         {
             ProviderModelInfo(
                 _MODEL,
@@ -225,65 +219,41 @@ async def test_model_catalog_keeps_text_models_with_token_limits(
 
 @pytest.mark.asyncio
 async def test_model_catalog_rejects_missing_id(
-    monkeypatch: pytest.MonkeyPatch,
     cheaperinference_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        cheaperinference_provider._client,
-        "get",
-        AsyncMock(return_value={"data": [{"type": "text"}]}),
-    )
-
     with pytest.raises(ModelListResponseError, match="include id"):
-        await cheaperinference_provider.list_model_infos()
+        await list_models_with_responses(
+            cheaperinference_provider,
+            httpx2.Response(200, json={"data": [{"type": "text"}]}),
+        )
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_rejects_empty_catalog(
-    monkeypatch: pytest.MonkeyPatch,
     cheaperinference_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        cheaperinference_provider._client, "get", AsyncMock(return_value={"data": []})
-    )
-
     with pytest.raises(ModelListResponseError, match="did not include any model ids"):
-        await cheaperinference_provider.list_model_infos()
+        await list_models_with_responses(
+            cheaperinference_provider, httpx2.Response(200, json={"data": []})
+        )
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_requests_streaming_text_models_with_bearer_auth() -> None:
-    requests: list[httpx2.Request] = []
+    provider = profiled_provider(
+        "cheaperinference",
+        make_provider_config(
+            api_key="wire-cheaperinference-key", base_url=CHEAPERINFERENCE_DEFAULT_BASE
+        ),
+    )
+    response = httpx2.Response(200, json={"data": [{"id": _MODEL, "type": "text"}]})
 
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        models = [{"id": _MODEL, "type": "text"}]
-        if request.url.params.get("streaming") != "true":
-            models.append({"id": "gpt-5.5-pro", "type": "text"})
-        if request.url.params.get("type") != "text":
-            models.append({"id": "image-model", "type": "image"})
-        return httpx2.Response(200, json={"data": models})
-
-    async with AsyncOpenAI(
-        api_key="wire-cheaperinference-key",
-        base_url=CHEAPERINFERENCE_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
-    ) as client:
-        cheaperinference_provider = OpenAIChatProvider(
-            make_provider_config(
-                api_key="wire-cheaperinference-key",
-                base_url=CHEAPERINFERENCE_DEFAULT_BASE,
-            ),
-            profile=OPENAI_CHAT_PROFILES["cheaperinference"],
-            admission=immediate_admission(provider_name="cheaperinference"),
-            client=client,
-        )
-        model_infos = await cheaperinference_provider.list_model_infos()
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    assert len(requests) == 1
-    assert str(requests[0].url) == (
+    assert str(response.request.url) == (
         "https://api.cheaperinference.com/v1/models?type=text&streaming=true"
     )
-    assert requests[0].headers["authorization"] == "Bearer wire-cheaperinference-key"
+    assert (
+        response.request.headers["authorization"] == "Bearer wire-cheaperinference-key"
+    )

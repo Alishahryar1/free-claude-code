@@ -2,8 +2,7 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from openai import AsyncOpenAI
@@ -13,6 +12,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import HUGGINGFACE_DEFAULT_BASE
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import (
     DEFAULT_REASONING_POLICY,
@@ -28,6 +28,7 @@ from tests.providers.support import (
     assert_chat_client_created,
     assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -92,36 +93,23 @@ def test_init_strips_trailing_slash(huggingface_config: ProviderConfig) -> None:
 
 @pytest.mark.asyncio
 async def test_model_catalog_extracts_exact_input_modalities(
-    monkeypatch: pytest.MonkeyPatch,
     huggingface_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        huggingface_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value=SimpleNamespace(
-                data=[
-                    {
-                        "id": "vision-model",
-                        "architecture": {
-                            "input_modalities": ["text", "image", "audio"]
-                        },
-                        "providers": [
-                            {"status": "live", "context_length": 131072},
-                            {"status": "live", "context_length": 131072},
-                            {"status": "staging", "context_length": 999999},
-                        ],
-                    },
-                    {
-                        "id": "unknown-model",
-                        "architecture": {"input_modalities": ["image"]},
-                    },
-                ]
-            )
-        ),
-    )
-
-    assert await huggingface_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {
+        "data": [
+            {
+                "id": "vision-model",
+                "architecture": {"input_modalities": ["text", "image", "audio"]},
+                "providers": [
+                    {"status": "live", "context_length": 131072},
+                    {"status": "live", "context_length": 131072},
+                    {"status": "staging", "context_length": 999999},
+                ],
+            },
+            {"id": "unknown-model", "architecture": {"input_modalities": ["image"]}},
+        ]
+    }
+    assert await list_standard_models(huggingface_provider, payload) == frozenset(
         {
             ProviderModelInfo(
                 "vision-model",
@@ -150,19 +138,10 @@ async def test_model_catalog_extracts_exact_input_modalities(
     ],
 )
 async def test_model_catalog_requires_consensus_across_live_huggingface_routes(
-    monkeypatch: pytest.MonkeyPatch,
-    huggingface_provider: OpenAIChatProvider,
-    providers: list[dict[str, object]],
+    huggingface_provider: OpenAIChatProvider, providers: list[JsonObject]
 ) -> None:
-    monkeypatch.setattr(
-        huggingface_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value=SimpleNamespace(data=[{"id": "model", "providers": providers}])
-        ),
-    )
-
-    assert await huggingface_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {"data": [{"id": "model", "providers": providers}]}
+    assert await list_standard_models(huggingface_provider, payload) == frozenset(
         {ProviderModelInfo("model")}
     )
 

@@ -1,8 +1,5 @@
 """Tests for the Kimi OpenAI-chat provider."""
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -10,11 +7,13 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import KIMI_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import Message, MessagesRequest
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
     assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -102,19 +101,12 @@ def test_build_request_body_disables_kimi_thinking(
 
 @pytest.mark.asyncio
 async def test_model_list_uses_openai_client_models_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
     kimi_provider: OpenAIChatProvider,
 ) -> None:
-    mock_list = AsyncMock(
-        return_value=SimpleNamespace(data=[SimpleNamespace(id="kimi-k2.5")])
-    )
-    monkeypatch.setattr(kimi_provider._client.models, "list", mock_list)
-
-    assert await kimi_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {"data": [{"id": "kimi-k2.5"}]}
+    assert await list_standard_models(kimi_provider, payload) == frozenset(
         {ProviderModelInfo("kimi-k2.5")}
     )
-
-    mock_list.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio

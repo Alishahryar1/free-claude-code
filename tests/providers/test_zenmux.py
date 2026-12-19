@@ -4,7 +4,6 @@ import json
 from collections.abc import AsyncIterator
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
@@ -30,7 +29,8 @@ from tests.providers.support import (
     SDKStreamDouble,
     assert_chat_client,
     immediate_admission,
-    list_profile_models,
+    list_models_with_responses,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -362,8 +362,8 @@ async def test_stream_preserves_signed_details_without_duplicating_reasoning(
 async def test_model_catalog_filters_modalities_and_maps_reasoning_capability(
     zenmux_provider: OpenAIChatProvider,
 ) -> None:
-    payload = SimpleNamespace(
-        data=[
+    payload: JsonObject = {
+        "data": [
             {
                 "id": "reasoning-chat",
                 "input_modalities": ["text", "image"],
@@ -388,15 +388,8 @@ async def test_model_catalog_filters_modalities_and_maps_reasoning_capability(
                 "capabilities": {"reasoning": False},
             },
         ]
-    )
-
-    with patch.object(
-        zenmux_provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=payload,
-    ):
-        model_infos = await zenmux_provider.list_model_infos()
+    }
+    model_infos = await list_standard_models(zenmux_provider, payload)
 
     assert model_infos == frozenset(
         {
@@ -423,33 +416,29 @@ async def test_model_catalog_filters_modalities_and_maps_reasoning_capability(
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": "deepseek/deepseek-v4-flash-free",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "deepseek",
-                        "input_modalities": ["text"],
-                        "output_modalities": ["text"],
-                        "capabilities": {"reasoning": True},
-                    }
-                ],
-            },
-        )
-
-    model_infos = await list_profile_models(
+    provider = profiled_provider(
         "zenmux",
         make_provider_config(api_key="wire-zenmux-key", base_url=ZENMUX_DEFAULT_BASE),
-        handler,
     )
+    response = httpx2.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": "deepseek/deepseek-v4-flash-free",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "deepseek",
+                    "input_modalities": ["text"],
+                    "output_modalities": ["text"],
+                    "capabilities": {"reasoning": True},
+                }
+            ],
+        },
+    )
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset(
         {
@@ -460,9 +449,8 @@ async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
             )
         }
     )
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://zenmux.ai/api/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-zenmux-key"
+    assert str(response.request.url) == "https://zenmux.ai/api/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-zenmux-key"
 
 
 @pytest.mark.parametrize(
@@ -489,30 +477,19 @@ async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
 )
 @pytest.mark.asyncio
 async def test_model_catalog_rejects_malformed_documented_fields(
-    zenmux_provider: OpenAIChatProvider,
-    model: JsonObject,
-    message: str,
+    zenmux_provider: OpenAIChatProvider, model: JsonObject, message: str
 ) -> None:
-    payload = SimpleNamespace(data=[model])
-
-    with (
-        patch.object(
-            zenmux_provider._client.models,
-            "list",
-            new_callable=AsyncMock,
-            return_value=payload,
-        ),
-        pytest.raises(ModelListResponseError, match=message),
-    ):
-        await zenmux_provider.list_model_infos()
+    payload: JsonObject = {"data": [model]}
+    with pytest.raises(ModelListResponseError, match=message):
+        await list_standard_models(zenmux_provider, payload)
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_degrades_malformed_optional_reasoning_to_unknown(
     zenmux_provider: OpenAIChatProvider,
 ) -> None:
-    payload = SimpleNamespace(
-        data=[
+    payload: JsonObject = {
+        "data": [
             {
                 "id": "bad-reasoning-capability",
                 "input_modalities": ["text"],
@@ -520,14 +497,8 @@ async def test_model_catalog_degrades_malformed_optional_reasoning_to_unknown(
                 "capabilities": {"reasoning": "yes"},
             }
         ]
-    )
-    with patch.object(
-        zenmux_provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=payload,
-    ):
-        infos = await zenmux_provider.list_model_infos()
+    }
+    infos = await list_standard_models(zenmux_provider, payload)
 
     assert infos == frozenset(
         {

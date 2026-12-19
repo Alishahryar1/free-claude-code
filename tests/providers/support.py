@@ -369,14 +369,29 @@ def profiled_provider(
     )
 
 
-async def list_profile_models(
-    provider_id: str,
-    config: ProviderConfig,
-    handler: Callable[[httpx2.Request], httpx2.Response],
+async def list_standard_models(
+    provider: OpenAIChatProvider, payload: JsonObject
 ) -> frozenset[ProviderModelInfo]:
-    """Exercise the profile's SDK configuration and intercept only the HTTP exchange."""
-    provider = profiled_provider(provider_id, config)
-    transport = httpx2.MockTransport(handler)
+    """Read one standard /models page through the provider's SDK and parser."""
+    response = httpx2.Response(200, json=payload)
+    infos = await list_models_with_responses(provider, response)
+    assert response.request.url.path.endswith("/models")
+    assert response.request.url.query == b""
+    return infos
+
+
+async def list_models_with_responses(
+    provider: OpenAIChatProvider, *responses: httpx2.Response
+) -> frozenset[ProviderModelInfo]:
+    """Serve one response per catalog GET and close the provider after discovery."""
+    pending = iter(responses)
+    methods: list[str] = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        methods.append(request.method)
+        return next(pending)
+
+    transport = httpx2.MockTransport(reply)
     try:
         with patch.object(
             httpx2.AsyncHTTPTransport,
@@ -386,6 +401,7 @@ async def list_profile_models(
             return await provider.list_model_infos()
     finally:
         await provider.cleanup()
+        assert methods == ["GET"] * len(responses)
 
 
 def messages_chat_body(

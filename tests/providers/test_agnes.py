@@ -17,7 +17,7 @@ from tests.providers.support import (
     REASONING_ON,
     assert_chat_client,
     immediate_admission,
-    list_profile_models,
+    list_models_with_responses,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -173,32 +173,27 @@ def test_build_request_body_rejects_caller_reasoning_override(
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": "agnes-2.0-flash",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "agnes-ai",
-                    }
-                ],
-            },
-        )
-
-    model_infos = await list_profile_models(
+    provider = profiled_provider(
         "agnes",
         make_provider_config(api_key="wire-agnes-key", base_url=AGNES_DEFAULT_BASE),
-        handler,
+    )
+    response = httpx2.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": "agnes-2.0-flash",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "agnes-ai",
+                }
+            ],
+        },
     )
 
+    model_infos = await list_models_with_responses(provider, response)
+
     assert model_infos == frozenset({ProviderModelInfo("agnes-2.0-flash")})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://apihub.agnes-ai.com/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-agnes-key"
+    assert str(response.request.url) == "https://apihub.agnes-ai.com/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-agnes-key"

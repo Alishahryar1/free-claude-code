@@ -19,7 +19,7 @@ from tests.providers.support import (
     assert_chat_client,
     capture_openai_chat_wire_body,
     immediate_admission,
-    list_profile_models,
+    list_models_with_responses,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -165,36 +165,31 @@ async def test_wire_body_uses_current_output_limit_and_thinking_fields(
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_documented_endpoint_and_bearer_auth() -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": "openai/gpt-oss-20b",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "system",
-                        "root": "openai/gpt-oss-20b",
-                    }
-                ],
-            },
-        )
-
-    model_infos = await list_profile_models(
+    provider = profiled_provider(
         "wandb",
         make_provider_config(
             api_key="wire-wandb-key", base_url=WANDB_INFERENCE_DEFAULT_BASE
         ),
-        handler,
+    )
+    response = httpx2.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": "openai/gpt-oss-20b",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "system",
+                    "root": "openai/gpt-oss-20b",
+                }
+            ],
+        },
     )
 
+    model_infos = await list_models_with_responses(provider, response)
+
     assert model_infos == frozenset({ProviderModelInfo("openai/gpt-oss-20b")})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://api.inference.wandb.ai/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-wandb-key"
-    assert "openai-project" not in requests[0].headers
+    assert str(response.request.url) == "https://api.inference.wandb.ai/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-wandb-key"
+    assert "openai-project" not in response.request.headers

@@ -2,8 +2,7 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from openai import AsyncOpenAI
@@ -12,6 +11,7 @@ from openai.types.chat import ChatCompletionChunk
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import VERCEL_AI_GATEWAY_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.base import ProviderConfig
@@ -23,6 +23,7 @@ from tests.providers.support import (
     assert_chat_client_created,
     assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -94,36 +95,28 @@ def test_init_strips_trailing_slash(vercel_config: ProviderConfig) -> None:
 
 @pytest.mark.asyncio
 async def test_model_catalog_extracts_modalities_and_exhaustive_reasoning_support(
-    monkeypatch: pytest.MonkeyPatch,
     vercel_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        vercel_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value=SimpleNamespace(
-                data=[
-                    {
-                        "id": "vision-reasoning",
-                        "modalities": {"input": ["text", "image"]},
-                        "supported_parameters": ["tools", "reasoning"],
-                    },
-                    {
-                        "id": "text-only",
-                        "modalities": {"input": ["text"]},
-                        "supported_parameters": ["tools"],
-                    },
-                    {
-                        "id": "malformed-optional",
-                        "modalities": {"input": "text"},
-                        "supported_parameters": "reasoning",
-                    },
-                ]
-            )
-        ),
-    )
-
-    assert await vercel_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {
+        "data": [
+            {
+                "id": "vision-reasoning",
+                "modalities": {"input": ["text", "image"]},
+                "supported_parameters": ["tools", "reasoning"],
+            },
+            {
+                "id": "text-only",
+                "modalities": {"input": ["text"]},
+                "supported_parameters": ["tools"],
+            },
+            {
+                "id": "malformed-optional",
+                "modalities": {"input": "text"},
+                "supported_parameters": "reasoning",
+            },
+        ]
+    }
+    assert await list_standard_models(vercel_provider, payload) == frozenset(
         {
             ProviderModelInfo(
                 "vision-reasoning",

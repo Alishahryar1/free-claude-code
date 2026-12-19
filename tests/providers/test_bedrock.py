@@ -1,19 +1,20 @@
 """Tests for the Amazon Bedrock Mantle provider profile."""
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import BEDROCK_DEFAULT_BASE
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     assert_chat_client_created,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -146,24 +147,13 @@ def test_reasoning_history_replays_in_native_field() -> None:
 
 
 @pytest.mark.asyncio
-async def test_model_discovery_uses_mantle_openai_models_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    provider = _provider()
-    mock_list = AsyncMock(
-        return_value=SimpleNamespace(
-            data=[
-                SimpleNamespace(id="openai.gpt-oss-120b"),
-                SimpleNamespace(id="amazon.nova-pro-v1:0"),
-            ]
-        )
-    )
-    monkeypatch.setattr(provider._client.models, "list", mock_list)
-
-    assert await provider.list_model_infos() == frozenset(
+async def test_model_discovery_uses_mantle_openai_models_endpoint() -> None:
+    payload: JsonObject = {
+        "data": [{"id": "openai.gpt-oss-120b"}, {"id": "amazon.nova-pro-v1:0"}]
+    }
+    assert await list_standard_models(_provider(), payload) == frozenset(
         {
             ProviderModelInfo("openai.gpt-oss-120b"),
             ProviderModelInfo("amazon.nova-pro-v1:0"),
         }
     )
-    mock_list.assert_awaited_once_with()

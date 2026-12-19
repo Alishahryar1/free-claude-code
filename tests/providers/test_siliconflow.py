@@ -2,9 +2,7 @@
 
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
-import httpx
 import httpx2
 import pytest
 
@@ -12,6 +10,7 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import SILICONFLOW_DEFAULT_BASE
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
@@ -21,7 +20,7 @@ from tests.providers.support import (
     REASONING_ON,
     assert_chat_client,
     immediate_admission,
-    list_profile_models,
+    list_models_with_responses,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -197,42 +196,31 @@ def test_build_request_body_replays_reasoning_content_verbatim(
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_chat_query(
-    monkeypatch: pytest.MonkeyPatch,
     siliconflow_provider: OpenAIChatProvider,
 ) -> None:
-    mock_get = AsyncMock(return_value={"data": [{"id": _MODEL}]})
-    monkeypatch.setattr(siliconflow_provider._client, "get", mock_get)
+    response = httpx2.Response(200, json={"data": [{"id": _MODEL}]})
 
-    model_infos = await siliconflow_provider.list_model_infos()
+    model_infos = await list_models_with_responses(siliconflow_provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    mock_get.assert_awaited_once_with(
-        "/models",
-        cast_to=object,
-        options={"params": {"sub_type": "chat"}},
-    )
+    assert str(response.request.url) == _CATALOG_URL
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_documented_endpoint_query_and_auth() -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(200, json={"data": [{"id": _MODEL}]})
-
-    model_infos = await list_profile_models(
+    provider = profiled_provider(
         "siliconflow",
         make_provider_config(
             api_key="wire-siliconflow-key", base_url=SILICONFLOW_DEFAULT_BASE
         ),
-        handler,
     )
+    response = httpx2.Response(200, json={"data": [{"id": _MODEL}]})
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    assert len(requests) == 1
-    assert str(requests[0].url) == _CATALOG_URL
-    assert requests[0].headers["authorization"] == "Bearer wire-siliconflow-key"
+    assert str(response.request.url) == _CATALOG_URL
+    assert response.request.headers["authorization"] == "Bearer wire-siliconflow-key"
 
 
 @pytest.mark.asyncio
@@ -245,37 +233,24 @@ async def test_model_catalog_uses_documented_endpoint_query_and_auth() -> None:
     ],
 )
 async def test_rejects_malformed_or_empty_catalog_atomically(
-    monkeypatch: pytest.MonkeyPatch,
     siliconflow_provider: OpenAIChatProvider,
-    payload: object,
+    payload: JsonObject,
     message: str,
 ) -> None:
-    monkeypatch.setattr(
-        siliconflow_provider._client, "get", AsyncMock(return_value=payload)
-    )
-
     with pytest.raises(ModelListResponseError, match=message):
-        await siliconflow_provider.list_model_infos()
+        await list_models_with_responses(
+            siliconflow_provider, httpx2.Response(200, json=payload)
+        )
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_shared_retry_admission(
-    monkeypatch: pytest.MonkeyPatch,
     siliconflow_provider: OpenAIChatProvider,
 ) -> None:
-    request = httpx.Request("GET", _CATALOG_URL)
-    response = httpx.Response(429, request=request)
-    rate_limit_error = httpx.HTTPStatusError(
-        "rate limited",
-        request=request,
-        response=response,
+    model_infos = await list_models_with_responses(
+        siliconflow_provider,
+        httpx2.Response(429, json={"error": {"message": "rate limited"}}),
+        httpx2.Response(200, json={"data": [{"id": _MODEL}]}),
     )
-    mock_get_next = AsyncMock(
-        side_effect=[rate_limit_error, {"data": [{"id": _MODEL}]}]
-    )
-    monkeypatch.setattr(siliconflow_provider._client, "get", mock_get_next)
-
-    model_infos = await siliconflow_provider.list_model_infos()
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    assert mock_get_next.await_count == 2

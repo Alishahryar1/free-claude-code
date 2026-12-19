@@ -2,7 +2,6 @@
 
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from openai.types.chat import ChatCompletionChunk
@@ -12,6 +11,7 @@ from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKEN
 from free_claude_code.config.provider_catalog import MINIMAX_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import Message, MessagesRequest, Tool
 from free_claude_code.core.anthropic.sse import parse_sse_text
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.provider_calls import provider_call
 from tests.providers.support import (
@@ -20,6 +20,7 @@ from tests.providers.support import (
     assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -138,23 +139,10 @@ def test_build_request_body_does_not_invent_unsupported_compute_control(
 
 @pytest.mark.asyncio
 async def test_lists_models_from_openai_models_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
     minimax_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        minimax_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value=SimpleNamespace(
-                data=[
-                    SimpleNamespace(id="MiniMax-M3"),
-                    SimpleNamespace(id="MiniMax-M2.7"),
-                ]
-            )
-        ),
-    )
-
-    assert await minimax_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {"data": [{"id": "MiniMax-M3"}, {"id": "MiniMax-M2.7"}]}
+    assert await list_standard_models(minimax_provider, payload) == frozenset(
         {ProviderModelInfo("MiniMax-M3"), ProviderModelInfo("MiniMax-M2.7")}
     )
 

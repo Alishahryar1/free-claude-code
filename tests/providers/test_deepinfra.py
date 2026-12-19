@@ -2,9 +2,7 @@
 
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
-import httpx
 import httpx2
 import pytest
 
@@ -13,7 +11,7 @@ from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import DEEPINFRA_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.json_types import is_list_or_tuple
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import (
     ReasoningCapability,
     ReasoningEffort,
@@ -27,7 +25,7 @@ from tests.providers.support import (
     REASONING_ON,
     assert_chat_client,
     immediate_admission,
-    list_profile_models,
+    list_models_with_responses,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -36,31 +34,24 @@ from tests.wire_payload import array_payload, object_payload
 
 _CATALOG_URL = "https://api.deepinfra.com/models/list"
 _MODEL = "deepseek-ai/DeepSeek-V4-Flash"
-_MISSING = object()
 
 
 _request = partial(minimal_messages_request, _MODEL)
 
 
 def _catalog_model(
-    model_name: object = "model",
+    model_name: str = "model",
     *,
-    reported_type: object = "text-generation",
-    deprecated: object = None,
-    tags: object = (),
-) -> dict[str, object]:
-    item: dict[str, object] = {}
-    for field, value in (
-        ("model_name", model_name),
-        ("reported_type", reported_type),
-        ("deprecated", deprecated),
-        ("tags", tags),
-    ):
-        if value is not _MISSING:
-            item[field] = (
-                list(value) if field == "tags" and is_list_or_tuple(value) else value
-            )
-    return item
+    reported_type: str | int = "text-generation",
+    deprecated: int | None = None,
+    tags: JsonValue = (),
+) -> JsonObject:
+    return {
+        "model_name": model_name,
+        "reported_type": reported_type,
+        "deprecated": deprecated,
+        "tags": tags,
+    }
 
 
 @pytest.fixture
@@ -229,11 +220,11 @@ def test_build_request_body_replays_documented_reasoning_content(
 
 @pytest.mark.asyncio
 async def test_lists_only_active_text_models_with_thinking_metadata(
-    monkeypatch: pytest.MonkeyPatch,
     deepinfra_provider: OpenAIChatProvider,
 ) -> None:
-    mock_get = AsyncMock(
-        return_value=[
+    response = httpx2.Response(
+        200,
+        json=[
             _catalog_model("reasoning-model", tags=("openai", "reasoning", "tools")),
             _catalog_model("plain-model", tags=("openai", "non-reasoning", "tools")),
             _catalog_model("hybrid-model", tags=("reasoning", "non-reasoning")),
@@ -244,11 +235,10 @@ async def test_lists_only_active_text_models_with_thinking_metadata(
                 tags=("reasoning",),
             ),
             _catalog_model("image-model", reported_type="text-to-image"),
-        ]
+        ],
     )
-    monkeypatch.setattr(deepinfra_provider._client, "get", mock_get)
 
-    model_infos = await deepinfra_provider.list_model_infos()
+    model_infos = await list_models_with_responses(deepinfra_provider, response)
 
     assert model_infos == frozenset(
         {
@@ -262,30 +252,23 @@ async def test_lists_only_active_text_models_with_thinking_metadata(
             ProviderModelInfo("unknown-model"),
         }
     )
-    mock_get.assert_awaited_once_with(
-        _CATALOG_URL,
-        cast_to=object,
-    )
+    assert str(response.request.url) == _CATALOG_URL
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_absolute_public_url() -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json=[_catalog_model(_MODEL, tags=("reasoning", "tools"))],
-        )
-
-    model_infos = await list_profile_models(
+    provider = profiled_provider(
         "deepinfra",
         make_provider_config(
             api_key="wire-deepinfra-key", base_url=DEEPINFRA_DEFAULT_BASE
         ),
-        handler,
     )
+    response = httpx2.Response(
+        200,
+        json=[_catalog_model(_MODEL, tags=("reasoning", "tools"))],
+    )
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset(
         {
@@ -295,19 +278,27 @@ async def test_model_catalog_uses_absolute_public_url() -> None:
             )
         }
     )
-    assert len(requests) == 1
-    assert str(requests[0].url) == _CATALOG_URL
-    assert requests[0].headers["authorization"] == "Bearer wire-deepinfra-key"
+    assert str(response.request.url) == _CATALOG_URL
+    assert response.request.headers["authorization"] == "Bearer wire-deepinfra-key"
 
 
 @pytest.mark.parametrize(
     ("payload", "message"),
     [
         ({"data": []}, "expected root array"),
-        ([_catalog_model(model_name=_MISSING)], "include model_name"),
-        ([_catalog_model(reported_type=_MISSING)], "include reported_type as str"),
+        (
+            [{"reported_type": "text-generation", "deprecated": None, "tags": []}],
+            "include model_name",
+        ),
+        (
+            [{"model_name": "model", "deprecated": None, "tags": []}],
+            "include reported_type as str",
+        ),
         ([_catalog_model(reported_type=7)], "include reported_type as str"),
-        ([_catalog_model(deprecated=_MISSING)], "include deprecated"),
+        (
+            [{"model_name": "model", "reported_type": "text-generation", "tags": []}],
+            "include deprecated",
+        ),
         ([], "did not include any model ids"),
         (
             [_catalog_model("image", reported_type="text-to-image")],
@@ -321,58 +312,46 @@ async def test_model_catalog_uses_absolute_public_url() -> None:
 )
 @pytest.mark.asyncio
 async def test_rejects_malformed_or_unusable_catalog_atomically(
-    monkeypatch: pytest.MonkeyPatch,
     deepinfra_provider: OpenAIChatProvider,
-    payload: object,
+    payload: JsonValue,
     message: str,
 ) -> None:
-    monkeypatch.setattr(
-        deepinfra_provider._client, "get", AsyncMock(return_value=payload)
-    )
-
     with pytest.raises(ModelListResponseError, match=message):
-        await deepinfra_provider.list_model_infos()
+        await list_models_with_responses(
+            deepinfra_provider, httpx2.Response(200, json=payload)
+        )
 
 
-@pytest.mark.parametrize("tags", [_MISSING, None, [7], "reasoning"])
+@pytest.mark.parametrize(
+    "model",
+    [
+        {"model_name": "model", "reported_type": "text-generation", "deprecated": None},
+        _catalog_model(tags=None),
+        _catalog_model(tags=[7]),
+        _catalog_model(tags="reasoning"),
+    ],
+)
 @pytest.mark.asyncio
 async def test_malformed_optional_tags_leave_reasoning_unknown(
-    monkeypatch: pytest.MonkeyPatch,
     deepinfra_provider: OpenAIChatProvider,
-    tags: object,
+    model: JsonObject,
 ) -> None:
-    monkeypatch.setattr(
-        deepinfra_provider._client,
-        "get",
-        AsyncMock(return_value=[_catalog_model(tags=tags)]),
-    )
-
-    assert await deepinfra_provider.list_model_infos() == frozenset(
-        {ProviderModelInfo("model")}
-    )
+    assert await list_models_with_responses(
+        deepinfra_provider, httpx2.Response(200, json=[model])
+    ) == frozenset({ProviderModelInfo("model")})
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_shared_retry_admission(
-    monkeypatch: pytest.MonkeyPatch,
     deepinfra_provider: OpenAIChatProvider,
 ) -> None:
-    request = httpx.Request("GET", _CATALOG_URL)
-    response = httpx.Response(429, request=request)
-    rate_limit_error = httpx.HTTPStatusError(
-        "rate limited",
-        request=request,
-        response=response,
+    model_infos = await list_models_with_responses(
+        deepinfra_provider,
+        httpx2.Response(429, json={"error": {"message": "rate limited"}}),
+        httpx2.Response(
+            200, json=[_catalog_model(_MODEL, tags=("reasoning", "tools"))]
+        ),
     )
-    mock_get_next = AsyncMock(
-        side_effect=[
-            rate_limit_error,
-            [_catalog_model(_MODEL, tags=("reasoning", "tools"))],
-        ]
-    )
-    monkeypatch.setattr(deepinfra_provider._client, "get", mock_get_next)
-
-    model_infos = await deepinfra_provider.list_model_infos()
 
     assert model_infos == frozenset(
         {
@@ -382,4 +361,3 @@ async def test_model_catalog_uses_shared_retry_admission(
             )
         }
     )
-    assert mock_get_next.await_count == 2

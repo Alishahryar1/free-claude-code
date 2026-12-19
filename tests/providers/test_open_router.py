@@ -3,7 +3,6 @@
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx2
 import openai
@@ -30,6 +29,7 @@ from tests.providers.support import (
     assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     scripted_chat,
@@ -474,39 +474,29 @@ async def test_stream_maps_reasoning_content_and_details() -> None:
 
 @pytest.mark.asyncio
 async def test_model_infos_filter_tool_models_and_thinking_metadata(
-    monkeypatch: pytest.MonkeyPatch,
     open_router_provider: OpenRouterProvider,
 ) -> None:
-    monkeypatch.setattr(
-        open_router_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value=SimpleNamespace(
-                data=[
-                    SimpleNamespace(
-                        id="tool-model",
-                        supported_parameters=["tools", "reasoning"],
-                        architecture=SimpleNamespace(
-                            input_modalities=["text", "image"]
-                        ),
-                        context_length=262144,
-                        top_provider=SimpleNamespace(
-                            context_length=999999,
-                            max_completion_tokens=32768,
-                        ),
-                    ),
-                    SimpleNamespace(
-                        id="tool-model-with-malformed-capabilities",
-                        supported_parameters=["tools", 7],
-                        architecture=SimpleNamespace(input_modalities=["text"]),
-                    ),
-                    SimpleNamespace(id="plain-model", supported_parameters=[]),
-                ]
-            )
-        ),
-    )
-
-    infos = await open_router_provider.list_model_infos()
+    payload: JsonObject = {
+        "data": [
+            {
+                "id": "tool-model",
+                "supported_parameters": ["tools", "reasoning"],
+                "architecture": {"input_modalities": ["text", "image"]},
+                "context_length": 262144,
+                "top_provider": {
+                    "context_length": 999999,
+                    "max_completion_tokens": 32768,
+                },
+            },
+            {
+                "id": "tool-model-with-malformed-capabilities",
+                "supported_parameters": ["tools", 7],
+                "architecture": {"input_modalities": ["text"]},
+            },
+            {"id": "plain-model", "supported_parameters": []},
+        ]
+    }
+    infos = await list_standard_models(open_router_provider, payload)
 
     assert infos == frozenset(
         {

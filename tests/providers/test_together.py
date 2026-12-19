@@ -3,15 +3,14 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import TOGETHER_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
@@ -20,15 +19,16 @@ from tests.providers.support import (
     REASONING_ON,
     assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
+    provider_client,
 )
 from tests.wire_payload import array_payload, object_payload
 
 
-@pytest.fixture
-def together_provider() -> OpenAIChatProvider:
+def _make_provider() -> OpenAIChatProvider:
     return profiled_provider(
         "together",
         make_provider_config(
@@ -37,6 +37,11 @@ def together_provider() -> OpenAIChatProvider:
         ),
         admission=immediate_admission(provider_name="together"),
     )
+
+
+@pytest.fixture
+def together_provider() -> OpenAIChatProvider:
+    return _make_provider()
 
 
 def test_init_uses_openai_chat_provider(
@@ -165,7 +170,6 @@ def test_build_request_body_replays_documented_reasoning_field(
 @pytest.mark.asyncio
 async def test_lists_only_documented_chat_models(
     monkeypatch: pytest.MonkeyPatch,
-    together_provider: OpenAIChatProvider,
 ) -> None:
     mock_get = AsyncMock(
         return_value=[
@@ -178,11 +182,12 @@ async def test_lists_only_documented_chat_models(
             {"id": "mixedbread-ai/Mxbai-Rerank-Large-V2", "type": "rerank"},
         ]
     )
-    monkeypatch.setattr(together_provider._client, "get", mock_get)
-    mock_list = AsyncMock()
-    monkeypatch.setattr(together_provider._client.models, "list", mock_list)
+    async with provider_client(_make_provider) as (together_provider, sdk):
+        monkeypatch.setattr(sdk, "get", mock_get)
+        mock_list = AsyncMock()
+        monkeypatch.setattr(sdk.models, "list", mock_list)
 
-    model_infos = await together_provider.list_model_infos()
+        model_infos = await together_provider.list_model_infos()
 
     assert model_infos == frozenset(
         {
@@ -198,41 +203,30 @@ async def test_lists_only_documented_chat_models(
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_configured_base_url_and_auth(
-    together_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json=[
-                {
-                    "id": "zai-org/GLM-5.2",
-                    "object": "model",
-                    "created": 0,
-                    "type": "chat",
-                }
-            ],
-        )
-
-    await together_provider._client.close()
-    together_provider._client = AsyncOpenAI(
-        api_key="wire-together-key",
-        base_url=TOGETHER_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_configured_base_url_and_auth() -> None:
+    provider = profiled_provider(
+        "together",
+        make_provider_config(
+            api_key="wire-together-key", base_url=TOGETHER_DEFAULT_BASE
+        ),
     )
-    try:
-        model_infos = await together_provider.list_model_infos()
-    finally:
-        await together_provider.cleanup()
+    response = httpx2.Response(
+        200,
+        json=[
+            {
+                "id": "zai-org/GLM-5.2",
+                "object": "model",
+                "created": 0,
+                "type": "chat",
+            }
+        ],
+    )
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo("zai-org/GLM-5.2")})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://api.together.ai/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-together-key"
+    assert str(response.request.url) == "https://api.together.ai/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-together-key"
 
 
 @pytest.mark.parametrize(
@@ -251,40 +245,24 @@ async def test_model_catalog_uses_configured_base_url_and_auth(
 )
 @pytest.mark.asyncio
 async def test_rejects_malformed_or_unusable_catalog_atomically(
-    monkeypatch: pytest.MonkeyPatch,
     together_provider: OpenAIChatProvider,
-    payload: object,
+    payload: JsonValue,
     message: str,
 ) -> None:
-    monkeypatch.setattr(
-        together_provider._client, "get", AsyncMock(return_value=payload)
-    )
-
     with pytest.raises(ModelListResponseError, match=message):
-        await together_provider.list_model_infos()
+        await list_models_with_responses(
+            together_provider, httpx2.Response(200, json=payload)
+        )
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_shared_retry_admission(
-    monkeypatch: pytest.MonkeyPatch,
     together_provider: OpenAIChatProvider,
 ) -> None:
-    request = httpx.Request("GET", "https://api.together.ai/v1/models")
-    response = httpx.Response(429, request=request)
-    rate_limit_error = httpx.HTTPStatusError(
-        "rate limited",
-        request=request,
-        response=response,
+    model_infos = await list_models_with_responses(
+        together_provider,
+        httpx2.Response(429, json={"error": {"message": "rate limited"}}),
+        httpx2.Response(200, json=[{"id": "zai-org/GLM-5.2", "type": "chat"}]),
     )
-    mock_get_next = AsyncMock(
-        side_effect=[
-            rate_limit_error,
-            [{"id": "zai-org/GLM-5.2", "type": "chat"}],
-        ]
-    )
-    monkeypatch.setattr(together_provider._client, "get", mock_get_next)
-
-    model_infos = await together_provider.list_model_infos()
 
     assert model_infos == frozenset({ProviderModelInfo("zai-org/GLM-5.2")})
-    assert mock_get_next.await_count == 2

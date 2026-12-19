@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -19,6 +18,7 @@ from tests.providers.support import (
     REASONING_ON,
     capture_openai_chat_wire_body,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -168,41 +168,30 @@ async def test_thinking_control_reaches_wire_as_top_level_extension(
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_documented_url_and_bearer_auth(
-    poolside_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": _MODEL,
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "poolside",
-                    }
-                ],
-            },
-        )
-
-    await poolside_provider._client.close()
-    poolside_provider._client = AsyncOpenAI(
-        api_key="wire-poolside-key",
-        base_url=POOLSIDE_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_documented_url_and_bearer_auth() -> None:
+    provider = profiled_provider(
+        "poolside",
+        make_provider_config(
+            api_key="wire-poolside-key", base_url=POOLSIDE_DEFAULT_BASE
+        ),
     )
-    try:
-        model_infos = await poolside_provider.list_model_infos()
-    finally:
-        await poolside_provider.cleanup()
+    response = httpx2.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": _MODEL,
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "poolside",
+                }
+            ],
+        },
+    )
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://inference.poolside.ai/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-poolside-key"
+    assert str(response.request.url) == "https://inference.poolside.ai/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-poolside-key"

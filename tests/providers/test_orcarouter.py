@@ -1,11 +1,9 @@
 """Tests for the OrcaRouter OpenAI-chat gateway profile and catalog."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -21,6 +19,8 @@ from tests.providers.support import (
     REASONING_ON,
     assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -172,22 +172,14 @@ def test_replays_reasoning_content_with_tool_history(
 
 @pytest.mark.asyncio
 async def test_model_catalog_extracts_bare_model_ids(
-    monkeypatch: pytest.MonkeyPatch,
     orcarouter_provider: OpenAIChatProvider,
 ) -> None:
-    mock_get = AsyncMock(
-        return_value={"data": [{"id": _MODEL}, {"id": "orcarouter/free"}]}
+    model_infos = await list_standard_models(
+        orcarouter_provider, {"data": [{"id": _MODEL}, {"id": "orcarouter/free"}]}
     )
-    monkeypatch.setattr(orcarouter_provider._client, "get", mock_get)
-
-    model_infos = await orcarouter_provider.list_model_infos()
 
     assert model_infos == frozenset(
         {ProviderModelInfo(_MODEL), ProviderModelInfo("orcarouter/free")}
-    )
-    mock_get.assert_awaited_once_with(
-        "/models",
-        cast_to=object,
     )
 
 
@@ -201,81 +193,59 @@ async def test_model_catalog_extracts_bare_model_ids(
     ],
 )
 async def test_rejects_malformed_or_empty_catalog_atomically(
-    monkeypatch: pytest.MonkeyPatch,
     orcarouter_provider: OpenAIChatProvider,
-    payload: object,
+    payload: JsonObject,
     message: str,
 ) -> None:
-    monkeypatch.setattr(
-        orcarouter_provider._client, "get", AsyncMock(return_value=payload)
-    )
-
     with pytest.raises(ModelListResponseError, match=message):
-        await orcarouter_provider.list_model_infos()
+        await list_standard_models(orcarouter_provider, payload)
 
 
 @pytest.mark.asyncio
-async def test_model_catalog_uses_documented_url_and_bearer_auth(
-    orcarouter_provider: OpenAIChatProvider,
-) -> None:
-    requests: list[httpx2.Request] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(200, json={"data": [{"id": _MODEL}]})
-
-    await orcarouter_provider._client.close()
-    orcarouter_provider._client = AsyncOpenAI(
-        api_key="wire-orcarouter-key",
-        base_url=ORCAROUTER_DEFAULT_BASE,
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+async def test_model_catalog_uses_documented_url_and_bearer_auth() -> None:
+    provider = profiled_provider(
+        "orcarouter",
+        make_provider_config(
+            api_key="wire-orcarouter-key", base_url=ORCAROUTER_DEFAULT_BASE
+        ),
     )
-    try:
-        model_infos = await orcarouter_provider.list_model_infos()
-    finally:
-        await orcarouter_provider.cleanup()
+    response = httpx2.Response(200, json={"data": [{"id": _MODEL}]})
+
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo(_MODEL)})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://api.orcarouter.ai/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-orcarouter-key"
+    assert str(response.request.url) == "https://api.orcarouter.ai/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-orcarouter-key"
 
 
 @pytest.mark.asyncio
 async def test_lists_only_chat_completions_capable_models(
-    monkeypatch: pytest.MonkeyPatch,
     orcarouter_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        orcarouter_provider._client,
-        "get",
-        AsyncMock(
-            return_value={
-                "data": [
-                    {
-                        "id": "chat-model",
-                        "supported_endpoint_types": ["openai", "anthropic"],
-                    },
-                    {"id": _MODEL, "supported_endpoint_types": None},
-                    {
-                        "id": "google/gemini-embedding-001",
-                        "supported_endpoint_types": ["embeddings"],
-                    },
-                    {
-                        "id": "google/gemini-3-pro-image-preview",
-                        "supported_endpoint_types": ["gemini"],
-                    },
-                    {
-                        "id": "openai/gpt-4o-mini",
-                        "supported_endpoint_types": ["openai"],
-                    },
-                ]
-            }
-        ),
+    model_infos = await list_standard_models(
+        orcarouter_provider,
+        {
+            "data": [
+                {
+                    "id": "chat-model",
+                    "supported_endpoint_types": ["openai", "anthropic"],
+                },
+                {"id": _MODEL, "supported_endpoint_types": None},
+                {
+                    "id": "google/gemini-embedding-001",
+                    "supported_endpoint_types": ["embeddings"],
+                },
+                {
+                    "id": "google/gemini-3-pro-image-preview",
+                    "supported_endpoint_types": ["gemini"],
+                },
+                {
+                    "id": "openai/gpt-4o-mini",
+                    "supported_endpoint_types": ["openai"],
+                },
+            ]
+        },
     )
-
-    model_infos = await orcarouter_provider.list_model_infos()
 
     assert model_infos == frozenset(
         {

@@ -1,7 +1,7 @@
 """Tests for Mistral Codestral provider."""
 
 from collections.abc import AsyncIterator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from openai import AsyncOpenAI
@@ -22,6 +22,7 @@ from tests.providers.support import (
     assert_chat_client_created,
     assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     profiled_provider,
@@ -108,35 +109,21 @@ def test_build_request_body_global_disable_blocks_reasoning_mapping() -> None:
 
 @pytest.mark.asyncio
 async def test_model_catalog_extracts_exact_input_modalities(
-    monkeypatch: pytest.MonkeyPatch,
     codestral_provider: OpenAIChatProvider,
 ) -> None:
-    monkeypatch.setattr(
-        codestral_provider._client.models,
-        "list",
-        AsyncMock(
-            return_value={
-                "data": [
-                    {
-                        "id": "vision-model",
-                        "capabilities": {
-                            "completion_chat": True,
-                            "vision": True,
-                        },
-                    },
-                    {
-                        "id": "text-model",
-                        "capabilities": {
-                            "completion_chat": True,
-                            "vision": False,
-                        },
-                    },
-                ]
-            }
-        ),
-    )
-
-    assert await codestral_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {
+        "data": [
+            {
+                "id": "vision-model",
+                "capabilities": {"completion_chat": True, "vision": True},
+            },
+            {
+                "id": "text-model",
+                "capabilities": {"completion_chat": True, "vision": False},
+            },
+        ]
+    }
+    assert await list_standard_models(codestral_provider, payload) == frozenset(
         {
             ProviderModelInfo(
                 "vision-model",
@@ -163,20 +150,13 @@ async def test_model_catalog_extracts_exact_input_modalities(
 )
 @pytest.mark.asyncio
 async def test_model_catalog_degrades_incomplete_capabilities_to_unknown(
-    monkeypatch: pytest.MonkeyPatch,
-    codestral_provider: OpenAIChatProvider,
-    capabilities: JsonObject | None,
+    codestral_provider: OpenAIChatProvider, capabilities: JsonObject | None
 ) -> None:
     model: JsonObject = {"id": "model"}
     if capabilities is not None:
         model["capabilities"] = capabilities
-    monkeypatch.setattr(
-        codestral_provider._client.models,
-        "list",
-        AsyncMock(return_value={"data": [model]}),
-    )
-
-    assert await codestral_provider.list_model_infos() == frozenset(
+    payload: JsonObject = {"data": [model]}
+    assert await list_standard_models(codestral_provider, payload) == frozenset(
         {ProviderModelInfo("model")}
     )
 

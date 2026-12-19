@@ -3,7 +3,6 @@
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from openai.types.chat import ChatCompletionChunk
@@ -14,7 +13,7 @@ from free_claude_code.application.response_collection import collect_response
 from free_claude_code.config.provider_catalog import KILO_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import Message, MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.base import ProviderConfig
@@ -27,6 +26,7 @@ from tests.providers.support import (
     assert_chat_client,
     assert_cleanup_closes_client,
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     messages_chat_body,
     scripted_chat,
@@ -402,62 +402,48 @@ async def test_stream_hides_readable_reasoning_and_preserves_opaque_when_disable
 
 @pytest.mark.asyncio
 async def test_model_list_filters_to_chat_tool_models_with_capabilities(
-    monkeypatch: pytest.MonkeyPatch,
     kilo_provider: KiloProvider,
 ) -> None:
-    mock_list = AsyncMock(
-        return_value=SimpleNamespace(
-            data=[
-                {
-                    "id": "anthropic/tool-reasoning",
-                    "supported_parameters": ["tools", "reasoning"],
-                    "architecture": {
-                        "input_modalities": ["text", "image"],
-                        "output_modalities": ["text"],
-                    },
-                    "opencode": {"ai_sdk_provider": "anthropic"},
-                    "context_length": 200000,
-                    "top_provider": {"max_completion_tokens": 16000},
+    payload: JsonObject = {
+        "data": [
+            {
+                "id": "anthropic/tool-reasoning",
+                "supported_parameters": ["tools", "reasoning"],
+                "architecture": {
+                    "input_modalities": ["text", "image"],
+                    "output_modalities": ["text"],
                 },
-                {
-                    "id": "plain-tool",
-                    "supported_parameters": ["tool_choice"],
-                    "architecture": {"output_modalities": ["text"]},
-                    "opencode": {},
-                },
-                {
-                    "id": "missing-optional-metadata",
-                    "supported_parameters": ["tools"],
-                },
-                {
-                    "id": "malformed-optional-metadata",
-                    "supported_parameters": ["tools", 7],
-                    "architecture": {"input_modalities": ["text"]},
-                },
-                {
-                    "id": "chat-only",
-                    "supported_parameters": ["reasoning"],
-                },
-                {
-                    "id": "image-output",
-                    "supported_parameters": ["tools"],
-                    "architecture": {"output_modalities": ["text", "image"]},
-                },
-                {
-                    "id": "responses-only",
-                    "supported_parameters": ["tools", "reasoning"],
-                    "opencode": {"ai_sdk_provider": "openai"},
-                },
-                {
-                    "id": "missing-tool-metadata",
-                    "supported_parameters": None,
-                },
-            ]
-        )
-    )
-    monkeypatch.setattr(kilo_provider._client.models, "list", mock_list)
-
-    assert await kilo_provider.list_model_infos() == frozenset(
+                "opencode": {"ai_sdk_provider": "anthropic"},
+                "context_length": 200000,
+                "top_provider": {"max_completion_tokens": 16000},
+            },
+            {
+                "id": "plain-tool",
+                "supported_parameters": ["tool_choice"],
+                "architecture": {"output_modalities": ["text"]},
+                "opencode": {},
+            },
+            {"id": "missing-optional-metadata", "supported_parameters": ["tools"]},
+            {
+                "id": "malformed-optional-metadata",
+                "supported_parameters": ["tools", 7],
+                "architecture": {"input_modalities": ["text"]},
+            },
+            {"id": "chat-only", "supported_parameters": ["reasoning"]},
+            {
+                "id": "image-output",
+                "supported_parameters": ["tools"],
+                "architecture": {"output_modalities": ["text", "image"]},
+            },
+            {
+                "id": "responses-only",
+                "supported_parameters": ["tools", "reasoning"],
+                "opencode": {"ai_sdk_provider": "openai"},
+            },
+            {"id": "missing-tool-metadata", "supported_parameters": None},
+        ]
+    }
+    assert await list_standard_models(kilo_provider, payload) == frozenset(
         {
             ProviderModelInfo(
                 "anthropic/tool-reasoning",
@@ -480,28 +466,20 @@ async def test_model_list_filters_to_chat_tool_models_with_capabilities(
         }
     )
 
-    mock_list.assert_awaited_once_with()
-
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "payload",
     [
-        SimpleNamespace(data="not-an-array"),
-        SimpleNamespace(data=[SimpleNamespace(id="", supported_parameters=["tools"])]),
+        {"data": "not-an-array"},
+        {"data": [{"id": "", "supported_parameters": ["tools"]}]},
     ],
 )
 async def test_model_list_rejects_malformed_payload(
-    monkeypatch: pytest.MonkeyPatch,
-    kilo_provider: KiloProvider,
-    payload: SimpleNamespace,
+    kilo_provider: KiloProvider, payload: JsonObject
 ) -> None:
-    monkeypatch.setattr(
-        kilo_provider._client.models, "list", AsyncMock(return_value=payload)
-    )
-
     with pytest.raises(ModelListResponseError, match="KILO model-list"):
-        await kilo_provider.list_model_infos()
+        await list_standard_models(kilo_provider, payload)
 
 
 @pytest.mark.asyncio
