@@ -469,7 +469,7 @@ def _endpoint(endpoint: ProviderEndpoint, model_id: str) -> CopilotEndpoint:
                 "Copilot returned an invalid session token."
             ) from None
         if token.expires_at is not None:
-            if token.expires_at.tzinfo is None:
+            if token.expires_at.utcoffset() is None:
                 raise CopilotUnavailable(
                     "Copilot returned a session expiry without a time zone."
                 )
