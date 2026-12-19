@@ -113,8 +113,15 @@ class CustomProviderDefinition(BaseModel):
         return self
 
     def private_values(self) -> JsonObject:
-        return self.model_dump(mode="json") | {
+        return {
+            "provider_id": self.provider_id,
+            "display_name": self.display_name,
+            "base_url": self.base_url,
             "api_keys": api_key_values(self.api_keys),
+            "api_format": self.api_format,
+            "reasoning_format": self.reasoning_format,
+            "reasoning_history_format": self.reasoning_history_format,
+            "model_ids": list(self.model_ids),
         }
 
     def same_inventory(self, other: CustomProviderDefinition) -> bool:

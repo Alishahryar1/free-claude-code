@@ -96,6 +96,58 @@ async def test_detail_exposes_child_review_liveness_without_native_source(
 
 
 @pytest.mark.asyncio
+async def test_detail_publishes_the_run_and_prompt_without_native_ids(
+    code_api: tuple[httpx.AsyncClient, CodeService, FakeHarness, Path, FastAPI],
+) -> None:
+    client, code, harness, _, _ = code_api
+    session = await create_session(code_api)
+    session_id = string_payload(session["id"])
+    run = await code.send(
+        session_id,
+        str(uuid.uuid4()),
+        int_payload(session["revision"]),
+        "Check",
+        expected_epoch=code.epoch,
+    )
+    await asyncio.wait_for(harness.started.wait(), 3)
+    await harness.connections[0].prompt("private-request-id")
+    response = await client.get(f"/admin/api/code/sessions/{session_id}")
+    detail = response_object(response)
+    [prompt] = object_array(detail["prompts"])
+    assert set(prompt) == {
+        "id",
+        "session_id",
+        "kind",
+        "form",
+        "status",
+        "response_id",
+        "error",
+    }
+    assert prompt["session_id"] == session_id
+    assert object_payload(prompt["form"])["title"] == "Run command?"
+    assert "private-request-id" not in response.text
+
+    current = object_payload(detail["run"])
+    assert current["id"] == run.id
+    assert set(current) == {
+        "id",
+        "session_id",
+        "text",
+        "model",
+        "reasoning_effort",
+        "mode",
+        "ordinal",
+        "status",
+        "stop_requested",
+        "error",
+        "error_details",
+        "created_at",
+        "finished_at",
+    }
+    assert detail["runs"] == [current]
+
+
+@pytest.mark.asyncio
 async def test_mode_is_saved_but_native_defaults_stay_private(
     code_api: tuple[httpx.AsyncClient, CodeService, FakeHarness, Path, FastAPI],
 ) -> None:

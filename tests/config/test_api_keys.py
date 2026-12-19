@@ -116,8 +116,10 @@ def test_custom_input_normalizes_and_uses_first(credential: JsonObject) -> None:
     definition = settings.custom_providers[0]
     assert definition.api_keys[0] == SecretStr("first")
     assert build_custom_provider_config(definition, settings).api_key == "first"
-    assert "api_key" not in definition.private_values()
-    assert array_payload(definition.private_values()["api_keys"])[0] == "first"
+    saved = definition.private_values()
+    assert saved.keys() == type(definition).model_fields.keys()
+    assert array_payload(saved["api_keys"])[0] == "first"
+    assert type(definition).model_validate(saved) == definition
 
 
 def test_schema_one_upgrade_preserves_custom_order_and_unknown_values() -> None:
