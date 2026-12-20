@@ -514,7 +514,8 @@ def _accounting_choice(
 ) -> bool:
     """Only discard fields that repeat completion or carry no choice content."""
     if (
-        choice.get("finish_reason") != finished[0]
+        # An omitted finish_reason repeats nothing; an explicit null reopens the choice.
+        choice.get("finish_reason", finished[0]) != finished[0]
         or choice.get("native_finish_reason") not in (None, finished[1])
         or choice.get("logprobs") is not None
         or not {
