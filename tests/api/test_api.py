@@ -372,22 +372,25 @@ def test_create_message_pre_start_provider_error_returns_terminal_json(
 
 
 @pytest.mark.parametrize(
-    "system_turn",
+    ("system_turn", "expected_text"),
     [
-        {"role": "system", "content": "system prompt"},
-        {
-            "role": "system",
-            "content": [{"type": "text", "text": "reminder"}],
-            "clear_at": "next_user_message",
-        },
+        ({"role": "system", "content": "system prompt"}, "system prompt"),
+        (
+            {
+                "role": "system",
+                "content": [{"type": "text", "text": "reminder"}],
+                "clear_at": "next_user_message",
+            },
+            "reminder",
+        ),
     ],
     ids=["text", "clear-at"],
 )
 @pytest.mark.parametrize("leading", [True, False], ids=["leading", "mid"])
-def test_system_role_messages_are_rejected(
-    client: TestClient, system_turn: JsonObject, leading: bool
+def test_system_role_messages_are_moved_to_top_level(
+    client: TestClient, system_turn: JsonObject, expected_text: str, leading: bool
 ) -> None:
-    """System prompts belong in ``system``; Claude Code retries without the turn."""
+    """Inline system turns are moved to ``system`` before reaching the provider."""
     _stream_messages_calls.clear()
     messages: list[JsonObject] = [{"role": "user", "content": "Hi"}]
     messages.insert(0 if leading else 1, system_turn)
@@ -404,37 +407,136 @@ def test_system_role_messages_are_rejected(
         },
     )
 
-    error = _invalid_request_error(response)
-    message = string_payload(error["message"])
-    assert "top-level `system` field" in message
-    assert "run `claude update`" in message
-    assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
-    assert _stream_messages_calls == []
+    assert response.status_code == 200
+    assert len(_stream_messages_calls) == 1
+    request, _call = _stream_messages_calls[0]
+    assert request.system == expected_text
+    assert all(message.role != "system" for message in request.messages)
+    assert len(request.messages) == (1 if leading else 2)
 
 
-def test_system_role_rejection_names_the_claude_code_version(
+@pytest.mark.parametrize(
+    ("existing_system", "expected_text", "expected_blocks"),
+    [
+        ("existing top-level", "existing top-level\ninline reminder", None),
+        (
+            [
+                {
+                    "type": "text",
+                    "text": "cached block",
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+            None,
+            [
+                {
+                    "type": "text",
+                    "text": "cached block",
+                    "cache_control": {"type": "ephemeral"},
+                },
+                {"type": "text", "text": "inline reminder"},
+            ],
+        ),
+    ],
+    ids=["string-system", "list-system-with-cache-control"],
+)
+def test_system_role_messages_merge_with_existing_system(
     client: TestClient,
+    existing_system: object,
+    expected_text: str | None,
+    expected_blocks: list[JsonObject] | None,
 ) -> None:
+    """Inline system text is appended without dropping existing block fields."""
     _stream_messages_calls.clear()
     response = client.post(
         "/v1/messages",
-        headers={"User-Agent": "claude-cli/2.1.288 (external, cli)"},
+        json={
+            "model": "claude-3-sonnet",
+            "system": existing_system,
+            "messages": [
+                {"role": "user", "content": "Hi"},
+                {
+                    "role": "system",
+                    "content": [{"type": "text", "text": "inline reminder"}],
+                },
+            ],
+            "max_tokens": 100,
+        },
+    )
+
+    assert response.status_code == 200
+    assert len(_stream_messages_calls) == 1
+    request, _call = _stream_messages_calls[0]
+    assert all(message.role != "system" for message in request.messages)
+    if expected_text is not None:
+        assert request.system == expected_text
+    else:
+        assert request.system is not None
+        assert [block.model_dump() for block in request.system] == expected_blocks
+
+
+@pytest.mark.parametrize(
+    "empty_content",
+    ["", [], [{"type": "text", "text": ""}]],
+    ids=["empty-string", "empty-list", "empty-text"],
+)
+def test_empty_system_turns_are_removed(
+    client: TestClient, empty_content: object
+) -> None:
+    """Empty inline system turns are removed without changing ``system``."""
+    _stream_messages_calls.clear()
+    response = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-3-sonnet",
+            "system": "existing top-level",
+            "messages": [
+                {"role": "system", "content": empty_content},
+                {"role": "user", "content": "Hi"},
+            ],
+            "max_tokens": 100,
+        },
+    )
+
+    assert response.status_code == 200
+    assert len(_stream_messages_calls) == 1
+    request, _call = _stream_messages_calls[0]
+    assert request.system == "existing top-level"
+    assert all(message.role != "system" for message in request.messages)
+
+
+def test_system_turn_with_unsupported_content_is_rejected(
+    client: TestClient,
+) -> None:
+    """A system turn with non-text blocks is rejected instead of dropped."""
+    _stream_messages_calls.clear()
+    response = client.post(
+        "/v1/messages",
         json={
             "model": "claude-3-sonnet",
             "messages": [
                 {"role": "user", "content": "Hi"},
-                {"role": "system", "content": "reminder"},
+                {
+                    "role": "system",
+                    "content": [
+                        {"type": "text", "text": "reminder"},
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/png",
+                                "data": "AAAA",
+                            },
+                        },
+                    ],
+                },
             ],
             "max_tokens": 100,
         },
     )
 
     error = _invalid_request_error(response)
-    assert error["message"] == (
-        "Claude Code 2.1.288 sent a system message inside `messages`, which "
-        "Free Claude Code can't accept. Run `claude update`, then restart "
-        "Claude Code."
-    )
+    assert "System turns must contain only text content blocks" in error["message"]
     assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
     assert _stream_messages_calls == []
 
@@ -467,26 +569,32 @@ def test_empty_model_is_rejected(
     assert _stream_messages_calls == []
 
 
-def test_count_tokens_rejects_system_role_messages_with_update_hint(
-    client: TestClient,
-) -> None:
-    response = client.post(
-        "/v1/messages/count_tokens",
-        headers={"User-Agent": "claude-cli/2.1.288 (external, cli)"},
-        json={
-            "model": "test",
-            "messages": [
-                {"role": "system", "content": "reminder"},
-                {"role": "user", "content": "Hello"},
-            ],
-        },
-    )
+def test_count_tokens_moves_system_role_messages(client: TestClient) -> None:
+    """Token counting also moves inline system turns into ``system``."""
+    captured: list[object] = []
 
-    error = _invalid_request_error(response)
-    message = string_payload(error["message"])
-    assert "Claude Code 2.1.288" in message
-    assert "Run `claude update`" in message
-    assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
+    def _capture_token_count(messages: object, system: object, tools: object) -> int:
+        captured.append(system)
+        return 1
+
+    with patch(
+        "free_claude_code.api.routes.get_token_count",
+        side_effect=_capture_token_count,
+    ):
+        response = client.post(
+            "/v1/messages/count_tokens",
+            headers={"User-Agent": "claude-cli/2.1.288 (external, cli)"},
+            json={
+                "model": "test",
+                "messages": [
+                    {"role": "system", "content": "reminder"},
+                    {"role": "user", "content": "Hello"},
+                ],
+            },
+        )
+
+    assert response.status_code == 200
+    assert captured == ["reminder"]
 
 
 def test_model_mapping(client: TestClient) -> None:
