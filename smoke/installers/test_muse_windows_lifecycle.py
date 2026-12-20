@@ -3,13 +3,13 @@
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
+from smoke.installers.support import POWERSHELLS
 from tests.wire_payload import decode_object, object_payload, string_payload
 
 pytestmark = pytest.mark.skipif(
@@ -22,23 +22,12 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _powershells() -> tuple[str, ...]:
-    return tuple(
-        executable
-        for name in ("powershell", "pwsh")
-        if (executable := shutil.which(name)) is not None
-    )
-
-
-POWERSHELLS = _powershells()
-
-
 @pytest.fixture(autouse=True)
 def _isolate_modules(
     powershell: str,
     powershell_module_paths: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     if os.name == "nt":
         monkeypatch.setenv("PSMODULEPATH", powershell_module_paths[powershell])
 
@@ -99,7 +88,7 @@ def test_muse_installer_rejects_unsupported_architecture(
     assert "supported Windows release" in result.stderr
 
 
-def _channel() -> dict[str, object]:
+def _channel() -> JsonObject:
     return {
         "channel": "muse-stable",
         "state": "public",
@@ -108,7 +97,7 @@ def _channel() -> dict[str, object]:
     }
 
 
-def _manifest() -> dict[str, object]:
+def _manifest() -> JsonObject:
     return {
         "version": "0.2.1-R1215.1",
         "checksum_algorithm": "sha256",
@@ -130,12 +119,18 @@ def _manifest() -> dict[str, object]:
 def _resolve_artifact(
     powershell: str,
     *,
-    channel: dict[str, object] | None = None,
-    manifest: dict[str, object] | None = None,
+    channel: JsonObject | None = None,
+    manifest: JsonObject | None = None,
     architecture: str = "X64",
 ) -> subprocess.CompletedProcess[str]:
-    channel_json = json.dumps(channel or _channel(), separators=(",", ":"))
-    manifest_json = json.dumps(manifest or _manifest(), separators=(",", ":"))
+    channel_json = json.dumps(
+        _channel() if channel is None or len(channel) == 0 else channel,
+        separators=(",", ":"),
+    )
+    manifest_json = json.dumps(
+        _manifest() if manifest is None or len(manifest) == 0 else manifest,
+        separators=(",", ":"),
+    )
     return _run_installer_functions(
         powershell,
         f"""$channel = ConvertFrom-Json {_ps_literal(channel_json)}
@@ -185,7 +180,7 @@ def test_muse_installer_resolves_version_bound_verified_artifact(
     ],
 )
 def test_muse_installer_rejects_untrusted_release_metadata(
-    powershell: str, mutation: tuple[str, str, object], message: str
+    powershell: str, mutation: tuple[str, str, JsonValue], message: str
 ) -> None:
     channel = _channel()
     manifest = _manifest()
@@ -195,10 +190,8 @@ def test_muse_installer_rejects_untrusted_release_metadata(
     elif target == "manifest":
         manifest[field] = value
     else:
-        artifacts = manifest["artifacts"]
-        assert isinstance(artifacts, dict)
-        artifact = artifacts["x86_windows"]
-        assert isinstance(artifact, dict)
+        artifacts = object_payload(manifest["artifacts"])
+        artifact = object_payload(artifacts["x86_windows"])
         artifact[field] = value
 
     result = _resolve_artifact(
@@ -214,8 +207,7 @@ def test_muse_installer_rejects_untrusted_release_metadata(
 @pytest.mark.parametrize("powershell", POWERSHELLS)
 def test_muse_installer_rejects_missing_architecture_artifact(powershell: str) -> None:
     manifest = _manifest()
-    artifacts = manifest["artifacts"]
-    assert isinstance(artifacts, dict)
+    artifacts = object_payload(manifest["artifacts"])
     del artifacts["x86_windows"]
 
     result = _resolve_artifact(powershell, manifest=manifest)
@@ -227,7 +219,7 @@ def test_muse_installer_rejects_missing_architecture_artifact(powershell: str) -
 @pytest.mark.parametrize("powershell", POWERSHELLS)
 def test_muse_installer_validates_owner_record(tmp_path: Path, powershell: str) -> None:
     record_path = tmp_path / ".fcc-muse-install.json"
-    record_path.write_text(
+    _ = record_path.write_text(
         json.dumps(
             {
                 "schema_version": 1,
@@ -267,7 +259,7 @@ def test_muse_installer_rejects_malformed_or_foreign_owner_record(
     tmp_path: Path, powershell: str, record: str
 ) -> None:
     record_path = tmp_path / ".fcc-muse-install.json"
-    record_path.write_text(record, encoding="utf-8")
+    _ = record_path.write_text(record, encoding="utf-8")
 
     result = _run_installer_functions(
         powershell,
@@ -315,7 +307,7 @@ def test_muse_installer_checks_exact_artifact_size_and_sha256(
 ) -> None:
     artifact = tmp_path / "muse.exe"
     payload = b"verified muse fixture\n"
-    artifact.write_bytes(payload)
+    _ = artifact.write_bytes(payload)
     checksum = hashlib.sha256(payload).hexdigest()
     command = (
         f"Assert-MuseArtifactIntegrity -Path {_ps_literal(artifact)} "
@@ -376,9 +368,9 @@ def _run_installer_lifecycle(
     if install_root_is_file:
         root, _, _ = _managed_paths(local_app_data)
         root.parent.mkdir(parents=True)
-        root.write_bytes(b"unowned file")
+        _ = root.write_bytes(b"unowned file")
     source_artifact = tmp_path / "official-muse.exe"
-    source_artifact.write_bytes(payload)
+    _ = source_artifact.write_bytes(payload)
     call_log = tmp_path / "calls.log"
     record = _owner_record(payload, release_version=release_version)
     record_json = json.dumps(record, separators=(",", ":"))
@@ -549,8 +541,8 @@ def test_muse_installer_skips_download_only_after_revalidating_current_binary(
     local_app_data = tmp_path / "local-app-data"
     _, executable, record_path = _managed_paths(local_app_data)
     executable.parent.mkdir(parents=True)
-    executable.write_bytes(payload)
-    record_path.write_text(json.dumps(_owner_record(payload)), encoding="utf-8")
+    _ = executable.write_bytes(payload)
+    _ = record_path.write_text(json.dumps(_owner_record(payload)), encoding="utf-8")
 
     result, _, call_log = _run_installer_lifecycle(
         tmp_path,
@@ -575,8 +567,8 @@ def test_muse_installer_repairs_corrupt_managed_binary(
     local_app_data = tmp_path / "local-app-data"
     _, executable, record_path = _managed_paths(local_app_data)
     executable.parent.mkdir(parents=True)
-    executable.write_bytes(b"corrupt")
-    record_path.write_text(json.dumps(_owner_record(payload)), encoding="utf-8")
+    _ = executable.write_bytes(b"corrupt")
+    _ = record_path.write_text(json.dumps(_owner_record(payload)), encoding="utf-8")
 
     result, _, call_log = _run_installer_lifecycle(
         tmp_path,
@@ -598,8 +590,8 @@ def test_muse_installer_updates_changed_release(
     local_app_data = tmp_path / "local-app-data"
     _, executable, record_path = _managed_paths(local_app_data)
     executable.parent.mkdir(parents=True)
-    executable.write_bytes(old_payload)
-    record_path.write_text(
+    _ = executable.write_bytes(old_payload)
+    _ = record_path.write_text(
         json.dumps(_owner_record(old_payload, release_version="0.2.1-R1")),
         encoding="utf-8",
     )
@@ -629,8 +621,8 @@ def test_muse_installer_failed_update_keeps_previous_binary_and_record(
     local_app_data = tmp_path / "local-app-data"
     _, executable, record_path = _managed_paths(local_app_data)
     executable.parent.mkdir(parents=True)
-    executable.write_bytes(old_payload)
-    record_path.write_text(json.dumps(old_record), encoding="utf-8")
+    _ = executable.write_bytes(old_payload)
+    _ = record_path.write_text(json.dumps(old_record), encoding="utf-8")
 
     result, _, _ = _run_installer_lifecycle(
         tmp_path,
@@ -653,7 +645,7 @@ def test_muse_installer_refuses_unowned_managed_directory(
     local_app_data = tmp_path / "local-app-data"
     root, _, _ = _managed_paths(local_app_data)
     root.mkdir(parents=True)
-    (root / "unowned.txt").write_text("keep", encoding="utf-8")
+    _ = (root / "unowned.txt").write_text("keep", encoding="utf-8")
 
     result, _, call_log = _run_installer_lifecycle(tmp_path, powershell)
 
@@ -765,12 +757,16 @@ def _run_uninstaller_lifecycle(
     local_app_data = tmp_path / "local-app-data"
     root, _, _ = _managed_paths(local_app_data)
     managed_bin = root / "bin"
-    path_value = user_path or os.pathsep.join(
-        (
-            str(tmp_path / "one"),
-            str(managed_bin),
-            str(tmp_path / "two"),
-            str(managed_bin) + os.sep,
+    path_value = (
+        user_path
+        if user_path not in (None, "")
+        else os.pathsep.join(
+            (
+                str(tmp_path / "one"),
+                str(managed_bin),
+                str(tmp_path / "two"),
+                str(managed_bin) + os.sep,
+            )
         )
     )
     script_path = _repo_root() / "scripts" / "uninstall-muse.ps1"
@@ -807,23 +803,29 @@ def _create_managed_install(
     payload = b"managed Muse binary"
     root, executable, record_path = _managed_paths(local_app_data)
     executable.parent.mkdir(parents=True)
-    executable.write_bytes(payload)
-    record_path.write_text(
-        json.dumps(record or _owner_record(payload)),
+    _ = executable.write_bytes(payload)
+    _ = record_path.write_text(
+        json.dumps(
+            _owner_record(payload) if record is None or len(record) == 0 else record
+        ),
         encoding="utf-8",
     )
     residue_id = "0123456789abcdef0123456789abcdef"
-    (executable.parent / f".muse-{residue_id}.staging.exe").write_bytes(b"staging")
-    (executable.parent / f".muse-{residue_id}.backup.exe").write_bytes(b"backup")
-    (root / f".fcc-muse-install.json.{residue_id}.tmp").write_bytes(b"temporary")
-    (root / f".fcc-muse-install.json.{residue_id}.backup").write_bytes(b"backup")
+    _ = (executable.parent / f".muse-{residue_id}.staging.exe").write_bytes(b"staging")
+    _ = (executable.parent / f".muse-{residue_id}.backup.exe").write_bytes(b"backup")
+    _ = (root / f".fcc-muse-install.json.{residue_id}.tmp").write_bytes(b"temporary")
+    _ = (root / f".fcc-muse-install.json.{residue_id}.backup").write_bytes(b"backup")
     if unknown_file:
         near_match_id = "fedcba9876543210fedcba9876543210"
-        (root / "keep.txt").write_text("not installer owned", encoding="utf-8")
-        (executable.parent / ".muse-user-notes.staging.exe").write_bytes(b"keep")
-        (executable.parent / f".MUSE-{near_match_id}.backup.exe").write_bytes(b"keep")
-        (root / ".fcc-muse-install.json.user.tmp").write_bytes(b"keep")
-        (root / f".FCC-MUSE-INSTALL.JSON.{near_match_id}.backup").write_bytes(b"keep")
+        _ = (root / "keep.txt").write_text("not installer owned", encoding="utf-8")
+        _ = (executable.parent / ".muse-user-notes.staging.exe").write_bytes(b"keep")
+        _ = (executable.parent / f".MUSE-{near_match_id}.backup.exe").write_bytes(
+            b"keep"
+        )
+        _ = (root / ".fcc-muse-install.json.user.tmp").write_bytes(b"keep")
+        _ = (root / f".FCC-MUSE-INSTALL.JSON.{near_match_id}.backup").write_bytes(
+            b"keep"
+        )
     return root, executable, record_path
 
 
@@ -836,7 +838,7 @@ def test_muse_uninstaller_removes_only_managed_assets_and_exact_path_entries(
     root, executable, record_path = _create_managed_install(local_app_data)
     muse_state = tmp_path / "muse-state" / "sessions" / "state.json"
     muse_state.parent.mkdir(parents=True)
-    muse_state.write_text('{"native":true}', encoding="utf-8")
+    _ = muse_state.write_text('{"native":true}', encoding="utf-8")
 
     path_entries = [str(tmp_path / "one"), str(tmp_path / "two")]
     if empty_path_entries:
@@ -924,7 +926,7 @@ def test_muse_uninstaller_refuses_unowned_root(tmp_path: Path, powershell: str) 
     root, _, _ = _managed_paths(local_app_data)
     root.mkdir(parents=True)
     unknown = root / "keep.txt"
-    unknown.write_text("keep", encoding="utf-8")
+    _ = unknown.write_text("keep", encoding="utf-8")
 
     result, _ = _run_uninstaller_lifecycle(tmp_path, powershell)
 

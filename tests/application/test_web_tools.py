@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-from typing import override
+from typing import Never, override
 
 import pytest
 
@@ -19,11 +19,11 @@ from free_claude_code.core.web_tools import WebFetchResult
 from tests.web_tools_support import StubWebToolsClient
 
 
-async def _no_provider(_provider_id, _api_key_number):
+async def _no_provider(_provider_id: str, _api_key_number: int) -> Never:
     pytest.fail("This request must not resolve a provider")
 
 
-def callback(*_: object):
+def callback(*_: object) -> int:
     return 5
 
 
@@ -32,7 +32,7 @@ def _service(
     client: StubWebToolsClient,
     *,
     token_counter: TokenCounter = callback,
-):
+) -> WebToolService:
     return WebToolService(
         settings=settings,
         client=client,
@@ -41,7 +41,7 @@ def _service(
     )
 
 
-def _request(tool: str, *, typed: bool = True):
+def _request(tool: str, *, typed: bool = True) -> MessagesRequest:
     return MessagesRequest(
         model="claude-sonnet",
         messages=[Message(role="user", content="https://example.com/")],
@@ -65,7 +65,7 @@ async def _drain(body: AsyncIterator[StreamOutput]) -> str:
     return "".join([frame async for packet in body for frame in packet.frames])
 
 
-def test_ordinary_client_tool_needs_no_web_or_token_work():
+def test_ordinary_client_tool_needs_no_web_or_token_work() -> None:
     settings = Settings()
     service = _service(
         settings,
@@ -78,21 +78,21 @@ def test_ordinary_client_tool_needs_no_web_or_token_work():
     assert service.try_stream_messages(routed, request_id="req_unhandled") is None
 
 
-def test_disabled_tool_fails_during_preparation():
+def test_disabled_tool_fails_during_preparation() -> None:
     settings = Settings().model_copy(update={"enable_web_server_tools": False})
     service = _service(settings, StubWebToolsClient())
     routed = ModelRouter(settings).resolve_messages_request(_request("web_fetch"))
     with pytest.raises(InvalidRequestError, match="disabled"):
-        service.try_stream_messages(routed, request_id="req_disabled")
+        _ = service.try_stream_messages(routed, request_id="req_disabled")
 
 
 @pytest.mark.asyncio
-async def test_concurrent_requests_keep_their_own_egress_policy():
+async def test_concurrent_requests_keep_their_own_egress_policy() -> None:
     entered, release = asyncio.Event(), asyncio.Event()
 
     class Client(StubWebToolsClient):
         def __init__(self):
-            self.policies = []
+            self.policies: list[WebFetchEgressPolicy] = []
 
         @override
         async def fetch(

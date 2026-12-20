@@ -61,7 +61,7 @@ jobs:
           - id: ruff-check
             run: uv run --locked ruff check
           - id: pyrefly
-            run: uv run --locked pyrefly check
+            run: uv run --locked pyrefly check --error-stale-baseline
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -75,6 +75,16 @@ jobs:
 
       - name: Run
         run: ${{ matrix.run }}
+
+      - name: Reject new errors hidden by a baseline update
+        if: matrix.id == 'pyrefly'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet --diff-filter=M "$BASE_SHA" HEAD -- pyrefly_baseline.json; then
+            git show "$BASE_SHA:pyrefly_baseline.json" > "$RUNNER_TEMP/base.json"
+            uv run --locked pyrefly check --baseline "$RUNNER_TEMP/base.json"
+          fi
 
   prepare-shards:
     name: Prepare test shards

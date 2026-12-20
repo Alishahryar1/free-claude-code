@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -14,20 +15,20 @@ ENV = "claudeCode.environmentVariables"
 LOGIN = "claudeCode.disableLoginPrompt"
 
 
-def operate(path: Path, connected: bool | None = None):
+def operate(path: Path, connected: bool | None = None) -> JsonObject:
     result = claude_integration.configure(path, URL, TOKEN, connected)
     return {"connected": result["connected"]}
 
 
-def test_vscode_operations_preserve_global_state(tmp_path: Path):
+def test_vscode_operations_preserve_global_state(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    state_path.write_text('{"theme":"dark","hasCompletedOnboarding":false}')
+    _ = state_path.write_text('{"theme":"dark","hasCompletedOnboarding":false}')
     assert operate(path, True) == {"connected": True}
     saved = state_path.read_bytes()
     modified = state_path.stat().st_mtime_ns
     assert operate(path) == {"connected": True}
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert state_path.stat().st_mtime_ns == modified
     assert operate(path, False) == {"connected": False}
     assert state_path.read_bytes() == saved
@@ -36,36 +37,38 @@ def test_vscode_operations_preserve_global_state(tmp_path: Path):
 @pytest.mark.parametrize("flag", [None, False, 1, "true"])
 def test_connection_is_independent_of_onboarding(
     tmp_path: Path, flag: bool | int | str | None
-):
+) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    operate(path, True)
-    state_path.write_text(json.dumps({"hasCompletedOnboarding": flag}))
+    assert operate(path, True) == {"connected": True}
+    _ = state_path.write_text(json.dumps({"hasCompletedOnboarding": flag}))
     assert operate(path) == {"connected": True}
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert json.loads(state_path.read_text())["hasCompletedOnboarding"] == flag
     assert operate(path) == {"connected": True}
 
 
-def test_vscode_operations_do_not_create_global_state(tmp_path: Path):
+def test_vscode_operations_do_not_create_global_state(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert operate(path) == {"connected": True}
     assert not state_path.exists()
     assert operate(path, False) == {"connected": False}
     assert not state_path.exists()
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert not state_path.exists()
 
 
 @pytest.mark.parametrize("source", ["{invalid", "[]", '{"a":1,"a":2}', '{"a":NaN}'])
-def test_invalid_global_state_does_not_affect_vscode(tmp_path: Path, source: str):
+def test_invalid_global_state_does_not_affect_vscode(
+    tmp_path: Path, source: str
+) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     settings_before = path.read_bytes()
-    state_path.write_text(source)
+    _ = state_path.write_text(source)
     for action in (None, True):
         assert operate(path, action) == {"connected": True}
         assert path.read_bytes() == settings_before
@@ -75,19 +78,21 @@ def test_invalid_global_state_does_not_affect_vscode(tmp_path: Path, source: str
     assert state_path.read_text() == source
 
 
-def test_invalid_vscode_settings_do_not_update_onboarding(tmp_path: Path):
+def test_invalid_vscode_settings_do_not_update_onboarding(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    path.write_text('{"claudeCode.environmentVariables":{}}')
-    state_path.write_text('{"hasCompletedOnboarding":false}')
+    _ = path.write_text('{"claudeCode.environmentVariables":{}}')
+    _ = state_path.write_text('{"hasCompletedOnboarding":false}')
     with pytest.raises(ValueError):
-        operate(path, True)
+        _ = operate(path, True)
     assert state_path.read_text() == '{"hasCompletedOnboarding":false}'
 
 
-def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(tmp_path: Path):
+def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "settings.json"
-    path.write_text(
+    _ = path.write_text(
         """{
       // User accepts losing this comment.
       "editor.fontSize": 16,
@@ -95,11 +100,12 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(tmp_path
         {"name": "KEEP", "value": "yes"},
         {"name": "ANTHROPIC_AUTH_TOKEN", "value": "old", "extra": "keep"},
         {"name": "CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "value": "0"},
-        {"name": "CLAUDE_CODE_AUTO_MODE_SERVER", "value": "1"},
+        {"name": "CLAUDE_CODE_AUTO_MODE_SERVER", "value": "0"},
         {"name": "CLAUDE_CODE_MAX_RETRIES", "value": "10"},
         {"name": "CLAUDE_CODE_RETRY_WATCHDOG", "value": "1"},
         {"name": "CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES", "value": "2"},
         {"name": "API_TIMEOUT_MS", "value": "1000"},
+        {"name": "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "value": "1"},
       ],
     }""",
         encoding="utf-8",
@@ -137,7 +143,7 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(tmp_path
         object_payload(entries["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])["value"] == "190000"
     )
     assert object_payload(entries["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"])["value"] == "1"
-    assert object_payload(entries["CLAUDE_CODE_AUTO_MODE_SERVER"])["value"] == "0"
+    assert object_payload(entries["CLAUDE_CODE_AUTO_MODE_SERVER"])["value"] == "1"
     for name in (
         "CLAUDE_ENABLE_STREAM_WATCHDOG",
         "CLAUDE_ENABLE_BYTE_WATCHDOG",
@@ -164,32 +170,32 @@ def test_connect_merges_jsonc_and_disconnect_preserves_unrelated_values(tmp_path
     }
 
 
-def test_missing_file_and_idempotent_operations(tmp_path: Path):
+def test_missing_file_and_idempotent_operations(tmp_path: Path) -> None:
     path = tmp_path / "Code" / "User" / "settings.json"
     assert operate(path) == {"connected": False}
     assert operate(path, False) == {"connected": False}
     assert not path.parent.exists()
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     before = path.stat().st_mtime_ns
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     assert path.stat().st_mtime_ns == before
-    operate(path, False)
+    assert operate(path, False) == {"connected": False}
     assert json.loads(path.read_text()) == {}
     before = path.stat().st_mtime_ns
-    operate(path, False)
+    assert operate(path, False) == {"connected": False}
     assert path.stat().st_mtime_ns == before
 
 
 @pytest.mark.parametrize("connected", [True, False])
 def test_escaped_unicode_survives_connect_and_disconnect(
     tmp_path: Path, connected: bool
-):
+) -> None:
     path = tmp_path / "settings.json"
     data: JsonObject = {"keep": "\U0001f600"}
     if not connected:
-        operate(path, True)
+        assert operate(path, True) == {"connected": True}
         data.update(decode_object(path.read_text(encoding="utf-8")))
-    path.write_text(json.dumps(data), encoding="utf-8")
+    _ = path.write_text(json.dumps(data), encoding="utf-8")
     assert operate(path, connected) == {"connected": connected}
     assert decode_object(path.read_text(encoding="utf-8"))["keep"] == "\U0001f600"
 
@@ -198,14 +204,14 @@ def test_escaped_unicode_survives_connect_and_disconnect(
 @pytest.mark.parametrize("target_exists", [True, False])
 def test_settings_symlink_is_preserved(
     tmp_path: Path, connected: bool, target_exists: bool
-):
+) -> None:
     target = tmp_path / "dotfiles" / "settings.json"
     link = tmp_path / "settings.json"
     if target_exists:
         target.parent.mkdir()
-        target.write_text('{"keep": true}')
+        _ = target.write_text('{"keep": true}')
         if not connected:
-            operate(target, True)
+            assert operate(target, True) == {"connected": True}
     try:
         link.symlink_to(Path("dotfiles/settings.json"))
     except OSError as exc:
@@ -225,9 +231,9 @@ def test_settings_symlink_is_preserved(
 
 
 @pytest.mark.parametrize("url", ["http://localhost:8000/", URL, "http://[::1]:8000"])
-def test_manual_setup_only_requires_connection_fields(tmp_path: Path, url: str):
+def test_manual_setup_only_requires_connection_fields(tmp_path: Path, url: str) -> None:
     path = tmp_path / "settings.json"
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 LOGIN: True,
@@ -251,9 +257,11 @@ def test_manual_setup_only_requires_connection_fields(tmp_path: Path, url: str):
     assert entries["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] == "1"
 
 
-def test_refresh_connected_extends_waiting_without_changing_retries(tmp_path: Path):
+def test_refresh_connected_extends_waiting_without_changing_retries(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "settings.json"
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {
                 LOGIN: True,
@@ -299,18 +307,18 @@ def test_refresh_connected_extends_waiting_without_changing_retries(tmp_path: Pa
 )
 def test_partial_or_different_setup_is_disconnected(
     tmp_path: Path, field: str, value: str
-):
+) -> None:
     path = tmp_path / "settings.json"
-    operate(path, True)
+    assert operate(path, True) == {"connected": True}
     data = load_json_value(path.read_text())
     next(
         entry
         for entry in object_array(object_payload(data)[ENV])
         if entry["name"] == field
     )["value"] = value
-    path.write_text(json.dumps(data))
+    _ = path.write_text(json.dumps(data))
     assert operate(path) == {"connected": False}
-    operate(path, False)
+    assert operate(path, False) == {"connected": False}
     assert load_json_value(path.read_text()) == {}
 
 
@@ -329,33 +337,33 @@ def test_partial_or_different_setup_is_disconnected(
         '{"name": "ANTHROPIC_AUTH_TOKEN", "value": "b"}]}',
     ],
 )
-def test_invalid_settings_are_never_overwritten(tmp_path: Path, source: str):
+def test_invalid_settings_are_never_overwritten(tmp_path: Path, source: str) -> None:
     path = tmp_path / "settings.json"
-    path.write_text(source)
+    _ = path.write_text(source)
     for action in (None, True, False):
         with pytest.raises(ValueError):
-            operate(path, action)
+            _ = operate(path, action)
         assert path.read_text() == source
 
 
 @pytest.mark.parametrize("readonly", [False, True])
 def test_failed_replace_preserves_original_and_removes_tempfile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readonly: bool
-):
+) -> None:
     path = tmp_path / "settings.json"
     state_path = tmp_path / ".claude.json"
-    state_path.write_text('{"hasCompletedOnboarding":true}')
-    path.write_text('{"keep": true}')
+    _ = state_path.write_text('{"hasCompletedOnboarding":true}')
+    _ = path.write_text('{"keep": true}')
     if readonly:
         path.chmod(0o444)
 
-    def fail_replace(self: object, target: object):
+    def fail_replace(self: object, target: object) -> Never:
         raise PermissionError("test write failure")
 
     monkeypatch.setattr(Path, "replace", fail_replace)
     try:
         with pytest.raises(OSError):
-            operate(path, True)
+            _ = operate(path, True)
         assert path.read_text() == '{"keep": true}'
         assert set(tmp_path.iterdir()) == {path, state_path}
     finally:
@@ -373,7 +381,7 @@ def test_failed_replace_preserves_original_and_removes_tempfile(
 )
 def test_standard_global_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, suffix: str
-):
+) -> None:
     monkeypatch.setattr(claude_integration.sys, "platform", platform)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.delenv("APPDATA", raising=False)
@@ -386,7 +394,7 @@ def test_standard_global_path(
 )
 def test_config_root_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, variable: str
-):
+) -> None:
     monkeypatch.setattr(claude_integration.sys, "platform", platform)
     monkeypatch.setenv(variable, str(tmp_path))
     assert settings_path() == tmp_path / "Code/User/settings.json"

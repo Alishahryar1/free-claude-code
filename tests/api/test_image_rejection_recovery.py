@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import httpx2
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
@@ -129,7 +130,9 @@ def sent_parts(request: httpx2.Request) -> list[JsonObject]:
     ]
 
 
-def nim_app(reply: Callable[[httpx2.Request], httpx2.Response]):
+def nim_app(
+    reply: Callable[[httpx2.Request], httpx2.Response],
+) -> tuple[NvidiaNimProvider, FastAPI]:
     client = AsyncOpenAI(
         api_key="upstream-key",
         base_url=NVIDIA_NIM_DEFAULT_BASE,
@@ -164,7 +167,9 @@ def note_sent(request: httpx2.Request) -> bool:
     return {"type": "text", "text": NOTE} in sent_parts(request)
 
 
-def text_only_upstream(requests: list[httpx2.Request], *, in_stream: bool):
+def text_only_upstream(
+    requests: list[httpx2.Request], *, in_stream: bool
+) -> Callable[[httpx2.Request], httpx2.Response]:
     def reply(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if image_sent(request):
@@ -178,7 +183,7 @@ def text_only_upstream(requests: list[httpx2.Request], *, in_stream: bool):
 @pytest.mark.parametrize("wire", WIRES)
 def test_rejected_image_is_replaced_by_a_note_and_remembered(
     wire: str, in_stream: bool
-):
+) -> None:
     requests: list[httpx2.Request] = []
     provider, app = nim_app(text_only_upstream(requests, in_stream=in_stream))
     path, payload = image_request(wire)
@@ -198,7 +203,7 @@ def test_rejected_image_is_replaced_by_a_note_and_remembered(
     assert [note_sent(request) for request in requests] == [False, True, True]
 
 
-def test_a_model_that_accepts_images_still_receives_them():
+def test_a_model_that_accepts_images_still_receives_them() -> None:
     requests: list[httpx2.Request] = []
 
     def reply(request: httpx2.Request) -> httpx2.Response:
@@ -228,7 +233,7 @@ def test_a_model_that_accepts_images_still_receives_them():
 
 
 @pytest.mark.parametrize("in_stream", [True, False])
-def test_rejection_of_a_request_without_media_is_not_retried(in_stream: bool):
+def test_rejection_of_a_request_without_media_is_not_retried(in_stream: bool) -> None:
     requests: list[httpx2.Request] = []
 
     def reply(request: httpx2.Request) -> httpx2.Response:

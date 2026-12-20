@@ -1,8 +1,6 @@
 """Tests for the Kimi Code subscription provider profile."""
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
+import httpx2
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
@@ -12,10 +10,12 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from tests.providers.support import (
+    assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -41,25 +41,23 @@ def kimi_code_provider() -> OpenAIChatProvider:
     )
 
 
-def test_init_uses_subscription_endpoint_and_identifies_fcc(
+def test_init_uses_subscription_endpoint(
     kimi_code_provider: OpenAIChatProvider,
-):
-    assert kimi_code_provider._api_key == "test-subscription-key"
-    assert kimi_code_provider._base_url == "https://api.kimi.com/coding/v1"
-    assert kimi_code_provider._provider_name == "KIMI_CODE"
-    assert kimi_code_provider._client.default_headers["User-Agent"] == (
-        "free-claude-code"
+) -> None:
+    assert_chat_client(
+        kimi_code_provider,
+        api_key="test-subscription-key",
+        base_url="https://api.kimi.com/coding/v1",
     )
+    assert kimi_code_provider.profile.provider_name == "KIMI_CODE"
 
 
 def test_explicit_output_limit_uses_max_completion_tokens(
     kimi_code_provider: OpenAIChatProvider,
-):
+) -> None:
     request = _request(max_tokens=32_768)
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert body["max_completion_tokens"] == 32_768
     assert "max_tokens" not in body
@@ -67,12 +65,10 @@ def test_explicit_output_limit_uses_max_completion_tokens(
 
 def test_omitted_output_limit_preserves_kimi_default(
     kimi_code_provider: OpenAIChatProvider,
-):
+) -> None:
     request = _request()
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert "max_tokens" not in body
     assert "max_completion_tokens" not in body
@@ -97,38 +93,32 @@ def test_named_reasoning_effort_uses_kimi_vocabulary(
 ) -> None:
     request = _request(output_config={"effort": client_effort})
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert body["reasoning_effort"] == upstream_effort
 
 
 def test_enabled_reasoning_without_named_effort_uses_max(
     kimi_code_provider: OpenAIChatProvider,
-):
+) -> None:
     request = _request(thinking={"type": "enabled", "budget_tokens": 4_096})
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert body["reasoning_effort"] == "max"
 
 
-def test_disabled_reasoning_uses_none(kimi_code_provider: OpenAIChatProvider):
+def test_disabled_reasoning_uses_none(kimi_code_provider: OpenAIChatProvider) -> None:
     request = _request(thinking={"type": "disabled"})
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
 
     assert body["reasoning_effort"] == "none"
 
 
 def test_reasoning_history_uses_reasoning_content(
     kimi_code_provider: OpenAIChatProvider,
-):
+) -> None:
     request = _request(
         messages=[
             {
@@ -142,45 +132,41 @@ def test_reasoning_history_uses_reasoning_content(
         ]
     )
 
-    body = kimi_code_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(kimi_code_provider, request)
     assistant = array_payload(body["messages"])[0]
 
     assert object_payload(assistant)["reasoning_content"] == "Inspect the repository."
     assert object_payload(assistant)["content"] == "I found the relevant file."
 
 
-def test_caller_extra_body_is_rejected(kimi_code_provider: OpenAIChatProvider):
+def test_caller_extra_body_is_rejected(kimi_code_provider: OpenAIChatProvider) -> None:
     request = _request(extra_body={"thinking": {"type": "enabled"}})
 
     with pytest.raises(InvalidRequestError, match="Kimi Code Chat Completions"):
-        kimi_code_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        _ = messages_chat_body(kimi_code_provider, request)
 
 
 @pytest.mark.asyncio
-async def test_model_list_uses_subscription_models_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_model_list_uses_subscription_endpoint_and_identifies_fcc(
     kimi_code_provider: OpenAIChatProvider,
-):
-    mock_list = AsyncMock(
-        return_value=SimpleNamespace(
-            data=[
-                SimpleNamespace(id="k3"),
-                SimpleNamespace(id="kimi-for-coding"),
-                SimpleNamespace(id="kimi-for-coding-highspeed"),
-            ]
-        )
-    )
-    monkeypatch.setattr(kimi_code_provider._client.models, "list", mock_list)
+) -> None:
+    payload: JsonObject = {
+        "data": [
+            {"id": "k3"},
+            {"id": "kimi-for-coding"},
+            {"id": "kimi-for-coding-highspeed"},
+        ]
+    }
+    response = httpx2.Response(200, json=payload)
 
-    assert await kimi_code_provider.list_model_infos() == frozenset(
+    infos = await list_models_with_responses(kimi_code_provider, response)
+
+    assert str(response.request.url) == "https://api.kimi.com/coding/v1/models"
+    assert response.request.headers["User-Agent"] == "free-claude-code"
+    assert infos == frozenset(
         {
             ProviderModelInfo("k3"),
             ProviderModelInfo("kimi-for-coding"),
             ProviderModelInfo("kimi-for-coding-highspeed"),
         }
     )
-    mock_list.assert_awaited_once_with()

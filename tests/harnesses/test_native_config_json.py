@@ -1,6 +1,7 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -17,54 +18,61 @@ from free_claude_code.harnesses import (
 from free_claude_code.harnesses import (
     vscode_chat_integration as vscode,
 )
+from free_claude_code.harnesses.config_file import read_json
 from tests.fixture_parameters import fixture_parameter
+
+type NativeConfig = tuple[Path, Callable[[], JsonObject], bool]
 
 
 @pytest.fixture(params=["claude", "vscode", "desktop", "jetbrains"])
-def native_reader(request: pytest.FixtureRequest):
-    def callback(path: Path):
-        return vscode._read(path)[0]
+def native_config(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> NativeConfig:
+    harness = fixture_parameter(request, str)
+    url = "http://127.0.0.1:8000"
+    if harness == "desktop":
+        monkeypatch.setattr(desktop, "check_unmanaged", lambda: None)
+        return (
+            tmp_path / "claude_desktop_config.json",
+            lambda: desktop.configure(
+                tmp_path, url, "token", disconnect_path=tmp_path / "disconnect"
+            ),
+            False,
+        )
+    path = tmp_path / "native.json"
+    if harness == "vscode":
+        return path, lambda: vscode.status(path), True
+    configure = claude.configure if harness == "claude" else jetbrains.configure
+    return path, lambda: configure(path, url, "token"), False
 
-    readers = {
-        "claude": claude._read_object,
-        "vscode": callback,
-        "desktop": desktop._read,
-        "jetbrains": jetbrains._read,
-    }
-    harness: str = fixture_parameter(request, str)
-    return readers[harness], harness == "vscode"
 
-
-def source_for(source: str, array: bool):
+def source_for(source: str, array: bool) -> str:
     return f"[{source}]" if array else source
 
 
 def test_standard_json_does_not_use_json5(
-    native_reader: tuple[Callable[[Path], JsonObject], bool],
-    tmp_path: Path,
+    native_config: NativeConfig,
     monkeypatch: pytest.MonkeyPatch,
-):
-    read, array = native_reader
+) -> None:
+    path, status, array = native_config
     document = {"nested": {"value": 1}, "models": [{"id": str(i)} for i in range(999)]}
     expected = [document] if array else document
-    path = tmp_path / "native.json"
-    path.write_text("\ufeff" + json.dumps(expected), encoding="utf-8")
+    _ = path.write_text("\ufeff" + json.dumps(expected), encoding="utf-8")
 
-    def slow_decoder(*args: object, **kwargs: object):
+    def slow_decoder(*args: object, **kwargs: object) -> Never:
         raise AssertionError("Standard JSON must not enter the JSON5 parser")
 
     monkeypatch.setattr("json5.loads", slow_decoder)
-    assert read(path) == expected
+    assert status()["connected"] is False
+    assert read_json(path) == expected
 
 
-def test_json5_native_syntax_still_works(
-    native_reader: tuple[Callable[[Path], JsonObject], bool], tmp_path: Path
-):
-    read, array = native_reader
-    path = tmp_path / "native.json"
-    path.write_text(source_for("{/* comment */ nested: {'value': 1,},}", array))
+def test_json5_native_syntax_still_works(native_config: NativeConfig) -> None:
+    path, status, array = native_config
+    _ = path.write_text(source_for("{/* comment */ nested: {'value': 1,},}", array))
     expected = {"nested": {"value": 1}}
-    assert read(path) == ([expected] if array else expected)
+    assert status()["connected"] is False
+    assert read_json(path) == ([expected] if array else expected)
 
 
 @pytest.mark.parametrize(
@@ -82,12 +90,10 @@ def test_json5_native_syntax_still_works(
     ],
 )
 def test_invalid_native_values_remain_errors(
-    native_reader: tuple[Callable[[Path], JsonObject], bool],
-    tmp_path: Path,
+    native_config: NativeConfig,
     source: str,
-):
-    read, array = native_reader
-    path = tmp_path / "native.json"
-    path.write_text(source_for(source, array))
+) -> None:
+    path, status, array = native_config
+    _ = path.write_text(source_for(source, array))
     with pytest.raises(ValueError):
-        read(path)
+        _ = status()

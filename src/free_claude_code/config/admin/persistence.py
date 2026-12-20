@@ -17,8 +17,9 @@ from free_claude_code.config.errors import ConfigConflictError
 from free_claude_code.config.loader import ManagedConfigSnapshot
 from free_claude_code.config.model_refs import normalize_retired_model_settings
 from free_claude_code.config.provider_proxies import invalid_provider_proxy_keys
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.settings import Settings, env_api_keys, env_setting
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 
 from .credentials import (
     CredentialEditError,
@@ -55,7 +56,7 @@ class PreparedAdminUpdate:
 
     @property
     def valid(self) -> bool:
-        return self.settings is not None and not self.errors
+        return self.settings is not None and len(self.errors) == 0
 
     def validation_response(self) -> JsonObject:
         return {
@@ -100,8 +101,8 @@ def target_values_with_updates(
     values = dict(snapshot.managed)
     known = recognized_env_keys()
     for key in tuple(values):
-        if key in known and key != FCC_CONFIG_SCHEMA_ENV and not values[key].strip():
-            values.pop(key)
+        if key in known and key != FCC_CONFIG_SCHEMA_ENV and values[key].strip() == "":
+            del values[key]
 
     for key, submitted in updates.items():
         field = FIELD_BY_KEY.get(key)
@@ -109,12 +110,12 @@ def target_values_with_updates(
             continue
         if field.secret and (
             submitted == MASKED_SECRET
-            or (isinstance(submitted, str) and not submitted.strip())
+            or (isinstance(submitted, str) and submitted.strip() == "")
         ):
             continue
         value = normalize_for_env(submitted, key=key)
-        if value is None or (field.nullable and not value):
-            values.pop(key, None)
+        if value is None or (field.nullable and value == ""):
+            _ = values.pop(key, None)
         else:
             values[key] = value
 
@@ -130,20 +131,18 @@ def pending_restart_fields(active: Settings, prospective: Settings) -> tuple[str
     }
     pending = []
     for spec in FIELDS:
-        if spec.settings_attr is None or not (
+        if not spec.settings_backed or not (
             spec.restart_required
             or spec.session_sensitive
             or spec.key in voice_credentials
         ):
             continue
         if spec.field_type == "api_key_list":
-            before: object = first_api_key(active.credential_keys(spec.settings_attr))
-            after: object = first_api_key(
-                prospective.credential_keys(spec.settings_attr)
-            )
+            before: object = first_api_key(env_api_keys(active, spec.key))
+            after: object = first_api_key(env_api_keys(prospective, spec.key))
         else:
-            before = getattr(active, spec.settings_attr)
-            after = getattr(prospective, spec.settings_attr)
+            before = env_setting(active, spec.key)
+            after = env_setting(prospective, spec.key)
         if before != after:
             pending.append(spec.key)
     return tuple(pending)
@@ -167,12 +166,11 @@ def prepare_admin_update(
         spec = FIELD_BY_KEY.get(key)
         if spec is None or spec.field_type != "api_key_list":
             continue
-        assert spec.settings_attr is not None
         try:
             keys = resolve_credential_edit(
                 key,
-                snapshot.settings.credential_keys(spec.settings_attr),
-                snapshot.sources[spec.settings_attr].value,
+                env_api_keys(snapshot.settings, key),
+                snapshot.sources[key].value,
                 submitted,
                 revision_key,
                 key=key,
@@ -180,7 +178,7 @@ def prepare_admin_update(
         except ConfigConflictError:
             raise
         except ValueError as exc:
-            resolved.pop(key)
+            del resolved[key]
             credential_errors.append(str(exc))
             if isinstance(exc, CredentialEditError):
                 row_errors.extend(exc.row_errors)
@@ -197,13 +195,13 @@ def prepare_admin_update(
         changes = dict(custom_provider.values)
         submitted = changes.pop("api_keys")
         definition = snapshot.settings.custom_provider(
-            custom_provider.provider_id or ""
+            text_or(custom_provider.provider_id, "")
         )
         try:
             custom_keys = resolve_credential_edit(
-                "custom:" + (custom_provider.provider_id or "new"),
-                definition.api_keys if definition else (),
-                snapshot.sources["custom_providers"].value,
+                "custom:" + text_or(custom_provider.provider_id, "new"),
+                definition.api_keys if definition is not None else (),
+                snapshot.sources["FCC_CUSTOM_PROVIDERS"].value,
                 submitted,
                 revision_key,
                 key="api_keys",
@@ -238,7 +236,7 @@ def prepare_admin_update(
     )
     pending_fields = (
         pending_restart_fields(active_settings, settings)
-        if settings is not None and not errors
+        if settings is not None and len(errors) == 0
         else ()
     )
     state = load_value_state(snapshot)
@@ -247,7 +245,7 @@ def prepare_admin_update(
         for key, submitted in resolved.items()
         if key in FIELD_BY_KEY
         and not is_locked_source(state[key].source)
-        and (value := normalize_for_env(submitted, key=key))
+        and ((value := normalize_for_env(submitted, key=key)) not in (None, ""))
         and value != MASKED_SECRET
         and value != state[key].value
         and key in target_values
@@ -281,7 +279,7 @@ def _update_protocol_errors(
         if (
             not field.secret
             and isinstance(submitted, str)
-            and not submitted.strip()
+            and submitted.strip() == ""
             and not field.nullable
         ):
             errors.append(f"{key}: this setting cannot be blank")

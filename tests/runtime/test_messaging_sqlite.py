@@ -2,10 +2,10 @@ import asyncio
 import json
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import closing, suppress
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 import pytest_asyncio
@@ -25,12 +25,16 @@ from free_claude_code.runtime.sqlite_database import (
     query_rows,
     required_column,
 )
-from tests.assertions import require_present
+from tests.assertions import cancel_pending, require_present
+from tests.messaging.doubles import MockCliManager, MockPlatform
+from tests.wire_payload import object_payload
 
 pytestmark = pytest.mark.asyncio
 
 
-def tree(platform: str = "telegram", chat: str = "chat", root: str = "root"):
+def tree(
+    platform: str = "telegram", chat: str = "chat", root: str = "root"
+) -> TreeSnapshot:
     return TreeSnapshot(
         scope=MessageScope(platform=platform, chat_id=chat),
         root_id=root,
@@ -48,7 +52,7 @@ def tree(platform: str = "telegram", chat: str = "chat", root: str = "root"):
 
 
 @pytest_asyncio.fixture
-async def storage(tmp_path: Path):
+async def storage(tmp_path: Path) -> AsyncIterator[SQLiteMessagingStore]:
     database = SQLiteDatabase(tmp_path / "fcc.db", tmp_path / "code.lock")
     await database.start()
     try:
@@ -59,7 +63,7 @@ async def storage(tmp_path: Path):
 
 async def test_tree_and_managed_messages_are_durable_and_scope_isolated(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     first, second = tree(), tree("discord")
     await storage.commit_trees((first, second))
     for message in ("one", "two", "two", "three"):
@@ -72,12 +76,12 @@ async def test_tree_and_managed_messages_are_durable_and_scope_isolated(
     loaded = await storage.load_conversation_snapshot()
     assert list(loaded.trees) == [second.identity]
     assert loaded.trees[second.identity].nodes["root"]["session_id"] == "native-session"
-    assert not await storage.get_tracked_message_ids_for_chat("telegram", "chat")
+    assert await storage.get_tracked_message_ids_for_chat("telegram", "chat") == []
 
 
 async def test_reference_collision_rolls_back_whole_write(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     original = tree()
     await storage.commit_trees((original,))
     collision = tree(root="status-root")
@@ -92,10 +96,10 @@ async def test_reference_collision_rolls_back_whole_write(
 @pytest.mark.parametrize("damaged", [False, True])
 async def test_import_keeps_valid_data_and_never_replays_after_clear(
     storage: SQLiteMessagingStore, tmp_path: Path, damaged: bool
-):
+) -> None:
     source = tmp_path / "sessions.json"
     valid = tree()
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "conversation": {
@@ -115,10 +119,10 @@ async def test_import_keeps_valid_data_and_never_replays_after_clear(
 
 async def test_unreadable_json_does_not_block_new_conversations(
     storage: SQLiteMessagingStore, tmp_path: Path
-):
+) -> None:
     source = tmp_path / "sessions.json"
-    source.write_text('{"conversation":')
-    assert await import_legacy(storage.database, source)
+    _ = source.write_text('{"conversation":')
+    assert await import_legacy(storage.database, source) not in (None, "")
     assert source.read_text() == '{"conversation":'
     await storage.commit_trees((tree(),))
     assert not (await storage.load_conversation_snapshot()).is_empty
@@ -127,22 +131,22 @@ async def test_unreadable_json_does_not_block_new_conversations(
 
 async def test_pending_import_keeps_restart_repair_information(
     storage: SQLiteMessagingStore, tmp_path: Path
-):
+) -> None:
     pending = tree()
     pending.nodes["root"]["state"] = "in_progress"
     source = tmp_path / "sessions.json"
-    source.write_text(json.dumps(pending_to_legacy(pending)))
+    _ = source.write_text(json.dumps(pending_to_legacy(pending)))
     await import_legacy(storage.database, source)
     assert (await storage.load_conversation_snapshot()).trees[pending.identity].nodes[
         "root"
     ]["state"] == "in_progress"
 
 
-def pending_to_legacy(snapshot: TreeSnapshot):
+def pending_to_legacy(snapshot: TreeSnapshot) -> JsonObject:
     return {"trees": {snapshot.root_id: snapshot.to_json()}}
 
 
-async def test_new_schema_preserves_foreign_keys(storage: SQLiteMessagingStore):
+async def test_new_schema_preserves_foreign_keys(storage: SQLiteMessagingStore) -> None:
     await storage.commit_trees((tree(),))
     with closing(sqlite3.connect(storage.database.path)) as connection:
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -150,7 +154,7 @@ async def test_new_schema_preserves_foreign_keys(storage: SQLiteMessagingStore):
 
 async def test_sqlite_prevents_deleting_a_root_without_its_tree(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     original = tree()
     await storage.commit_trees((original,))
     with pytest.raises(sqlite3.IntegrityError):
@@ -166,11 +170,11 @@ async def test_sqlite_prevents_deleting_a_root_without_its_tree(
 @pytest.mark.parametrize("dictionary", [False, True])
 async def test_historical_formats_and_message_log_preserve_resume_and_order(
     storage: SQLiteMessagingStore, tmp_path: Path, wrapped: bool, dictionary: bool
-):
+) -> None:
     original = tree()
+    original.nodes["root"]["incoming"] = {"platform": "telegram", "chat_id": "chat"}
     legacy = original.to_json()
     del legacy["scope"]
-    legacy["nodes"]["root"]["incoming"] = {"platform": "telegram", "chat_id": "chat"}
     trees = {"old": legacy} if dictionary else [legacy]
     conversation: JsonObject = {"trees": trees}
     payload: JsonObject = {"conversation": conversation} if wrapped else conversation
@@ -181,7 +185,7 @@ async def test_historical_formats_and_message_log_preserve_resume_and_order(
         ]
     }
     source = tmp_path / "sessions.json"
-    source.write_text(json.dumps(payload))
+    _ = source.write_text(json.dumps(payload))
     assert await import_legacy(storage.database, source) is None
     assert not source.exists()
     loaded = (await storage.load_conversation_snapshot()).trees[original.identity]
@@ -195,12 +199,12 @@ async def test_historical_formats_and_message_log_preserve_resume_and_order(
 
 async def test_cleanup_failure_cannot_resurrect_cleared_history(
     storage: SQLiteMessagingStore, tmp_path: Path
-):
+) -> None:
     source = tmp_path / "sessions.json"
     original = tree()
-    source.write_text(json.dumps(pending_to_legacy(original)))
+    _ = source.write_text(json.dumps(pending_to_legacy(original)))
     with patch.object(type(source), "unlink", side_effect=PermissionError("busy")):
-        assert await import_legacy(storage.database, source)
+        assert await import_legacy(storage.database, source) not in (None, "")
     assert source.exists()
     await storage.commit_trees((), clear_scope=original.scope)
     assert await import_legacy(storage.database, source) is None
@@ -210,11 +214,11 @@ async def test_cleanup_failure_cannot_resurrect_cleared_history(
 
 async def test_invalid_graph_and_invalid_log_entry_do_not_discard_good_records(
     storage: SQLiteMessagingStore, tmp_path: Path
-):
+) -> None:
     original, invalid = tree(), tree(root="bad")
     invalid.nodes["bad"]["parent_id"] = "missing"
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "trees": [original.to_json(), invalid.to_json()],
@@ -227,7 +231,7 @@ async def test_invalid_graph_and_invalid_log_entry_do_not_discard_good_records(
             }
         )
     )
-    assert await import_legacy(storage.database, source)
+    assert await import_legacy(storage.database, source) not in (None, "")
     assert source.exists()
     assert list((await storage.load_conversation_snapshot()).trees) == [
         original.identity
@@ -239,15 +243,17 @@ async def test_invalid_graph_and_invalid_log_entry_do_not_discard_good_records(
 
 async def test_failed_import_transaction_keeps_source_and_allows_retry(
     storage: SQLiteMessagingStore, tmp_path: Path
-):
+) -> None:
     from free_claude_code.runtime.messaging_sqlite import write_tree
 
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps({"trees": [tree().to_json(), tree(root="second").to_json()]})
     )
 
-    def fail_second_tree(connection: sqlite3.Connection, snapshot: TreeSnapshot):
+    def fail_second_tree(
+        connection: sqlite3.Connection, snapshot: TreeSnapshot
+    ) -> None:
         write_tree(connection, snapshot)
         if snapshot.root_id == "second":
             raise sqlite3.OperationalError("disk failure")
@@ -273,7 +279,7 @@ async def test_failed_import_transaction_keeps_source_and_allows_retry(
     assert not source.exists()
 
 
-def incoming(node: str, *, text: str = "prompt"):
+def incoming(node: str, *, text: str = "prompt") -> IncomingMessage:
     return IncomingMessage(
         platform="telegram", chat_id="chat", message_id=node, user_id="user", text=text
     )
@@ -287,7 +293,7 @@ def _receipt_count(connection: sqlite3.Connection) -> int:
     return required_column(row, 0, int)
 
 
-async def import_receipt(database: SQLiteDatabase):
+async def import_receipt(database: SQLiteDatabase) -> dict[str, object]:
     def read(connection: sqlite3.Connection) -> dict[str, object]:
         row = query_rows(connection, "SELECT * FROM messaging_legacy_import").fetchone()
         assert row is not None
@@ -312,30 +318,34 @@ async def import_receipt(database: SQLiteDatabase):
 )
 async def test_import_rejects_storage_invalid_tree_without_reserving_references(
     storage: SQLiteMessagingStore, tmp_path: Path, field: str, value: str
-):
+) -> None:
     before, after = tree(root="before"), tree(root="after")
-    invalid = tree(root=value if field == "root_id" else "bad").to_json()
-    root: str = invalid["root_id"]
+    root = value if field == "root_id" else "bad"
+    invalid = tree(
+        platform=value if field == "platform" else "telegram",
+        chat=value if field == "chat_id" else "chat",
+        root=root,
+    )
     child = value if field == "node_id" else "child"
-    invalid["nodes"][child] = {
+    invalid.nodes[child] = {
         "node_id": child,
         "parent_id": root,
-        "parent_reference_id": invalid["nodes"][root]["status_message_id"],
+        "parent_reference_id": invalid.nodes[root]["status_message_id"],
         "status_message_id": "shared-reference",
         "state": "completed",
         "session_id": "native-child",
     }
-    if field in {"platform", "chat_id"}:
-        invalid["scope"][field] = value
-    elif field not in {"root_id", "node_id"}:
-        invalid["nodes"][child][field] = value
+    if field not in {"root_id", "node_id", "platform", "chat_id"}:
+        invalid.nodes[child][field] = value
     # A rejected tree must not claim a reference needed by a later valid tree.
     after.nodes["after"]["status_message_id"] = "shared-reference"
     source = tmp_path / "sessions.json"
-    original = json.dumps({"trees": [before.to_json(), invalid, after.to_json()]})
-    source.write_text(original)
+    original = json.dumps(
+        {"trees": [before.to_json(), invalid.to_json(), after.to_json()]}
+    )
+    _ = source.write_text(original)
 
-    assert await import_legacy(storage.database, source)
+    assert await import_legacy(storage.database, source) not in (None, "")
     assert (await storage.load_conversation_snapshot()).trees == {
         before.identity: before,
         after.identity: after,
@@ -367,7 +377,7 @@ async def test_import_rejects_storage_invalid_tree_without_reserving_references(
 @pytest.mark.parametrize("value", ["\ud800", "\0kind"])
 async def test_import_message_storage_validation_and_successful_duplicate_ownership(
     storage: SQLiteMessagingStore, tmp_path: Path, field: str, value: str
-):
+) -> None:
     bad = {"message_id": "same", "direction": "in", "kind": "prompt", "ts": "old"}
     key = "telegram:chat"
     if field == "platform":
@@ -380,7 +390,7 @@ async def test_import_message_storage_validation_and_successful_duplicate_owners
     messages = {key: [bad]}
     messages.setdefault("telegram:chat", []).extend([good, {**good, "ts": "duplicate"}])
     source = tmp_path / "sessions.json"
-    source.write_text(json.dumps({"managed_messages": messages}))
+    _ = source.write_text(json.dumps({"managed_messages": messages}))
 
     rejected = value == "\ud800" or field == "kind"
     assert bool(await import_legacy(storage.database, source)) is rejected
@@ -412,27 +422,34 @@ async def test_import_message_storage_validation_and_successful_duplicate_owners
     assert receipt["skipped"] == int(rejected)
 
 
-@pytest.mark.parametrize("last_invalid", [False, True])
+@pytest.mark.parametrize("damage", [None, "session", "node"])
 async def test_import_last_tree_identity_wins_even_when_unrecoverable(
-    storage: SQLiteMessagingStore, tmp_path: Path, last_invalid: bool
-):
+    storage: SQLiteMessagingStore, tmp_path: Path, damage: str | None
+) -> None:
     first, last = tree(), tree()
-    last.nodes["root"]["session_id"] = "\ud800" if last_invalid else "last-session"
-    source = tmp_path / "sessions.json"
-    source.write_text(json.dumps({"trees": [first.to_json(), last.to_json()]}))
-    assert await import_legacy(storage.database, source)
-    assert (await storage.load_conversation_snapshot()).trees == (
-        {} if last_invalid else {last.identity: last}
+    last.nodes["root"]["session_id"] = (
+        "\ud800" if damage == "session" else "last-session"
     )
-    assert (await import_receipt(storage.database))["skipped"] == 1 + int(last_invalid)
+    record = last.to_json()
+    if damage == "node":
+        object_payload(record["nodes"])["root"] = None
+    source = tmp_path / "sessions.json"
+    _ = source.write_text(json.dumps({"trees": [first.to_json(), record]}))
+    assert await import_legacy(storage.database, source) not in (None, "")
+    assert (await storage.load_conversation_snapshot()).trees == (
+        {last.identity: last} if damage is None else {}
+    )
+    assert (await import_receipt(storage.database))["skipped"] == 1 + int(
+        damage is not None
+    )
     await storage.commit_trees((tree(root="fresh"),))
 
 
 async def test_partial_import_survives_reopen_and_clear_without_replay(
     storage: SQLiteMessagingStore, tmp_path: Path
-):
+) -> None:
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "trees": [tree().to_json()],
@@ -444,7 +461,7 @@ async def test_partial_import_survives_reopen_and_clear_without_replay(
             }
         )
     )
-    assert await import_legacy(storage.database, source)
+    assert await import_legacy(storage.database, source) not in (None, "")
     receipt = await import_receipt(storage.database)
     await storage.database.close()
     for restart in range(2):
@@ -466,9 +483,9 @@ async def test_partial_import_survives_reopen_and_clear_without_replay(
 @pytest.mark.parametrize("failure_stage", ["receipt", "commit"])
 async def test_import_outer_failure_rolls_back_released_units(
     storage: SQLiteMessagingStore, tmp_path: Path, failure_stage: str
-):
+) -> None:
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "trees": [tree().to_json()],
@@ -483,19 +500,19 @@ async def test_import_outer_failure_rolls_back_released_units(
     transaction = storage.database._transaction
     inserted = []
 
-    def faulting_transaction(
+    def faulting_transaction[T](
         pool: QueuePool | None,
-        operation: Callable[[sqlite3.Connection], object],
+        operation: Callable[[sqlite3.Connection], T],
         *,
         write: bool,
-    ):
+    ) -> T:
         def authorize(
             action: int,
             arg1: str | None,
             arg2: object,
             database_name: object,
             trigger: object,
-        ):
+        ) -> int:
             if action == sqlite3.SQLITE_INSERT:
                 inserted.append(arg1)
                 if failure_stage == "receipt" and arg1 == "messaging_legacy_import":
@@ -511,7 +528,7 @@ async def test_import_outer_failure_rolls_back_released_units(
 
         observed = []
 
-        def faulting(connection: sqlite3.Connection):
+        def faulting(connection: sqlite3.Connection) -> T:
             observed.append(connection)
             connection.set_authorizer(authorize)
             return operation(connection)
@@ -534,7 +551,7 @@ async def test_import_outer_failure_rolls_back_released_units(
     assert "messaging_nodes" in inserted and "messaging_managed_messages" in inserted
     assert source.exists()
     assert (await storage.load_conversation_snapshot()).is_empty
-    assert not await storage.get_tracked_message_ids_for_chat("telegram", "chat")
+    assert await storage.get_tracked_message_ids_for_chat("telegram", "chat") == []
     assert (
         await storage.database.run(
             _receipt_count,
@@ -550,12 +567,10 @@ async def test_import_outer_failure_rolls_back_released_units(
 @pytest.mark.parametrize("platform", ["none", "telegram"])
 async def test_startup_partial_import_preserves_links_scopes_and_code(
     storage: SQLiteMessagingStore, tmp_path: Path, platform: str
-):
+) -> None:
     from free_claude_code.application.code_sessions.models import CodeSession
     from free_claude_code.config.settings import Settings
-    from free_claude_code.runtime.application import ApplicationRuntime
-    from free_claude_code.runtime.configuration import ConfigurationService
-    from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
+    from free_claude_code.runtime.messaging_service import MessagingService
 
     code = SQLiteCodeStore(storage.database)
     await code.start()
@@ -577,7 +592,7 @@ async def test_startup_partial_import_preserves_links_scopes_and_code(
     inactive = tree("discord", root=valid.root_id)
     conflict = tree(root="status-child")
     source = tmp_path / "sessions.json"
-    source.write_text(
+    _ = source.write_text(
         json.dumps(
             {
                 "trees": [valid.to_json(), conflict.to_json(), inactive.to_json()],
@@ -594,28 +609,33 @@ async def test_startup_partial_import_preserves_links_scopes_and_code(
             }
         )
     )
-    manager = ProviderRuntimeManager(
-        Settings().model_copy(
-            update={
-                "messaging_platform": platform,
-                "max_message_log_entries_per_chat": 2,
-            }
-        )
+    settings = Settings().model_copy(
+        update={"messaging_platform": platform, "max_message_log_entries_per_chat": 2}
     )
-    runtime = ApplicationRuntime(
-        manager,
-        configuration=AsyncMock(spec=ConfigurationService),
-        transcriber=None,
+    messaging = MessagingService(
+        settings=lambda: settings,
         database=storage.database,
+        http_ready=asyncio.Event(),
+        is_draining=lambda: False,
+        transcriber=None,
+        transcriber_factory=None,
     )
     try:
-        with patch(
-            "free_claude_code.runtime.messaging_service.messaging_state_dir_path",
-            return_value=str(tmp_path),
+        with (
+            patch(
+                "free_claude_code.runtime.messaging_service.messaging_state_dir_path",
+                return_value=str(tmp_path),
+            ),
+            patch(
+                "free_claude_code.runtime.messaging_service.messaging_platform_factory.create_messaging_components",
+                return_value=None,
+            ),
         ):
-            await runtime._messaging._initialize_messaging_storage()
-        assert runtime._messaging._messaging_storage_error is None
-        assert runtime._messaging._messaging_warning
+            messaging.start()
+            await messaging.wait_background_tasks()
+        snapshot = messaging.snapshot()
+        assert snapshot["state"] == "disabled"
+        assert snapshot["warning"] not in (None, "")
         assert (await storage.load_conversation_snapshot()).trees == {
             valid.identity: valid,
             inactive.identity: inactive,
@@ -637,13 +657,12 @@ async def test_startup_partial_import_preserves_links_scopes_and_code(
             == []
         )
     finally:
-        await manager.close()
         await code.close()
 
 
 async def test_failed_admission_never_launches_harness_or_publishes_memory(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     processor = AsyncMock()
     manager = TreeQueueManager(processor, store=storage)
     with (
@@ -661,11 +680,11 @@ async def test_failed_admission_never_launches_harness_or_publishes_memory(
 
 async def test_failed_clear_restores_runtime_prompts_queue_and_claim(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     started, release = asyncio.Event(), asyncio.Event()
     prompts = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         prompts.append(claim.prompt)
         started.set()
         await release.wait()
@@ -709,7 +728,7 @@ async def test_failed_clear_restores_runtime_prompts_queue_and_claim(
 
 async def test_status_subtree_delete_preserves_prompt_sibling_branch(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     original = tree()
     for node, reference in (("status-reply", "status-root"), ("prompt-reply", "root")):
         original.nodes[node] = {
@@ -734,7 +753,7 @@ async def test_status_subtree_delete_preserves_prompt_sibling_branch(
 
 async def test_failure_after_scope_delete_rolls_back_both_trees_and_message_log(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     original = tree()
     await storage.commit_trees((original,))
     await storage.record_message_id("telegram", "chat", "tracked", "out", "notice")
@@ -752,7 +771,7 @@ async def test_failure_after_scope_delete_rolls_back_both_trees_and_message_log(
 
 async def test_code_close_does_not_release_shared_database(
     storage: SQLiteMessagingStore, tmp_path: Path
-):
+) -> None:
     code = SQLiteCodeStore(storage.database)
     await code.start()
     await code.close()
@@ -768,13 +787,13 @@ async def test_code_close_does_not_release_shared_database(
 
 async def test_cancellation_during_commit_preserves_memory_and_database_agreement(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     entered, release = threading.Event(), threading.Event()
     execute = storage.database.execute
 
-    def blocked(
-        operation: Callable[[sqlite3.Connection], object], *, write: bool = True
-    ):
+    def blocked[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         entered.set()
         if not release.wait(5):
             raise TimeoutError("test commit barrier")
@@ -785,7 +804,7 @@ async def test_cancellation_during_commit_preserves_memory_and_database_agreemen
         admission = asyncio.create_task(manager.admit(incoming("new"), "status-new"))
         try:
             assert await asyncio.to_thread(entered.wait, 3)
-            admission.cancel()
+            cancel_pending(admission)
         finally:
             release.set()
         decision = await admission
@@ -798,7 +817,7 @@ async def test_cancellation_during_commit_preserves_memory_and_database_agreemen
 
 async def test_restore_does_not_consume_inactive_platform_status_repairs(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     telegram, discord = tree(), tree("discord")
     telegram.nodes["root"]["state"] = "in_progress"
     discord.nodes["root"]["state"] = "pending"
@@ -824,12 +843,12 @@ async def test_restore_does_not_consume_inactive_platform_status_repairs(
 @pytest.mark.parametrize("boundary", ["session", "terminal", "failure", "successor"])
 async def test_worker_write_failure_interrupts_queue_and_new_reply_recovers(
     storage: SQLiteMessagingStore, boundary: str
-):
+) -> None:
     started, release = asyncio.Event(), asyncio.Event()
     processed: list[str] = []
     interrupted: list[FailureResult] = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         processed.append(claim.node.node_id)
         if claim.node.node_id == "root":
             started.set()
@@ -863,7 +882,7 @@ async def test_worker_write_failure_interrupts_queue_and_new_reply_recovers(
     await asyncio.wait_for(manager.wait_idle(), 5)
     assert processed == ["root"]
     assert manager.task_count() == 0
-    assert interrupted
+    assert len(interrupted) > 0
     assert "child" in {
         node.node_id for result in interrupted for node in result.affected
     }
@@ -886,13 +905,13 @@ async def test_worker_write_failure_interrupts_queue_and_new_reply_recovers(
 
 
 async def test_shutdown_drains_workers_even_when_interruption_cannot_be_saved(
-    storage: SQLiteMessagingStore, mock_platform: MagicMock
-):
+    storage: SQLiteMessagingStore, mock_platform: MockPlatform
+) -> None:
     started, stopped = asyncio.Event(), asyncio.Event()
-    cli = AsyncMock()
+    cli = MockCliManager()
     workflow = MessagingWorkflow(mock_platform, cli, storage, platform_name="telegram")
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         started.set()
         try:
             await asyncio.Event().wait()
@@ -908,9 +927,9 @@ async def test_shutdown_drains_workers_even_when_interruption_cannot_be_saved(
     execute = storage.database.execute
     writes = 0
 
-    def broken(
-        operation: Callable[[sqlite3.Connection], object], *, write: bool = True
-    ):
+    def broken[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         nonlocal writes
         if write:
             writes += 1
@@ -935,13 +954,13 @@ async def test_shutdown_drains_workers_even_when_interruption_cannot_be_saved(
 
 async def test_persistent_failure_has_no_retries_and_failed_recovery_keeps_history(
     storage: SQLiteMessagingStore,
-):
+) -> None:
     started, release = asyncio.Event(), asyncio.Event()
     processed = []
     # An outbound failure must not prevent task retirement.
     notify = Mock(side_effect=RuntimeError("platform unavailable"))
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         processed.append(claim.node.node_id)
         started.set()
         await release.wait()
@@ -957,9 +976,9 @@ async def test_persistent_failure_has_no_retries_and_failed_recovery_keeps_histo
     writes = 0
     execute = storage.database.execute
 
-    def broken(
-        operation: Callable[[sqlite3.Connection], object], *, write: bool = True
-    ):
+    def broken[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         nonlocal writes
         if write:
             writes += 1
@@ -994,7 +1013,7 @@ async def test_persistent_failure_has_no_retries_and_failed_recovery_keeps_histo
 
 async def test_gated_tree_can_be_cleared_and_replaced_before_old_cleanup_finishes(
     storage: SQLiteMessagingStore, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     monkeypatch.setattr(
         "free_claude_code.messaging.trees.manager.CANCEL_TASK_DRAIN_TIMEOUT_S", 0.01
     )
@@ -1003,7 +1022,7 @@ async def test_gated_tree_can_be_cleared_and_replaced_before_old_cleanup_finishe
     claims = []
     notifications = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         claims.append(claim)
         if len(claims) == 1:
             try:
@@ -1049,4 +1068,4 @@ async def test_gated_tree_can_be_cleared_and_replaced_before_old_cleanup_finishe
     nodes = (await storage.load_conversation_snapshot()).trees[old.claim.identity].nodes
     assert list(nodes) == ["root"]
     assert nodes["root"]["session_id"] == "new-session"
-    assert not notifications
+    assert notifications == []

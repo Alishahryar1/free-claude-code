@@ -16,16 +16,18 @@ from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.support import create_test_app
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_four_protocol_matrix import response_value
-from tests.api.test_gemini_continuation_replay import body, native
+from tests.api.test_gemini_continuation_replay import body, followup_body, native
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.wire_payload import decode_object
 
 
 @pytest.mark.parametrize("wire", ["messages", "chat", "responses", "gemini"])
-def test_fallback_into_gemini_and_followup(wire: str, monkeypatch: pytest.MonkeyPatch):
+def test_fallback_into_gemini_and_followup(
+    wire: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     calls = []
 
-    def chat_reply(request: httpx2.Request):
+    def chat_reply(request: httpx2.Request) -> httpx2.Response:
         calls.append(("chat", decode_object(request.content)))
         return httpx2.Response(
             200,
@@ -36,7 +38,7 @@ def test_fallback_into_gemini_and_followup(wire: str, monkeypatch: pytest.Monkey
             ),
         )
 
-    def gemini_reply(request: httpx.Request):
+    def gemini_reply(request: httpx.Request) -> httpx.Response:
         calls.append(("gemini", decode_object(request.content)))
         event = native(
             "is 42." if sum(k == "gemini" for k, b in calls) == 1 else "FOLLOWUP_OK",
@@ -82,28 +84,8 @@ def test_fallback_into_gemini_and_followup(wire: str, monkeypatch: pytest.Monkey
         response = client.post(path, json=request)
         value = response_value(response, wire, True)
         assert [k for k, b in calls] == ["chat", "gemini"]
-        if wire == "messages":
-            history = [
-                first,
-                {"role": "assistant", "content": value["content"]},
-                {"role": "user", "content": "next"},
-            ]
-        elif wire == "chat":
-            history = [
-                first,
-                value["choices"][0]["message"],
-                {"role": "user", "content": "next"},
-            ]
-        elif wire == "responses":
-            history = [first, *value["output"], {"role": "user", "content": "next"}]
-        else:
-            history = [
-                first,
-                value["candidates"][0]["content"],
-                {"role": "user", "parts": [{"text": "next"}]},
-            ]
-        _, request = body(wire, history)
+        _, request = followup_body(wire, first, value)
         response = client.post(path, json=request)
-        response_value(response, wire, True)
+        _ = response_value(response, wire, True)
         assert "FOLLOWUP_OK" in response.text
         assert [k for k, b in calls] == ["chat", "gemini", "gemini"]

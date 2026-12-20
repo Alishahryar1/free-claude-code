@@ -16,20 +16,24 @@ from free_claude_code.config.loader import (
 from free_claude_code.config.model_refs import configured_chat_model_refs
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonObject, JsonValue
+from tests.assertions import assert_frozen_field
 
 
 def _snapshot(
     managed: dict[str, str] | None = None, process: dict[str, str] | None = None
-):
-    managed, process = managed or {}, process or {}
+) -> ManagedConfigSnapshot:
+    managed, process = (
+        managed if managed is not None else {},
+        process if process is not None else {},
+    )
     result = compose_settings_snapshot(managed, process)
     return ManagedConfigSnapshot(
         result.settings, result.sources, managed, process, Path("unused.env")
     )
 
 
-def _fallback_field(state: ManagedConfigSnapshot):
+def _fallback_field(state: ManagedConfigSnapshot) -> JsonObject:
     fields = load_config_response(state, revision_key=b"test-revision-key")["fields"]
     assert isinstance(fields, list)
     for field in fields:
@@ -43,7 +47,7 @@ def _fallback_field(state: ManagedConfigSnapshot):
     "effort", ["inherit", "off", "client", "low", "medium", "high", "xhigh", "max"]
 )
 @pytest.mark.parametrize("as_json", [False, True])
-def test_fallback_records_preserve_model_and_effort(effort: str, as_json: bool):
+def test_fallback_records_preserve_model_and_effort(effort: str, as_json: bool) -> None:
     value = [
         {"model": " groq/vendor/Model-A ", "reasoning": effort},
         {"model": "open_router/vendor/model-b"},
@@ -58,8 +62,9 @@ def test_fallback_records_preserve_model_and_effort(effort: str, as_json: bool):
         ("groq/vendor/Model-A", effort),
         ("open_router/vendor/model-b", "inherit"),
     ]
-    with pytest.raises(ValidationError):
-        settings.model_fallbacks[0].__setattr__("reasoning", ReasoningPreference.OFF)
+    assert_frozen_field(
+        settings.model_fallbacks[0], "reasoning", ReasoningPreference.OFF
+    )
 
 
 @pytest.mark.parametrize(
@@ -70,7 +75,9 @@ def test_fallback_records_preserve_model_and_effort(effort: str, as_json: bool):
         ("groq/one", "open_router/vendor/two"),
     ],
 )
-def test_legacy_fallbacks_are_inherit_records(value: str | list[str] | tuple[str, ...]):
+def test_legacy_fallbacks_are_inherit_records(
+    value: str | list[str] | tuple[str, ...],
+) -> None:
     settings = Settings.model_validate({"MODEL_FALLBACKS": value})
     assert settings.model_fallbacks is not None
     assert [
@@ -93,12 +100,12 @@ def test_legacy_fallbacks_are_inherit_records(value: str | list[str] | tuple[str
         '[{"model":"groq/one"}',
     ],
 )
-def test_invalid_fallback_records_are_rejected(value: JsonValue):
+def test_invalid_fallback_records_are_rejected(value: JsonValue) -> None:
     with pytest.raises(ValidationError):
-        Settings.model_validate({"MODEL_FALLBACKS": value})
+        _ = Settings.model_validate({"MODEL_FALLBACKS": value})
 
 
-def test_fallback_records_retain_primary_overlap_and_discovery_identity():
+def test_fallback_records_retain_primary_overlap_and_discovery_identity() -> None:
     settings = Settings(
         MODEL="groq/one",
         MODEL_OPUS="groq/one",
@@ -116,7 +123,7 @@ def test_fallback_records_retain_primary_overlap_and_discovery_identity():
 @pytest.mark.parametrize("as_json", [False, True])
 def test_admin_fallback_records_round_trip_without_restart_or_false_changes(
     as_json: bool,
-):
+) -> None:
     entries = [
         {"model": "groq/one", "reasoning": "low"},
         {"model": "open_router/vendor/two", "reasoning": "inherit"},
@@ -172,7 +179,7 @@ def test_admin_fallback_records_round_trip_without_restart_or_false_changes(
 @pytest.mark.parametrize("empty", ["", "[]", []])
 def test_empty_process_fallbacks_override_managed_records_and_remain_locked(
     empty: list[str] | str,
-):
+) -> None:
     managed = {"MODEL_FALLBACKS": '[{"model":"groq/one","reasoning":"max"}]'}
     state = _snapshot(
         managed,
@@ -194,7 +201,7 @@ def test_empty_process_fallbacks_override_managed_records_and_remain_locked(
     ]
 
 
-def test_retired_provider_normalization_preserves_surviving_efforts():
+def test_retired_provider_normalization_preserves_surviving_efforts() -> None:
     state = _snapshot(
         {
             "MODEL_FALLBACKS": json.dumps(

@@ -2,12 +2,14 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
-from unittest.mock import MagicMock, patch
+from collections.abc import AsyncIterator, Callable
+from typing import Never
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
 
+from free_claude_code.messaging.command_context import StopOutcome
 from free_claude_code.messaging.models import IncomingMessage
 from free_claude_code.messaging.platforms.ports import MessagingStartupNotice
 from free_claude_code.messaging.trees import MessagingStorageError, TreeQueueManager
@@ -15,17 +17,20 @@ from free_claude_code.messaging.trees.transitions import FailureResult, NodeClai
 from free_claude_code.messaging.workflow import MessagingWorkflow
 from free_claude_code.runtime.messaging_sqlite import SQLiteMessagingStore
 from tests.fixture_types import MessagingStoreFactory
+from tests.messaging.doubles import MockCliManager, MockPlatform
 
 pytestmark = pytest.mark.asyncio
 
 
-def message(node: str):
+def message(node: str) -> IncomingMessage:
     return IncomingMessage(
         platform="telegram", chat_id="chat", user_id="user", message_id=node, text=node
     )
 
 
-async def control(workflow: MessagingWorkflow, operation: str):
+async def control(
+    workflow: MessagingWorkflow, operation: str
+) -> StopOutcome | frozenset[str]:
     if operation == "stop":
         return await workflow.stop_all_tasks()
     return await workflow.clear_chat("telegram", "chat")
@@ -35,17 +40,17 @@ async def control(workflow: MessagingWorkflow, operation: str):
 @pytest.mark.parametrize("write_fails", [False, True])
 async def test_delayed_prompt_is_invalidated_only_by_committed_control(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     operation: str,
     write_fails: bool,
-):
+) -> None:
     storage = await messaging_store_factory()
     workflow = MessagingWorkflow(mock_platform, mock_cli_manager, storage)
     release, status_started, status_release = (asyncio.Event() for _ in range(3))
     processed = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         processed.append(claim.node.node_id)
         await release.wait()
         await manager.complete_claim(claim, "native")
@@ -54,7 +59,7 @@ async def test_delayed_prompt_is_invalidated_only_by_committed_control(
     workflow._tree_queue = manager
     await manager.admit(message("existing"), "status-existing")
 
-    async def send(*args: object, **kwargs: object):
+    async def send(*args: object, **kwargs: object) -> str:
         status_started.set()
         await status_release.wait()
         return "status-new"
@@ -65,7 +70,9 @@ async def test_delayed_prompt_is_invalidated_only_by_committed_control(
     before = await storage.load_conversation_snapshot()
     execute = storage.database.execute
 
-    def reject[T](operation: Callable[[sqlite3.Connection], T], *, write: bool = True):
+    def reject[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         if write:
             raise sqlite3.OperationalError("test disk failure")
         return execute(operation, write=False)
@@ -101,16 +108,16 @@ async def test_delayed_prompt_is_invalidated_only_by_committed_control(
 
 async def test_failed_clear_preserves_delayed_startup_notice(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-):
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+) -> None:
     storage = await messaging_store_factory()
     workflow = MessagingWorkflow(
         mock_platform, mock_cli_manager, storage, platform_name="telegram"
     )
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def send(*args: object, **kwargs: object):
+    async def send(*args: object, **kwargs: object) -> str:
         started.set()
         await release.wait()
         return "notice"
@@ -124,7 +131,9 @@ async def test_failed_clear_preserves_delayed_startup_notice(
     await started.wait()
     execute = storage.database.execute
 
-    def reject[T](operation: Callable[[sqlite3.Connection], T], *, write: bool = True):
+    def reject[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         if write:
             raise sqlite3.OperationalError("test disk failure")
         return execute(operation, write=False)
@@ -148,10 +157,18 @@ async def test_failed_clear_preserves_delayed_startup_notice(
 @pytest_asyncio.fixture
 async def interrupted_workflow(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> AsyncIterator[
+    tuple[
+        MessagingWorkflow,
+        SQLiteMessagingStore,
+        asyncio.Event,
+        list[FailureResult],
+        set[str],
+    ]
+]:
     monkeypatch.setattr(
         "free_claude_code.messaging.trees.manager.CANCEL_TASK_DRAIN_TIMEOUT_S", 0.01
     )
@@ -161,7 +178,7 @@ async def interrupted_workflow(
     cancelled: set[str] = set()
     notifications: list[FailureResult] = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         node = claim.node.node_id
         if node == "root":
             await fail_now.wait()
@@ -231,10 +248,10 @@ async def test_controls_during_interrupted_cleanup_preserve_ownership_and_feedba
         list[FailureResult],
         set[str],
     ],
-    mock_cli_manager: MagicMock,
+    mock_cli_manager: MockCliManager,
     operation: str,
     remaining_feedback: set[str],
-):
+) -> None:
     workflow, storage, release, notifications, cancelled = interrupted_workflow
     manager = workflow.tree_queue
     scope = message("root").scope
@@ -275,15 +292,17 @@ async def test_failed_control_during_cleanup_preserves_other_workers_and_gate(
         list[FailureResult],
         set[str],
     ],
-    mock_cli_manager: MagicMock,
+    mock_cli_manager: MockCliManager,
     operation: str,
-):
+) -> None:
     workflow, storage, _release, _notifications, cancelled = interrupted_workflow
     manager = workflow.tree_queue
     before = await storage.load_conversation_snapshot()
     execute = storage.database.execute
 
-    def reject[T](operation: Callable[[sqlite3.Connection], T], *, write: bool = True):
+    def reject[T](
+        operation: Callable[[sqlite3.Connection], T], *, write: bool = True
+    ) -> T:
         if write:
             raise sqlite3.OperationalError("test disk failure")
         return execute(operation, write=False)
@@ -305,7 +324,7 @@ async def test_failed_control_during_cleanup_preserves_other_workers_and_gate(
             )
     assert await storage.load_conversation_snapshot() == before
     assert await manager.snapshot() == before
-    assert not cancelled
+    assert len(cancelled) == 0
     mock_cli_manager.stop_all.assert_not_awaited()
     with pytest.raises(MessagingStorageError, match="cleaning up"):
         await manager.admit(
@@ -319,11 +338,11 @@ async def test_failed_control_during_cleanup_preserves_other_workers_and_gate(
 )
 async def test_committed_barrier_survives_postcommit_failure(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     operation: str,
     failure: str,
-):
+) -> None:
     storage = await messaging_store_factory()
     workflow = MessagingWorkflow(mock_platform, mock_cli_manager, storage)
     status_started, status_release, effect_started, effect_release = (
@@ -331,11 +350,11 @@ async def test_committed_barrier_survives_postcommit_failure(
     )
     processed = []
 
-    async def process(claim: NodeClaim):
+    async def process(claim: NodeClaim) -> None:
         processed.append(claim.node.node_id)
         await asyncio.Event().wait()
 
-    async def fail_effect(*_args):
+    async def fail_effect(*_args: object) -> Never:
         effect_started.set()
         await effect_release.wait()
         if failure == "callback":
@@ -352,7 +371,7 @@ async def test_committed_barrier_survives_postcommit_failure(
     assert root.claim is not None
     await manager.admit(message("child"), "status-child", parent_reference_id="root")
 
-    async def send(*args: object, **kwargs: object):
+    async def send(*args: object, **kwargs: object) -> str:
         status_started.set()
         await status_release.wait()
         return "status-new"
@@ -395,15 +414,15 @@ async def test_committed_barrier_survives_postcommit_failure(
 @pytest.mark.parametrize("operation", ["stop", "clear"])
 async def test_successful_empty_control_still_invalidates_delayed_admission(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     operation: str,
-):
+) -> None:
     storage = await messaging_store_factory()
     workflow = MessagingWorkflow(mock_platform, mock_cli_manager, storage)
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def send(*args: object, **kwargs: object):
+    async def send(*args: object, **kwargs: object) -> str:
         started.set()
         await release.wait()
         return "status-new"

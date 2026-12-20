@@ -1,36 +1,36 @@
 """Session identity across real ingress, routing, provider, and SDK boundaries."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from unittest.mock import patch
 
 import httpx
 import httpx2
 import pytest
 from openai import AsyncOpenAI
 
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.opencode import create_opencode_provider
 from tests.api.support import create_test_app, provider_manager_for_app
-from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_opencode import (
-    _catalog_payload,
-    _chat_event_stream,
-    _responses_event_stream,
+from tests.factories import capture_instances
+from tests.providers.opencode_support import (
+    catalog_payload,
+    chat_event_stream,
+    responses_event_stream,
 )
+from tests.providers.support import immediate_admission, make_provider_config
 
 pytestmark = pytest.mark.asyncio
 
 OPENCODE_USER_AGENT = "opencode/latest/2.0.10/cli"
 
 
-def successful_response(request: httpx2.Request):
+def successful_response(request: httpx2.Request) -> httpx2.Response:
     body = (
-        _responses_event_stream("hello")
+        responses_event_stream("hello")
         if request.url.path.endswith("/responses")
-        else _chat_event_stream("hello")
+        else chat_event_stream("hello")
     )
     return httpx2.Response(
         200, headers={"content-type": "text/event-stream"}, text=body
@@ -41,15 +41,17 @@ def successful_response(request: httpx2.Request):
 async def wire_client(
     provider_id: str = "opencode_zen",
     handler: Callable[[httpx2.Request], Awaitable[httpx2.Response]] | None = None,
-):
+) -> AsyncGenerator[
+    tuple[httpx.AsyncClient, AsyncOpenAI, list[httpx2.Request], list[httpx.Request]]
+]:
     requests = []
     catalog_requests = []
 
-    async def generation(request: httpx2.Request):
+    async def generation(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if handler is not None:
             return await handler(request)
-        if not request.headers.get("x-opencode-session"):
+        if request.headers.get("x-opencode-session") in (None, ""):
             return httpx2.Response(
                 400,
                 json={
@@ -59,11 +61,11 @@ async def wire_client(
             )
         return successful_response(request)
 
-    def catalog(request: httpx.Request):
+    def catalog(request: httpx.Request) -> httpx.Response:
         catalog_requests.append(request)
         return httpx.Response(
             200,
-            json=_catalog_payload(
+            json=catalog_payload(
                 provider_key="opencode-go"
                 if provider_id == "opencode_go"
                 else "opencode"
@@ -89,24 +91,27 @@ async def wire_client(
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(generation)),
         )
 
-    with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", side_effect=sdk
-    ):
+    with capture_instances(
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", sdk
+    ) as clients:
         provider = create_opencode_provider(
-            provider_id,
             make_provider_config(
                 api_key="test_opencode_key",
                 base_url="https://opencode.ai/zen/v1",
             ),
-            immediate_admission(provider_name=provider_id),
+            provider_id=provider_id,
+            admission=immediate_admission(provider_name=provider_id),
             catalog_client=httpx.AsyncClient(transport=httpx.MockTransport(catalog)),
         )
+    (sdk_client,) = clients
     app = create_test_app(
-        Settings(
-            model=f"{provider_id}/responses-selector",
-            opencode_api_keys="test_opencode_key",
-            proxy_auth_enabled=True,
-            proxy_auth_token="fcc-private-token",
+        settings_from_env(
+            {
+                "MODEL": f"{provider_id}/responses-selector",
+                "OPENCODE_API_KEY": "test_opencode_key",
+                "PROXY_AUTH_ENABLED": True,
+                "ANTHROPIC_AUTH_TOKEN": "fcc-private-token",
+            }
         ),
         providers={provider_id: provider},
     )
@@ -116,12 +121,12 @@ async def wire_client(
             base_url="http://fcc.test",
             headers={"Authorization": "Bearer fcc-private-token"},
         ) as client:
-            yield client, provider, requests, catalog_requests
+            yield client, sdk_client, requests, catalog_requests
     finally:
         await provider_manager_for_app(app).close()
 
 
-def payload(ingress: str, provider_id: str, selector: str):
+def payload(ingress: str, provider_id: str, selector: str) -> JsonObject:
     request: JsonObject = {"model": f"{provider_id}/{selector}", "stream": True}
     if ingress == "responses":
         request["input"] = "hello"
@@ -139,8 +144,8 @@ def payload(ingress: str, provider_id: str, selector: str):
 )
 async def test_upstream_receives_one_original_client_user_agent(
     provider_id: str, selector: str, ingress: str, header_name: str, user_agent: str
-):
-    async def upstream(request: httpx2.Request):
+) -> None:
+    async def upstream(request: httpx2.Request) -> httpx2.Response:
         if request.headers.get_list("user-agent") != [user_agent]:
             return httpx2.Response(
                 403,
@@ -153,7 +158,7 @@ async def test_upstream_receives_one_original_client_user_agent(
 
     async with wire_client(provider_id, upstream) as (
         client,
-        provider,
+        sdk_client,
         requests,
         catalogs,
     ):
@@ -166,7 +171,7 @@ async def test_upstream_receives_one_original_client_user_agent(
         assert requests[-1].headers.get_list("user-agent") == [user_agent]
         assert requests[-1].headers["x-opencode-session"] == "native-session"
         assert requests[-1].headers["authorization"] == "Bearer test_opencode_key"
-        assert provider._client.default_headers["User-Agent"] == "opencode"
+        assert sdk_client.default_headers["User-Agent"] == "opencode"
         assert all(
             request.headers.get_list("user-agent") == ["opencode"]
             for request in catalogs
@@ -178,8 +183,8 @@ async def test_upstream_receives_one_original_client_user_agent(
 @pytest.mark.parametrize("user_agent", [None, b"", b" \t ", b"client/caf\xe9"])
 async def test_unusable_user_agent_keeps_fallback_after_another_client_request(
     provider_id: str, selector: str, user_agent: bytes | None
-):
-    async with wire_client(provider_id) as (client, provider, requests, _catalogs):
+) -> None:
+    async with wire_client(provider_id) as (client, sdk_client, requests, _catalogs):
         request = payload("responses", provider_id, selector)
         previous = await client.post(
             "/v1/responses",
@@ -202,7 +207,7 @@ async def test_unusable_user_agent_keeps_fallback_after_another_client_request(
         assert response.status_code == 200, response.text
         assert requests[-1].headers.get_list("user-agent") == ["opencode"]
         assert requests[-1].headers["x-opencode-session"] == "current"
-        assert provider._client.default_headers["User-Agent"] == "opencode"
+        assert sdk_client.default_headers["User-Agent"] == "opencode"
 
 
 @pytest.mark.parametrize("provider_id", ["opencode_zen", "opencode_go"])
@@ -210,11 +215,11 @@ async def test_unusable_user_agent_keeps_fallback_after_another_client_request(
 @pytest.mark.parametrize("ingress", ["responses", "messages"])
 async def test_existing_session_id_reaches_opencode_without_forwarding_other_headers(
     provider_id: str, selector: str, ingress: str
-):
-    async with wire_client(provider_id) as (client, provider, requests, catalogs):
+) -> None:
+    async with wire_client(provider_id) as (client, sdk_client, requests, catalogs):
         defaults = {
             name: value
-            for name, value in provider._client.default_headers.items()
+            for name, value in sdk_client.default_headers.items()
             if isinstance(value, str)
         }
         for name in (
@@ -247,7 +252,7 @@ async def test_existing_session_id_reaches_opencode_without_forwarding_other_hea
                 assert "x-fcc-launch-id" not in upstream.headers
         assert {
             name: value
-            for name, value in provider._client.default_headers.items()
+            for name, value in sdk_client.default_headers.items()
             if isinstance(value, str)
         } == defaults
         assert all("x-opencode-session" not in request.headers for request in catalogs)
@@ -256,8 +261,8 @@ async def test_existing_session_id_reaches_opencode_without_forwarding_other_hea
 @pytest.mark.parametrize("selector", ["responses-selector", "chat-selector"])
 async def test_session_header_precedence_and_absence_do_not_invent_or_reuse_identity(
     selector: str,
-):
-    async with wire_client() as (client, _provider, requests, _catalogs):
+) -> None:
+    async with wire_client() as (client, _, requests, _catalogs):
         request = payload("responses", "opencode_zen", selector)
         response = await client.post(
             "/v1/responses",
@@ -290,8 +295,8 @@ async def test_session_header_precedence_and_absence_do_not_invent_or_reuse_iden
 @pytest.mark.parametrize("ingress", ["responses", "messages"])
 async def test_launch_fallback_is_stable_until_a_native_conversation_id_is_available(
     selector: str, ingress: str
-):
-    async with wire_client() as (client, _provider, requests, _catalogs):
+) -> None:
+    async with wire_client() as (client, _, requests, _catalogs):
         for launch_id, native_id in (
             ("launch-a", ""),
             ("launch-a", ""),
@@ -305,7 +310,7 @@ async def test_launch_fallback_is_stable_until_a_native_conversation_id_is_avail
             )
             assert response.status_code == 200, response.text
             assert requests[-1].headers["x-opencode-session"] == (
-                native_id or launch_id
+                native_id if native_id != "" else launch_id
             )
             assert "x-fcc-launch-id" not in requests[-1].headers
 
@@ -325,13 +330,13 @@ async def test_launch_fallback_is_stable_until_a_native_conversation_id_is_avail
 )
 async def test_concurrent_conversations_keep_their_session_ids_during_retry(
     selector: str, session_header: str
-):
+) -> None:
     first_arrived = asyncio.Event()
     second_arrived = asyncio.Event()
     attempts = []
     user_agents = []
 
-    async def upstream(request: httpx2.Request):
+    async def upstream(request: httpx2.Request) -> httpx2.Response:
         session = request.headers.get("x-opencode-session")
         attempts.append(session)
         user_agents.append(request.headers.get_list("user-agent"))
@@ -345,7 +350,7 @@ async def test_concurrent_conversations_keep_their_session_ids_during_retry(
 
     async with wire_client(handler=upstream) as (
         client,
-        provider,
+        sdk_client,
         requests,
         _catalogs,
     ):
@@ -375,7 +380,7 @@ async def test_concurrent_conversations_keep_their_session_ids_during_retry(
                 result = await first
                 assert result.status_code == 200, result.text
             finally:
-                first.cancel()
+                _ = first.cancel()
                 await asyncio.gather(first, return_exceptions=True)
         assert attempts == ["conversation-a", "conversation-b", "conversation-a"]
         assert len(requests) == 3
@@ -391,4 +396,4 @@ async def test_concurrent_conversations_keep_their_session_ids_during_retry(
         )
         assert response.status_code == 200, response.text
         assert requests[-1].headers.get_list("user-agent") == ["opencode"]
-        assert provider._client.default_headers["User-Agent"] == "opencode"
+        assert sdk_client.default_headers["User-Agent"] == "opencode"

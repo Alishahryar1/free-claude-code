@@ -21,7 +21,7 @@ from free_claude_code.config.reasoning import (
 )
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.providers.custom import CustomProvider
 from free_claude_code.providers.runtime.config import build_custom_provider_config
@@ -36,7 +36,7 @@ from tests.api.test_delivered_stream_recovery import (
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered
-from tests.application.test_execution import stream_routed_request
+from tests.application.execution_support import stream_routed_request
 from tests.providers.support import assistant_history_text, immediate_admission
 from tests.providers.test_custom_provider import completion, definition, provider
 from tests.web_tools_support import StubWebToolsClient
@@ -52,10 +52,10 @@ from tests.wire_payload import (
 @pytest.mark.parametrize("effort", FALLBACK_REASONING_PREFERENCES)
 async def test_classifier_fallback_keeps_manual_thinking_compatible(
     effort: ReasoningPreference,
-):
+) -> None:
     captured = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         captured.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -78,7 +78,9 @@ async def test_classifier_fallback_keeps_manual_thinking_compatible(
         ],
     )
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(
+        provider_id: str, _api_key_number: int
+    ) -> ControlledFallbackProvider | CustomProvider:
         return primary if provider_id == "nvidia_nim" else fallback
 
     handler = MessagesHandler(
@@ -107,10 +109,10 @@ async def test_classifier_fallback_keeps_manual_thinking_compatible(
 @pytest.mark.parametrize("effort", ["off", "low", "high", "max"])
 async def test_fallback_effort_replaces_budget_and_preserves_wire_options(
     wire_api: WireProtocol, egress: str, effort: str
-):
+) -> None:
     captured = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         captured.append(decode_object(request.content))
         response = completion(egress)
         if egress == "openai_chat":
@@ -148,7 +150,9 @@ async def test_fallback_effort_replaces_budget_and_preserves_wire_options(
         ],
     )
 
-    def resolve_provider(provider_id: str, _api_key_number: int):
+    def resolve_provider(
+        provider_id: str, _api_key_number: int
+    ) -> ControlledFallbackProvider | CustomProvider:
         return primary if provider_id == "nvidia_nim" else fallback
 
     executor = ProviderExecutor(
@@ -215,11 +219,11 @@ async def test_fallback_effort_replaces_budget_and_preserves_wire_options(
 @pytest.mark.parametrize("wire_api", ["messages", "responses"])
 async def test_candidate_efforts_survive_retry_and_continuation(
     monkeypatch: pytest.MonkeyPatch, wire_api: WireProtocol
-):
+) -> None:
     bodies = []
     attempts = {"primary": 0, "low": 0, "inherited": 0}
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         bodies.append(body)
         model = string_payload(body["model"])

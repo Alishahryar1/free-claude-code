@@ -1,6 +1,7 @@
 """Request failures stay fixed while shared recovery continues."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import override
 
@@ -17,6 +18,7 @@ from free_claude_code.providers.runtime.config import build_custom_provider_conf
 from tests.api.support import create_test_app
 from tests.api.test_four_protocol_matrix import ingress_request
 from tests.api.test_retry_after_cooldown import cooldown_clock as cooldown_clock
+from tests.providers.support import immediate_admission
 from tests.providers.test_anthropic_provider import native_body
 from tests.providers.test_anthropic_provider import provider as anthropic_provider
 from tests.providers.test_custom_provider import definition
@@ -30,7 +32,7 @@ class DelayedResponseClose(httpx.AsyncByteStream):
         self.release = release
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         # The bounded error reader leaves the response open for the attempt scope.
         yield b"x" * (ERROR_DETAIL_DISPLAY_CAP_BYTES + 1)
 
@@ -54,7 +56,7 @@ def assert_cooldown(response: httpx.Response, detail: str, seconds: int = 3600) 
 @pytest.mark.asyncio
 async def test_active_request_keeps_failure_through_response_close(
     cooldown_clock: SimpleNamespace,
-):
+) -> None:
     calls = 0
     first_entered = asyncio.Event()
     both_entered = asyncio.Event()
@@ -62,7 +64,7 @@ async def test_active_request_keeps_failure_through_response_close(
     release_first = asyncio.Event()
     detail = "longer upstream cooldown"
 
-    async def upstream(request: object):
+    async def upstream(request: object) -> httpx.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -83,7 +85,11 @@ async def test_active_request_keeps_failure_through_response_close(
 
     app = create_test_app(
         Settings(MODEL="anthropic/primary"),
-        providers={"anthropic": anthropic_provider(upstream, max_attempts=10)},
+        providers={
+            "anthropic": anthropic_provider(
+                upstream, admission=immediate_admission(max_attempts=10)
+            )
+        },
     )
     async with (
         httpx.AsyncClient(
@@ -112,7 +118,7 @@ async def test_active_request_keeps_failure_through_response_close(
 @pytest.mark.asyncio
 async def test_cooldown_during_retry_cleanup_reaches_wire(
     cooldown_clock: SimpleNamespace, translated: bool
-):
+) -> None:
     calls = 0
     leader_entered = asyncio.Event()
     follower_entered = asyncio.Event()
@@ -122,7 +128,7 @@ async def test_cooldown_during_retry_cleanup_reaches_wire(
     release = asyncio.Event()
     detail = "shared upstream cooldown"
 
-    async def upstream(request: object):
+    async def upstream(request: object) -> httpx.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -168,8 +174,7 @@ async def test_cooldown_during_retry_cleanup_reaches_wire(
     else:
         provider_id = "anthropic"
         settings = Settings(MODEL="anthropic/primary")
-        instance = anthropic_provider(upstream)
-        instance._admission = controller
+        instance = anthropic_provider(upstream, admission=controller)
         path, payload = "/v1/messages", native_body(False)
     app = create_test_app(settings, providers={provider_id: instance})
     async with (
@@ -198,7 +203,7 @@ async def test_cooldown_during_retry_cleanup_reaches_wire(
 @pytest.mark.asyncio
 async def test_owned_client_close_preserves_captured_failure(
     api_format: str, cooldown_clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     first_entered = asyncio.Event()
     both_entered = asyncio.Event()
     closing = asyncio.Event()
@@ -206,13 +211,13 @@ async def test_owned_client_close_preserves_captured_failure(
     original_close = OpenAIRequestClient.aclose
     calls = 0
 
-    async def gated_close(self: OpenAIRequestClient):
+    async def gated_close(self: OpenAIRequestClient) -> None:
         if not closing.is_set():
             closing.set()
             await release.wait()
         await original_close(self)
 
-    async def upstream(request: object):
+    async def upstream(request: object) -> httpx2.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -264,12 +269,12 @@ async def test_owned_client_close_preserves_captured_failure(
 @pytest.mark.asyncio
 async def test_ordinary_terminal_failure_survives_cooldown_promotion(
     cooldown_clock: SimpleNamespace,
-):
+) -> None:
     leader_entered, late_entered, all_entered = (asyncio.Event() for _ in range(3))
     leader_done, late_closing, release_late = (asyncio.Event() for _ in range(3))
     calls = 0
 
-    async def upstream(request: object):
+    async def upstream(request: object) -> httpx.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -301,9 +306,11 @@ async def test_ordinary_terminal_failure_survives_cooldown_promotion(
             json={"error": {"message": "ordinary recovery exhausted"}},
         )
 
-    instance = anthropic_provider(upstream)
-    instance._admission = ProviderAdmissionController(
-        provider_name="TEST", max_attempts=2, base_delay=0, jitter=0
+    instance = anthropic_provider(
+        upstream,
+        admission=ProviderAdmissionController(
+            provider_name="TEST", max_attempts=2, base_delay=0, jitter=0
+        ),
     )
     app = create_test_app(
         Settings(MODEL="anthropic/primary"), providers={"anthropic": instance}

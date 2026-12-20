@@ -5,7 +5,8 @@ import re
 import traceback
 from dataclasses import dataclass
 
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import is_wire_dict, load_json_value
+from free_claude_code.core.text import text_or
 
 from .failures import ExecutionFailure
 
@@ -57,6 +58,11 @@ class UpstreamErrorDetail:
     category_hint: str | None = None
     body_truncated: bool = False
 
+    @property
+    def rejection_text(self) -> str:
+        """Prefer the upstream response body when checking a rejected parameter."""
+        return text_or(self.body_text, text_or(self.exception_text, ""))
+
     def is_invalid_request(self, *, code: object = None) -> bool:
         """Recognize HTTP validation failures and explicit streamed equivalents."""
         if self.status_code is not None:
@@ -85,7 +91,7 @@ def safe_exception_message(
 ) -> str:
     """Return a redacted, non-empty exception message."""
     message = redact_sensitive_error_text(str(exc).strip())
-    return message or fallback
+    return text_or(message, fallback)
 
 
 def format_user_error_preview(exc: BaseException, *, max_len: int = 200) -> str:
@@ -135,7 +141,7 @@ def extract_upstream_error_detail(exc: Exception) -> UpstreamErrorDetail:
         body_text, capped = _cap_text_bytes(body_text)
         body_truncated = body_truncated or capped
 
-    exception_text = str(exc).strip() or None
+    exception_text = text_or(str(exc).strip(), None)
     if exception_text is not None:
         exception_text = redact_sensitive_error_text(exception_text)
         exception_text, _ = _cap_text_bytes(exception_text)
@@ -145,7 +151,7 @@ def extract_upstream_error_detail(exc: Exception) -> UpstreamErrorDetail:
         body_text=body_text,
         exception_text=exception_text,
         cause_chain_text=_exception_cause_chain_text(exc),
-        category_hint=_category_hint_from_body(raw_body, body_text),
+        category_hint=_category_hint_from_body(raw_body),
         body_truncated=body_truncated,
     )
 
@@ -162,9 +168,12 @@ def format_execution_failure_message(
     has_upstream_detail = detail.status_code is not None or detail.body_text is not None
     if not has_upstream_detail:
         lines = [stable_message]
-        if detail.exception_text and detail.exception_text != stable_message:
+        if (
+            detail.exception_text not in (None, "")
+            and detail.exception_text != stable_message
+        ):
             lines.extend(("", "Provider exception:", detail.exception_text))
-        if detail.cause_chain_text:
+        if detail.cause_chain_text not in (None, ""):
             lines.extend(("", "Caused by:", detail.cause_chain_text))
         _append_request_id_lines(lines, request_id)
         return "\n".join(lines)
@@ -181,11 +190,11 @@ def format_execution_failure_message(
     else:
         lines = [f"Upstream provider {upstream_name} returned an error."]
 
-    lines.append(f"Category: {detail.category_hint or failure.kind.value}")
-    if stable_message and stable_message != lines[0]:
+    lines.append(f"Category: {failure.kind.value}")
+    if stable_message != "" and stable_message != lines[0]:
         lines.append(f"Mapped message: {stable_message}")
     lines.extend(("", "Upstream error:"))
-    lines.append(detail.body_text or "(empty upstream error body)")
+    lines.append(text_or(detail.body_text, "(empty upstream error body)"))
     if _body_truncation_line_needed(detail):
         lines.append(f"... [truncated after {ERROR_DETAIL_DISPLAY_CAP_BYTES} bytes]")
     _append_request_id_lines(lines, request_id)
@@ -240,7 +249,7 @@ def _normalize_body_text(body: object) -> str | None:
         except TypeError:
             text = str(body)
     stripped = text.strip()
-    if not stripped:
+    if stripped == "":
         return None
     try:
         parsed = load_json_value(stripped)
@@ -265,7 +274,9 @@ def _exception_causes(exc: BaseException) -> tuple[BaseException, ...]:
     seen = {id(exc)}
     current: BaseException | None = exc
     while current is not None and len(causes) < _MAX_CAUSE_CHAIN_DEPTH:
-        next_exc = current.__cause__ or current.__context__
+        next_exc = (
+            current.__cause__ if current.__cause__ is not None else current.__context__
+        )
         if next_exc is None or id(next_exc) in seen:
             break
         seen.add(id(next_exc))
@@ -280,16 +291,16 @@ def _exception_cause_chain_text(exc: BaseException) -> str | None:
         raw_text = str(cause).strip()
         lines.append(
             f"{type(cause).__name__}: {redact_sensitive_error_text(raw_text)}"
-            if raw_text
+            if raw_text != ""
             else type(cause).__name__
         )
-    if not lines:
+    if len(lines) == 0:
         return None
     text, _ = _cap_text_bytes("\n".join(lines))
     return text
 
 
-def _category_hint_from_body(body: object, body_text: str | None) -> str | None:
+def _category_hint_from_body(body: object) -> str | None:
     parsed = body
     if isinstance(parsed, bytes):
         parsed = parsed.decode("utf-8", errors="replace")
@@ -298,26 +309,20 @@ def _category_hint_from_body(body: object, body_text: str | None) -> str | None:
             parsed = load_json_value(parsed)
         except ValueError:
             parsed = None
-    if isinstance(parsed, dict):
+    if is_wire_dict(parsed):
         error = parsed.get("error")
-        if isinstance(error, dict):
+        if is_wire_dict(error):
             for key in ("type", "code"):
                 value = error.get(key)
-                if isinstance(value, str) and value.strip():
+                if isinstance(value, str) and value.strip() != "":
                     return value.strip()
         for key in ("type", "code"):
             value = parsed.get(key)
-            if isinstance(value, str) and value.strip():
+            if isinstance(value, str) and value.strip() != "":
                 return value.strip()
-    if (
-        body_text
-        and "model" in body_text.lower()
-        and "unsupported" in body_text.lower()
-    ):
-        return "upstream_model_error"
     return None
 
 
 def _append_request_id_lines(lines: list[str], request_id: str | None) -> None:
-    if request_id:
+    if request_id not in (None, ""):
         lines.extend(("", f"Request ID: {request_id}"))

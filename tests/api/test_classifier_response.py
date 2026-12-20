@@ -1,17 +1,18 @@
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 
 import pytest
 
 from free_claude_code.api.handlers.classifier_response import classifier_response
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from tests.assertions import cancel_and_assert_cancelled
 from tests.wire_payload import string_payload
 
 
-def wire(payloads: Sequence[Mapping[str, JsonValue]]):
+def wire(payloads: Sequence[Mapping[str, JsonValue]]) -> str:
     return "".join(
         format_sse_event(string_payload(payload["type"]), dict(payload))
         for payload in payloads
@@ -22,7 +23,7 @@ def wire(payloads: Sequence[Mapping[str, JsonValue]]):
 @pytest.mark.parametrize("chunk_size", [1, 17, 10000])
 async def test_projection_preserves_text_extensions_and_sparse_interleaved_blocks(
     chunk_size: int,
-):
+) -> None:
     literal = "<thinking>Classifier explanation</thinking><severity>0</severity>"
     start: JsonObject = {
         "type": "message_start",
@@ -95,7 +96,7 @@ async def test_projection_preserves_text_extensions_and_sparse_interleaved_block
     raw = wire(payloads)
     closed = False
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         nonlocal closed
         try:
             for offset in range(0, len(raw), chunk_size):
@@ -120,7 +121,9 @@ async def test_projection_preserves_text_extensions_and_sparse_interleaved_block
 
 
 @pytest.mark.asyncio
-async def test_reasoning_only_completion_stays_empty_with_original_termination():
+async def test_reasoning_only_completion_stays_empty_with_original_termination() -> (
+    None
+):
     start: JsonObject = {"type": "message_start", "message": {"content": []}}
     end = {
         "type": "message_delta",
@@ -128,7 +131,7 @@ async def test_reasoning_only_completion_stays_empty_with_original_termination()
         "usage": {"output_tokens": 64},
     }
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         yield wire(
             [
                 start,
@@ -153,11 +156,11 @@ async def test_reasoning_only_completion_stays_empty_with_original_termination()
 
 
 @pytest.mark.asyncio
-async def test_cancellation_during_hidden_reasoning_closes_input():
+async def test_cancellation_during_hidden_reasoning_closes_input() -> None:
     blocked = asyncio.Event()
     closed = asyncio.Event()
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         try:
             yield wire([{"type": "message_start", "message": {"content": []}}])
             yield wire(
@@ -177,26 +180,24 @@ async def test_cancellation_during_hidden_reasoning_closes_input():
     filtered = classifier_response(source())
     assert "message_start" in await anext(filtered)
 
-    async def advance():
+    async def advance() -> str:
         return await anext(filtered)
 
     pending = asyncio.create_task(advance())
     await asyncio.wait_for(blocked.wait(), 1)
-    pending.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await pending
+    await cancel_and_assert_cancelled(pending)
     assert closed.is_set()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fails", [False, True])
-async def test_only_normal_exhaustion_flushes_unterminated_event(fails: bool):
+async def test_only_normal_exhaustion_flushes_unterminated_event(fails: bool) -> None:
     failure = RuntimeError("upstream failed")
     raw = "event: error\ndata: " + json.dumps(
         {"type": "error", "error": {"message": "unchanged"}}
     )
 
-    async def source():
+    async def source() -> AsyncIterator[str]:
         yield raw
         if fails:
             raise failure

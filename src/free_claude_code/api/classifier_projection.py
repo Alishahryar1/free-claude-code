@@ -1,6 +1,6 @@
 """Project classifier content within one public attempt."""
 
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.streaming import format_sse_event
 
 
@@ -13,7 +13,7 @@ class ClassifierProjection:
 
     def feed(self, frame: str) -> str | None:
         events = parse_sse_text(frame)
-        if not events:
+        if len(events) == 0:
             return frame
         event = events[0]
         payload = event.data

@@ -6,7 +6,7 @@ import pytest
 
 from free_claude_code.cli.launchers.catalog_http import fetch_proxy_model_catalog
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 class _ModelsResponse:
@@ -81,13 +81,13 @@ def test_fetch_proxy_models_rejects_non_object_json() -> None:
         ),
         pytest.raises(ValueError, match="JSON object"),
     ):
-        fetch_proxy_model_catalog("http://127.0.0.1:9191", "proxy-token")
+        _ = fetch_proxy_model_catalog("http://127.0.0.1:9191", "proxy-token")
 
 
 @pytest.mark.parametrize("harness", ["codex", "opencode", "aider"])
 def test_native_launch_uses_current_catalog_without_waiting_for_more_models(
     launch_capture: LaunchCapture, harness: str
-):
+) -> None:
     launch_capture.catalog = {
         "default_model_id": "nvidia_nim/configured",
         "data": [

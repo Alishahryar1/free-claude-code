@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException, Request
@@ -41,14 +41,12 @@ def _request(
     return request, settings
 
 
-def _lease(*, provider: MagicMock | None = None, error: Exception | None = None):
-    lease = MagicMock(spec=RequestRuntimeLease)
-    lease.is_provider_cached.return_value = False
-    if error is None:
-        lease.resolve_provider.return_value = provider or MagicMock()
-    else:
-        lease.resolve_provider.side_effect = error
-    return lease
+def _lease(resolve: AsyncMock, *, cached: bool = False) -> MagicMock:
+    return MagicMock(
+        spec_set=RequestRuntimeLease,
+        is_provider_cached=MagicMock(return_value=cached),
+        resolve_provider=resolve,
+    )
 
 
 def test_get_services_reads_the_single_app_state_boundary() -> None:
@@ -79,20 +77,20 @@ async def test_resolve_provider_uses_retained_lease_and_logs_first_initializatio
     None
 ):
     provider = MagicMock()
-    lease = _lease(provider=provider)
+    resolve = AsyncMock(return_value=provider)
+    lease = _lease(resolve)
 
     with patch("free_claude_code.api.dependencies.logger.info") as log_info:
         result = await resolve_provider("nvidia_nim", lease=lease)
 
     assert result is provider
-    lease.resolve_provider.assert_called_once_with("nvidia_nim", 1)
+    resolve.assert_awaited_once_with("nvidia_nim", 1)
     log_info.assert_called_once_with("Provider initialized: {} Key {}", "nvidia_nim", 1)
 
 
 @pytest.mark.asyncio
 async def test_resolve_provider_skips_initialization_log_for_cached_provider() -> None:
-    lease = _lease()
-    lease.is_provider_cached.return_value = True
+    lease = _lease(AsyncMock(return_value=MagicMock()), cached=True)
 
     with patch("free_claude_code.api.dependencies.logger.info") as log_info:
         await resolve_provider("nvidia_nim", lease=lease)
@@ -102,11 +100,10 @@ async def test_resolve_provider_skips_initialization_log_for_cached_provider() -
 
 @pytest.mark.asyncio
 async def test_resolve_provider_missing_key_preserves_readiness_error() -> None:
-    lease = _lease(
-        error=ApplicationUnavailableError(
-            "OPENROUTER_API_KEY is required. Get one at https://openrouter.ai"
-        )
+    error = ApplicationUnavailableError(
+        "OPENROUTER_API_KEY is required. Get one at https://openrouter.ai"
     )
+    lease = _lease(AsyncMock(side_effect=error))
 
     with pytest.raises(ApplicationUnavailableError) as exc_info:
         await resolve_provider("open_router", lease=lease)
@@ -118,19 +115,19 @@ async def test_resolve_provider_missing_key_preserves_readiness_error() -> None:
 
 @pytest.mark.asyncio
 async def test_resolve_provider_unrelated_error_is_not_reclassified() -> None:
-    lease = _lease(error=ValueError("unrelated config"))
+    lease = _lease(AsyncMock(side_effect=ValueError("unrelated config")))
 
     with pytest.raises(ValueError, match="unrelated config"):
         await resolve_provider("nvidia_nim", lease=lease)
 
 
-def test_require_proxy_auth_allows_when_disabled_with_retained_token():
+def test_require_proxy_auth_allows_when_disabled_with_retained_token() -> None:
     request, settings = _request(headers={}, enabled=False)
 
     require_proxy_auth(request, settings)
 
 
-def test_require_proxy_auth_rejects_missing_authorization():
+def test_require_proxy_auth_rejects_missing_authorization() -> None:
     request, settings = _request(headers={}, token="secret")
 
     with pytest.raises(HTTPException) as exc_info:
@@ -141,7 +138,7 @@ def test_require_proxy_auth_rejects_missing_authorization():
 
 
 @pytest.mark.parametrize("header_name", ["x-api-key", "anthropic-auth-token"])
-def test_require_proxy_auth_rejects_legacy_header_only(header_name: str):
+def test_require_proxy_auth_rejects_legacy_header_only(header_name: str) -> None:
     request, settings = _request(headers={header_name: "secret"}, token="secret")
 
     with pytest.raises(HTTPException) as exc_info:
@@ -151,7 +148,7 @@ def test_require_proxy_auth_rejects_legacy_header_only(header_name: str):
     assert exc_info.value.detail == "Missing proxy authentication token"
 
 
-def test_require_proxy_auth_accepts_exact_bearer_token():
+def test_require_proxy_auth_accepts_exact_bearer_token() -> None:
     request, settings = _request(
         headers={"authorization": "bEaReR secret"},
         token="secret",
@@ -160,7 +157,7 @@ def test_require_proxy_auth_accepts_exact_bearer_token():
     require_proxy_auth(request, settings)
 
 
-def test_require_proxy_auth_accepts_colons_in_configured_token():
+def test_require_proxy_auth_accepts_colons_in_configured_token() -> None:
     request, settings = _request(
         headers={"authorization": "Bearer secret:with:colons"},
         token="secret:with:colons",
@@ -169,7 +166,9 @@ def test_require_proxy_auth_accepts_colons_in_configured_token():
     require_proxy_auth(request, settings)
 
 
-def test_require_proxy_auth_accepts_valid_bearer_with_conflicting_legacy_headers():
+def test_require_proxy_auth_accepts_valid_bearer_with_conflicting_legacy_headers() -> (
+    None
+):
     request, settings = _request(
         headers={
             "authorization": "Bearer secret",
@@ -194,7 +193,7 @@ def test_require_proxy_auth_accepts_valid_bearer_with_conflicting_legacy_headers
 )
 def test_require_proxy_auth_rejects_malformed_or_invalid_authorization(
     authorization: str,
-):
+) -> None:
     request, settings = _request(
         headers={"authorization": authorization},
         token="secret",
@@ -207,7 +206,7 @@ def test_require_proxy_auth_rejects_malformed_or_invalid_authorization(
     assert exc_info.value.detail == "Invalid proxy authentication token"
 
 
-def test_require_proxy_auth_rejects_invalid_bearer_when_legacy_header_matches():
+def test_require_proxy_auth_rejects_invalid_bearer_when_legacy_header_matches() -> None:
     request, settings = _request(
         headers={"authorization": "Bearer wrong", "x-api-key": "secret"},
         token="secret",

@@ -1,4 +1,5 @@
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,7 +22,7 @@ from free_claude_code.runtime.codex_catalog import (
     CodexModelCatalogPublisher,
     write_codex_model_catalog,
 )
-from tests.harnesses.test_codex_model_catalog import _models_payload
+from tests.runtime.catalog_support import models_payload
 from tests.wire_payload import (
     array_payload,
     decode_object,
@@ -31,15 +32,10 @@ from tests.wire_payload import (
 )
 
 
+@dataclass(kw_only=True)
 class FakeRequestRuntime(RequestRuntimePort):
-    def __init__(
-        self,
-        *,
-        settings: Settings,
-        cached_infos: tuple[ProviderModelInfo, ...] = (),
-    ) -> None:
-        self._settings = settings
-        self._cached_infos = cached_infos
+    settings: Settings
+    cached_infos: tuple[ProviderModelInfo, ...] = ()
 
     async def acquire(
         self, *, include_model_infos: bool = False
@@ -48,7 +44,7 @@ class FakeRequestRuntime(RequestRuntimePort):
         raise AssertionError("Catalog publication must not acquire a provider lease.")
 
     def catalog_snapshot(self) -> ModelCatalogSnapshot:
-        return ModelCatalogSnapshot(self._settings, self._cached_infos)
+        return ModelCatalogSnapshot(self.settings, self.cached_infos)
 
     async def wait_for_model_catalog(self, model: str) -> ModelCatalogSnapshot:
         return self.catalog_snapshot()
@@ -57,7 +53,7 @@ class FakeRequestRuntime(RequestRuntimePort):
         raise AssertionError("Catalog publication must not query startup status.")
 
     def current_settings(self) -> Settings:
-        return self._settings
+        return self.settings
 
     def cached_model_info(
         self, provider_id: str, model_id: str
@@ -66,7 +62,7 @@ class FakeRequestRuntime(RequestRuntimePort):
         return None
 
     def cached_prefixed_model_infos(self) -> tuple[ProviderModelInfo, ...]:
-        return self._cached_infos
+        return self.cached_infos
 
 
 def _runtime() -> FakeRequestRuntime:
@@ -87,7 +83,7 @@ def _catalog_slugs(path: Path) -> list[str]:
 @pytest.mark.asyncio
 async def test_known_vision_survives_publication_and_browser_preparation(
     tmp_path: Path,
-):
+) -> None:
     runtime = FakeRequestRuntime(
         settings=Settings().model_copy(update={"model": "nvidia_nim/configured"}),
         cached_infos=(
@@ -139,7 +135,7 @@ def test_publisher_projects_the_application_catalog_without_compatibility_ids(
 
 def test_empty_projection_preserves_existing_catalog(tmp_path: Path) -> None:
     catalog_path = tmp_path / "codex-model-catalog.json"
-    catalog_path.write_text("last known good\n", encoding="utf-8")
+    _ = catalog_path.write_text("last known good\n", encoding="utf-8")
     publisher = CodexModelCatalogPublisher(catalog_path)
 
     with (
@@ -155,7 +151,9 @@ def test_empty_projection_preserves_existing_catalog(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_code_picker_and_native_selection_use_the_same_advertised_efforts():
+async def test_code_picker_and_native_selection_use_the_same_advertised_efforts() -> (
+    None
+):
     factory = CodexHarnessFactory(_runtime(), binary="codex")
     advertised = factory.catalog()
     assert advertised.default_model == "nvidia_nim/configured"
@@ -177,7 +175,7 @@ async def test_code_picker_and_native_selection_use_the_same_advertised_efforts(
 
 
 @pytest.mark.asyncio
-async def test_non_reasoning_model_off_selection_is_available():
+async def test_non_reasoning_model_off_selection_is_available() -> None:
     runtime = FakeRequestRuntime(
         settings=Settings().model_copy(update={"model": "nvidia_nim/configured"}),
         cached_infos=(
@@ -200,10 +198,10 @@ def test_catalog_writer_skips_identical_content_and_replaces_changes(
 ) -> None:
     catalog_path = tmp_path / "codex-model-catalog.json"
     first = build_codex_model_catalog(
-        catalog_models_from_response(_models_payload("nvidia_nim/first"))
+        catalog_models_from_response(models_payload("nvidia_nim/first"))
     )
     second = build_codex_model_catalog(
-        catalog_models_from_response(_models_payload("nvidia_nim/second"))
+        catalog_models_from_response(models_payload("nvidia_nim/second"))
     )
 
     assert write_codex_model_catalog(catalog_path, first) is True
@@ -220,7 +218,7 @@ def test_catalog_writer_cleans_temporary_file_after_replace_failure(
     tmp_path: Path,
 ) -> None:
     catalog_path = tmp_path / "codex-model-catalog.json"
-    catalog_path.write_text("previous\n", encoding="utf-8")
+    _ = catalog_path.write_text("previous\n", encoding="utf-8")
 
     def fail_replace(_source: Path, _destination: Path) -> Path:
         raise PermissionError("destination is locked")
@@ -228,10 +226,10 @@ def test_catalog_writer_cleans_temporary_file_after_replace_failure(
     monkeypatch.setattr(Path, "replace", fail_replace)
 
     with pytest.raises(PermissionError, match="locked"):
-        write_codex_model_catalog(
+        _ = write_codex_model_catalog(
             catalog_path,
             build_codex_model_catalog(
-                catalog_models_from_response(_models_payload("nvidia_nim/replacement"))
+                catalog_models_from_response(models_payload("nvidia_nim/replacement"))
             ),
         )
 
@@ -240,7 +238,7 @@ def test_catalog_writer_cleans_temporary_file_after_replace_failure(
 
 
 @pytest.mark.asyncio
-async def test_catalog_refresh_preserves_selection_and_behavior_fingerprint():
+async def test_catalog_refresh_preserves_selection_and_behavior_fingerprint() -> None:
     runtime = FakeRequestRuntime(
         settings=Settings().model_copy(update={"model": "open_router/Zulu"}),
         cached_infos=(
@@ -249,9 +247,9 @@ async def test_catalog_refresh_preserves_selection_and_behavior_fingerprint():
     )
     factory = CodexHarnessFactory(runtime, binary="codex")
     before = await factory.prepare("open_router/Zulu", "high", "config")
-    runtime._cached_infos = (
+    runtime.cached_infos = (
         ProviderModelInfo("deepseek/alpha"),
-        *runtime._cached_infos,
+        *runtime.cached_infos,
     )
     after = await factory.prepare("open_router/Zulu", "high", "config")
     assert after.model == before.model
@@ -259,7 +257,7 @@ async def test_catalog_refresh_preserves_selection_and_behavior_fingerprint():
     assert after.configuration_key == before.configuration_key
     assert factory.catalog().default_model == "open_router/Zulu"
     assert factory.catalog().models[0].id == "deepseek/alpha"
-    runtime._cached_infos = (
+    runtime.cached_infos = (
         ProviderModelInfo("open_router/Zulu", context_window_tokens=64000),
     )
     changed = await factory.prepare("open_router/Zulu", "high", "config")
@@ -271,7 +269,7 @@ async def test_catalog_refresh_preserves_selection_and_behavior_fingerprint():
 )
 def test_non_text_capabilities_retain_the_native_text_fallback(
     modalities: frozenset[ModelInputModality],
-):
+) -> None:
     from free_claude_code.application.model_catalog import read_model_catalog
 
     snapshot = ModelCatalogSnapshot(

@@ -1,5 +1,4 @@
 import asyncio
-import io
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -10,19 +9,23 @@ import pytest
 
 from free_claude_code.config import loader
 from free_claude_code.config.admin.persistence import prepare_admin_update
-from free_claude_code.config.env_files import FCC_CONFIG_SCHEMA_ENV
+from free_claude_code.config.env_files import (
+    FCC_CONFIG_SCHEMA_ENV,
+    dotenv_values_from_file,
+    dotenv_values_from_text,
+)
 from free_claude_code.config.env_migrations import CONFIG_SCHEMA_VERSION
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigSnapshot, ManagedConfigStore
 from free_claude_code.config.paths import config_lock_path
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from free_claude_code.runtime.configuration import ConfigurationService
 
 
-def test_reads_are_fresh_read_only_snapshots():
+def test_reads_are_fresh_read_only_snapshots() -> None:
     store = ManagedConfigStore()
     store.initialize()
     for port in (8123, 8124):
-        store.path.write_text(
+        _ = store.path.write_text(
             f"{FCC_CONFIG_SCHEMA_ENV}={CONFIG_SCHEMA_VERSION}\nPORT={port}\n"
         )
         with patch(
@@ -34,16 +37,16 @@ def test_reads_are_fresh_read_only_snapshots():
         assert snapshot.managed["PORT"] == str(port)
 
 
-def test_read_does_not_recreate_missing_storage():
+def test_read_does_not_recreate_missing_storage() -> None:
     store = ManagedConfigStore()
     with pytest.raises(ValueError, match="initializ"):
-        store.read()
+        _ = store.read()
     assert not store.path.exists()
 
 
 def test_preparation_uses_captured_disk_and_process_state(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     store = ManagedConfigStore()
     store.initialize()
     snapshot = store.read({"PORT": "8123"})
@@ -58,7 +61,7 @@ def test_preparation_uses_captured_disk_and_process_state(
 
 
 @pytest.mark.asyncio
-async def test_read_waits_for_storage_lock_without_blocking_event_loop():
+async def test_read_waits_for_storage_lock_without_blocking_event_loop() -> None:
     store = ManagedConfigStore()
     store.initialize()
     service = ConfigurationService(store)
@@ -66,25 +69,27 @@ async def test_read_waits_for_storage_lock_without_blocking_event_loop():
         reader = asyncio.create_task(service.admin_values())
         done, _ = await asyncio.wait({reader}, timeout=0.1)
     try:
-        assert not done
+        assert len(done) == 0
     finally:
         await asyncio.wait_for(reader, 5)
 
 
 @pytest.mark.parametrize("schema", ["", "999"])
-def test_reads_and_commits_fail_closed_on_uninitialized_or_newer_schema(schema: str):
+def test_reads_and_commits_fail_closed_on_uninitialized_or_newer_schema(
+    schema: str,
+) -> None:
     store = ManagedConfigStore()
     store.initialize()
     text = f"FCC_CONFIG_SCHEMA={schema}\nANTHROPIC_AUTH_TOKEN=preserve\n"
-    store.path.write_text(text)
+    _ = store.path.write_text(text)
     with pytest.raises(ValueError, match="schema"):
-        store.read()
+        _ = store.read()
     with pytest.raises(ValueError, match="schema"):
         store.commit({"FCC_CONFIG_SCHEMA": "1"})
     assert store.path.read_text() == text
 
 
-def test_cooperative_commits_are_serialized_and_leave_complete_files():
+def test_cooperative_commits_are_serialized_and_leave_complete_files() -> None:
     store = ManagedConfigStore()
     store.initialize()
     original = loader.atomic_write_managed_config
@@ -96,7 +101,7 @@ def test_cooperative_commits_are_serialized_and_leave_complete_files():
         *,
         path: Path | None = None,
         mask_secrets: bool = False,
-    ):
+    ) -> str:
         probe = InterprocessFileLock(config_lock_path())
         try:
             assert not probe.acquire(), "commit does not hold the shared write lock"
@@ -109,7 +114,7 @@ def test_cooperative_commits_are_serialized_and_leave_complete_files():
         finally:
             writing.release()
 
-    def write(port: int):
+    def write(port: int) -> None:
         ManagedConfigStore().commit({"FCC_CONFIG_SCHEMA": "1", "PORT": str(port)})
 
     with (
@@ -118,46 +123,33 @@ def test_cooperative_commits_are_serialized_and_leave_complete_files():
         ),
         ThreadPoolExecutor(max_workers=8) as executor,
     ):
-        list(executor.map(write, range(8120, 8128)))
+        _ = list(executor.map(write, range(8120, 8128)))
     assert len(seen) == 8
     assert store.read().managed["PORT"] == seen[-1]
-    assert not list(store.path.parent.glob("*.tmp"))
+    assert list(store.path.parent.glob("*.tmp")) == []
 
 
 def test_atomic_commit_waits_for_an_open_snapshot_reader(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     store = ManagedConfigStore()
     store.initialize()
     store.commit({"FCC_CONFIG_SCHEMA": "1", "PORT": "8123"})
     opened, release = threading.Event(), threading.Event()
-    original_open = io.open
-    reader_thread = None
 
-    def hold_reader(
-        path: Path,
-        mode: str = "r",
-        buffering: int = -1,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
-    ):
-        handle = original_open(path, mode, buffering, encoding, errors, newline)
-        if path == store.path and threading.current_thread() is reader_thread:
+    def hold_reader(path: Path) -> dict[str, str]:
+        if opened.is_set():
+            return dotenv_values_from_file(path)
+        assert path == store.path
+        with path.open(encoding="utf-8") as snapshot:
             opened.set()
             if not release.wait(5):
-                handle.close()
                 raise TimeoutError("snapshot reader was not released")
-        return handle
+            return dotenv_values_from_text(snapshot.read())
 
-    def read_snapshot():
-        nonlocal reader_thread
-        reader_thread = threading.current_thread()
-        return store.read({})
-
-    monkeypatch.setattr(io, "open", hold_reader)
+    monkeypatch.setattr(loader, "dotenv_values_from_file", hold_reader)
     with ThreadPoolExecutor(max_workers=2) as executor:
-        reader = executor.submit(read_snapshot)
+        reader = executor.submit(store.read, {})
         writer = None
         try:
             assert opened.wait(5)
@@ -171,14 +163,14 @@ def test_atomic_commit_waits_for_an_open_snapshot_reader(
         assert reader.result(timeout=5).settings.port == 8123
         assert writer.result(timeout=5) is None
     assert store.read({}).settings.port == 8124
-    assert not list(store.path.parent.glob("*.tmp"))
+    assert list(store.path.parent.glob("*.tmp")) == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "operation", ["initialize", "admin_config", "admin_values", "prepare", "commit"]
 )
-async def test_storage_work_does_not_block_event_loop(operation: str):
+async def test_storage_work_does_not_block_event_loop(operation: str) -> None:
     store = ManagedConfigStore()
     store.initialize()
     service = ConfigurationService(store)
@@ -190,15 +182,15 @@ async def test_storage_work_does_not_block_event_loop(operation: str):
     method = {"admin_config": "read", "admin_values": "read", "prepare": "read"}.get(
         operation, operation
     )
-    original: Callable[..., object] = getattr(store, method)
+    original: Callable[..., ManagedConfigSnapshot | None] = getattr(store, method)
 
-    def blocked(*args: object, **kwargs: object):
+    def blocked(*args: object, **kwargs: object) -> ManagedConfigSnapshot | None:
         entered.set()
         assert release.wait(5), "event loop failed to release storage"
         assert heartbeat.is_set()
         return original(*args, **kwargs)
 
-    async def observe():
+    async def observe() -> None:
         while not entered.is_set():
             await asyncio.sleep(0)
         heartbeat.set()
@@ -216,4 +208,4 @@ async def test_storage_work_does_not_block_event_loop(operation: str):
         await asyncio.wait_for(observer, 5)
     finally:
         release.set()
-        observer.cancel()
+        _ = observer.cancel()

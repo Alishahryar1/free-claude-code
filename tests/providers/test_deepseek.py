@@ -2,13 +2,15 @@
 
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
-from openai import BadRequestError
+import pytest_asyncio
+from openai import AsyncOpenAI, BadRequestError
+from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -20,20 +22,24 @@ from free_claude_code.core.anthropic.models import (
     MessagesRequest,
     Tool,
 )
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
-from free_claude_code.core.openai_chat import is_synthetic_chat_tool_turn_boundary
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY
 from free_claude_code.providers.base import ProviderConfig
 from free_claude_code.providers.deepseek import DeepSeekProvider
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
     SDKStreamDouble,
+    assert_chat_client_created,
     capture_openai_chat_wire_body,
     immediate_admission,
     make_provider_config,
-    reasoning_for,
+    messages_chat_body,
+    scripted_chat,
     sdk_chat_chunk,
 )
 from tests.wire_payload import (
@@ -45,35 +51,48 @@ from tests.wire_payload import (
 
 
 @pytest.fixture
-def deepseek_config():
+def deepseek_config() -> ProviderConfig:
     return make_provider_config(
         api_key="test_deepseek_key",
         base_url=DEEPSEEK_DEFAULT_BASE,
     )
 
 
-@pytest.fixture
-def deepseek_provider(deepseek_config: ProviderConfig):
+def _make_provider(deepseek_config: ProviderConfig) -> DeepSeekProvider:
     return DeepSeekProvider(deepseek_config, admission=immediate_admission())
 
 
-def test_default_base_url_alias():
+@pytest.fixture
+def deepseek_provider(deepseek_config: ProviderConfig) -> DeepSeekProvider:
+    return _make_provider(deepseek_config)
+
+
+@pytest_asyncio.fixture
+async def deepseek_chat(
+    deepseek_config: ProviderConfig,
+) -> AsyncIterator[tuple[DeepSeekProvider, AsyncMock]]:
+    async with scripted_chat(_make_provider, deepseek_config) as chat:
+        yield chat
+
+
+def test_default_base_url_alias() -> None:
     assert DEEPSEEK_DEFAULT_BASE == "https://api.deepseek.com"
 
 
-def test_init(deepseek_config: ProviderConfig):
+def test_init(deepseek_config: ProviderConfig) -> None:
     with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI"
+        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
     ) as mock_client:
         provider = DeepSeekProvider(deepseek_config, admission=immediate_admission())
-    assert provider._api_key == "test_deepseek_key"
-    assert provider._base_url == "https://api.deepseek.com"
-    assert mock_client.called
+    assert_chat_client_created(
+        provider,
+        mock_client,
+        api_key="test_deepseek_key",
+        base_url="https://api.deepseek.com",
+    )
 
 
-def test_responses_request_uses_deepseek_chat_policy(
-    deepseek_provider: DeepSeekProvider,
-):
+def test_responses_request_uses_deepseek_chat_policy() -> None:
     request = OpenAIResponsesRequest.model_validate(
         {
             "model": "deepseek-chat",
@@ -105,7 +124,7 @@ def test_responses_request_uses_deepseek_chat_policy(
         }
     )
 
-    translated = deepseek_provider._chat._build_responses_request_body(
+    translated = DeepSeekChatBehavior().build_responses_body(
         request, reasoning=REASONING_ON
     )
 
@@ -114,9 +133,7 @@ def test_responses_request_uses_deepseek_chat_policy(
     assert translated.body["extra_body"] == {"thinking": {"type": "enabled"}}
 
 
-def test_responses_tool_history_keeps_deepseek_replayable_reasoning(
-    deepseek_provider: DeepSeekProvider,
-):
+def test_responses_tool_history_keeps_deepseek_replayable_reasoning() -> None:
     request = OpenAIResponsesRequest.model_validate(
         {
             "model": "deepseek-chat",
@@ -140,12 +157,11 @@ def test_responses_tool_history_keeps_deepseek_replayable_reasoning(
         }
     )
 
-    translated = deepseek_provider._chat._build_responses_request_body(
+    translated = DeepSeekChatBehavior().build_responses_body(
         request, reasoning=REASONING_ON
     )
 
-    messages = translated.body["messages"]
-    assert isinstance(messages, list)
+    messages = object_array(translated.body["messages"])
     assert messages[0]["reasoning_content"] == "Inspect first"
     assert translated.body["extra_body"] == {"thinking": {"type": "enabled"}}
 
@@ -252,27 +268,25 @@ def test_responses_tool_history_keeps_deepseek_replayable_reasoning(
     ],
 )
 def test_maps_only_complete_consistent_cache_usage(
-    deepseek_provider: DeepSeekProvider,
     usage: JsonObject,
     anthropic_expected: JsonObject,
     responses_cached: int | None,
 ) -> None:
-    assert (
-        deepseek_provider._behavior.anthropic_usage_fields(usage) == anthropic_expected
-    )
-    assert deepseek_provider._behavior.cached_input_tokens(usage) == responses_cached
+    behavior = DeepSeekChatBehavior()
+    assert behavior.anthropic_usage_fields(usage) == anthropic_expected
+    assert behavior.cached_input_tokens(usage) == responses_cached
 
 
-def test_build_request_body_openai_chat_shape(deepseek_provider: DeepSeekProvider):
+def test_build_request_body_openai_chat_shape(
+    deepseek_provider: DeepSeekProvider,
+) -> None:
     request = MessagesRequest(
         model="deepseek-v4-pro",
         max_tokens=100,
         messages=[Message(role="user", content="Hello")],
         system="S",
     )
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
     assert body["model"] == "deepseek-v4-pro"
     assert "stream" not in body
     assert array_payload(body["messages"])[0] == {"role": "system", "content": "S"}
@@ -282,18 +296,20 @@ def test_build_request_body_openai_chat_shape(deepseek_provider: DeepSeekProvide
     assert "stream_options" not in body
 
 
-def test_build_request_body_default_max_tokens(deepseek_provider: DeepSeekProvider):
+def test_build_request_body_default_max_tokens(
+    deepseek_provider: DeepSeekProvider,
+) -> None:
     request = MessagesRequest(
         model="m",
         messages=[Message(role="user", content="x")],
     )
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 
 
-def test_build_request_body_thinking_enabled(deepseek_provider: DeepSeekProvider):
+def test_build_request_body_thinking_enabled(
+    deepseek_provider: DeepSeekProvider,
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -301,15 +317,13 @@ def test_build_request_body_thinking_enabled(deepseek_provider: DeepSeekProvider
             "thinking": {"type": "enabled", "budget_tokens": 2000},
         }
     )
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
 
 
 def test_build_request_body_tool_list_keeps_thinking(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -325,9 +339,7 @@ def test_build_request_body_tool_list_keeps_thinking(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
     assert (
@@ -340,7 +352,7 @@ def test_build_request_body_tool_list_keeps_thinking(
 
 def test_build_request_body_tool_choice_keeps_thinking(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -351,9 +363,7 @@ def test_build_request_body_tool_choice_keeps_thinking(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
     assert body["tool_choice"] == "auto"
@@ -361,7 +371,7 @@ def test_build_request_body_tool_choice_keeps_thinking(
 
 def test_build_request_body_forced_tool_choice_downgrades_to_auto(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -378,15 +388,13 @@ def test_build_request_body_forced_tool_choice_downgrades_to_auto(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
     assert body["tool_choice"] == "auto"
 
 
-def test_build_request_body_encodes_reasoning_off():
+def test_build_request_body_encodes_reasoning_off() -> None:
     provider = DeepSeekProvider(
         make_provider_config(
             api_key="k",
@@ -401,12 +409,14 @@ def test_build_request_body_encodes_reasoning_off():
             "thinking": {"type": "enabled", "budget_tokens": 1},
         }
     )
-    body = provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+    body = messages_chat_body(provider, request, reasoning=REASONING_OFF)
     assert object_payload(body["extra_body"])["thinking"] == {"type": "disabled"}
     assert "stream_options" not in body
 
 
-def test_non_tool_thinking_survives_conversion(deepseek_provider: DeepSeekProvider):
+def test_non_tool_thinking_survives_conversion(
+    deepseek_provider: DeepSeekProvider,
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -425,9 +435,7 @@ def test_non_tool_thinking_survives_conversion(deepseek_provider: DeepSeekProvid
             ],
         }
     )
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
     assert array_payload(body["messages"])[0] == {
         "role": "assistant",
         "content": "out",
@@ -437,7 +445,7 @@ def test_non_tool_thinking_survives_conversion(deepseek_provider: DeepSeekProvid
 
 def test_redacted_thinking_is_kept_until_destination_preparation(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -452,9 +460,7 @@ def test_redacted_thinking_is_kept_until_destination_preparation(
             ],
         }
     )
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
     assert object_payload(array_payload(body["messages"])[0])["reasoning_details"] == [
         {"type": "reasoning.encrypted", "data": "opaque"}
     ]
@@ -463,7 +469,7 @@ def test_redacted_thinking_is_kept_until_destination_preparation(
 
 def test_tool_history_with_replayable_thinking_preserves_thinking(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -504,9 +510,7 @@ def test_tool_history_with_replayable_thinking_preserves_thinking(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert body["reasoning_effort"] == "high"
     assert "context_management" not in body
@@ -539,7 +543,7 @@ def test_tool_history_with_replayable_thinking_preserves_thinking(
 
 def test_tool_history_with_unsigned_thinking_preserves_thinking(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -571,9 +575,7 @@ def test_tool_history_with_unsigned_thinking_preserves_thinking(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
     assert (
@@ -584,7 +586,7 @@ def test_tool_history_with_unsigned_thinking_preserves_thinking(
 
 def test_tool_history_without_thinking_keeps_selected_effort(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -631,9 +633,7 @@ def test_tool_history_without_thinking_keeps_selected_effort(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert body["reasoning_effort"] == "high"
     assert object_payload(body["extra_body"]).get("thinking") != {"type": "disabled"}
@@ -662,7 +662,7 @@ def test_tool_history_without_thinking_keeps_selected_effort(
 
 def test_tool_history_with_empty_thinking_preserves_reasoning_state(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -694,9 +694,7 @@ def test_tool_history_with_empty_thinking_preserves_reasoning_state(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
     assert object_payload(array_payload(body["messages"])[0])["reasoning_content"] == ""
@@ -714,7 +712,7 @@ def test_tool_history_with_empty_thinking_preserves_reasoning_state(
 
 def test_tool_history_with_empty_top_level_reasoning_preserves_reasoning_state(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -746,9 +744,7 @@ def test_tool_history_with_empty_top_level_reasoning_preserves_reasoning_state(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
     assert object_payload(array_payload(body["messages"])[0])["reasoning_content"] == ""
@@ -764,7 +760,7 @@ def test_tool_history_with_empty_top_level_reasoning_preserves_reasoning_state(
     )
 
 
-def test_thinking_off_preserves_historical_reasoning():
+def test_thinking_off_preserves_historical_reasoning() -> None:
     provider = DeepSeekProvider(
         make_provider_config(
             api_key="k",
@@ -786,14 +782,14 @@ def test_thinking_off_preserves_historical_reasoning():
             ],
         }
     )
-    body = provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+    body = messages_chat_body(provider, request, reasoning=REASONING_OFF)
     assert object_payload(body["extra_body"])["thinking"] == {"type": "disabled"}
     assert (
         object_payload(array_payload(body["messages"])[0])["reasoning_content"] == "sec"
     )
 
 
-def test_thinking_off_still_replays_required_tool_reasoning():
+def test_thinking_off_still_replays_required_tool_reasoning() -> None:
     provider = DeepSeekProvider(
         make_provider_config(
             api_key="k",
@@ -831,7 +827,7 @@ def test_thinking_off_still_replays_required_tool_reasoning():
         }
     )
 
-    body = provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+    body = messages_chat_body(provider, request, reasoning=REASONING_OFF)
 
     assert object_payload(body["extra_body"])["thinking"] == {"type": "disabled"}
     assert (
@@ -840,7 +836,7 @@ def test_thinking_off_still_replays_required_tool_reasoning():
     )
 
 
-def test_passthrough_tool_use_and_result(deepseek_provider: DeepSeekProvider):
+def test_passthrough_tool_use_and_result(deepseek_provider: DeepSeekProvider) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -869,9 +865,7 @@ def test_passthrough_tool_use_and_result(deepseek_provider: DeepSeekProvider):
             ],
         }
     )
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
     assert (
         object_payload(
             object_payload(
@@ -913,7 +907,7 @@ def test_forwards_user_image_for_any_model(
     model: str,
     source: JsonObject,
     expected_url: str,
-):
+) -> None:
     request = MessagesRequest(
         model=model,
         messages=[
@@ -923,9 +917,7 @@ def test_forwards_user_image_for_any_model(
             )
         ],
     )
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
     assert body["model"] == model
     assert body["messages"] == [
         {
@@ -935,7 +927,7 @@ def test_forwards_user_image_for_any_model(
     ]
 
 
-def test_vision_model_strips_user_document():
+def test_vision_model_strips_user_document() -> None:
     """Vision models still omit documents; conversion has no document parts."""
     request = MessagesRequest(
         model="deepseek-v4-flash-vision-exp",
@@ -962,10 +954,12 @@ def test_vision_model_strips_user_document():
         ),
         admission=immediate_admission(),
     )
-    provider.stream_messages(request, reasoning=REASONING_ON)
-    body = provider._chat._build_request_body(request, reasoning=reasoning_for(request))
+    _ = provider.stream_messages(
+        request, provider_call(request.model, reasoning=REASONING_ON)
+    )
+    body = messages_chat_body(provider, request)
     content = object_payload(array_payload(body["messages"])[0])["content"]
-    assert content
+    assert bool(content)
     if isinstance(content, str):
         lowered = content.lower()
     else:
@@ -984,7 +978,7 @@ def test_vision_model_strips_user_document():
     assert "image" not in lowered
 
 
-def test_startup_rejects_mcp_servers():
+def test_startup_rejects_mcp_servers() -> None:
     request = MessagesRequest(
         model="m",
         messages=[Message(role="user", content="x")],
@@ -998,10 +992,10 @@ def test_startup_rejects_mcp_servers():
         admission=immediate_admission(),
     )
     with pytest.raises(InvalidRequestError, match="mcp_servers"):
-        provider.stream_messages(request)
+        _ = provider.stream_messages(request, provider_call(request.model))
 
 
-def test_startup_rejects_listed_server_tools_in_tools_list():
+def test_startup_rejects_listed_server_tools_in_tools_list() -> None:
     request = MessagesRequest(
         model="m",
         messages=[Message(role="user", content="x")],
@@ -1015,10 +1009,10 @@ def test_startup_rejects_listed_server_tools_in_tools_list():
         admission=immediate_admission(),
     )
     with pytest.raises(InvalidRequestError, match="web_search"):
-        provider.stream_messages(request)
+        _ = provider.stream_messages(request, provider_call(request.model))
 
 
-def test_startup_preserves_completed_server_tool_history():
+def test_startup_preserves_completed_server_tool_history() -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -1049,8 +1043,8 @@ def test_startup_preserves_completed_server_tool_history():
         ),
         admission=immediate_admission(),
     )
-    provider.stream_messages(request)
-    body = provider._chat._build_request_body(request)
+    _ = provider.stream_messages(request, provider_call(request.model))
+    body = messages_chat_body(provider, request, reasoning=DEFAULT_REASONING_POLICY)
     assert "[Earlier tool record]" in string_payload(
         object_array(body["messages"])[0]["content"]
     )
@@ -1058,7 +1052,7 @@ def test_startup_preserves_completed_server_tool_history():
 
 def test_non_tool_top_level_reasoning_survives_conversion(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest(
         model="m",
         messages=[
@@ -1069,9 +1063,7 @@ def test_non_tool_top_level_reasoning_survives_conversion(
             )
         ],
     )
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
     assert array_payload(body["messages"])[0] == {
         "role": "assistant",
         "content": "hi",
@@ -1079,7 +1071,9 @@ def test_non_tool_top_level_reasoning_survives_conversion(
     }
 
 
-def test_tool_call_top_level_reasoning_is_replayed(deepseek_provider: DeepSeekProvider):
+def test_tool_call_top_level_reasoning_is_replayed(
+    deepseek_provider: DeepSeekProvider,
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -1110,9 +1104,7 @@ def test_tool_call_top_level_reasoning_is_replayed(deepseek_provider: DeepSeekPr
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert (
         object_payload(array_payload(body["messages"])[0])["reasoning_content"]
@@ -1123,7 +1115,7 @@ def test_tool_call_top_level_reasoning_is_replayed(deepseek_provider: DeepSeekPr
 @pytest.mark.asyncio
 async def test_wire_messages_keep_prefix_and_effort_when_old_reasoning_is_absent(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     prefix_messages = [
         {"role": "user", "content": "first"},
         {
@@ -1191,9 +1183,7 @@ async def test_wire_messages_keep_prefix_and_effort_when_old_reasoning_is_absent
                 "thinking": {"type": "enabled"},
             }
         )
-        return deepseek_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        return messages_chat_body(deepseek_provider, request)
 
     first_wire = await capture_openai_chat_wire_body(build(prefix_messages))
     continued_wire = await capture_openai_chat_wire_body(build(continued_messages))
@@ -1222,14 +1212,15 @@ async def test_wire_messages_keep_prefix_and_effort_when_old_reasoning_is_absent
 
 @pytest.mark.asyncio
 async def test_stream_uses_chat_completions_and_maps_cache_usage(
-    deepseek_provider: DeepSeekProvider,
-):
+    deepseek_chat: tuple[DeepSeekProvider, AsyncMock],
+) -> None:
+    deepseek_provider, create = deepseek_chat
     request = MessagesRequest(
         model="m",
         messages=[Message(role="user", content="hi")],
     )
 
-    async def fake_stream():
+    async def fake_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(
             SimpleNamespace(
                 choices=[
@@ -1268,15 +1259,14 @@ async def test_stream_uses_chat_completions_and_maps_cache_usage(
             )
         )
 
-    create = AsyncMock(return_value=SDKStreamDouble(fake_stream()))
-    with patch.object(deepseek_provider._client.chat.completions, "create", create):
-        chunks = [
-            frame
-            async for chunk in deepseek_provider.stream_messages(
-                request, input_tokens=7, request_id="r1"
-            )
-            for frame in chunk.frames
-        ]
+    create.return_value = SDKStreamDouble(fake_stream())
+    chunks = [
+        frame
+        async for chunk in deepseek_provider.stream_messages(
+            request, provider_call(request.model, request_id="r1", input_tokens=7)
+        )
+        for frame in chunk.frames
+    ]
 
     create.assert_awaited_once()
     await_args = create.await_args
@@ -1298,11 +1288,12 @@ async def test_stream_uses_chat_completions_and_maps_cache_usage(
 
 @pytest.mark.asyncio
 async def test_responses_stream_maps_deepseek_cache_usage(
-    deepseek_provider: DeepSeekProvider,
-):
+    deepseek_chat: tuple[DeepSeekProvider, AsyncMock],
+) -> None:
+    deepseek_provider, create = deepseek_chat
     request = OpenAIResponsesRequest(model="m", input="hi")
 
-    async def fake_stream():
+    async def fake_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(
             SimpleNamespace(
                 choices=[
@@ -1343,15 +1334,14 @@ async def test_responses_stream_maps_deepseek_cache_usage(
             )
         )
 
-    create = AsyncMock(return_value=SDKStreamDouble(fake_stream()))
-    with patch.object(deepseek_provider._client.chat.completions, "create", create):
-        chunks = [
-            frame
-            async for chunk in deepseek_provider.stream_responses(
-                request, input_tokens=7, request_id="r1"
-            )
-            for frame in chunk.frames
-        ]
+    create.return_value = SDKStreamDouble(fake_stream())
+    chunks = [
+        frame
+        async for chunk in deepseek_provider.stream_responses(
+            request, provider_call(request.model, request_id="r1", input_tokens=7)
+        )
+        for frame in chunk.frames
+    ]
 
     parsed = parse_sse_text("".join(chunks))
     completed = next(
@@ -1370,7 +1360,7 @@ async def test_responses_stream_maps_deepseek_cache_usage(
 
 def test_preserves_extra_body_for_openai_chat_request(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     raw = {
         "model": "m",
         "max_tokens": 3,
@@ -1378,13 +1368,13 @@ def test_preserves_extra_body_for_openai_chat_request(
         "extra_body": {"note": 1},
     }
     r = MessagesRequest.model_validate(raw)
-    body = deepseek_provider._chat._build_request_body(r, reasoning=reasoning_for(r))
+    body = messages_chat_body(deepseek_provider, r)
     assert body["extra_body"] == {"note": 1}
 
 
 def test_normalizes_tool_result_content_array_to_string(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     """Test that tool_result content arrays are normalized to strings for DeepSeek API."""
     request = MessagesRequest.model_validate(
         {
@@ -1418,9 +1408,7 @@ def test_normalizes_tool_result_content_array_to_string(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     tool_result = array_payload(body["messages"])[1]
     assert object_payload(tool_result)["role"] == "tool"
@@ -1429,7 +1417,9 @@ def test_normalizes_tool_result_content_array_to_string(
     assert "file2.txt" in string_payload(object_payload(tool_result)["content"])
 
 
-def test_strips_document_blocks_for_deepseek(deepseek_provider: DeepSeekProvider):
+def test_strips_document_blocks_for_deepseek(
+    deepseek_provider: DeepSeekProvider,
+) -> None:
     """Document blocks (e.g. PDFs from Claude Code) are stripped since DeepSeek can't process them."""
     request = MessagesRequest.model_validate(
         {
@@ -1454,9 +1444,7 @@ def test_strips_document_blocks_for_deepseek(deepseek_provider: DeepSeekProvider
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert array_payload(body["messages"])[0] == {
         "role": "tool",
@@ -1465,7 +1453,9 @@ def test_strips_document_blocks_for_deepseek(deepseek_provider: DeepSeekProvider
     }
 
 
-def test_preserves_user_image_and_text_order(deepseek_provider: DeepSeekProvider):
+def test_preserves_user_image_and_text_order(
+    deepseek_provider: DeepSeekProvider,
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -1489,9 +1479,7 @@ def test_preserves_user_image_and_text_order(deepseek_provider: DeepSeekProvider
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert body["messages"] == [
         {
@@ -1510,7 +1498,7 @@ def test_preserves_user_image_and_text_order(deepseek_provider: DeepSeekProvider
 
 def test_normalizes_tool_result_content_dict_to_string(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     """Test that tool_result content dicts are normalized to JSON strings."""
     request = MessagesRequest.model_validate(
         {
@@ -1541,9 +1529,7 @@ def test_normalizes_tool_result_content_dict_to_string(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     tool_result = array_payload(body["messages"])[1]
     assert object_payload(tool_result)["role"] == "tool"
@@ -1555,7 +1541,7 @@ def test_normalizes_tool_result_content_dict_to_string(
 @pytest.mark.parametrize("model", ["deepseek-flash", "deepseek-v4-flash-vision-exp"])
 def test_preserves_image_and_text_inside_tool_result(
     deepseek_provider: DeepSeekProvider, model: str
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": model,
@@ -1596,9 +1582,7 @@ def test_preserves_image_and_text_inside_tool_result(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert [
         object_payload(message)["role"] for message in array_payload(body["messages"])
@@ -1613,7 +1597,7 @@ def test_preserves_image_and_text_inside_tool_result(
         "tool_call_id": "t1",
         "content": "[Image-bearing tool output follows in user content.]",
     }
-    assert is_synthetic_chat_tool_turn_boundary(array_payload(body["messages"])[2])
+    assert object_payload(array_payload(body["messages"])[2])["content"] == " "
     assert object_payload(array_payload(body["messages"])[3])["content"] == [
         {"type": "text", "text": 'Image-bearing output for tool call "t1":'},
         {"type": "text", "text": "screenshot saved"},
@@ -1624,7 +1608,7 @@ def test_preserves_image_and_text_inside_tool_result(
 
 def test_image_only_tool_result_reaches_user_content(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -1662,9 +1646,7 @@ def test_image_only_tool_result_reaches_user_content(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     assert [
         object_payload(message)["role"] for message in array_payload(body["messages"])
@@ -1679,7 +1661,7 @@ def test_image_only_tool_result_reaches_user_content(
         "tool_call_id": "t1",
         "content": "[Image-bearing tool output follows in user content.]",
     }
-    assert is_synthetic_chat_tool_turn_boundary(array_payload(body["messages"])[2])
+    assert object_payload(array_payload(body["messages"])[2])["content"] == " "
     assert object_payload(array_payload(body["messages"])[3])["content"] == [
         {"type": "text", "text": 'Image-bearing output for tool call "t1":'},
         {
@@ -1699,7 +1681,7 @@ def test_image_only_tool_result_reaches_user_content(
 def test_document_or_empty_tool_result_keeps_placeholder(
     deepseek_provider: DeepSeekProvider,
     tool_content: list[JsonObject],
-):
+) -> None:
     """Document-only and empty tool results retain their omission marker."""
     request = MessagesRequest.model_validate(
         {
@@ -1730,9 +1712,7 @@ def test_document_or_empty_tool_result_keeps_placeholder(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     tool_result = array_payload(body["messages"])[1]
     assert object_payload(tool_result)["role"] == "tool"
@@ -1753,7 +1733,7 @@ def test_document_or_empty_tool_result_keeps_placeholder(
 
 def test_document_only_message_replaced_with_placeholder(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     """A top-level document-only message remains non-empty after stripping."""
     request = MessagesRequest.model_validate(
         {
@@ -1772,9 +1752,7 @@ def test_document_only_message_replaced_with_placeholder(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(
-        request, reasoning=reasoning_for(request)
-    )
+    body = messages_chat_body(deepseek_provider, request)
 
     content = object_payload(array_payload(body["messages"])[0])["content"]
     assert "attachment omitted" in string_payload(content).lower()
@@ -1783,7 +1761,7 @@ def test_document_only_message_replaced_with_placeholder(
 
 def test_warns_when_stripping_document_blocks(
     deepseek_provider: DeepSeekProvider, caplog: pytest.LogCaptureFixture
-):
+) -> None:
     """A warning identifies documents omitted from user and tool content."""
     request = MessagesRequest.model_validate(
         {
@@ -1838,9 +1816,7 @@ def test_warns_when_stripping_document_blocks(
     )
 
     with caplog.at_level(logging.WARNING):
-        deepseek_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        _ = messages_chat_body(deepseek_provider, request)
 
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert any("stripped unsupported document blocks" in r.message for r in warnings)
@@ -1866,7 +1842,7 @@ def test_no_warning_when_no_documents(
     deepseek_provider: DeepSeekProvider,
     caplog: pytest.LogCaptureFixture,
     content: list[JsonObject] | str,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "m",
@@ -1875,16 +1851,14 @@ def test_no_warning_when_no_documents(
     )
 
     with caplog.at_level(logging.WARNING):
-        deepseek_provider._chat._build_request_body(
-            request, reasoning=reasoning_for(request)
-        )
+        _ = messages_chat_body(deepseek_provider, request)
 
     assert not any(r.levelno == logging.WARNING for r in caplog.records)
 
 
 def test_parallel_tool_results_close_before_image_content(
     deepseek_provider: DeepSeekProvider,
-):
+) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "deepseek-flash",
@@ -1925,7 +1899,7 @@ def test_parallel_tool_results_close_before_image_content(
         }
     )
 
-    body = deepseek_provider._chat._build_request_body(request, reasoning=REASONING_ON)
+    body = messages_chat_body(deepseek_provider, request, reasoning=REASONING_ON)
 
     messages = body["messages"]
     assert [object_payload(message)["role"] for message in array_payload(messages)] == [
@@ -1944,7 +1918,7 @@ def test_parallel_tool_results_close_before_image_content(
         == "[Image-bearing tool output follows in user content.]"
     )
     assert object_payload(array_payload(messages)[2])["content"] == "text result"
-    assert is_synthetic_chat_tool_turn_boundary(array_payload(messages)[3])
+    assert object_payload(array_payload(messages)[3])["content"] == " "
     assert object_payload(array_payload(messages)[3])["reasoning_content"] == ""
     assert object_payload(array_payload(messages)[4])["content"] == [
         {"type": "text", "text": 'Image-bearing output for tool call "t1":'},
@@ -1955,7 +1929,7 @@ def test_parallel_tool_results_close_before_image_content(
 @pytest.mark.parametrize("inside_tool_result", [False, True])
 def test_mixed_attachment_content_omits_only_document(
     deepseek_provider: DeepSeekProvider, inside_tool_result: bool
-):
+) -> None:
     content = [
         {
             "type": "image",
@@ -1984,7 +1958,7 @@ def test_mixed_attachment_content_omits_only_document(
     )
     original = request.model_dump()
 
-    body = deepseek_provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+    body = messages_chat_body(deepseek_provider, request, reasoning=REASONING_OFF)
 
     images = [
         part
@@ -2020,7 +1994,7 @@ def test_mixed_attachment_content_omits_only_document(
 )
 def test_rejects_unportable_image_without_exposing_source(
     deepseek_provider: DeepSeekProvider, source: JsonObject, error: str
-):
+) -> None:
     request = MessagesRequest(
         model="deepseek-flash",
         messages=[
@@ -2031,12 +2005,14 @@ def test_rejects_unportable_image_without_exposing_source(
     )
 
     with pytest.raises(InvalidRequestError, match=error) as exc_info:
-        deepseek_provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+        _ = messages_chat_body(deepseek_provider, request, reasoning=REASONING_OFF)
 
     assert "private_" not in str(exc_info.value)
 
 
-def test_shared_conversion_rejects_assistant_image(deepseek_provider: DeepSeekProvider):
+def test_shared_conversion_rejects_assistant_image(
+    deepseek_provider: DeepSeekProvider,
+) -> None:
     image = {
         "type": "image",
         "source": {"type": "url", "url": "https://images.example.test/shot.png"},
@@ -2049,14 +2025,15 @@ def test_shared_conversion_rejects_assistant_image(deepseek_provider: DeepSeekPr
     )
 
     with pytest.raises(InvalidRequestError, match="Assistant image blocks"):
-        deepseek_provider._chat._build_request_body(request, reasoning=REASONING_OFF)
+        _ = messages_chat_body(deepseek_provider, request, reasoning=REASONING_OFF)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire_api", ["messages", "responses"])
 async def test_upstream_image_rejection_replaces_image_with_a_note(
-    deepseek_provider: DeepSeekProvider, wire_api: str
-):
+    deepseek_chat: tuple[DeepSeekProvider, AsyncMock], wire_api: str
+) -> None:
+    deepseek_provider, create = deepseek_chat
     if wire_api == "messages":
         request = MessagesRequest(
             model="deepseek-flash",
@@ -2076,7 +2053,9 @@ async def test_upstream_image_rejection_replaces_image_with_a_note(
                 )
             ],
         )
-        stream = deepseek_provider.stream_messages(request, reasoning=REASONING_OFF)
+        stream = deepseek_provider.stream_messages(
+            request, provider_call(request.model, reasoning=REASONING_OFF)
+        )
     else:
         responses_request = OpenAIResponsesRequest.model_validate(
             {
@@ -2095,7 +2074,8 @@ async def test_upstream_image_rejection_replaces_image_with_a_note(
             }
         )
         stream = deepseek_provider.stream_responses(
-            responses_request, reasoning=REASONING_OFF
+            responses_request,
+            provider_call(responses_request.model, reasoning=REASONING_OFF),
         )
     error = BadRequestError(
         "This model does not support image inputs",
@@ -2111,7 +2091,7 @@ async def test_upstream_image_rejection_replaces_image_with_a_note(
         },
     )
 
-    async def answered():
+    async def answered() -> AsyncIterator[ChatCompletionChunk]:
         for delta, finish_reason in (("I cannot see the image.", None), (None, "stop")):
             yield sdk_chat_chunk(
                 SimpleNamespace(
@@ -2135,19 +2115,11 @@ async def test_upstream_image_rejection_replaces_image_with_a_note(
             "Tell the user the image was not seen.]"
         ),
     }
-    try:
-        with patch.object(
-            deepseek_provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[error, SDKStreamDouble(answered())],
-        ) as create:
-            text = "".join([frame async for chunk in stream for frame in chunk.frames])
+    create.side_effect = [error, SDKStreamDouble(answered())]
+    text = "".join([frame async for chunk in stream for frame in chunk.frames])
 
-        assert "I cannot see the image." in text
-        assert [call.kwargs["messages"] for call in create.call_args_list] == [
-            [{"role": "user", "content": [image]}],
-            [{"role": "user", "content": [note]}],
-        ]
-    finally:
-        await deepseek_provider.cleanup()
+    assert "I cannot see the image." in text
+    assert [call.kwargs["messages"] for call in create.call_args_list] == [
+        [{"role": "user", "content": [image]}],
+        [{"role": "user", "content": [note]}],
+    ]

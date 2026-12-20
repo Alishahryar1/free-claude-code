@@ -1,7 +1,7 @@
 import json
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -17,7 +17,7 @@ ROOT = "/admin/api/integrations/jetbrains-acp"
 
 
 @pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(jb, "config_path", lambda: tmp_path / "acp.json")
     monkeypatch.setattr(jb, "registry_path", lambda: tmp_path / "installed.json")
     monkeypatch.setattr(jb, "system_root", lambda: tmp_path / "systems")
@@ -36,13 +36,15 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield client
 
 
-def test_api_connect_failure_retry_disconnect_and_safe_status(client: TestClient):
+def test_api_connect_failure_retry_disconnect_and_safe_status(
+    client: TestClient,
+) -> None:
     status = client.get(ROOT)
     assert status.status_code == 200
     assert response_object(status)["connected"] is False
     assert status.headers["cache-control"] == "no-store"
     assert client.post(ROOT + "/connect").status_code == 400
-    install(jb.registry_path(), jb.system_root())
+    _ = install(jb.registry_path(), jb.system_root())
     response = client.post(ROOT + "/connect")
     assert response.status_code == 200
     assert response_object(response)["connected"] is True
@@ -65,9 +67,9 @@ def test_api_connect_failure_retry_disconnect_and_safe_status(client: TestClient
 
 
 @pytest.mark.parametrize("action", ["", "/connect", "/disconnect", "/refresh"])
-def test_routes_reject_other_origins(client: TestClient, action: str):
+def test_routes_reject_other_origins(client: TestClient, action: str) -> None:
     response = client.request(
-        "POST" if action else "GET",
+        "POST" if action != "" else "GET",
         ROOT + action,
         headers={"Origin": "https://evil.test"},
     )

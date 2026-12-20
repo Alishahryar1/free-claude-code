@@ -12,20 +12,20 @@ from pathlib import Path
 
 import playwright
 import pytest
+from ruamel.yaml.comments import CommentedSeq
 
 from free_claude_code.application.model_catalog import CatalogModel, ModelCatalog
 from free_claude_code.harnesses import dsh_desktop_integration as desktop
 from free_claude_code.harnesses import dsh_files
+from smoke.lib.child_process import start_attached_process, stop_attached_process
+from smoke.lib.client_environment import (
+    isolated_dsh_env,
+    local_provider_overrides,
+    provider_credential_env_keys,
+)
 from smoke.lib.config import SmokeConfig
 from smoke.lib.dsh_provider import DshProvider, dsh_provider
 from smoke.lib.e2e import SmokeServerDriver
-from smoke.product.test_client_product_live import (
-    _isolated_dsh_env,
-    _local_provider_overrides,
-    _provider_credential_env_keys,
-    _start_attached_process,
-    _stop_attached_process,
-)
 from tests.wire_payload import decode_object
 
 pytestmark = [pytest.mark.live, pytest.mark.smoke_target("clients")]
@@ -36,7 +36,7 @@ def test_dsh_desktop_native_composition_e2e(
     tmp_path: Path, copied_config: bool
 ) -> None:
     node, npm = shutil.which("node"), shutil.which("npm")
-    if not node or not npm or not shutil.which("dsh"):
+    if node is None or npm is None or shutil.which("dsh") is None:
         pytest.skip(
             "missing_env: installed DSH CLI, Node, and npm required for native composition"
         )
@@ -50,7 +50,7 @@ def test_dsh_desktop_native_composition_e2e(
         pytest.skip("missing_env: DSH native app-boot package unavailable")
     profile = tmp_path / "home/profiles/desktop"
     profile.mkdir(parents=True)
-    (profile / "package.json").write_text(
+    _ = (profile / "package.json").write_text(
         json.dumps(
             {
                 "dsh": {
@@ -63,13 +63,13 @@ def test_dsh_desktop_native_composition_e2e(
         encoding="utf-8",
     )
     path = profile / "cordis.patch.yml"
-    path.write_text(
+    _ = path.write_text(
         "- id: llm-pi-ai\n  config:\n    providers:\n      native-user-provider:\n        api: openai-responses\n        baseURL: http://127.0.0.1:9999/v1\n        models: [{id: native-model}]\n",
         encoding="utf-8",
     )
-    rows = dsh_files.read_yaml(path, sequence=True)
+    rows = dsh_files.read_yaml(path, CommentedSeq)
     rows.append(copy.deepcopy(rows[0]) if copied_config else {"id": "llm-pi-ai"})
-    dsh_files.write_yaml(path, rows)
+    assert dsh_files.write_yaml(path, rows) is True
     script = (
         "import { loadProfileDirectory, composeEntries } from "
         + json.dumps(app_boot.as_uri())
@@ -97,26 +97,30 @@ def test_dsh_desktop_native_composition_e2e(
             timeout=15,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        return json.loads(result.stdout.splitlines()[-1])
+        payload: dict[str, object] = json.loads(result.stdout.splitlines()[-1])
+        return payload
 
     assert composed()["providers"] == ["native-user-provider"]
     native_default = composed()["default"]
     model = CatalogModel("fixture/model", "fixture/model", "Fixture", True)
-    desktop.configure(
-        tmp_path / "home",
-        "http://127.0.0.1:8182",
-        "fixture-only",
-        ModelCatalog((model,), model.wire_slug),
+    assert (
+        desktop.configure(
+            tmp_path / "home",
+            "http://127.0.0.1:8182",
+            "fixture-only",
+            ModelCatalog((model,), model.wire_slug),
+        )["connected"]
+        is True
     )
     assert composed()["providers"] == ["free-claude-code", "native-user-provider"]
     assert composed()["default"] == {
         "provider": "free-claude-code",
         "model": "fixture/model",
     }
-    rows = dsh_files.read_yaml(path, sequence=True)
+    rows = dsh_files.read_yaml(path, CommentedSeq)
     rows.append(copy.deepcopy(rows[-1]))
-    dsh_files.write_yaml(path, rows)
-    desktop.disconnect(tmp_path / "home")
+    assert dsh_files.write_yaml(path, rows) is True
+    assert desktop.disconnect(tmp_path / "home")["connected"] is False
     assert composed()["providers"] == ["native-user-provider"]
     assert composed()["default"] == native_default
 
@@ -194,22 +198,22 @@ await withFileLock(process.argv[1], async () => {
 def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
     smoke_config: SmokeConfig, tmp_path: Path
 ) -> None:
-    executable = os.environ.get("FCC_SMOKE_DSH_DESKTOP_BIN")
-    if not executable and os.name == "nt":
+    executable = os.environ.get("FCC_SMOKE_DSH_DESKTOP_BIN", "")
+    if executable == "" and os.name == "nt":
         executable = str(
             Path(os.environ["LOCALAPPDATA"])
             / "Programs/DeepSeek Harness/DeepSeek Harness.exe"
         )
     if (
-        not executable
+        executable == ""
         or not Path(executable).is_file()
-        or not (node := shutil.which("node"))
+        or (node := shutil.which("node")) is None
     ):
         pytest.skip(
             "missing_env: installed DSH Desktop and Node required; set FCC_SMOKE_DSH_DESKTOP_BIN for a custom installation"
         )
-    credentials = _provider_credential_env_keys()
-    env = _isolated_dsh_env(
+    credentials = provider_credential_env_keys()
+    env = isolated_dsh_env(
         tmp_path=tmp_path,
         server_port=0,
         auth_token="desktop-local-only",
@@ -230,15 +234,15 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
         str(Path(playwright.__file__).parent / "driver/package"),
         str(config_file),
     ]
-    config_file.write_text(json.dumps(options), encoding="utf-8")
-    process = _start_attached_process(driver, cwd=tmp_path, env=env)
+    _ = config_file.write_text(json.dumps(options), encoding="utf-8")
+    process = start_attached_process(driver, cwd=tmp_path, env=env)
     try:
         stdout, stderr = process.communicate(timeout=90)
         assert process.returncode == 0, stdout + stderr
     finally:
-        _stop_attached_process(process)
+        _ = stop_attached_process(process)
     witness = tmp_path / "witness.txt"
-    witness.write_text("DESKTOP_TOOL_WITNESS", encoding="utf-8")
+    _ = witness.write_text("DESKTOP_TOOL_WITNESS", encoding="utf-8")
     model = "fcc-desktop-native"
     full_model = f"lmstudio/{model}"
     first = DshProvider(model, "FCC_DESKTOP_DONE", read_path=str(witness))
@@ -247,11 +251,11 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
     def server_env(upstream: str, token: str, name: str) -> dict[str, str]:
         root = tmp_path / name
         (root / ".fcc").mkdir(parents=True)
-        (root / ".fcc/.env").write_text(
+        _ = (root / ".fcc/.env").write_text(
             f"FCC_CONFIG_SCHEMA=1\nANTHROPIC_AUTH_TOKEN={token}\nPROXY_AUTH_ENABLED=true\n",
             encoding="utf-8",
         )
-        return _local_provider_overrides(full_model, upstream) | {
+        return local_provider_overrides(full_model, upstream) | {
             "HOME": str(root),
             "USERPROFILE": str(root),
             # These inference servers must not refresh the driver's profile.
@@ -279,15 +283,18 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
             catalog = ModelCatalog(
                 (CatalogModel(full_model, full_model, label, True),), full_model
             )
-            desktop.configure(
-                home,
-                url,
-                token,
-                catalog,
+            assert (
+                desktop.configure(
+                    home,
+                    url,
+                    token,
+                    catalog,
+                )["connected"]
+                is True
             )
 
         configure(server.base_url, "desktop-first", "FCC Desktop Fixture")
-        config_file.write_text(
+        _ = config_file.write_text(
             json.dumps(options | {"phase": "exercise"}), encoding="utf-8"
         )
         # The controller exchanges one acknowledgement for each native lifecycle action.
@@ -324,14 +331,12 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
                     event = decode_object(line)
                 except ValueError:
                     continue
-                if not isinstance(event, dict):
-                    continue
                 if event.get("action") == "refresh":
                     configure(
                         rotated.base_url, "desktop-rotated", "FCC Updated Fixture"
                     )
                 elif event.get("action") == "disconnect":
-                    assert not desktop.disconnect(home)["connected"]
+                    assert desktop.disconnect(home)["connected"] is False
                     assert (
                         desktop.DSH_DESKTOP_API_KEY
                         not in (home / ".credentials.yaml").read_text()
@@ -341,21 +346,21 @@ def test_dsh_desktop_live_catalog_credentials_and_restart_e2e(
                         rotated.base_url, "desktop-rotated", "FCC Updated Fixture"
                     )
                 elif event.get("action") == "final_disconnect":
-                    assert not desktop.disconnect(home)["connected"]
+                    assert desktop.disconnect(home)["connected"] is False
                 else:
                     completed |= event.get("completed") is True
                     continue
-                process.stdin.write("{}\n")
+                _ = process.stdin.write("{}\n")
                 process.stdin.flush()
-            process.wait(timeout=15)
+            _ = process.wait(timeout=15)
             assert process.returncode == 0 and completed, "".join(transcript)
         finally:
-            _stop_attached_process(process)
+            _ = stop_attached_process(process)
             reader.join(timeout=5)
-            (tmp_path / "desktop-driver.log").write_text(
+            _ = (tmp_path / "desktop-driver.log").write_text(
                 "".join(transcript), encoding="utf-8"
             )
-            (tmp_path / "desktop-requests.json").write_text(
+            _ = (tmp_path / "desktop-requests.json").write_text(
                 json.dumps(
                     {"first": first.requests, "rotated": second.requests}, indent=2
                 ),

@@ -3,7 +3,6 @@
 import json
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from typing import Any, cast
 
 import pytest
 
@@ -20,19 +19,21 @@ from free_claude_code.core.openai_responses.chat_request import (
     build_responses_chat_request,
 )
 from free_claude_code.core.openai_responses.models import OpenAIResponsesRequest
-from free_claude_code.core.reasoning import ReasoningPolicy
-from free_claude_code.providers.deepseek.client import DeepSeekProvider
+from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
 from free_claude_code.providers.deepseek.compat import finalize_deepseek_chat_body
 from free_claude_code.providers.open_router import OpenRouterProvider
+from tests.provider_calls import provider_call
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
+    messages_chat_body,
     without_empty_reasoning,
 )
 from tests.wire_payload import array_payload, object_array, object_payload
 
 
-def _chat(items: Sequence[Mapping[str, JsonValue]]):
+def _chat(items: Sequence[Mapping[str, JsonValue]]) -> list[JsonObject]:
     messages = build_responses_chat_request(
         OpenAIResponsesRequest(model="synthetic", input=items),
         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
@@ -42,7 +43,7 @@ def _chat(items: Sequence[Mapping[str, JsonValue]]):
     return object_array(messages)
 
 
-def _reasoning(text: str, opaque: str):
+def _reasoning(text: str, opaque: str) -> JsonObject:
     return {
         "type": "reasoning",
         "content": [{"type": "reasoning_text", "text": text}],
@@ -50,7 +51,7 @@ def _reasoning(text: str, opaque: str):
     }
 
 
-def _call(call_id: str, arguments: str = "{}"):
+def _call(call_id: str, arguments: str = "{}") -> JsonObject:
     return {
         "type": "function_call",
         "call_id": call_id,
@@ -59,7 +60,7 @@ def _call(call_id: str, arguments: str = "{}"):
     }
 
 
-def test_grouped_tool_calls_keep_both_reasoning_records():
+def test_grouped_tool_calls_keep_both_reasoning_records() -> None:
     messages = _chat(
         [
             {"role": "user", "content": "look up both"},
@@ -78,7 +79,7 @@ def test_grouped_tool_calls_keep_both_reasoning_records():
     ]
 
 
-def test_malformed_tool_call_keeps_its_reasoning_and_error_result():
+def test_malformed_tool_call_keeps_its_reasoning_and_error_result() -> None:
     messages = _chat(
         [
             {"role": "user", "content": "continue"},
@@ -93,7 +94,7 @@ def test_malformed_tool_call_keeps_its_reasoning_and_error_result():
             {"type": "function_call_output", "call_id": "valid", "output": "17"},
         ]
     )
-    assistant = next(message for message in messages if message.get("tool_calls"))
+    assistant = next(message for message in messages if bool(message.get("tool_calls")))
     assert assistant["reasoning_details"] == [
         {
             "type": "reasoning.text",
@@ -112,7 +113,7 @@ def test_malformed_tool_call_keeps_its_reasoning_and_error_result():
     ] == [("broken", "Invalid JSON"), ("valid", "17")]
 
 
-def test_completed_hosted_tool_history_remains_readable():
+def test_completed_hosted_tool_history_remains_readable() -> None:
     messages = _chat(
         [
             {"role": "user", "content": "find the sample"},
@@ -140,7 +141,7 @@ def test_completed_hosted_tool_history_remains_readable():
     )
 
 
-def test_opaque_details_stay_with_the_assistant_that_produced_them():
+def test_opaque_details_stay_with_the_assistant_that_produced_them() -> None:
     provider = OpenRouterProvider(
         make_provider_config(api_key="synthetic", base_url="https://example.org/v1"),
         admission=immediate_admission(),
@@ -168,7 +169,9 @@ def test_opaque_details_stay_with_the_assistant_that_produced_them():
     assistants = [
         message
         for message in array_payload(
-            provider._chat._build_request_body(request)["messages"]
+            messages_chat_body(provider, request, reasoning=DEFAULT_REASONING_POLICY)[
+                "messages"
+            ]
         )
         if object_payload(message)["role"] == "assistant"
     ]
@@ -177,8 +180,8 @@ def test_opaque_details_stay_with_the_assistant_that_produced_them():
     assert request.model_dump() == original
 
 
-def test_deepseek_tools_require_reasoning_on_earlier_plain_assistant_turns():
-    body: dict[str, Any] = {
+def test_deepseek_tools_require_reasoning_on_earlier_plain_assistant_turns() -> None:
+    body: JsonObject = {
         "messages": [
             {"role": "user", "content": "hello"},
             {"role": "assistant", "content": "hi"},
@@ -192,16 +195,15 @@ def test_deepseek_tools_require_reasoning_on_earlier_plain_assistant_turns():
         ],
     }
     finalize_deepseek_chat_body(body, ReasoningPolicy.on())
-    assert body["extra_body"]["thinking"] == {"type": "enabled"}
-    assert body["messages"][1]["reasoning_content"] == ""
+    assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
+    assert object_array(body["messages"])[1]["reasoning_content"] == ""
 
 
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-def test_deepseek_off_to_on_preserves_effort_and_all_available_history(wire: str):
-    provider = DeepSeekProvider(
-        make_provider_config(api_key="synthetic", base_url="https://example.invalid"),
-        admission=immediate_admission(),
-    )
+def test_deepseek_off_to_on_preserves_effort_and_all_available_history(
+    wire: str,
+) -> None:
+    behavior = DeepSeekChatBehavior()
     function: JsonObject = {"type": "object", "properties": {}}
     if wire == "messages":
         request = MessagesRequest.model_validate(
@@ -245,9 +247,7 @@ def test_deepseek_off_to_on_preserves_effort_and_all_available_history(wire: str
             }
         )
         original = deepcopy(request.model_dump())
-        body = provider._chat._build_request_body(
-            request, reasoning=ReasoningPolicy.on()
-        )
+        body = behavior.build_messages_body(request, reasoning=ReasoningPolicy.on())
     else:
         request = OpenAIResponsesRequest(
             model="synthetic",
@@ -267,12 +267,9 @@ def test_deepseek_off_to_on_preserves_effort_and_all_available_history(wire: str
             tools=[{"type": "function", "name": "lookup", "parameters": function}],
         )
         original = deepcopy(request.model_dump())
-        body = cast(
-            dict[str, Any],
-            provider._chat._build_responses_request_body(
-                request, reasoning=ReasoningPolicy.on()
-            ).body,
-        )
+        body = behavior.build_responses_body(
+            request, reasoning=ReasoningPolicy.on()
+        ).body
     assert object_payload(body["extra_body"])["thinking"] == {"type": "enabled"}
     assistants = [
         message
@@ -287,7 +284,7 @@ def test_deepseek_off_to_on_preserves_effort_and_all_available_history(wire: str
     assert request.model_dump() == original
 
 
-def test_summary_uses_the_destination_readable_thinking_field():
+def test_summary_uses_the_destination_readable_thinking_field() -> None:
     messages = _chat(
         [
             {"role": "user", "content": "first"},
@@ -305,7 +302,7 @@ def test_summary_uses_the_destination_readable_thinking_field():
     assert "reasoning_details" not in messages[1]
 
 
-def test_image_tool_result_does_not_start_a_new_user_turn():
+def test_image_tool_result_does_not_start_a_new_user_turn() -> None:
     messages = _chat(
         [
             {"role": "user", "content": "look"},
@@ -333,7 +330,7 @@ def test_image_tool_result_does_not_start_a_new_user_turn():
     )
 
 
-def test_messages_interleaved_reasoning_belongs_to_the_tool_group():
+def test_messages_interleaved_reasoning_belongs_to_the_tool_group() -> None:
     provider = OpenRouterProvider(
         make_provider_config(api_key="synthetic", base_url="https://example.org/v1"),
         admission=immediate_admission(),
@@ -363,11 +360,13 @@ def test_messages_interleaved_reasoning_belongs_to_the_tool_group():
             ],
         }
     )
-    messages = provider._chat._build_request_body(request)["messages"]
+    messages = messages_chat_body(
+        provider, request, reasoning=DEFAULT_REASONING_POLICY
+    )["messages"]
     assistant = next(
         message
         for message in array_payload(messages)
-        if object_payload(message).get("tool_calls")
+        if bool(object_payload(message).get("tool_calls"))
     )
     assert object_payload(assistant)["reasoning_content"] == "first\nsecond"
     assert object_payload(assistant)["reasoning_details"] == [
@@ -385,7 +384,7 @@ def test_messages_interleaved_reasoning_belongs_to_the_tool_group():
     )
 
 
-def test_completed_native_hosted_tools_become_readable_chat_history():
+def test_completed_native_hosted_tools_become_readable_chat_history() -> None:
     provider = OpenRouterProvider(
         make_provider_config(api_key="synthetic", base_url="https://example.org/v1"),
         admission=immediate_admission(),
@@ -415,7 +414,7 @@ def test_completed_native_hosted_tools_become_readable_chat_history():
             ],
         }
     )
-    body = provider._chat._build_request_body(request)
+    body = messages_chat_body(provider, request, reasoning=DEFAULT_REASONING_POLICY)
     rendered = json.dumps(body["messages"])
     assert "[Earlier tool record]" in rendered
     assert "sample" in rendered and "web_search_tool_result" in rendered
@@ -423,7 +422,7 @@ def test_completed_native_hosted_tools_become_readable_chat_history():
 
 
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-def test_malformed_carrier_fails_startup_before_inference(wire: str):
+def test_malformed_carrier_fails_startup_before_inference(wire: str) -> None:
     from free_claude_code.application.errors import InvalidRequestError
 
     provider = OpenRouterProvider(
@@ -432,7 +431,7 @@ def test_malformed_carrier_fails_startup_before_inference(wire: str):
     )
     with pytest.raises(InvalidRequestError, match="replay"):
         if wire == "messages":
-            provider.stream_messages(
+            _ = provider.stream_messages(
                 MessagesRequest.model_validate(
                     {
                         "model": "m",
@@ -448,10 +447,11 @@ def test_malformed_carrier_fails_startup_before_inference(wire: str):
                             }
                         ],
                     }
-                )
+                ),
+                provider_call("m"),
             )
         else:
-            provider.stream_responses(
+            _ = provider.stream_responses(
                 OpenAIResponsesRequest(
                     model="m",
                     input=[
@@ -460,12 +460,13 @@ def test_malformed_carrier_fails_startup_before_inference(wire: str):
                             "encrypted_content": "fcc:history:v2:unsupported",
                         }
                     ],
-                )
+                ),
+                provider_call("m"),
             )
 
 
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-def test_destination_without_native_reasoning_keeps_readable_context(wire: str):
+def test_destination_without_native_reasoning_keeps_readable_context(wire: str) -> None:
     if wire == "responses":
         body = build_responses_chat_request(
             OpenAIResponsesRequest(

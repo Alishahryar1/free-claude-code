@@ -4,24 +4,26 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Never
 
 import httpx
 import pytest
 
 from free_claude_code.cli import doctor
 from free_claude_code.config import paths
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.server_urls import local_proxy_root_url
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.settings import ENV_KEY_BY_SETTING, Settings, env_setting
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.providers.openai_codex import auth as openai_auth
 from free_claude_code.runtime import diagnostics
-from tests.wire_payload import decode_object, object_payload
+from tests.wire_payload import decode_object, object_payload, string_payload
 
 
 @pytest.fixture(autouse=True)
-def offline_discovery_status(monkeypatch: pytest.MonkeyPatch):
-    def unavailable(*args: object, **kwargs: object):
+def offline_discovery_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unavailable(*args: object, **kwargs: object) -> Never:
         raise httpx.ConnectError("private-canary")
 
     monkeypatch.setattr(httpx, "get", unavailable)
@@ -29,11 +31,11 @@ def offline_discovery_status(monkeypatch: pytest.MonkeyPatch):
 
 def test_live_discovery_report_projects_only_safe_current_errors(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     requests = []
     message = "The network proxy rejected or failed the connection. Check your proxy settings."
 
-    def get(url: str, **kwargs: object):
+    def get(url: str, **kwargs: object) -> httpx.Response:
         requests.append((url, kwargs))
         return httpx.Response(
             200,
@@ -62,10 +64,11 @@ def test_live_discovery_report_projects_only_safe_current_errors(
     monkeypatch.setattr(httpx, "get", get)
     result = diagnostics.model_discovery_report(Settings())
     assert result["status"] == "available"
-    assert result["providers"]["nvidia_nim"] == {"state": "failed", "message": message}
-    assert result["providers"]["open_router"] == {"state": "ready"}
+    providers = object_payload(result["providers"])
+    assert providers["nvidia_nim"] == {"state": "failed", "message": message}
+    assert providers["open_router"] == {"state": "ready"}
     for provider_id in ("lmstudio", "llamacpp", "ollama"):
-        assert result["providers"][provider_id] == {"state": "unavailable"}
+        assert providers[provider_id] == {"state": "unavailable"}
     assert "private-canary" not in json.dumps(result)
     assert requests == [
         (
@@ -91,8 +94,8 @@ def test_live_discovery_report_projects_only_safe_current_errors(
 )
 def test_missing_or_incompatible_live_status_is_unavailable(
     monkeypatch: pytest.MonkeyPatch, payload: JsonValue
-):
-    def replace_get(url: str, **kwargs: object):
+) -> None:
+    def replace_get(url: str, **kwargs: object) -> httpx.Response:
         return httpx.Response(200, request=httpx.Request("GET", url), json=payload)
 
     monkeypatch.setattr(
@@ -114,8 +117,8 @@ def test_missing_or_incompatible_live_status_is_unavailable(
 )
 def test_doctor_does_not_trust_arbitrary_server_failure_text(
     monkeypatch: pytest.MonkeyPatch, message: JsonValue
-):
-    def replace_get(url: str, **kwargs: object):
+) -> None:
+    def replace_get(url: str, **kwargs: object) -> httpx.Response:
         return httpx.Response(
             200,
             request=httpx.Request("GET", url),
@@ -134,7 +137,8 @@ def test_doctor_does_not_trust_arbitrary_server_failure_text(
         replace_get,
     )
     result = diagnostics.model_discovery_report(Settings())
-    assert result["providers"]["nvidia_nim"] == {
+    providers = object_payload(result["providers"])
+    assert providers["nvidia_nim"] == {
         "state": "failed",
         "message": "Could not load models. Check the provider's settings and retry.",
     }
@@ -147,8 +151,8 @@ def test_doctor_does_not_trust_arbitrary_server_failure_text(
 )
 def test_unusable_local_http_response_is_unavailable(
     monkeypatch: pytest.MonkeyPatch, status: int, body: str
-):
-    def replace_get(url: str, **kwargs: object):
+) -> None:
+    def replace_get(url: str, **kwargs: object) -> httpx.Response:
         return httpx.Response(
             status,
             request=httpx.Request("GET", url),
@@ -168,10 +172,10 @@ def test_unusable_local_http_response_is_unavailable(
 
 def test_discovery_status_failure_does_not_expose_exception_or_contact_remote_host(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     assert diagnostics.model_discovery_report(Settings())["status"] == "unavailable"
 
-    def forbidden(*args: object, **kwargs: object):
+    def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail("doctor must only contact the local server")
 
     monkeypatch.setattr(httpx, "get", forbidden)
@@ -186,13 +190,13 @@ def test_discovery_status_failure_does_not_expose_exception_or_contact_remote_ho
 )
 def test_malformed_host_still_produces_a_doctor_report(
     monkeypatch: pytest.MonkeyPatch, host: str
-):
+) -> None:
     ManagedConfigStore().initialize({})
     monkeypatch.setenv("HOST", host)
 
     # Exercise real URL validation without connecting to a user-owned server.
-    def validate_url(url: str, **kwargs: object):
-        httpx.Request("GET", url)
+    def validate_url(url: str, **kwargs: object) -> Never:
+        _ = httpx.Request("GET", url)
         raise httpx.ConnectError("unavailable")
 
     monkeypatch.setattr(httpx, "get", validate_url)
@@ -203,70 +207,77 @@ def test_malformed_host_still_produces_a_doctor_report(
 
     monkeypatch.setattr(diagnostics, "integration_report", replace_integration_report)
     report = diagnostics.collect_report()
-    assert report["configuration"]["status"] == "available"
-    assert report["runtime"]["host"] == host
-    assert report["model_discovery"]["status"] == "unavailable"
-    assert json.dumps(report)
+    assert object_payload(report["configuration"])["status"] == "available"
+    assert object_payload(report["runtime"])["host"] == host
+    assert object_payload(report["model_discovery"])["status"] == "unavailable"
+    assert json.dumps(report) != ""
 
 
-def test_missing_configuration_still_produces_report(monkeypatch: pytest.MonkeyPatch):
+def test_missing_configuration_still_produces_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(diagnostics, "harness_report", lambda: {})
     report = diagnostics.collect_report()
     assert next(iter(report)) == "version"
-    assert report["configuration"]["status"] == "missing"
+    assert object_payload(report["configuration"])["status"] == "missing"
     assert report["runtime"] is None
     assert report["providers"] is None
-    assert report["system"]["python_version"]
+    assert string_payload(object_payload(report["system"])["python_version"]) != ""
 
 
-def test_settings_projection_excludes_secrets_and_url_credentials():
-    settings = Settings(
-        OPENAI_API_KEY="secret-api-key",
-        ANTHROPIC_API_KEY="secret-anthropic-key",
-        ANTHROPIC_WORKSPACE_ID="secret-workspace",
-        ANTHROPIC_AUTH_TOKEN="secret-proxy-token",
-        TELEGRAM_BOT_TOKEN="secret-bot-token",
-        ALLOWED_TELEGRAM_USER_ID="secret-user-id",
-        LM_STUDIO_BASE_URL="http://user:secret-password@localhost:1234/private?key=secret-query",
-        MODEL="openai_api/gpt-example",
+def test_settings_projection_excludes_secrets_and_url_credentials() -> None:
+    settings = settings_from_env(
+        {
+            "OPENAI_API_KEY": "secret-api-key",
+            "ANTHROPIC_API_KEY": "secret-anthropic-key",
+            "ANTHROPIC_WORKSPACE_ID": "secret-workspace",
+            "ANTHROPIC_AUTH_TOKEN": "secret-proxy-token",
+            "TELEGRAM_BOT_TOKEN": "secret-bot-token",
+            "ALLOWED_TELEGRAM_USER_ID": "secret-user-id",
+            "LM_STUDIO_BASE_URL": "http://user:secret-password@localhost:1234/private?key=secret-query",
+            "MODEL": "openai_api/gpt-example",
+        }
     )
     result = diagnostics.settings_report(settings, {})
     encoded = json.dumps(result)
     assert "secret-" not in encoded
     assert "/private" not in encoded
-    assert result["providers"]["openai_api"]["configured"] is True
-    assert result["providers"]["openai_api"]["referenced"] is True
-    assert (
-        result["providers"]["lmstudio"]["base_url"]["origin"] == "http://localhost:1234"
-    )
-    assert result["model_routing"]["model"] == "openai_api/gpt-example"
-    assert "provider_progress_timeout" not in result["runtime"]
+    providers = object_payload(result["providers"])
+    openai = object_payload(providers["openai_api"])
+    assert openai["configured"] is True
+    assert openai["referenced"] is True
+    lmstudio = object_payload(providers["lmstudio"])
+    assert object_payload(lmstudio["base_url"])["origin"] == "http://localhost:1234"
+    assert object_payload(result["model_routing"])["model"] == "openai_api/gpt-example"
+    assert "provider_progress_timeout" not in object_payload(result["runtime"])
 
 
-def test_all_settings_have_an_explicit_reporting_policy():
+def test_all_settings_have_an_explicit_reporting_policy() -> None:
     assert diagnostics.classified_settings() == set(Settings.model_fields)
 
 
 def test_collection_does_not_initialize_or_expose_validation_input(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     store = ManagedConfigStore()
     store.path.parent.mkdir(parents=True)
-    store.path.write_text("FCC_CONFIG_SCHEMA=invalid\nOPENAI_API_KEY=secret-value\n")
+    _ = store.path.write_text(
+        "FCC_CONFIG_SCHEMA=invalid\nOPENAI_API_KEY=secret-value\n"
+    )
 
-    def forbidden(*args: object, **kwargs: object):
+    def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail("doctor must not initialize configuration")
 
     monkeypatch.setattr(ManagedConfigStore, "initialize", forbidden)
     monkeypatch.setattr(diagnostics, "harness_report", lambda: {})
     report = diagnostics.collect_report()
-    assert report["configuration"]["status"] == "invalid"
+    assert object_payload(report["configuration"])["status"] == "invalid"
     assert "secret-value" not in json.dumps(report)
 
 
 def test_complete_report_reads_real_files_without_mutation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-):
+) -> None:
     store = ManagedConfigStore()
     store.initialize({})
     store.commit(
@@ -278,15 +289,18 @@ def test_complete_report_reads_real_files_without_mutation(
     settings = store.read().settings
     assert settings.proxy_auth_token == "managed-secret"
     claude = diagnostics.claude_integration
-    claude.configure(
-        claude.settings_path(),
-        local_proxy_root_url(settings),
-        settings.proxy_auth_token,
-        connected=True,
+    assert (
+        claude.configure(
+            claude.settings_path(),
+            local_proxy_root_url(settings),
+            settings.proxy_auth_token,
+            connected=True,
+        )["connected"]
+        is True
     )
     copilot_path = paths.github_copilot_auth_path()
     copilot_path.parent.mkdir(parents=True)
-    copilot_path.write_text(
+    _ = copilot_path.write_text(
         json.dumps(
             {
                 "schema_version": 1,
@@ -298,13 +312,13 @@ def test_complete_report_reads_real_files_without_mutation(
     )
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 
-    def forbidden(*args: object, **kwargs: object):
+    def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail("diagnostics must not initialize config or construct HTTP clients")
 
     monkeypatch.setattr(ManagedConfigStore, "initialize", forbidden)
     monkeypatch.setattr(openai_auth.httpx, "AsyncClient", forbidden)
 
-    def replace_which(binary: object):
+    def replace_which(binary: object) -> None:
         return None
 
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)
@@ -330,7 +344,7 @@ def test_complete_report_reads_real_files_without_mutation(
     assert report["errors"] == []
     assert object_payload(report["model_discovery"])["status"] == "unavailable"
     assert all(
-        not object_payload(item)["installed"]
+        object_payload(item)["installed"] is False
         for item in object_payload(report["harnesses"]).values()
     )
     for private in (
@@ -343,31 +357,43 @@ def test_complete_report_reads_real_files_without_mutation(
     assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 
 
-def test_every_credential_and_private_identifier_is_excluded():
-    values = dict.fromkeys(diagnostics.EXCLUDED_FIELDS, "private-canary")
-    encoded = json.dumps(
-        diagnostics.settings_report(Settings.model_validate(values), {})
-    )
+def test_every_credential_and_private_identifier_is_excluded() -> None:
+    private_provider_keys = [
+        key
+        for descriptor in PROVIDER_CATALOG.values()
+        for key in (
+            descriptor.credential_env,
+            *(option.env for option in descriptor.options if option.default is None),
+        )
+        if key not in (None, "")
+    ]
+    private_keys = [ENV_KEY_BY_SETTING[name] for name in diagnostics.EXCLUDED_FIELDS]
+    values = dict.fromkeys([*private_keys, *private_provider_keys], "private-canary")
+    settings = settings_from_env(values)
+    encoded = json.dumps(diagnostics.settings_report(settings, {}))
+    # Every canary must reach settings, or the check below is vacuous.
+    assert all(env_setting(settings, key) for key in values)
     assert "private-canary" not in encoded
 
 
 def test_one_unreadable_integration_does_not_hide_other_sections(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     store = ManagedConfigStore()
     store.initialize({})
     codex_path = diagnostics.codex_integration.config_path()
     codex_path.parent.mkdir(parents=True)
-    codex_path.write_text("not valid toml private-content")
+    _ = codex_path.write_text("not valid toml private-content")
 
-    def replace_which(binary: object):
+    def replace_which(binary: object) -> None:
         return None
 
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)
     report = diagnostics.collect_report()
     assert report["runtime"] is not None
-    assert report["integrations"]["codex"]["connected"] is None
-    assert report["integrations"]["claude-vscode"]["status"] == "available"
+    integrations = object_payload(report["integrations"])
+    assert object_payload(integrations["codex"])["connected"] is None
+    assert object_payload(integrations["claude-vscode"])["status"] == "available"
     assert "private-content" not in json.dumps(report)
 
 
@@ -376,14 +402,14 @@ def test_one_unreadable_integration_does_not_hide_other_sections(
 )
 def test_native_version_probe_works_with_platform_command_shim(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, banner: str, redirect: str
-):
+) -> None:
     filename, header = (
         ("doctor-test-harness.cmd", "@echo off\n")
         if sys.platform == "win32"
         else ("doctor-test-harness", "#!/bin/sh\n")
     )
     binary = tmp_path / filename
-    binary.write_text(header + banner + f"echo 1.2.3{redirect}\n")
+    _ = binary.write_text(header + banner + f"echo 1.2.3{redirect}\n")
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     assert diagnostics.probe_harness("doctor-test-harness", ("--version",)) == {
@@ -395,7 +421,7 @@ def test_native_version_probe_works_with_platform_command_shim(
 
 def test_command_prints_and_copies_identical_json(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
+) -> None:
     copied: list[str] = []
     monkeypatch.setattr(
         doctor, "collect_report", lambda: {"version": "1.2.3", "errors": []}
@@ -410,10 +436,10 @@ def test_command_prints_and_copies_identical_json(
 
 def test_clipboard_failure_leaves_valid_stdout(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
+) -> None:
     monkeypatch.setattr(doctor, "collect_report", lambda: {"version": "1.2.3"})
 
-    def unavailable(text: object):
+    def unavailable(text: object) -> Never:
         raise doctor.ClipboardUnavailable
 
     monkeypatch.setattr(doctor, "copy_text", unavailable)
@@ -434,13 +460,13 @@ def test_version_probe_failure_is_bounded_and_sanitized(
     monkeypatch: pytest.MonkeyPatch,
     failure: OSError | subprocess.TimeoutExpired,
     status: str,
-):
-    def replace_which(binary: object):
+) -> None:
+    def replace_which(binary: object) -> str:
         return "stub"
 
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)
 
-    def run(args: object, **kwargs: object):
+    def run(args: object, **kwargs: object) -> Never:
         assert kwargs["timeout"] == 5
         assert kwargs["stdin"] == subprocess.DEVNULL
         raise failure
@@ -472,8 +498,8 @@ def test_probe_returns_only_version(
     output: str,
     stderr: str,
     expected: str | None,
-):
-    def replace_which(binary: object):
+) -> None:
+    def replace_which(binary: object) -> str:
         return "stub"
 
     monkeypatch.setattr(diagnostics.shutil, "which", replace_which)
@@ -489,10 +515,12 @@ def test_probe_returns_only_version(
     assert "secret-" not in json.dumps(result)
 
 
-def test_clipboard_adapter_maps_backend_failure(monkeypatch: pytest.MonkeyPatch):
+def test_clipboard_adapter_maps_backend_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from free_claude_code.cli import clipboard
 
-    def unavailable(text: object):
+    def unavailable(text: object) -> Never:
         raise clipboard.pyperclip.PyperclipException("no desktop")
 
     monkeypatch.setattr(clipboard.pyperclip, "copy", unavailable)
@@ -502,10 +530,10 @@ def test_clipboard_adapter_maps_backend_failure(monkeypatch: pytest.MonkeyPatch)
 
 def test_doctor_version_does_not_collect_or_copy(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
+) -> None:
     from free_claude_code.cli import entrypoints
 
-    def forbidden():
+    def forbidden() -> Never:
         pytest.fail("version must not collect or copy a report")
 
     monkeypatch.setattr(doctor, "collect_report", forbidden)
@@ -514,7 +542,7 @@ def test_doctor_version_does_not_collect_or_copy(
     assert capsys.readouterr().out == "free-claude-code 1.2.3\n"
 
 
-def test_fallback_model_efforts_are_json_serializable_in_doctor_report():
+def test_fallback_model_efforts_are_json_serializable_in_doctor_report() -> None:
     entries = [
         {"model": "groq/one", "reasoning": "low"},
         {"model": "open_router/vendor/two", "reasoning": "client"},
@@ -536,7 +564,7 @@ def test_fallback_model_efforts_are_json_serializable_in_doctor_report():
 
 def test_disconnect_mode_does_not_collect_or_copy_diagnostics(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
+) -> None:
     from free_claude_code.harnesses import integration_cleanup
 
     calls = []
@@ -546,7 +574,7 @@ def test_disconnect_mode_does_not_collect_or_copy_diagnostics(
         lambda: calls.append("disconnect"),
     )
 
-    def forbidden(*args: object):
+    def forbidden(*args: object) -> Never:
         pytest.fail("cleanup must not collect diagnostics or use the clipboard")
 
     monkeypatch.setattr(doctor, "collect_report", forbidden)
@@ -561,10 +589,10 @@ def test_disconnect_mode_does_not_collect_or_copy_diagnostics(
 
 def test_disconnect_mode_reports_failure_and_nonzero_exit(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
+) -> None:
     from free_claude_code.harnesses import integration_cleanup
 
-    def fail():
+    def fail() -> Never:
         raise integration_cleanup.IntegrationCleanupError("Could not disconnect Codex.")
 
     monkeypatch.setattr(integration_cleanup, "disconnect_integrations", fail)

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -5,26 +6,24 @@ from fastapi.applications import FastAPI
 from fastapi.testclient import TestClient
 
 from free_claude_code.api.dependencies import app_services
-from free_claude_code.api.ports import ApiServices
 from free_claude_code.application.ports import StopResult
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject
 from tests.api.support import create_test_app
-from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import object_payload, response_object, string_payload
 
 
 @pytest.fixture
-def app():
+def app() -> FastAPI:
     return create_test_app(Settings())
 
 
 @pytest.fixture
-def client(app: FastAPI):
+def client(app: FastAPI) -> TestClient:
     return TestClient(app)
 
 
-def test_create_message_empty_messages_returns_400(client: TestClient):
+def test_create_message_empty_messages_returns_400(client: TestClient) -> None:
     """POST /v1/messages with messages: [] returns 400 invalid_request_error."""
     payload: JsonObject = {
         "model": "claude-3-sonnet",
@@ -41,7 +40,7 @@ def test_create_message_empty_messages_returns_400(client: TestClient):
     )
 
 
-def test_count_tokens_empty_messages_returns_400(client: TestClient):
+def test_count_tokens_empty_messages_returns_400(client: TestClient) -> None:
     """POST /v1/messages/count_tokens with messages: [] matches messages validation."""
     payload: JsonObject = {"model": "claude-3-sonnet", "messages": []}
     response = client.post("/v1/messages/count_tokens", json=payload)
@@ -54,7 +53,7 @@ def test_count_tokens_empty_messages_returns_400(client: TestClient):
     )
 
 
-def test_count_tokens_endpoint(client: TestClient):
+def test_count_tokens_endpoint(client: TestClient) -> None:
     payload = {
         "model": "claude-3-sonnet",
         "messages": [{"role": "user", "content": "hello"}],
@@ -80,7 +79,7 @@ def test_count_tokens_endpoint(client: TestClient):
 )
 def test_count_tokens_retired_model_uses_replacement(
     prefix: str, ref: str, target: str
-):
+) -> None:
     test_app = create_test_app(
         Settings(MODEL="groq/default", MODEL_OPUS="deepseek/opus")
     )
@@ -106,7 +105,7 @@ def test_count_tokens_retired_model_uses_replacement(
     assert routed["gateway_model"] == f"{prefix}{ref}"
 
 
-def test_count_tokens_error_returns_500(client: TestClient):
+def test_count_tokens_error_returns_500(client: TestClient) -> None:
     """When get_token_count raises, count_tokens returns 500."""
     payload = {
         "model": "claude-3-sonnet",
@@ -123,16 +122,10 @@ def test_count_tokens_error_returns_500(client: TestClient):
     assert "token error" in response.json()["detail"]
 
 
-def test_stop_cli_with_messaging_workflow(app: FastAPI, client: TestClient):
+def test_stop_cli_with_messaging_workflow(app: FastAPI, client: TestClient) -> None:
     session_control = MagicMock()
     session_control.stop_all = AsyncMock(return_value=StopResult(cancelled_count=3))
-    services = app_services(app)
-    app.state.services = ApiServices(
-        requests=services.requests,
-        admin=services.admin,
-        tasks=session_control,
-        web_tools=StubWebToolsClient(),
-    )
+    app.state.services = replace(app_services(app), tasks=session_control)
 
     response = client.post("/stop")
 
@@ -141,16 +134,10 @@ def test_stop_cli_with_messaging_workflow(app: FastAPI, client: TestClient):
     session_control.stop_all.assert_awaited_once()
 
 
-def test_stop_cli_fallback_to_manager(app: FastAPI, client: TestClient):
+def test_stop_cli_fallback_to_manager(app: FastAPI, client: TestClient) -> None:
     session_control = MagicMock()
     session_control.stop_all = AsyncMock(return_value=StopResult(source="cli_manager"))
-    services = app_services(app)
-    app.state.services = ApiServices(
-        requests=services.requests,
-        admin=services.admin,
-        tasks=session_control,
-        web_tools=StubWebToolsClient(),
-    )
+    app.state.services = replace(app_services(app), tasks=session_control)
 
     response = client.post("/stop")
 

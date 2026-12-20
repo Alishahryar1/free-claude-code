@@ -1,7 +1,6 @@
 """The Chat endpoint uses each upstream through the real HTTP boundary."""
 
 import json
-from typing import Any
 
 import httpx
 import httpx2
@@ -13,6 +12,7 @@ from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_va
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.providers.test_custom_provider import completion, definition, provider
 from tests.wire_payload import (
+    chat_message,
     decode_object,
     object_array,
     object_payload,
@@ -27,10 +27,12 @@ from tests.wire_payload import (
 @pytest.mark.parametrize("streaming", [False, True])
 def test_chat_http_dispatch_preserves_controls_credentials_and_public_model(
     wire: str, streaming: bool
-):
+) -> None:
     sent = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         sent.append((decode_object(request.content), dict(request.headers)))
         module = httpx if wire == "anthropic_messages" else httpx2
         return module.Response(
@@ -62,7 +64,7 @@ def test_chat_http_dispatch_preserves_controls_credentials_and_public_model(
             headers={"authorization": "Bearer ingress-key"},
         )
         assert response.status_code == 200, response.text
-        assert response.headers["x-request-id"]
+        assert response.headers["x-request-id"] != ""
         if streaming:
             assert response.text.endswith("data: [DONE]\n\n")
             values = [
@@ -73,10 +75,7 @@ def test_chat_http_dispatch_preserves_controls_credentials_and_public_model(
             assert (
                 "".join(
                     string_payload(
-                        object_payload(object_payload(choice).get("delta", {})).get(
-                            "content"
-                        )
-                        or ""
+                        object_payload(choice.get("delta", {})).get("content", "")
                     )
                     for value in values
                     for choice in object_array(object_payload(value).get("choices", []))
@@ -92,7 +91,7 @@ def test_chat_http_dispatch_preserves_controls_credentials_and_public_model(
                 )["content"]
                 == "Hello"
             )
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(sent) == 1
     body, headers = sent[0]
     assert body["model"] == "backend"
@@ -115,10 +114,10 @@ def test_chat_http_dispatch_preserves_controls_credentials_and_public_model(
 )
 def test_chat_function_strictness_survives_upstream_translation(
     wire: str, strict: JsonObject
-):
+) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(decode_object(request.content))
         return httpx2.Response(
             200, text=completion(wire), headers={"content-type": "text/event-stream"}
@@ -138,7 +137,7 @@ def test_chat_function_strictness_survives_upstream_translation(
         "parameters": {
             "type": "object",
             "properties": {"city": {"type": "string"}},
-            "required": ["city"] if strict.get("strict") else [],
+            "required": ["city"] if strict.get("strict") is True else [],
             "additionalProperties": False,
         },
         **strict,
@@ -162,7 +161,7 @@ def test_chat_function_strictness_survives_upstream_translation(
         ]
 
 
-def test_chat_validation_and_auth_errors_use_openai_shape():
+def test_chat_validation_and_auth_errors_use_openai_shape() -> None:
     app = create_test_app(
         Settings(PROXY_AUTH_ENABLED=True, proxy_auth_token="ingress-key")
     )
@@ -186,7 +185,7 @@ def test_chat_validation_and_auth_errors_use_openai_shape():
 @pytest.mark.parametrize("with_tool", [False, True])
 def test_native_chat_null_tool_delta_preserves_text_and_later_calls(
     streaming: bool, with_tool: bool
-):
+) -> None:
     from tests.api.test_four_protocol_matrix import matrix_app, response_value
 
     call = {
@@ -202,7 +201,7 @@ def test_native_chat_null_tool_delta_preserves_text_and_later_calls(
         deltas.append({"tool_calls": [{**call, "function": None}]})
     deltas.append({"tool_calls": [call] if with_tool else None})
 
-    def reply(_):
+    def reply(_: httpx2.Request) -> httpx2.Response:
         events = [
             {
                 "id": "chatcmpl-a",
@@ -237,7 +236,7 @@ def test_native_chat_null_tool_delta_preserves_text_and_later_calls(
             },
         )
         value = response_value(response, "chat", streaming)
-    message = value["choices"][0]["message"]
+    message = chat_message(value)
     assert message["content"] == "hello"
     assert message["tool_calls"] == (
         [{key: item for key, item in call.items() if key != "index"}]
@@ -276,7 +275,9 @@ def test_native_chat_null_tool_delta_preserves_text_and_later_calls(
         {"messages": [{"role": "assistant", "reasoning_details": ["bad"]}]},
     ],
 )
-def test_chat_malformed_fields_fail_before_provider_execution(changes: JsonObject):
+def test_chat_malformed_fields_fail_before_provider_execution(
+    changes: JsonObject,
+) -> None:
     app = create_test_app(Settings())
     with TestClient(app) as client:
         response = client.post(
@@ -326,10 +327,10 @@ def test_chat_malformed_fields_fail_before_provider_execution(changes: JsonObjec
 )
 def test_native_chat_nullable_fields_accumulate_later_values(
     streaming: bool, field: str, updates: list[JsonValue], expected: JsonValue
-):
+) -> None:
     from tests.api.test_four_protocol_matrix import matrix_app, response_value
 
-    def reply(_):
+    def reply(_: httpx2.Request) -> httpx2.Response:
         deltas = [
             {"role": "assistant", field: None},
             *[{field: value} for value in updates],
@@ -367,7 +368,7 @@ def test_native_chat_nullable_fields_accumulate_later_values(
             },
         )
         value = response_value(response, "chat", streaming)
-    assert value["choices"][0]["message"][field] == expected
+    assert chat_message(value)[field] == expected
     if streaming:
         first = decode_object(response.text.splitlines()[0][6:])
         assert object_payload(object_array(first["choices"])[0]["delta"])[field] is None
@@ -377,14 +378,14 @@ def test_native_chat_nullable_fields_accumulate_later_values(
     "ignore:Pydantic serializer warnings:UserWarning:pydantic.main"
 )
 @pytest.mark.parametrize("choices", [[], {}])
-def test_native_chat_usage_trailer_completes_stream(choices: JsonValue):
+def test_native_chat_usage_trailer_completes_stream(choices: JsonValue) -> None:
     from tests.api.test_four_protocol_matrix import matrix_app
-    from tests.providers.test_openai_chat_transport import _success
+    from tests.providers.chat_support import chat_success
 
     usage = {"prompt_tokens": 22, "completion_tokens": 4, "total_tokens": 26}
 
     def reply(_: httpx2.Request) -> httpx2.Response:
-        return _success(usage_trailer={"choices": choices, "usage": usage})
+        return chat_success(usage_trailer={"choices": choices, "usage": usage})
 
     with TestClient(matrix_app("chat", sdk_reply=reply)) as client:
         response = client.post(
@@ -404,6 +405,33 @@ def test_native_chat_usage_trailer_completes_stream(choices: JsonValue):
     assert payload["usage"] == usage
 
 
+def test_non_streaming_chat_preserves_fractional_usage() -> None:
+    from tests.api.test_four_protocol_matrix import matrix_app
+    from tests.providers.chat_support import chat_success
+
+    usage = {
+        "prompt_tokens": 22,
+        "completion_tokens": 4,
+        "total_tokens": 26,
+        "prompt_time": 0.006,
+    }
+
+    def reply(_: httpx2.Request) -> httpx2.Response:
+        return chat_success(usage_trailer={"choices": [], "usage": usage})
+
+    with TestClient(matrix_app("chat", sdk_reply=reply)) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "public",
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/json"
+    assert response_object(response)["usage"] == usage
+
+
 @pytest.mark.filterwarnings(
     "ignore:Pydantic serializer warnings:UserWarning:pydantic.main"
 )
@@ -411,7 +439,7 @@ def test_native_chat_usage_trailer_completes_stream(choices: JsonValue):
 @pytest.mark.parametrize("metadata_first", [False, True])
 def test_native_chat_keeps_metadata_only_chunks(
     choices: JsonValue, metadata_first: bool
-):
+) -> None:
     from tests.api.test_four_protocol_matrix import matrix_app
 
     envelope = {
@@ -420,8 +448,10 @@ def test_native_chat_keeps_metadata_only_chunks(
         "created": 1,
         "model": "backend",
     }
-    filter_results = [{"prompt_index": 0, "content_filter_results": {}}]
-    metadata = {
+    filter_results: list[JsonObject] = [
+        {"prompt_index": 0, "content_filter_results": {}}
+    ]
+    metadata: JsonObject = {
         **envelope,
         "choices": choices,
         "prompt_filter_results": filter_results,
@@ -466,7 +496,7 @@ def test_native_chat_keeps_metadata_only_chunks(
 @pytest.mark.parametrize("empty_array", [{}, ""])
 def test_native_chat_preserves_text_with_empty_delta_arrays(
     streaming: bool, empty_array: JsonValue
-):
+) -> None:
     from tests.api.test_delivered_stream_recovery import text_events
     from tests.api.test_four_protocol_matrix import matrix_app, response_value
 
@@ -499,7 +529,9 @@ def test_native_chat_preserves_text_with_empty_delta_arrays(
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-def test_native_custom_tool_fragments_survive_public_chat_response(streaming: bool):
+def test_native_custom_tool_fragments_survive_public_chat_response(
+    streaming: bool,
+) -> None:
     from tests.api.test_four_protocol_matrix import matrix_app, response_value
 
     chunks = [
@@ -512,8 +544,8 @@ def test_native_custom_tool_fragments_survive_public_chat_response(streaming: bo
         {"index": 0, "custom": {"input": "1)"}},
     ]
 
-    def reply(_):
-        events: list[dict[str, Any]] = [
+    def reply(_: httpx2.Request) -> httpx2.Response:
+        events: list[JsonObject] = [
             {
                 "id": "chatcmpl-a",
                 "object": "chat.completion.chunk",
@@ -555,7 +587,7 @@ def test_native_custom_tool_fragments_survive_public_chat_response(streaming: bo
             },
         )
         value = response_value(response, "chat", streaming)
-    assert value["choices"][0]["message"]["tool_calls"] == [
+    assert chat_message(value)["tool_calls"] == [
         {
             "id": "call_custom",
             "type": "custom",

@@ -1,7 +1,7 @@
 import asyncio
 import json
 import threading
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -10,11 +10,13 @@ import pytest_asyncio
 
 from free_claude_code.application.model_catalog import CatalogModel
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import load_json_value
 from free_claude_code.harnesses import vscode_chat_integration as vscode
+from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
@@ -28,19 +30,27 @@ from tests.wire_payload import array_payload, object_array, object_payload
 
 
 @pytest_asyncio.fixture
-async def runtime(request: pytest.FixtureRequest):
-    settings = Settings(
-        model="nvidia_nim/one",
-        nvidia_nim_api_keys="test",
-        proxy_auth_token="managed",
-        messaging_platform="none",
+async def runtime(request: pytest.FixtureRequest) -> AsyncIterator[ApplicationRuntime]:
+    settings = settings_from_env(
+        {
+            "MODEL": "nvidia_nim/one",
+            "NVIDIA_NIM_API_KEY": "test",
+            "ANTHROPIC_AUTH_TOKEN": "managed",
+            "MESSAGING_PLATFORM": "none",
+        }
     )
     provider = MagicMock(spec=BaseProvider)
     provider.list_model_infos = AsyncMock(
         return_value=frozenset({ProviderModelInfo("one")})
     )
 
-    async def construct(provider_id: str, *_):
+    async def construct(
+        provider_id: str,
+        _settings: Settings,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
+    ) -> MagicMock:
         if provider_id in {"lmstudio", "llamacpp", "ollama"}:
             raise ConnectionError()
         return provider
@@ -61,7 +71,10 @@ async def runtime(request: pytest.FixtureRequest):
         transcriber=None,
     )
     if getattr(request, "param", False):
-        vscode.configure(vscode.config_path(), "http://127.0.0.1:1", "old", ())
+        assert (
+            vscode.configure(vscode.config_path(), "http://127.0.0.1:1", "old", ())
+            is True
+        )
     await app.start()
     try:
         yield app
@@ -69,18 +82,16 @@ async def runtime(request: pytest.FixtureRequest):
         await app.close()
 
 
-async def settle(runtime: ApplicationRuntime):
+async def settle(runtime: ApplicationRuntime) -> None:
     await finish_discovery(runtime.provider_manager)
-    task = runtime._integrations._vscode_update.task
-    if task:
-        await asyncio.wait_for(asyncio.shield(task), 5)
+    await asyncio.wait_for(runtime.integrations.wait_background_tasks(), 5)
 
 
 @pytest.mark.asyncio
 async def test_catalog_updates_connected_file_and_disconnect_stays_removed(
     runtime: ApplicationRuntime,
-):
-    await runtime.connect_vscode_chat()
+) -> None:
+    await runtime.integrations.connect_vscode_chat()
     await settle(runtime)
     path = vscode.config_path()
     runtime.provider_manager.cache_model_infos(
@@ -93,19 +104,19 @@ async def test_catalog_updates_connected_file_and_disconnect_stays_removed(
         "nvidia_nim/one",
         "nvidia_nim/two",
     }
-    assert (await runtime.vscode_chat_status())["connected"]
-    await runtime.disconnect_vscode_chat()
-    runtime._integrations.catalog_changed()
+    assert (await runtime.integrations.vscode_chat_status())["connected"] is True
+    await runtime.integrations.disconnect_vscode_chat()
+    runtime.integrations.catalog_changed()
     await settle(runtime)
     assert load_json_value(path.read_text()) == []
-    assert not (await runtime.vscode_chat_status())["connected"]
+    assert (await runtime.integrations.vscode_chat_status())["connected"] is False
 
 
 @pytest.mark.asyncio
 async def test_update_arriving_during_write_is_not_lost(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
-):
-    await runtime.connect_vscode_chat()
+) -> None:
+    await runtime.integrations.connect_vscode_chat()
     await settle(runtime)
     entered, release = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
@@ -119,11 +130,11 @@ async def test_update_arriving_during_write_is_not_lost(
         models: Sequence[CatalogModel],
         *,
         only_existing: bool = False,
-    ):
+    ) -> bool:
         nonlocal calls
         calls += 1
         if calls == 1:
-            loop.call_soon_threadsafe(entered.set)
+            _ = loop.call_soon_threadsafe(entered.set)
             assert release.wait(5)
         return original(
             path, proxy_root_url, auth_token, models, only_existing=only_existing
@@ -131,7 +142,7 @@ async def test_update_arriving_during_write_is_not_lost(
 
     monkeypatch.setattr(vscode, "configure", held)
     try:
-        runtime._integrations.catalog_changed()
+        runtime.integrations.catalog_changed()
         await asyncio.wait_for(entered.wait(), 5)
         runtime.provider_manager.cache_model_infos(
             "nvidia_nim", (ProviderModelInfo("late"),)
@@ -152,27 +163,32 @@ async def test_update_arriving_during_write_is_not_lost(
 @pytest.mark.asyncio
 async def test_bad_file_does_not_fail_catalog_and_disconnect_needs_no_catalog(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     await settle(runtime)
     path = vscode.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{broken")
-    await runtime.refresh_vscode_chat()
+    _ = path.write_text("{broken")
+    await runtime.integrations.refresh_vscode_chat()
     await settle(runtime)
-    assert runtime._integrations._vscode_update.state == "failed"
+    assert (
+        object_payload(runtime.integrations.snapshot()["vscode-chat"])["state"]
+        == "failed"
+    )
     assert runtime.provider_manager.catalog_status()["catalog_file"] == "ready"
     path.unlink()
-    await runtime.connect_vscode_chat()
+    await runtime.integrations.connect_vscode_chat()
     monkeypatch.setattr(
         runtime.provider_manager,
         "catalog_snapshot",
         AsyncMock(side_effect=AssertionError("Must not wait")),
     )
-    assert (await runtime.disconnect_vscode_chat())["connected"] is False
+    assert (await runtime.integrations.disconnect_vscode_chat())["connected"] is False
 
 
 @pytest.mark.asyncio
-async def test_disconnected_startup_does_not_create_file(runtime: ApplicationRuntime):
+async def test_disconnected_startup_does_not_create_file(
+    runtime: ApplicationRuntime,
+) -> None:
     await settle(runtime)
     assert not vscode.config_path().exists()
 
@@ -181,7 +197,7 @@ async def test_disconnected_startup_does_not_create_file(runtime: ApplicationRun
 @pytest.mark.parametrize("runtime", [True], indirect=True)
 async def test_startup_refreshes_owned_group_and_only_writes_once(
     runtime: ApplicationRuntime,
-):
+) -> None:
     await settle(runtime)
     path = vscode.config_path()
     assert (
@@ -190,25 +206,28 @@ async def test_startup_refreshes_owned_group_and_only_writes_once(
     )
     assert json.loads(path.read_text())[0]["models"]
     before = path.stat().st_mtime_ns
-    await runtime.refresh_vscode_chat()
+    await runtime.integrations.refresh_vscode_chat()
     await settle(runtime)
     assert path.stat().st_mtime_ns == before
-    assert not runtime._integrations._vscode_update.changed
+    assert (
+        object_payload(runtime.integrations.snapshot()["vscode-chat"])["changed"]
+        is False
+    )
 
 
 @pytest.mark.asyncio
 async def test_disconnect_while_refresh_waits_for_ownership_never_reconnects(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
-):
-    await runtime.connect_vscode_chat()
+) -> None:
+    await runtime.integrations.connect_vscode_chat()
     await settle(runtime)
     entered, release = pause_next_write(
-        monkeypatch, runtime._integrations._vscode_update.access
+        monkeypatch, runtime.integrations._vscode_update.access
     )
     try:
-        await runtime.refresh_vscode_chat()
+        await runtime.integrations.refresh_vscode_chat()
         await asyncio.wait_for(entered.wait(), 5)
-        await asyncio.wait_for(runtime.disconnect_vscode_chat(), 5)
+        await asyncio.wait_for(runtime.integrations.disconnect_vscode_chat(), 5)
     finally:
         release.set()
     await settle(runtime)
@@ -218,14 +237,14 @@ async def test_disconnect_while_refresh_waits_for_ownership_never_reconnects(
 @pytest.mark.asyncio
 async def test_replaced_generation_cannot_publish_old_url_or_token(
     runtime: ApplicationRuntime, monkeypatch: pytest.MonkeyPatch
-):
-    await runtime.connect_vscode_chat()
+) -> None:
+    await runtime.integrations.connect_vscode_chat()
     await settle(runtime)
     entered, release = pause_next_write(
-        monkeypatch, runtime._integrations._vscode_update.access
+        monkeypatch, runtime.integrations._vscode_update.access
     )
     try:
-        await runtime.refresh_vscode_chat()
+        await runtime.integrations.refresh_vscode_chat()
         await asyncio.wait_for(entered.wait(), 5)
         await runtime.provider_manager.replace(
             runtime.settings.model_copy(
@@ -251,11 +270,10 @@ async def test_replaced_generation_cannot_publish_old_url_or_token(
 @pytest.mark.asyncio
 async def test_codex_publication_failure_does_not_block_vscode(
     runtime: ApplicationRuntime,
-):
-    await runtime.connect_vscode_chat()
+) -> None:
+    await runtime.integrations.connect_vscode_chat()
     await settle(runtime)
-    publisher = MagicMock()
-    publisher.publish.side_effect = PermissionError("denied")
+    publisher = MagicMock(publish=MagicMock(side_effect=PermissionError("denied")))
     runtime.provider_manager._model_catalog_publisher = publisher
     runtime.provider_manager.cache_model_infos(
         "nvidia_nim", (ProviderModelInfo("new"),)
@@ -263,7 +281,10 @@ async def test_codex_publication_failure_does_not_block_vscode(
     await finish_publication(runtime.provider_manager)
     await settle(runtime)
     assert runtime.provider_manager.catalog_status()["catalog_file"] == "failed"
-    assert runtime._integrations._vscode_update.state == "ready"
+    assert (
+        object_payload(runtime.integrations.snapshot()["vscode-chat"])["state"]
+        == "ready"
+    )
     assert "nvidia_nim/new" in [
         m["id"]
         for m in object_array(

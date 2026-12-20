@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import override
 
 import httpx
@@ -16,8 +16,9 @@ from free_claude_code.api.response_streams import (
     bind_response_lifetime,
 )
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from tests.api.asgi_support import json_error, serve_response
 from tests.api.test_delivered_stream_recovery import (
     assert_completed,
     public_text,
@@ -28,15 +29,14 @@ from tests.api.test_hidden_stream_retries import (
     executed,
     partial_tool,
 )
-from tests.api.test_response_streams import _json_error, _serve
-from tests.api.test_tool_call_buffer import _response
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.test_history_transports import _events_for, _harness
+from tests.api.tool_streams import read_tools, stream_response
+from tests.assertions import cancel_pending
+from tests.providers.history_support import events_for, history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import object_payload
 
 
-def encode(protocol: str, events: Sequence[Mapping[str, JsonValue]]):
+def encode(protocol: str, events: Sequence[Mapping[str, JsonValue]]) -> bytes:
     return "".join(
         (f"event: {event['type']}\n" if protocol == "messages" else "")
         + f"data: {json.dumps(event)}\n\n"
@@ -54,7 +54,7 @@ class GatedBody(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         self.close_count = 0
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         yield self.prefix
         self.waiting.set()
         try:
@@ -65,7 +65,7 @@ class GatedBody(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         yield self.suffix
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.close_count += 1
 
 
@@ -74,7 +74,7 @@ class GatedBody(httpx.AsyncByteStream, httpx2.AsyncByteStream):
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_initial_text_reaches_http_without_another_upstream_event(
     protocol: str, wire: WireProtocol
-):
+) -> None:
     events = text_events(protocol, "buffered text")
     prefix_size = len(text_events(protocol, "buffered text", complete=False))
     body = GatedBody(
@@ -84,18 +84,18 @@ async def test_initial_text_reaches_http_without_another_upstream_event(
     visible = asyncio.Event()
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         data: bytes = message.get("body", b"")
         sent.append(data)
         if b"buffered text" in data:
             visible.set()
 
-    async with _harness(protocol, lambda _: (200, body)) as (send, bodies, _):
+    async with history_harness(protocol, lambda _: (200, body)) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         wait_visible = asyncio.create_task(visible.wait())
@@ -109,7 +109,7 @@ async def test_initial_text_reaches_http_without_another_upstream_event(
             assert len(bodies) == 1
         finally:
             body.release.set()
-            wait_visible.cancel()
+            _ = wait_visible.cancel()
             await asyncio.gather(wait_visible, return_exceptions=True)
             await asyncio.wait_for(serving, 2)
 
@@ -126,7 +126,7 @@ async def test_initial_text_reaches_http_without_another_upstream_event(
 @pytest.mark.parametrize("read_state", ["pending", "between_reads"])
 async def test_cutoff_continues_already_released_text(
     protocol: str, wire: WireProtocol, ending: str, read_state: str
-):
+) -> None:
     error = {"type": "api_error", "message": "internal server error"}
     if protocol == "responses":
         failure = {
@@ -148,7 +148,7 @@ async def test_cutoff_continues_already_released_text(
         first = GatedBody(prefix + suffix, b"")
         first.release.set()
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, GatedBody | list[JsonObject]]:
         if len(bodies) == 1:
             return 200, first
         assert first.close_count == 1
@@ -156,16 +156,16 @@ async def test_cutoff_continues_already_released_text(
 
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         body: bytes = message.get("body", b"")
         sent.append(body)
 
-    async with _harness(protocol, reply) as (send, bodies, _):
+    async with history_harness(protocol, reply) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:
@@ -176,7 +176,7 @@ async def test_cutoff_continues_already_released_text(
         finally:
             first.release.set()
             if not serving.done():
-                serving.cancel()
+                _ = serving.cancel()
             await asyncio.gather(serving, return_exceptions=True)
         assert len(bodies) == 2
         assert bodies[1] != bodies[0]
@@ -192,20 +192,20 @@ async def test_cutoff_continues_already_released_text(
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_failure_after_immediate_release_continues_the_visible_answer(
     protocol: str, wire: WireProtocol
-):
+) -> None:
     first = GatedBody(
         encode(protocol, text_events(protocol, "Hello ", complete=False)), b""
     )
     visible = asyncio.Event()
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         data: bytes = message.get("body", b"")
         sent.append(data)
         if b"Hello " in data:
             visible.set()
 
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -213,10 +213,10 @@ async def test_failure_after_immediate_release_continues_the_visible_answer(
         ),
     ) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(wire, [{"role": "user", "content": "hello"}])
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:
@@ -240,7 +240,7 @@ async def test_failure_after_immediate_release_continues_the_visible_answer(
 @pytest.mark.parametrize("released", [False, True])
 async def test_cancellation_drains_the_read_before_closing_its_http_body(
     protocol: str, wire: WireProtocol, released: bool
-):
+) -> None:
     body = GatedBody(
         encode(
             protocol,
@@ -252,18 +252,18 @@ async def test_cancellation_drains_the_read_before_closing_its_http_body(
     )
     visible = asyncio.Event()
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         if b"visible" in message.get("body", b""):
             visible.set()
 
-    async with _harness(protocol, lambda _: (200, body)) as (send, bodies, _):
+    async with history_harness(protocol, lambda _: (200, body)) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(
-                wire, [{"role": "user", "content": "hello"}], tools=_tools(wire)
+                wire, [{"role": "user", "content": "hello"}], tools=read_tools(wire)
             )
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:
@@ -272,7 +272,7 @@ async def test_cancellation_drains_the_read_before_closing_its_http_body(
                 await asyncio.wait_for(visible.wait(), 2)
             else:
                 assert not visible.is_set()
-            serving.cancel()
+            cancel_pending(serving)
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(serving, 2)
             assert body.cancelled
@@ -281,7 +281,7 @@ async def test_cancellation_drains_the_read_before_closing_its_http_body(
         finally:
             body.release.set()
             if not serving.done():
-                serving.cancel()
+                _ = serving.cancel()
             await asyncio.gather(serving, return_exceptions=True)
 
 
@@ -290,18 +290,20 @@ async def test_cancellation_drains_the_read_before_closing_its_http_body(
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_closing_prefetched_response_closes_without_starting_another_read(
     protocol: str, wire: WireProtocol
-):
+) -> None:
     body = GatedBody(
         encode(protocol, text_events(protocol, "held", complete=False)), b""
     )
     released = []
 
-    async def release():
+    async def release() -> None:
         released.append("released")
 
-    async with _harness(protocol, lambda _: (200, body)) as (send, bodies, _):
+    async with history_harness(protocol, lambda _: (200, body)) as (send, bodies, _):
         source = send(wire, [{"role": "user", "content": "hello"}])
-        response = await asyncio.wait_for(_response(wire, executed(source, wire)), 2)
+        response = await asyncio.wait_for(
+            stream_response(wire, executed(source, wire)), 2
+        )
         await bind_response_lifetime(response, release)
         try:
             assert not body.waiting.is_set()
@@ -322,18 +324,18 @@ async def test_closing_prefetched_response_closes_without_starting_another_read(
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_immediate_delivery_keeps_incomplete_tools_hidden_and_retryable(
     protocol: str, wire: WireProtocol
-):
+) -> None:
     first = GatedBody(encode(protocol, partial_tool(protocol)), b"")
     started = asyncio.Event()
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         if message["type"] == "http.response.start":
             started.set()
         body: bytes = message.get("body", b"")
         sent.append(body)
 
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -341,12 +343,12 @@ async def test_immediate_delivery_keeps_incomplete_tools_hidden_and_retryable(
         ),
     ) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send(
-                wire, [{"role": "user", "content": "read"}], tools=_tools(wire)
+                wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)
             )
-            response = await _response(wire, executed(source, wire))
-            await _serve(response, send=capture)
+            response = await stream_response(wire, executed(source, wire))
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:
@@ -366,19 +368,19 @@ async def test_immediate_delivery_keeps_incomplete_tools_hidden_and_retryable(
 @pytest.mark.parametrize("protocol", ["chat", "messages", "responses"])
 async def test_immediate_delivery_keeps_projected_reasoning_hidden_and_retryable(
     protocol: str,
-):
+) -> None:
     prefix_size = {"chat": 1, "messages": 3, "responses": 4}[protocol]
-    first = GatedBody(encode(protocol, _events_for(protocol)[:prefix_size]), b"")
+    first = GatedBody(encode(protocol, events_for(protocol)[:prefix_size]), b"")
     started = asyncio.Event()
     sent = []
 
-    async def capture(message: Message):
+    async def capture(message: Message) -> None:
         if message["type"] == "http.response.start":
             started.set()
         body: bytes = message.get("body", b"")
         sent.append(body)
 
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda bodies: (
             200,
@@ -386,16 +388,16 @@ async def test_immediate_delivery_keeps_projected_reasoning_hidden_and_retryable
         ),
     ) as (send, bodies, _):
 
-        async def serve():
+        async def serve() -> None:
             source = send("messages", [{"role": "user", "content": "hello"}])
             response = await anthropic_sse_streaming_response(
                 executed(source, "messages"),
-                pre_start_error_response=_json_error,
+                pre_start_error_response=json_error,
                 request_id="hidden-reasoning",
                 hide_reasoning=True,
             )
             assert isinstance(response, ManagedStreamingResponse)
-            await _serve(response, send=capture)
+            await serve_response(response, send=capture)
 
         serving = asyncio.create_task(serve())
         try:

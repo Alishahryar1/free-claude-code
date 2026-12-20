@@ -2,7 +2,7 @@
 
 import json
 from copy import deepcopy
-from typing import Any, Literal, cast
+from typing import Literal
 
 import pytest
 
@@ -28,7 +28,7 @@ def _origin(
     protocol: HistoryProtocol = "responses",
     connection: str = "connection-a",
     model: str = "arbitrary",
-):
+) -> ReplayOrigin:
     return ReplayOrigin(provider, protocol, "https://example.org/v1", connection, model)
 
 
@@ -42,7 +42,7 @@ def _native() -> JsonObject:
     }
 
 
-def test_response_history_roundtrip_across_providers_and_restart():
+def test_response_history_roundtrip_across_providers_and_restart() -> None:
     native = _native()
     item = {
         **native,
@@ -58,13 +58,10 @@ def test_response_history_roundtrip_across_providers_and_restart():
     original = deepcopy(saved)
     foreign = prepare_history(saved, _origin("b"))
     assert foreign["input"] == saved["input"][1:]
-    restored = cast(
-        dict[str, Any],
-        prepare_history(
-            decode_object(json.dumps(saved)), _origin(model="completely-different")
-        ),
+    restored = prepare_history(
+        decode_object(json.dumps(saved)), _origin(model="completely-different")
     )
-    assert restored["input"][0] == native
+    assert object_array(restored["input"])[0] == native
     assert saved == original
     assert prepare_history(saved, _origin("b")) == foreign
 
@@ -72,7 +69,7 @@ def test_response_history_roundtrip_across_providers_and_restart():
 @pytest.mark.parametrize("protocol", ["responses", "messages", "chat"])
 def test_foreign_readable_reasoning_keeps_context_without_ciphertext(
     protocol: WireProtocol,
-):
+) -> None:
     native: JsonObject = {
         **_native(),
         "summary": [{"type": "summary_text", "text": "Search for the value."}],
@@ -137,7 +134,9 @@ def test_foreign_readable_reasoning_keeps_context_without_ciphertext(
         {"type": "redacted_thinking", "data": "hidden"},
     ],
 )
-def test_messages_native_blocks_are_exact_after_carrier_replay(block: JsonObject):
+def test_messages_native_blocks_are_exact_after_carrier_replay(
+    block: JsonObject,
+) -> None:
     origin = _origin(protocol="messages")
     carrier = encode_replay(ReplayRecord(origin, block))
     public = (
@@ -146,11 +145,11 @@ def test_messages_native_blocks_are_exact_after_carrier_replay(block: JsonObject
         else {"type": "redacted_thinking", "data": carrier}
     )
     saved = {"messages": [{"role": "assistant", "content": [public]}]}
-    result = cast(dict[str, Any], prepare_history(saved, origin))
-    assert result["messages"][0]["content"] == [block]
+    result = prepare_history(saved, origin)
+    assert object_array(result["messages"])[0]["content"] == [block]
 
 
-def test_native_replay_connection_is_scoped_but_model_name_is_not_a_rule():
+def test_native_replay_connection_is_scoped_but_model_name_is_not_a_rule() -> None:
     item = {
         **_native(),
         "encrypted_content": encode_replay(ReplayRecord(_origin(), _native())),
@@ -163,22 +162,24 @@ def test_native_replay_connection_is_scoped_but_model_name_is_not_a_rule():
     ]
 
 
-def test_codec_rejects_malformed_and_nonfinite_payloads():
+def test_codec_rejects_malformed_and_nonfinite_payloads() -> None:
     with pytest.raises(HistoryReplayError):
-        decode_replay("fcc:history:v1:broken")
+        _ = decode_replay("fcc:history:v1:broken")
     with pytest.raises(HistoryReplayError):
-        encode_replay(
+        _ = encode_replay(
             ReplayRecord(_origin(), {"type": "reasoning", "extension": float("nan")})
         )
 
 
-def test_legacy_naked_opaque_history_is_tried_unchanged():
+def test_legacy_naked_opaque_history_is_tried_unchanged() -> None:
     saved = {"input": [_native()]}
     assert prepare_history(saved, _origin("other")) == saved
 
 
 @pytest.mark.parametrize("native_text", ["Full reasoning.", "Short summary."])
-def test_legacy_chat_replay_materializes_all_readable_thinking_once(native_text: str):
+def test_legacy_chat_replay_materializes_all_readable_thinking_once(
+    native_text: str,
+) -> None:
     native: JsonObject = {
         "reasoning_content": native_text,
         "reasoning_details": [
@@ -212,7 +213,9 @@ def test_legacy_chat_replay_materializes_all_readable_thinking_once(native_text:
     "thinking",
     ["  Read first.\nThen edit.  ", "[Earlier reasoning]\nOriginal text.", ""],
 )
-def test_plain_reasoning_context_preserves_original_text_and_history(thinking: str):
+def test_plain_reasoning_context_preserves_original_text_and_history(
+    thinking: str,
+) -> None:
     body = {
         "messages": [
             {"role": "assistant", "content": "Answer.", "reasoning_content": thinking},
@@ -240,10 +243,10 @@ def _associated(
     *,
     group_id: str = "group-a",
     origin: ReplayOrigin | None = None,
-):
+) -> str:
     return encode_replay(
         AssociatedReplayRecord(
-            origin or _origin(protocol="chat"),
+            origin if origin is not None else _origin(protocol="chat"),
             {"reasoning_details": [{"type": "reasoning.encrypted", "data": data}]},
             group_id,
             part,
@@ -252,7 +255,7 @@ def _associated(
 
 
 @pytest.mark.parametrize("readable", [False, True])
-def test_late_replay_replaces_snapshot_at_original_position(readable: bool):
+def test_late_replay_replaces_snapshot_at_original_position(readable: bool) -> None:
     anchor = (
         {
             "type": "thinking",
@@ -289,7 +292,9 @@ def test_late_replay_replaces_snapshot_at_original_position(readable: bool):
 
 
 @pytest.mark.parametrize("part", ["anchor", "final"])
-def test_unpaired_replay_preserves_available_data(part: Literal["anchor", "final"]):
+def test_unpaired_replay_preserves_available_data(
+    part: Literal["anchor", "final"],
+) -> None:
     resolved = resolve_messages_replay(
         [{"type": "redacted_thinking", "data": _associated(part, "available")}]
     )
@@ -314,7 +319,7 @@ def test_unpaired_replay_preserves_available_data(part: Literal["anchor", "final
         "final_in_thinking",
     ],
 )
-def test_conflicting_replay_associations_are_rejected(case: str):
+def test_conflicting_replay_associations_are_rejected(case: str) -> None:
     anchor = {
         "type": "thinking",
         "thinking": "plan",
@@ -338,10 +343,10 @@ def test_conflicting_replay_associations_are_rejected(case: str):
     else:
         blocks[1] = {"type": "thinking", "thinking": "plan", "signature": final["data"]}
     with pytest.raises(HistoryReplayError):
-        resolve_messages_replay(blocks)
+        _ = resolve_messages_replay(blocks)
 
 
-def test_unrelated_native_and_older_replay_blocks_are_unchanged():
+def test_unrelated_native_and_older_replay_blocks_are_unchanged() -> None:
     blocks = [
         {"type": "thinking", "thinking": "native", "signature": "upstream-signature"},
         {

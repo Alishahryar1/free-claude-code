@@ -38,7 +38,7 @@ def _openai_status_error(
     return error_type(
         message,
         response=response,
-        body=body or {"error": {"message": message}},
+        body=body if body is not None else {"error": {"message": message}},
     )
 
 
@@ -60,7 +60,9 @@ def _http_status_error(
     response = httpx.Response(
         status_code,
         request=request,
-        json=body or {"error": {"message": message, "api_key": "SECRET"}},
+        json=body
+        if body is not None
+        else {"error": {"message": message, "api_key": "SECRET"}},
     )
     return httpx.HTTPStatusError(message, request=request, response=response)
 
@@ -690,7 +692,7 @@ def test_raw_provider_failure_maps_to_canonical_failure(
     assert failure.kind is case.kind
     assert failure.status_code == case.status_code
     assert failure.retryable is case.retryable
-    assert failure.message.strip()
+    assert failure.message.strip() != ""
     assert "Request ID: req_classification" in failure.message
     assert "SECRET" not in failure.message
     if case.message is not None:
@@ -742,7 +744,7 @@ def test_auth_failure_preserves_model_error_body_instead_of_masking_it() -> None
 
     assert failure.kind is FailureKind.AUTHENTICATION
     assert failure.status_code == 401
-    assert "Category: ModelError" in failure.message
+    assert "Category: authentication" in failure.message
     assert "Provider authentication failed. Check API key." in failure.message
     assert "Model qwen3.7-max is not supported for format oa-compat" in failure.message
     assert "Request ID: req_model" in failure.message
@@ -887,7 +889,9 @@ def test_shared_recovery_exhaustion_preserves_last_provider_failure() -> None:
 
 
 @pytest.mark.parametrize("deadline", [None, 1234.0])
-def test_recovery_rewrap_preserves_selected_cause_and_deadline(deadline: float | None):
+def test_recovery_rewrap_preserves_selected_cause_and_deadline(
+    deadline: float | None,
+) -> None:
     cause = RuntimeError("selected upstream error")
     first = ProviderRecoveryExhausted(cause, retry_not_before=deadline)
     copied = ProviderRecoveryExhausted(first)

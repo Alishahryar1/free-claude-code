@@ -1,7 +1,6 @@
 """Readable reasoning uses the same bounded replay comparison as answer text."""
 
 from copy import deepcopy
-from typing import Any
 
 import pytest
 
@@ -25,8 +24,10 @@ from tests.wire_payload import (
 
 @pytest.mark.parametrize("wire", ["messages", "gemini", "responses"])
 @pytest.mark.parametrize("parts", [["Plan", " then act"], ["Pl", "an then act"]])
-def test_thinking_overlap_retains_only_new_characters(wire: str, parts: list[str]):
-    source: list[dict[str, Any]]
+def test_thinking_overlap_retains_only_new_characters(
+    wire: str, parts: list[str]
+) -> None:
+    source: list[JsonObject]
     overlap = ContinuationOverlap("Plan", channel="thinking")
     if wire == "messages":
         source = [
@@ -115,7 +116,7 @@ def test_thinking_overlap_retains_only_new_characters(wire: str, parts: list[str
     assert source == before
 
 
-def test_thinking_overlap_preserves_independent_equal_parts():
+def test_thinking_overlap_preserves_independent_equal_parts() -> None:
     overlap = ContinuationOverlap("Plan", channel="thinking")
     full = {
         "type": "response.reasoning_text.delta",
@@ -136,7 +137,7 @@ def test_thinking_overlap_preserves_independent_equal_parts():
     assert result[0]["delta"] == "Plan more"
 
 
-def test_summary_replay_can_be_followed_by_independent_full_text_in_same_item():
+def test_summary_replay_can_be_followed_by_independent_full_text_in_same_item() -> None:
     overlap = ContinuationOverlap("Plan", channel="thinking")
     assert (
         overlap.feed(
@@ -180,7 +181,9 @@ def test_summary_replay_can_be_followed_by_independent_full_text_in_same_item():
     assert object_payload(output)["summary"] == [{"type": "summary_text", "text": ""}]
 
 
-def reasoning_part(field: str, index: int, text: str, *, done: bool = False):
+def reasoning_part(
+    field: str, index: int, text: str, *, done: bool = False
+) -> JsonObject:
     return {
         "type": f"response.reasoning{'_summary' if field == 'summary' else ''}_text.{'done' if done else 'delta'}",
         "item_id": "rs",
@@ -195,14 +198,14 @@ def reasoning_part(field: str, index: int, text: str, *, done: bool = False):
 @pytest.mark.parametrize("terminal", ["response.completed", "response.incomplete"])
 def test_replayed_thinking_accepts_later_parts_in_either_array(
     summary_first: bool, new_summary_first: bool, terminal: str
-):
+) -> None:
     overlap = ContinuationOverlap("PlanAct", channel="thinking")
     prefix = [("content", "Plan"), ("summary", "Act")]
     if summary_first:
         prefix.reverse()
     for field, text in prefix:
-        overlap.feed(reasoning_part(field, 0, text))
-        overlap.feed(reasoning_part(field, 0, text, done=True))
+        _ = overlap.feed(reasoning_part(field, 0, text))
+        _ = overlap.feed(reasoning_part(field, 0, text, done=True))
     suffix = [("content", "Details"), ("summary", "Notes")]
     if new_summary_first:
         suffix.reverse()
@@ -239,11 +242,13 @@ def test_replayed_thinking_accepts_later_parts_in_either_array(
 
 @pytest.mark.parametrize("field", ["content", "summary"])
 @pytest.mark.parametrize("change", ["changed", "missing", "inserted", "earlier-item"])
-def test_interleaved_thinking_still_rejects_rewritten_prefix(field: str, change: str):
+def test_interleaved_thinking_still_rejects_rewritten_prefix(
+    field: str, change: str
+) -> None:
     overlap = ContinuationOverlap("PlanAct", channel="thinking")
     for source, text in [("content", "Plan"), ("summary", "Act")]:
-        overlap.feed(reasoning_part(source, 0, text))
-        overlap.feed(reasoning_part(source, 0, text, done=True))
+        _ = overlap.feed(reasoning_part(source, 0, text))
+        _ = overlap.feed(reasoning_part(source, 0, text, done=True))
     item: JsonObject = {
         "type": "reasoning",
         "id": "rs",
@@ -261,19 +266,19 @@ def test_interleaved_thinking_still_rejects_rewritten_prefix(field: str, change:
     else:
         output.insert(0, {**deepcopy(item), "id": "earlier"})
     with pytest.raises(ExecutionFailure, match="already observed output prefix"):
-        overlap.feed({"type": "response.completed", "response": {"output": output}})
+        _ = overlap.feed({"type": "response.completed", "response": {"output": output}})
 
 
 @pytest.mark.parametrize("field", ["content", "summary"])
 @pytest.mark.parametrize("snapshot", [False, True])
 def test_new_thinking_part_cannot_precede_a_later_matched_item(
     field: str, snapshot: bool
-):
+) -> None:
     overlap = ContinuationOverlap("PlanAct", channel="thinking")
     for index, text in enumerate(("Plan", "Act")):
         identity = {"item_id": f"rs_{index}", "output_index": index}
-        overlap.feed({**reasoning_part("content", 0, text), **identity})
-        overlap.feed({**reasoning_part("content", 0, text, done=True), **identity})
+        _ = overlap.feed({**reasoning_part("content", 0, text), **identity})
+        _ = overlap.feed({**reasoning_part("content", 0, text, done=True), **identity})
     extra = {
         "type": "summary_text" if field == "summary" else "reasoning_text",
         "text": "Earlier",
@@ -303,11 +308,13 @@ def test_new_thinking_part_cannot_precede_a_later_matched_item(
         "item_id": "rs_0",
     }
     with pytest.raises(ExecutionFailure, match="already observed output prefix"):
-        overlap.feed(terminal if snapshot else delta)
+        _ = overlap.feed(terminal if snapshot else delta)
 
 
 @pytest.mark.parametrize("summary", [False, True])
-def test_completed_scalar_alias_can_be_repeated_as_its_native_summary(summary: bool):
+def test_completed_scalar_alias_can_be_repeated_as_its_native_summary(
+    summary: bool,
+) -> None:
     delivered = DeliveredResponse("responses")
     carrier = encode_replay(
         AssociatedReplayRecord(

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from itertools import pairwise
 from typing import override
 
@@ -11,15 +12,15 @@ import pytest
 from openai import AsyncOpenAI
 
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_delivery import current_stream_delivery
-from free_claude_code.core.stream_output import completed_output
+from free_claude_code.core.stream_output import StreamOutput, completed_output
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
 from tests.api.test_stream_delivery import drained
-from tests.api.test_tool_call_buffer import _response
-from tests.providers.test_history_transports import _harness
+from tests.api.tool_streams import stream_response
+from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -39,29 +40,31 @@ async def test_continuation_timeout_retains_delivered_output(
     protocol: str,
     wire: WireProtocol,
     metadata_first: bool,
-):
+) -> None:
     module = httpx if protocol == "messages" else httpx2
     closed = []
 
     class TimedOutStream(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             if metadata_first:
                 start = text_events(protocol, "")[0]
                 yield ("data: " + json.dumps(start) + "\n\n").encode()
             raise module.ReadTimeout("Continuation read timed out")
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             closed.append(True)
 
-    def reply(bodies: list[JsonObject]):
+    def reply(
+        bodies: list[JsonObject],
+    ) -> tuple[int, TimedOutStream | list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events(protocol, "Hello ", complete=False)
         return 200, TimedOutStream()
 
     with monkeypatch.context():
-        async with _harness(
+        async with history_harness(
             protocol,
             reply,
             max_attempts=3,
@@ -105,7 +108,7 @@ async def test_continuation_timeout_retains_delivered_output(
         "".join(
             string_payload(object_payload(part).get("text", ""))
             for item in array_payload(object_payload(failure)["output"])
-            for part in object_array(object_payload(item).get("content") or [])
+            for part in object_array(object_payload(item).get("content", []))
         )
         == "Hello "
     )
@@ -135,14 +138,14 @@ async def test_continuation_timeout_retains_delivered_output(
 @pytest.mark.parametrize("handoff", [False, True])
 async def test_pending_recovery_failure_does_not_require_successful_closures(
     handoff: bool,
-):
+) -> None:
     prefix = (
         tool_events("responses", '{"path":"x"}')[:-1]
         if handoff
         else text_events("responses", "Hello ", complete=False)
     )
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         for payload in prefix:
             yield completed_output(
                 (f"event: {payload['type']}\ndata: {json.dumps(payload)}\n\n",)
@@ -176,11 +179,11 @@ async def test_pending_recovery_failure_does_not_require_successful_closures(
 
 
 @pytest.mark.asyncio
-async def test_cancellation_during_pending_continuation_emits_no_failure():
+async def test_cancellation_during_pending_continuation_emits_no_failure() -> None:
     closed = []
     events = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         try:
             for payload in text_events("responses", "Hello ", complete=False):
                 yield completed_output(
@@ -193,7 +196,7 @@ async def test_cancellation_during_pending_continuation_emits_no_failure():
         finally:
             closed.append(True)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     try:
         with pytest.raises(asyncio.CancelledError):
             async for chunk in response.body_iterator:

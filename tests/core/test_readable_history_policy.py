@@ -1,7 +1,6 @@
 """Readable history remains reasoning until the destination accepts a scope."""
 
 from copy import deepcopy
-from typing import Any, cast
 
 import pytest
 
@@ -17,13 +16,13 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from tests.wire_payload import object_array
 
 
-def origin(protocol: HistoryProtocol = "chat"):
+def origin(protocol: HistoryProtocol = "chat") -> ReplayOrigin:
     return ReplayOrigin(
         "provider", protocol, "https://provider.test/v1", "key", "model"
     )
 
 
-def history():
+def history() -> dict[str, list[dict[str, str]]]:
     return {
         "messages": [
             {"role": "user", "content": "First"},
@@ -40,7 +39,7 @@ def history():
     }
 
 
-def test_default_all_retains_old_reasoning_and_adds_empty_assistant_fields():
+def test_default_all_retains_old_reasoning_and_adds_empty_assistant_fields() -> None:
     body = history()
     original = deepcopy(body)
     result: JsonObject = prepare_history(body, origin())
@@ -58,7 +57,7 @@ def test_default_all_retains_old_reasoning_and_adds_empty_assistant_fields():
 
 
 @pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
-def test_empty_placeholder_uses_destination_native_field(field: str):
+def test_empty_placeholder_uses_destination_native_field(field: str) -> None:
     result = prepare_history(
         {"messages": [{"role": "assistant", "content": "Answer"}]},
         origin(),
@@ -72,7 +71,7 @@ def test_empty_placeholder_uses_destination_native_field(field: str):
 @pytest.mark.parametrize("mode", list(HistoryMode))
 def test_discarded_protected_history_does_not_remove_included_empty_slot(
     field: str, explicit_empty: bool, mode: HistoryMode
-):
+) -> None:
     carrier = encode_replay(
         ReplayRecord(
             origin("responses"),
@@ -109,7 +108,7 @@ def test_discarded_protected_history_does_not_remove_included_empty_slot(
 @pytest.mark.parametrize("mode", list(HistoryMode))
 def test_retained_native_details_preserve_explicit_empty_without_inventing_it(
     explicit_empty: bool, mode: HistoryMode
-):
+) -> None:
     details = [{"type": "reasoning.encrypted", "data": "opaque"}]
     source = {
         "messages": [
@@ -138,7 +137,7 @@ def test_retained_native_details_preserve_explicit_empty_without_inventing_it(
     assert source == original
 
 
-def test_user_and_tool_result_messages_never_get_placeholders():
+def test_user_and_tool_result_messages_never_get_placeholders() -> None:
     body = {
         "messages": [
             {"role": "user", "content": "Question"},
@@ -156,7 +155,9 @@ def test_user_and_tool_result_messages_never_get_placeholders():
         ("none", [None, None, None, None]),
     ],
 )
-def test_three_scope_definitions_preserve_source(mode: str, expected: JsonValue):
+def test_three_scope_definitions_preserve_source(
+    mode: str, expected: JsonValue
+) -> None:
     from free_claude_code.core.history_replay import HistoryMode
 
     body = history()
@@ -171,7 +172,9 @@ def test_three_scope_definitions_preserve_source(mode: str, expected: JsonValue)
 
 
 @pytest.mark.parametrize("mixed", [False, True])
-def test_messages_tool_result_envelopes_only_start_user_turn_when_mixed(mixed: bool):
+def test_messages_tool_result_envelopes_only_start_user_turn_when_mixed(
+    mixed: bool,
+) -> None:
     from free_claude_code.core.history_replay import HistoryMode
 
     content = [
@@ -206,7 +209,7 @@ def test_messages_tool_result_envelopes_only_start_user_turn_when_mixed(mixed: b
     assert "https://example.test/image" in str(current)
 
 
-def test_current_without_user_includes_existing_assistant():
+def test_current_without_user_includes_existing_assistant() -> None:
     from free_claude_code.core.history_replay import HistoryMode
 
     body = {"messages": [{"role": "assistant", "content": "Answer"}]}
@@ -216,7 +219,7 @@ def test_current_without_user_includes_existing_assistant():
 
 
 @pytest.mark.parametrize("mode", ["all", "current", "none"])
-def test_native_records_stay_exact_in_all_modes(mode: str):
+def test_native_records_stay_exact_in_all_modes(mode: str) -> None:
     from free_claude_code.core.history_replay import HistoryMode
 
     native = {
@@ -237,15 +240,13 @@ def test_native_records_stay_exact_in_all_modes(mode: str):
             {"role": "user", "content": "Next"},
         ]
     }
-    projected = cast(
-        dict[str, Any],
-        prepare_history(source, origin("messages"), scope=HistoryMode(mode)),
-    )
-    assert projected["messages"][0]["content"][0] == native
+    projected = prepare_history(source, origin("messages"), scope=HistoryMode(mode))
+    message = object_array(projected["messages"])[0]
+    assert object_array(message["content"])[0] == native
     assert ("Editable" in str(projected)) == (mode == "all")
 
 
-def test_unsigned_response_summary_is_messages_thinking_without_prose():
+def test_unsigned_response_summary_is_messages_thinking_without_prose() -> None:
     from free_claude_code.core.history_replay import responses_reasoning_blocks
 
     assert responses_reasoning_blocks(
@@ -256,7 +257,7 @@ def test_unsigned_response_summary_is_messages_thinking_without_prose():
     ) == [{"type": "thinking", "thinking": "Summary"}]
 
 
-def test_native_messages_readable_foreign_carrier_reaches_shared_projection():
+def test_native_messages_readable_foreign_carrier_reaches_shared_projection() -> None:
     from free_claude_code.core.anthropic.passthrough import restore_native_history
     from free_claude_code.core.history_replay import (
         HistoryMode,
@@ -267,7 +268,7 @@ def test_native_messages_readable_foreign_carrier_reaches_shared_projection():
     carrier = encode_replay(
         ReplayRecord(origin("chat"), {"reasoning_content": "Portable thought"})
     )
-    body: dict[str, Any] = {
+    body: JsonObject = {
         "messages": [
             {
                 "role": "assistant",

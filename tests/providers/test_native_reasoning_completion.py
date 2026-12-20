@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from typing import override
 
@@ -12,10 +12,9 @@ import pytest
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
-from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.history_replay import ReplayOrigin, decode_replay
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses.chat_request import (
     build_responses_chat_request,
 )
@@ -28,22 +27,16 @@ from free_claude_code.core.openai_responses.provider_stream import (
 )
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.providers.google_openai import GoogleOpenAIProvider
 from free_claude_code.providers.openai_chat.provider import OpenAIChatProvider
-from free_claude_code.providers.openai_chat.reasoning_details import (
-    StructuredReasoningStream,
-)
-from free_claude_code.providers.openai_chat.stream_output import (
-    AnthropicChatStreamOutput,
-)
-from free_claude_code.providers.vertex.client import _PROFILE as GOOGLE_PROFILE
 from tests.api.test_hidden_stream_retries import delivered
-from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_history_transports import (
-    _events_for,
-    _harness,
-    _native,
-    _saved_reply,
+from tests.provider_calls import provider_call
+from tests.providers.chat_support import reasoning_chunks
+from tests.providers.gemini_support import google_compat_provider
+from tests.providers.history_support import (
+    events_for,
+    history_harness,
+    native_reasoning,
+    saved_reply,
 )
 from tests.wire_payload import (
     array_payload,
@@ -53,32 +46,19 @@ from tests.wire_payload import (
 )
 
 
-def _chunks(deltas: Sequence[tuple[Mapping[str, JsonValue], str | None]]):
-    return [
-        {
-            "id": "chat_native_reasoning",
-            "object": "chat.completion.chunk",
-            "created": 0,
-            "model": "actual-returned",
-            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
-        }
-        for delta, finish in deltas
-    ]
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 @pytest.mark.parametrize("thinking", ["", "Plan."])
 async def test_plain_reasoning_emits_no_artificial_replay_state(
     wire: str, thinking: str
-):
-    upstream = _chunks(
+) -> None:
+    upstream = reasoning_chunks(
         [
             ({"reasoning_content": thinking}, None),
             ({"content": "Answer."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, _, _):
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, _, _):
         stream = "".join(
             [
                 frame
@@ -93,7 +73,7 @@ async def test_plain_reasoning_emits_no_artificial_replay_state(
             event.data for event in events if event.event == "content_block_start"
         ]
         assert [object_payload(event["content_block"])["type"] for event in starts] == (
-            ["thinking"] if thinking else []
+            ["thinking"] if thinking != "" else []
         ) + ["text"]
         stops = [
             event.data["index"]
@@ -108,18 +88,18 @@ async def test_plain_reasoning_emits_no_artificial_replay_state(
     else:
         output = object_payload(events[-1].data["response"])["output"]
         assert [object_payload(item)["type"] for item in array_payload(output)] == (
-            ["reasoning"] if thinking else []
+            ["reasoning"] if thinking != "" else []
         ) + ["message"]
         assert all(
-            not object_payload(item).get("encrypted_content")
+            not bool(object_payload(item).get("encrypted_content"))
             for item in array_payload(output)
         )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-async def test_late_opaque_metadata_finishes_before_answer(wire: str):
-    upstream = _chunks(
+async def test_late_opaque_metadata_finishes_before_answer(wire: str) -> None:
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -141,7 +121,7 @@ async def test_late_opaque_metadata_finishes_before_answer(wire: str):
             ),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, _, _):
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, _, _):
         stream = "".join(
             [
                 frame
@@ -189,13 +169,13 @@ async def test_late_opaque_metadata_finishes_before_answer(wire: str):
 @pytest.mark.parametrize("protocol", ["messages", "responses"])
 async def test_native_reasoning_is_forwarded_without_replacement(
     protocol: WireProtocol,
-):
-    async with _harness(protocol) as (send, _, _):
-        saved = await _saved_reply(
+) -> None:
+    async with history_harness(protocol) as (send, _, _):
+        saved = await saved_reply(
             send(protocol, [{"role": "user", "content": "hello"}]), protocol
         )
     item = array_payload(saved[0]["content"])[0] if protocol == "messages" else saved[0]
-    assert item == _native(protocol)
+    assert item == native_reasoning(protocol)
 
 
 @pytest.mark.asyncio
@@ -203,8 +183,8 @@ async def test_native_reasoning_is_forwarded_without_replacement(
 @pytest.mark.parametrize("signature_first", [False, True])
 async def test_google_message_signature_round_trips_in_its_native_field(
     wire: WireProtocol, signature_first: bool
-):
-    upstream = _chunks(
+) -> None:
+    upstream = reasoning_chunks(
         [
             ({"content": "Pong"}, None),
             (
@@ -218,27 +198,18 @@ async def test_google_message_signature_round_trips_in_its_native_field(
         ]
     )
     if signature_first:
-        signature = upstream[1]["choices"][0]
+        signature = object_array(upstream[1]["choices"])[0]
         signature["finish_reason"] = None
-        upstream[0]["choices"][0]["finish_reason"] = "stop"
+        object_array(upstream[0]["choices"])[0]["finish_reason"] = "stop"
         upstream.reverse()
 
-    def factory():
-        return GoogleOpenAIProvider(
-            make_provider_config(
-                api_key="test-key", base_url="https://provider.invalid/v1"
-            ),
-            profile=GOOGLE_PROFILE,
-            admission=immediate_admission(),
-        )
-
-    async with _harness(
-        "chat", lambda _: (200, upstream), chat_provider_factory=factory
+    async with history_harness(
+        "chat", lambda _: (200, upstream), chat_provider_factory=google_compat_provider
     ) as (send, bodies, _):
-        saved = await _saved_reply(
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     assistant = [
@@ -262,7 +233,7 @@ async def test_google_message_signature_round_trips_in_its_native_field(
 @pytest.mark.parametrize("provider_kind", ["google", "structured"])
 async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
     wire: WireProtocol, provider_kind: str
-):
+) -> None:
     delta = (
         {"extra_content": {"google": {"thought_signature": "abandoned-signature"}}}
         if provider_kind == "google"
@@ -276,28 +247,21 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
             ]
         }
     )
-    first = _chunks([(delta, None)])
+    first = reasoning_chunks([(delta, None)])
 
     class Cutoff(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             yield ("data: " + json.dumps(first[0]) + "\n\n").encode()
             await asyncio.sleep(0.9)
 
-    def factory():
-        return GoogleOpenAIProvider(
-            make_provider_config(
-                api_key="test-key", base_url="https://provider.invalid/v1"
-            ),
-            profile=GOOGLE_PROFILE,
-            admission=immediate_admission(max_attempts=2),
-        )
-
-    second = _chunks([({"content": "Recovered answer."}, "stop")])
-    async with _harness(
+    second = reasoning_chunks([({"content": "Recovered answer."}, "stop")])
+    async with history_harness(
         "chat",
         lambda bodies: (200, Cutoff() if len(bodies) == 1 else second),
-        chat_provider_factory=factory if provider_kind == "google" else None,
+        chat_provider_factory=(lambda: google_compat_provider(max_attempts=2))
+        if provider_kind == "google"
+        else None,
         max_attempts=2,
     ) as (_, bodies, provider):
         assert isinstance(provider, OpenAIChatProvider)
@@ -306,12 +270,12 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
                 MessagesRequest(
                     model="requested", messages=[{"role": "user", "content": "hello"}]
                 ),
-                reasoning=ReasoningPolicy.off(),
+                provider_call("requested", reasoning=ReasoningPolicy.off()),
             )
         else:
             stream = provider.stream_responses(
                 OpenAIResponsesRequest(model="requested", input="hello"),
-                reasoning=ReasoningPolicy.off(),
+                provider_call("requested", reasoning=ReasoningPolicy.off()),
             )
         raw = await delivered(stream, wire)
     assert len(bodies) == 2
@@ -320,43 +284,65 @@ async def test_interrupted_opaque_only_state_keeps_hidden_retry_eligible(
     assert "response.failed" not in raw
 
 
-def test_failure_does_not_publish_unfinished_opaque_state():
-    output = AnthropicChatStreamOutput(
-        message_id="msg_test", model="public", input_tokens=1
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire", ["messages", "responses"])
+@pytest.mark.parametrize("provider_kind", ["google", "structured"])
+async def test_public_failure_after_partial_answer_withholds_unfinished_cipher(
+    wire: WireProtocol, provider_kind: str
+) -> None:
+    opaque: JsonObject = (
+        {"extra_content": {"google": {"thought_signature": "partial-cipher"}}}
+        if provider_kind == "google"
+        else {
+            "reasoning_details": [
+                {"type": "reasoning.encrypted", "data": "partial-cipher", "index": 0}
+            ]
+        }
     )
-    reasoning = StructuredReasoningStream()
-    output.reasoning_replay = reasoning
-    frames = output.start_events()
-    frames += list(
-        reasoning.events(
-            {
-                "reasoning_details": [
-                    {
-                        "type": "reasoning.encrypted",
-                        "data": "partial-cipher",
-                        "index": 0,
-                    }
-                ]
-            },
-            output,
-            native_reasoning="Plan.",
-        )
+    upstream = reasoning_chunks(
+        [
+            ({"reasoning_content": "Plan.", **opaque}, None),
+            ({"content": "Partial answer."}, None),
+        ]
     )
-    frames += output.ensure_text_block()
-    frames.append(output.emit_text_delta("Partial answer."))
-    output.defer_opaque_reasoning("pending-message-signature")
-    frames += output.finish_failure(
-        ExecutionFailure(FailureKind.UPSTREAM, 502, "Disconnected", True)
+
+    async with history_harness(
+        "chat",
+        lambda _: (200, upstream),
+        chat_provider_factory=(lambda: google_compat_provider(max_attempts=1))
+        if provider_kind == "google"
+        else None,
+        max_attempts=1,
+    ) as (send, bodies, _):
+        raw = await delivered(send(wire, [{"role": "user", "content": "hi"}]), wire)
+    events = parse_sse_text(raw)
+    names = [event.event for event in events]
+    failure = "error" if wire == "messages" else "response.failed"
+    text_deltas = [
+        event.data["delta"]
+        for event in events
+        if event.event == "response.output_text.delta"
+    ] + [
+        delta.get("text")
+        for event in events
+        if event.event == "content_block_delta"
+        and (delta := object_payload(event.data["delta"])).get("type") == "text_delta"
+    ]
+    assert len(bodies) == 1
+    # FCC replay records are base64, so check their prefix as well as the raw cipher.
+    assert "partial-cipher" not in raw
+    assert "fcc:history" not in raw
+    assert names[-1] == failure
+    assert names.count(failure) == 1
+    assert {"message_stop", "response.completed", "response.incomplete"}.isdisjoint(
+        names
     )
-    stream = "".join(frames)
-    assert "partial-cipher" not in stream
-    assert "pending-message-signature" not in stream
-    assert "message_stop" not in stream
+    assert text_deltas == ["Partial answer."]
 
 
 @pytest.mark.asyncio
-async def test_responses_late_cipher_preserves_thinking_and_final_answer():
-    original = _events_for("responses")
+async def test_responses_late_cipher_preserves_thinking_and_final_answer() -> None:
+    original = events_for("responses")
     message = {
         "id": "msg_answer",
         "type": "message",
@@ -391,7 +377,7 @@ async def test_responses_late_cipher_preserves_thinking_and_final_answer():
         {**original[3], "sequence_number": 6},
         {**terminal, "sequence_number": 7},
     ]
-    async with _harness("responses", lambda _: (200, upstream)) as (send, _, _):
+    async with history_harness("responses", lambda _: (200, upstream)) as (send, _, _):
         stream = "".join(
             [
                 frame
@@ -421,8 +407,8 @@ async def test_responses_late_cipher_preserves_thinking_and_final_answer():
 
 
 @pytest.mark.asyncio
-async def test_responses_retains_distinct_summary_and_full_reasoning():
-    upstream = _chunks(
+async def test_responses_retains_distinct_summary_and_full_reasoning() -> None:
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -440,8 +426,8 @@ async def test_responses_retains_distinct_summary_and_full_reasoning():
             ({"content": "Answer."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, _, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, _, _):
+        saved = await saved_reply(
             send("responses", [{"role": "user", "content": "hello"}]), "responses"
         )
     reasoning = saved[0]
@@ -453,8 +439,10 @@ async def test_responses_retains_distinct_summary_and_full_reasoning():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-async def test_hiding_readable_thinking_preserves_opaque_replay_state(wire: str):
-    upstream = _chunks(
+async def test_hiding_readable_thinking_preserves_opaque_replay_state(
+    wire: str,
+) -> None:
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -472,27 +460,29 @@ async def test_hiding_readable_thinking_preserves_opaque_replay_state(wire: str)
             ({"content": "Answer."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (_, _, provider):
+    async with history_harness("chat", lambda _: (200, upstream)) as (_, _, provider):
         if wire == "messages":
             stream = provider.stream_messages(
                 MessagesRequest(
                     model="requested", messages=[{"role": "user", "content": "hello"}]
                 ),
-                input_tokens=0,
-                reasoning=ReasoningPolicy.off(),
+                provider_call(
+                    "requested", reasoning=ReasoningPolicy.off(), input_tokens=0
+                ),
             )
         else:
             stream = provider.stream_responses(
                 OpenAIResponsesRequest(model="requested", input="hello"),
-                input_tokens=0,
-                reasoning=ReasoningPolicy.off(),
+                provider_call(
+                    "requested", reasoning=ReasoningPolicy.off(), input_tokens=0
+                ),
             )
         output = "".join([frame async for chunk in stream for frame in chunk.frames])
     assert "Hidden thought." not in output
     assert "opaque-kept" in output
 
 
-def test_converted_top_level_thought_has_valid_responses_identity():
+def test_converted_top_level_thought_has_valid_responses_identity() -> None:
     body = build_responses_provider_request(
         MessagesRequest(
             model="native",
@@ -506,11 +496,11 @@ def test_converted_top_level_thought_has_valid_responses_identity():
         ),
         reasoning=ReasoningPolicy.on(),
     )
-    items: list[JsonObject] = body["input"]
+    items = object_array(body["input"])
     assert string_payload(items[0]["id"]).startswith("rs_")
 
 
-def test_responses_summary_maps_to_structured_chat_summary():
+def test_responses_summary_maps_to_structured_chat_summary() -> None:
     request = OpenAIResponsesRequest(
         model="native",
         input=[
@@ -528,9 +518,7 @@ def test_responses_summary_maps_to_structured_chat_summary():
         reasoning_replay=ReasoningReplayMode.REASONING_CONTENT,
         structured_reasoning_details=True,
     ).body
-    messages = body["messages"]
-    assert isinstance(messages, list)
-    assistant = messages[0]
+    assistant = object_array(body["messages"])[0]
     assert assistant["content"] == "Answer."
     assert assistant["reasoning_details"] == [
         {"type": "reasoning.text", "text": "Full thought.", "signature": "cipher"},
@@ -539,7 +527,7 @@ def test_responses_summary_maps_to_structured_chat_summary():
     assert json.dumps(body).count("Full thought.") == 1
 
 
-def test_existing_responses_tool_delta_does_not_close_final_text():
+def test_existing_responses_tool_delta_does_not_close_final_text() -> None:
     stream = ResponsesProviderStream(
         origin=ReplayOrigin("test", "responses", "", "", "m"),
         message_id="msg_test",
@@ -584,8 +572,8 @@ def test_existing_responses_tool_delta_does_not_close_final_text():
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_unrecognized_detail_data_is_not_a_reasoning_signature(
     wire: WireProtocol,
-):
-    upstream = _chunks(
+) -> None:
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -598,8 +586,8 @@ async def test_unrecognized_detail_data_is_not_a_reasoning_signature(
             )
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, _, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, _, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
     assert "ordinary-extra-data" not in str(saved)
@@ -613,8 +601,8 @@ async def test_unrecognized_detail_data_is_not_a_reasoning_signature(
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_fragmented_summary_and_distinct_full_thought_replay_once(
     wire: WireProtocol,
-):
-    upstream = _chunks(
+) -> None:
+    upstream = reasoning_chunks(
         [
             (
                 {
@@ -636,11 +624,11 @@ async def test_fragmented_summary_and_distinct_full_thought_replay_once(
             ({"content": "Answer."}, "stop"),
         ]
     )
-    async with _harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
-        saved = await _saved_reply(
+    async with history_harness("chat", lambda _: (200, upstream)) as (send, bodies, _):
+        saved = await saved_reply(
             send(wire, [{"role": "user", "content": "hello"}]), wire
         )
-        await _saved_reply(
+        await saved_reply(
             send(wire, [*saved, {"role": "user", "content": "next"}]), wire
         )
     assert json.dumps(saved).count("Short summary.") == 1
@@ -650,8 +638,8 @@ async def test_fragmented_summary_and_distinct_full_thought_replay_once(
 
 
 @pytest.mark.asyncio
-async def test_hidden_readable_only_cutoff_retries_without_delivered_content():
-    first = _chunks(
+async def test_hidden_readable_only_cutoff_retries_without_delivered_content() -> None:
+    first = reasoning_chunks(
         [
             (
                 {
@@ -670,19 +658,19 @@ async def test_hidden_readable_only_cutoff_retries_without_delivered_content():
 
     class Cutoff(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             yield ("data: " + json.dumps(first[0]) + "\n\n").encode()
             await asyncio.sleep(0.9)
 
-    second = _chunks([({"content": "Recovered answer."}, "stop")])
-    async with _harness(
+    second = reasoning_chunks([({"content": "Recovered answer."}, "stop")])
+    async with history_harness(
         "chat",
         lambda bodies: (200, Cutoff() if len(bodies) == 1 else second),
         max_attempts=2,
     ) as (_, bodies, provider):
         stream = provider.stream_responses(
             OpenAIResponsesRequest(model="requested", input="hello"),
-            reasoning=ReasoningPolicy.off(),
+            provider_call("requested", reasoning=ReasoningPolicy.off()),
         )
         raw = await delivered(stream, "responses")
     assert len(bodies) == 2
@@ -696,8 +684,8 @@ async def test_hidden_readable_only_cutoff_retries_without_delivered_content():
 @pytest.mark.parametrize("answer_before_done", [False, True])
 async def test_completed_full_reasoning_survives_streamed_summary(
     answer_before_done: bool,
-):
-    upstream = deepcopy(_events_for("responses"))
+) -> None:
+    upstream = deepcopy(events_for("responses"))
     object_payload(upstream[3]["item"])["content"] = [
         {"type": "reasoning_text", "text": "Distinct full thought."}
     ]
@@ -729,19 +717,23 @@ async def test_completed_full_reasoning_survives_streamed_summary(
         )
         for sequence, event in enumerate(upstream):
             event["sequence_number"] = sequence
-    async with _harness("responses", lambda _: (200, upstream)) as (send, bodies, _):
+    async with history_harness("responses", lambda _: (200, upstream)) as (
+        send,
+        bodies,
+        _,
+    ):
         frames = [
             frame
             async for frame in send("messages", [{"role": "user", "content": "hello"}])
             for frame in frame.frames
         ]
 
-        async def saved_frames():
+        async def saved_frames() -> AsyncIterator[StreamOutput]:
             for frame in frames:
                 yield StreamOutput((frame,))
 
-        saved = await _saved_reply(saved_frames(), "messages")
-        await _saved_reply(
+        saved = await saved_reply(saved_frames(), "messages")
+        await saved_reply(
             send("messages", [*saved, {"role": "user", "content": "next"}]), "messages"
         )
     assert json.dumps(saved).count("Find 17.") == 1
@@ -764,7 +756,9 @@ async def test_completed_full_reasoning_survives_streamed_summary(
 
 
 @pytest.mark.parametrize("summary", [False, True])
-def test_responses_seeded_reasoning_and_fragments_are_completed_once(summary: bool):
+def test_responses_seeded_reasoning_and_fragments_are_completed_once(
+    summary: bool,
+) -> None:
     stream = ResponsesProviderStream(
         origin=ReplayOrigin("test", "responses", "", "", "m"),
         message_id="msg_test",

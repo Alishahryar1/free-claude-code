@@ -1,7 +1,7 @@
 """Anthropic settings share the standard masked configuration boundary."""
 
 from free_claude_code.config.admin.manifest import FIELD_BY_KEY
-from free_claude_code.config.loader import ManagedConfigStore
+from free_claude_code.config.loader import ManagedConfigStore, settings_from_env
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.harnesses.claude import build_claude_proxy_env
 from free_claude_code.providers.runtime.config import (
@@ -10,7 +10,7 @@ from free_claude_code.providers.runtime.config import (
 )
 
 
-def test_save_remove_workspace_optional_and_local_token_independent():
+def test_save_remove_workspace_optional_and_local_token_independent() -> None:
     store = ManagedConfigStore()
     store.initialize({})
     values = dict(store.read({}).managed) | {
@@ -27,16 +27,16 @@ def test_save_remove_workspace_optional_and_local_token_independent():
     assert config.proxy == "http://localhost:8888"
     assert settings.proxy_auth_token == "proxy-token"
     assert has_provider_configuration(
-        descriptor, settings.model_copy(update={"anthropic_workspace_id": None})
+        descriptor, settings_from_env({"ANTHROPIC_API_KEY": "upstream-key"})
     )
     assert FIELD_BY_KEY["ANTHROPIC_API_KEY"].secret
     assert FIELD_BY_KEY["ANTHROPIC_WORKSPACE_ID"].provider_ids == ("anthropic",)
-    values.pop("ANTHROPIC_API_KEY")
+    del values["ANTHROPIC_API_KEY"]
     store.commit(values)
     assert not has_provider_configuration(descriptor, store.read({}).settings)
 
 
-def test_claude_launch_does_not_inherit_anthropic_account_credentials():
+def test_claude_launch_does_not_inherit_anthropic_account_credentials() -> None:
     env = build_claude_proxy_env(
         proxy_root_url="http://localhost:8082",
         auth_token="proxy-token",

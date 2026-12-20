@@ -6,32 +6,34 @@ import pytest
 
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.config import loader
+from free_claude_code.config.env_migrations import ConfigMigrationResult
 from free_claude_code.config.loader import ManagedConfigStore
 from free_claude_code.config.paths import config_lock_path
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.runtime.test_application_runtime import _settings
+from tests.assertions import cancel_pending
+from tests.runtime.application_support import runtime_settings
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancel", [False, True])
 @pytest.mark.parametrize("fail", [False, True])
-async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool):
+async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool) -> None:
     loop = asyncio.get_running_loop()
     previous_handler = loop.get_exception_handler()
     unhandled_errors = []
     loop.set_exception_handler(lambda _loop, context: unhandled_errors.append(context))
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     store = ManagedConfigStore()
-    manager = ProviderRuntimeManager(_settings("nvidia_nim/old"))
+    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/old"))
     runtime = ApplicationRuntime(
         manager, configuration=ConfigurationService(store), transcriber=None
     )
     consolidate = loader.consolidate_managed_config
 
-    def blocked_consolidation(env: dict[str, str]):
+    def blocked_consolidation(env: dict[str, str]) -> ConfigMigrationResult:
         entered.set()
         try:
             assert release.wait(5)
@@ -41,7 +43,7 @@ async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool):
         finally:
             finished.set()
 
-    async def wait_for_worker():
+    async def wait_for_worker() -> None:
         while not entered.is_set():
             await asyncio.sleep(0)
 
@@ -54,9 +56,9 @@ async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool):
         try:
             await asyncio.wait_for(wait_for_worker(), 5)
             if cancel:
-                start.cancel()
+                cancel_pending(start)
                 await asyncio.sleep(0)
-                start.cancel()
+                cancel_pending(start)
             close = asyncio.create_task(runtime.close())
             await asyncio.sleep(0)
             await asyncio.sleep(0)
@@ -88,17 +90,17 @@ async def test_shutdown_drains_initialization_worker(cancel: bool, fail: bool):
         finally:
             release.set()
             await asyncio.gather(
-                start, *([close] if close else []), return_exceptions=True
+                start, *([close] if close is not None else []), return_exceptions=True
             )
             await runtime.close()
             loop.set_exception_handler(previous_handler)
 
 
 @pytest.mark.asyncio
-async def test_closed_runtime_cannot_start_another_configuration_writer():
+async def test_closed_runtime_cannot_start_another_configuration_writer() -> None:
     store = ManagedConfigStore()
     runtime = ApplicationRuntime(
-        ProviderRuntimeManager(_settings("nvidia_nim/old")),
+        ProviderRuntimeManager(runtime_settings("nvidia_nim/old")),
         configuration=ConfigurationService(store),
         transcriber=None,
     )

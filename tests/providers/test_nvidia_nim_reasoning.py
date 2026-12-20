@@ -8,8 +8,9 @@ from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
-from tests.providers.test_history_transports import _harness, _saved_reply
-from tests.providers.test_nvidia_nim import _alias_provider, _alias_request
+from tests.provider_calls import provider_call
+from tests.providers.history_support import history_harness, saved_reply
+from tests.providers.nim_support import alias_provider, alias_request
 
 
 @pytest.mark.asyncio
@@ -28,8 +29,8 @@ async def test_named_effort_reaches_nim_without_numeric_budget(
     wire: Literal["messages", "responses"],
     policy: ReasoningPolicy,
     expected: str | None,
-):
-    def responder(bodies: list[JsonObject]):
+) -> None:
+    def responder(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         body = bodies[-1]
         assert body.get("reasoning_effort") == expected
         assert "reasoning_budget" not in body
@@ -49,20 +50,26 @@ async def test_named_effort_reaches_nim_without_numeric_budget(
             }
         ]
 
-    async with _harness("chat", responder, chat_provider_factory=_alias_provider) as (
+    async with history_harness(
+        "chat", responder, chat_provider_factory=alias_provider
+    ) as (
         _,
         bodies,
         provider,
     ):
-        request = _alias_request(wire)
+        request = alias_request(wire)
         stream = (
-            provider.stream_messages(request, reasoning=policy)
+            provider.stream_messages(
+                request, provider_call(request.model, reasoning=policy)
+            )
             if isinstance(request, MessagesRequest)
-            else provider.stream_responses(request, reasoning=policy)
+            else provider.stream_responses(
+                request, provider_call(request.model, reasoning=policy)
+            )
         )
-        reply = await _saved_reply(stream, wire)
+        reply = await saved_reply(stream, wire)
 
-    assert reply
+    assert len(reply) > 0
     assert len(bodies) == 1
 
 
@@ -73,25 +80,31 @@ async def test_named_effort_reaches_nim_without_numeric_budget(
 )
 async def test_unsupported_named_effort_is_not_silently_remapped(
     wire: Literal["messages", "responses"], policy: ReasoningPolicy
-):
-    def responder(bodies: object):
+) -> None:
+    def responder(bodies: object) -> tuple[int, dict[str, str]]:
         return 400, {
             "message": "reasoning_effort must be one of low, medium, high",
             "param": "reasoning_effort",
         }
 
-    async with _harness("chat", responder, chat_provider_factory=_alias_provider) as (
+    async with history_harness(
+        "chat", responder, chat_provider_factory=alias_provider
+    ) as (
         _,
         bodies,
         provider,
     ):
-        request = _alias_request(wire)
+        request = alias_request(wire)
         with pytest.raises(ExecutionFailure, match="reasoning_effort"):
             stream = (
-                provider.stream_messages(request, reasoning=policy)
+                provider.stream_messages(
+                    request, provider_call(request.model, reasoning=policy)
+                )
                 if isinstance(request, MessagesRequest)
-                else provider.stream_responses(request, reasoning=policy)
+                else provider.stream_responses(
+                    request, provider_call(request.model, reasoning=policy)
+                )
             )
-            await _saved_reply(stream, wire)
+            await saved_reply(stream, wire)
 
     assert len(bodies) == 1

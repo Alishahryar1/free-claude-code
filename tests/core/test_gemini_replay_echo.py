@@ -7,7 +7,7 @@ from hashlib import sha256
 import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.gemini.replay import (
     CallReplay,
     ReplayBundle,
@@ -40,7 +40,7 @@ from tests.wire_payload import (
 ORIGIN = ReplayOrigin("provider", "chat", "https://source.invalid", "account", "model")
 
 
-def generated():
+def generated() -> list[JsonObject]:
     # Persisted v1 fixture, written before unsigned replay emission was removed.
     return [
         {"text": "native thought", "thought": True},
@@ -70,13 +70,15 @@ def generated():
         "multiple_bundles",
     ],
 )
-def test_only_exact_single_bundle_echo_is_suppressed(protocol: WireProtocol, echo: str):
+def test_only_exact_single_bundle_echo_is_suppressed(
+    protocol: WireProtocol, echo: str
+) -> None:
     parts = generated()
     signature = parts[-1]["thoughtSignature"]
     assert isinstance(signature, str)
     bundle = decode_bundle(signature)
     assert bundle is not None
-    assert bundle.thought_echo_sha256
+    assert bundle.thought_echo_sha256 not in (None, "")
     if echo == "fragmented":
         parts[:1] = [
             {"text": "nat", "thought": True},
@@ -84,7 +86,7 @@ def test_only_exact_single_bundle_echo_is_suppressed(protocol: WireProtocol, ech
         ]
     elif echo == "relocated":
         parts[0]["thoughtSignature"] = signature
-        parts.pop()
+        _ = parts.pop()
     elif echo == "duplicate_bundle":
         parts[0]["thoughtSignature"] = signature
     elif echo == "changed":
@@ -136,7 +138,7 @@ def test_only_exact_single_bundle_echo_is_suppressed(protocol: WireProtocol, ech
         {"reasoning": "a", "reasoning_content": "b", "reasoning_details": []},
     ],
 )
-def test_plain_native_chat_replay_round_trips(native: JsonObject):
+def test_plain_native_chat_replay_round_trips(native: JsonObject) -> None:
     record = ReplayRecord(ORIGIN, native)
     assert decode_replay(encode_replay(record)) == record
 
@@ -151,13 +153,15 @@ def test_plain_native_chat_replay_round_trips(native: JsonObject):
         {"reasoning_details": "bad", "reasoning_content": "good"},
     ],
 )
-def test_native_chat_replay_rejects_invalid_recognized_fields(native: JsonObject):
+def test_native_chat_replay_rejects_invalid_recognized_fields(
+    native: JsonObject,
+) -> None:
     with pytest.raises(HistoryReplayError):
-        encode_replay(ReplayRecord(ORIGIN, native))
+        _ = encode_replay(ReplayRecord(ORIGIN, native))
 
 
 @pytest.mark.parametrize("digest", [None, "bad", 17, "g" * 64])
-def test_bundle_rejects_invalid_echo_digest(digest: int | str | None):
+def test_bundle_rejects_invalid_echo_digest(digest: int | str | None) -> None:
     import base64
 
     from free_claude_code.core.gemini import GeminiConversionError
@@ -168,10 +172,10 @@ def test_bundle_rejects_invalid_echo_digest(digest: int | str | None):
     data["thought_echo_sha256"] = digest
     invalid = base64.b64encode(prefix + b":v1:" + json.dumps(data).encode()).decode()
     with pytest.raises(GeminiConversionError):
-        decode_bundle(invalid)
+        _ = decode_bundle(invalid)
 
 
-def test_native_aggregate_alias_does_not_duplicate_structured_full_text():
+def test_native_aggregate_alias_does_not_duplicate_structured_full_text() -> None:
     native = {
         "reasoning_content": "firstsecond",
         "reasoning_details": [
@@ -188,7 +192,7 @@ def test_native_aggregate_alias_does_not_duplicate_structured_full_text():
 
 
 @pytest.mark.parametrize("native", [False, True])
-def test_echo_digest_requires_replay_coverage_of_all_thought_text(native: bool):
+def test_echo_digest_requires_replay_coverage_of_all_thought_text(native: bool) -> None:
     output = GeminiOutput("response", "model", include_thoughts=True)
     output.capture_call(
         CallReplay(ORIGIN, "call", {"google": {"thought_signature": "opaque"}})
@@ -240,7 +244,7 @@ def test_echo_digest_requires_replay_coverage_of_all_thought_text(native: bool):
 @pytest.mark.parametrize("placement", ["text", "standalone", "call"])
 def test_foreign_native_gemini_signature_fails_explicitly(
     protocol: str, placement: str
-):
+) -> None:
     from free_claude_code.core.gemini import GeminiConversionError
 
     part: JsonObject = {"thoughtSignature": "AP8="}
@@ -268,4 +272,4 @@ def test_foreign_native_gemini_signature_fails_explicitly(
     with pytest.raises(
         GeminiConversionError, match=r"native.*signature|signature.*native"
     ):
-        build(request(contents=contents), protocol)
+        _ = build(request(contents=contents), protocol)

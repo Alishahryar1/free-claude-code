@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import override
 from unittest.mock import MagicMock, patch
 
@@ -9,10 +9,11 @@ from fastapi.testclient import TestClient
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.constants import DEFAULT_MODEL
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import ReasoningReplayMode
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -46,10 +47,10 @@ _UPSTREAM_MODEL = "test-model"
 _RESPONSE_ID = "resp_test"
 
 
-def test_responses_route_carries_generation_model_limit_to_messages_egress():
+def test_responses_route_carries_generation_model_limit_to_messages_egress() -> None:
     bodies = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         return httpx.Response(
             200,
@@ -84,17 +85,17 @@ class FakeProvider:
         self.chunks = chunks
         self.startup_error: InvalidRequestError | None = None
         self.requests: list[OpenAIResponsesRequest] = []
-        self.stream_kwargs: list[dict[str, object]] = []
+        self.stream_calls: list[ProviderCall] = []
 
     async def stream_responses(
         self,
         request_data: OpenAIResponsesRequest,
-        **kwargs: object,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         if self.startup_error is not None:
             raise self.startup_error
         self.requests.append(request_data)
-        self.stream_kwargs.append(kwargs)
+        self.stream_calls.append(call)
         for chunk in self.chunks:
             yield StreamOutput((chunk,))
 
@@ -107,10 +108,10 @@ class PreStartFailingProvider(FakeProvider):
     async def stream_responses(
         self,
         request_data: OpenAIResponsesRequest,
-        **kwargs: object,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
         self.requests.append(request_data)
-        self.stream_kwargs.append(kwargs)
+        self.stream_calls.append(call)
         raise ExecutionFailure(
             kind=FailureKind.RATE_LIMIT,
             status_code=429,
@@ -121,7 +122,7 @@ class PreStartFailingProvider(FakeProvider):
 
 
 @pytest.fixture
-def responses_client():
+def responses_client() -> Iterator[tuple[TestClient, FakeProvider]]:
     provider = FakeProvider(_responses_text_stream("Hello from provider"))
     app = create_test_app(Settings())
     with (
@@ -156,16 +157,16 @@ def test_retired_response_id_uses_replacement(
     prefix: str,
     ref: str,
     upstream: str,
-):
+) -> None:
     client, provider = responses_client
     original = f"{prefix}{ref}"
     response = client.post("/v1/responses", json={"model": original, "input": "hello"})
     assert response.status_code == 200
     assert "response.completed" in response.text
     assert provider.requests[0].model == upstream
-    assert provider.stream_kwargs[0]["response_model"] == original
+    assert provider.stream_calls[0].response_model == original
     if prefix == "claude-3-freecc-no-thinking/":
-        assert provider.stream_kwargs[0]["reasoning"] == ReasoningPolicy.off()
+        assert provider.stream_calls[0].reasoning == ReasoningPolicy.off()
 
 
 def test_create_response_stream_routes_native_request_through_provider(
@@ -201,7 +202,7 @@ def test_create_response_stream_routes_native_request_through_provider(
     assert routed.model == _UPSTREAM_MODEL
     assert routed.input == "Hello"
     assert routed.max_output_tokens == 32
-    assert provider.stream_kwargs[0]["request_id"] == response.headers["request-id"]
+    assert provider.stream_calls[0].request_id == response.headers["request-id"]
 
 
 def test_create_response_stream_preserves_output_limit_as_incomplete() -> None:
@@ -340,7 +341,7 @@ def test_create_response_pre_start_provider_error_returns_openai_error() -> None
     assert object_payload(payload["error"])["type"] == "rate_limit_error"
     assert object_payload(payload["error"])["message"] == "upstream is busy"
     request_id = response.headers["request-id"]
-    assert provider.stream_kwargs[0]["request_id"] == request_id
+    assert provider.stream_calls[0].request_id == request_id
     terminal_trace = next(
         call.kwargs
         for call in trace.call_args_list
@@ -630,8 +631,8 @@ def test_create_response_preserves_muse_code_request_shape() -> None:
         control=ReasoningControl.DEFAULT,
         effort=ReasoningEffort.HIGH,
     )
-    assert provider.stream_kwargs[0]["reasoning"] == expected_policy
-    assert provider.stream_kwargs[0]["reasoning"] == expected_policy
+    assert provider.stream_calls[0].reasoning == expected_policy
+    assert provider.stream_calls[0].reasoning == expected_policy
 
 
 def test_create_response_preserves_custom_tool_request() -> None:
@@ -792,8 +793,8 @@ def test_create_response_preserves_and_resolves_reasoning_effort(
 
     assert response.status_code == 200
     assert provider.requests[0].reasoning == reasoning
-    assert provider.stream_kwargs[0]["reasoning"] == expected_policy
-    assert provider.stream_kwargs[0]["reasoning"] == expected_policy
+    assert provider.stream_calls[0].reasoning == expected_policy
+    assert provider.stream_calls[0].reasoning == expected_policy
 
 
 def test_create_response_relays_encrypted_reasoning() -> None:
@@ -865,7 +866,7 @@ def _response(
         "created_at": 1,
         "model": _PUBLIC_MODEL,
         "status": status,
-        "output": output or [],
+        "output": output if output is not None and len(output) > 0 else [],
         "error": error,
         "incomplete_details": incomplete_details,
         "usage": (

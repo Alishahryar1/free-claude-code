@@ -1,6 +1,7 @@
 """The DSH desktop card persists through the existing admin/service boundary."""
 
 import json
+from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,10 +15,10 @@ ROOT = "/admin/api/integrations/dsh-desktop"
 
 
 @pytest.fixture
-def client():
+def client() -> Iterator[TestClient]:
     profile = desktop.config_home() / "profiles/desktop"
     profile.mkdir(parents=True)
-    (profile / "package.json").write_text(
+    _ = (profile / "package.json").write_text(
         json.dumps(
             {
                 "dsh": {
@@ -37,7 +38,7 @@ def client():
         yield client
 
 
-def test_configure_status_disconnect_hide_credentials(client: TestClient):
+def test_configure_status_disconnect_hide_credentials(client: TestClient) -> None:
     before = client.get(ROOT)
     assert before.status_code == 200
     assert not before.json()["connected"]
@@ -56,9 +57,9 @@ def test_configure_status_disconnect_hide_credentials(client: TestClient):
 
 
 @pytest.mark.parametrize("action", ["", "/connect", "/disconnect", "/refresh"])
-def test_routes_reject_foreign_origins(client: TestClient, action: str):
+def test_routes_reject_foreign_origins(client: TestClient, action: str) -> None:
     response = client.request(
-        "POST" if action else "GET",
+        "POST" if action != "" else "GET",
         ROOT + action,
         headers={"Origin": "https://evil.test"},
     )
@@ -66,16 +67,16 @@ def test_routes_reject_foreign_origins(client: TestClient, action: str):
     assert not (desktop.config_home() / ".credentials.yaml").exists()
 
 
-def test_invalid_yaml_does_not_leak_its_secret_line(client: TestClient):
+def test_invalid_yaml_does_not_leak_its_secret_line(client: TestClient) -> None:
     path = desktop.config_home() / ".credentials.yaml"
-    path.write_text("refs: {KEY: secret-one, KEY: secret-two}")
+    _ = path.write_text("refs: {KEY: secret-one, KEY: secret-two}")
     response = client.post(ROOT + "/connect")
     assert response.status_code == 400
     assert "secret-one" not in response.text
     assert "secret-two" not in response.text
 
 
-def test_missing_native_app_returns_setup_guidance(client: TestClient):
+def test_missing_native_app_returns_setup_guidance(client: TestClient) -> None:
     (desktop.config_home() / "profiles/desktop/package.json").unlink()
     response = client.post(ROOT + "/connect")
     assert response.status_code == 400

@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import traceback
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import closing
 from pathlib import Path
 from typing import Literal, override
@@ -14,6 +15,7 @@ import pytest_asyncio
 from free_claude_code.application.code_sessions.models import (
     CodeConflictError,
     CodeItem,
+    CodeItemPage,
     CodePrompt,
     CodeRun,
     CodeSession,
@@ -23,19 +25,19 @@ from free_claude_code.application.code_sessions.models import (
 from free_claude_code.runtime import code_sessions_sqlite as code_store_module
 from free_claude_code.runtime.code_sessions_sqlite import SQLiteCodeStore
 from free_claude_code.runtime.sqlite_database import SQLiteDatabase, query_rows
-from tests.assertions import require_present
+from tests.assertions import cancel_pending, require_present
 from tests.fixture_types import DatabaseFactory
 
 
 @pytest.mark.asyncio
 async def test_failed_history_decode_cannot_leak_snapshot_to_next_reader(
     store: SQLiteCodeStore,
-):
+) -> None:
     session = await store.create(
         CodeSession(id="s", cwd="/work", model="provider/model", title="before")
     )
 
-    def seed(connection: sqlite3.Connection):
+    def seed(connection: sqlite3.Connection) -> None:
         for index in range(2):
             code_store_module._insert(
                 connection,
@@ -79,14 +81,14 @@ async def test_failed_history_decode_cannot_leak_snapshot_to_next_reader(
 async def test_cancelled_initialization_drains_thread_before_releasing_owner_lock(
     database_factory: DatabaseFactory,
     tmp_path: Path,
-):
+) -> None:
     entered = threading.Event()
     release = threading.Event()
     initialized = threading.Event()
 
     class GatedDatabase(SQLiteDatabase):
         @override
-        def _initialize(self):
+        def _initialize(self) -> None:
             entered.set()
             assert release.wait(5)
             super()._initialize()
@@ -95,7 +97,7 @@ async def test_cancelled_initialization_drains_thread_before_releasing_owner_loc
     store = SQLiteCodeStore(GatedDatabase(tmp_path / "code.db", tmp_path / "code.lock"))
     starting = asyncio.create_task(store.start())
     await asyncio.to_thread(entered.wait, 3)
-    starting.cancel()
+    cancel_pending(starting)
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await starting
@@ -119,7 +121,7 @@ async def test_cancelled_initialization_drains_thread_before_releasing_owner_loc
 @pytest.mark.asyncio
 async def test_store_has_one_process_owner_and_can_reopen_after_close(
     database_factory: DatabaseFactory, tmp_path: Path
-):
+) -> None:
     first = SQLiteCodeStore(
         database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
@@ -144,7 +146,7 @@ async def test_store_has_one_process_owner_and_can_reopen_after_close(
 @pytest.mark.asyncio
 async def test_reused_item_id_cannot_overwrite_another_session(
     database_factory: DatabaseFactory, tmp_path: Path
-):
+) -> None:
     store = SQLiteCodeStore(
         database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
@@ -185,8 +187,8 @@ async def _admit(
     run_id: str | None = None,
     text: str = "message",
     sequence: int = 1,
-):
-    run_id = run_id or str(uuid.uuid4())
+) -> tuple[CodeSession, CodeRun]:
+    run_id = run_id if run_id not in (None, "") else str(uuid.uuid4())
     run = CodeRun(id=run_id, session_id=session.id, text=text, model=session.model)
     item = CodeItem(
         id=run_id,
@@ -206,7 +208,9 @@ async def _admit(
 
 
 @pytest_asyncio.fixture
-async def store(database_factory: DatabaseFactory, tmp_path: Path):
+async def store(
+    database_factory: DatabaseFactory, tmp_path: Path
+) -> AsyncIterator[SQLiteCodeStore]:
     result = SQLiteCodeStore(
         database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
@@ -216,14 +220,14 @@ async def store(database_factory: DatabaseFactory, tmp_path: Path):
     await result.database.close()
 
 
-async def _session(store: SQLiteCodeStore):
+async def _session(store: SQLiteCodeStore) -> CodeSession:
     return await store.create(
         CodeSession(id=str(uuid.uuid4()), cwd="/work", model="provider/model")
     )
 
 
 @pytest.mark.asyncio
-async def test_closed_database_uses_code_storage_error(store: SQLiteCodeStore):
+async def test_closed_database_uses_code_storage_error(store: SQLiteCodeStore) -> None:
     await store.database.close()
     with pytest.raises(CodeUnavailableError, match="storage is unavailable") as error:
         await store.get_session("missing")
@@ -233,11 +237,11 @@ async def test_closed_database_uses_code_storage_error(store: SQLiteCodeStore):
 @pytest.mark.asyncio
 async def test_code_read_uses_explicit_connection_policy(
     store: SQLiteCodeStore, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     session = await _session(store)
     read_session = code_store_module._session
 
-    def observe(connection: sqlite3.Connection, session_id: str):
+    def observe(connection: sqlite3.Connection, session_id: str) -> CodeSession:
         assert connection.autocommit is True
         assert connection.in_transaction
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
@@ -251,28 +255,28 @@ async def test_code_read_uses_explicit_connection_policy(
 @pytest.mark.asyncio
 async def test_code_reads_do_not_reserve_writer_while_wal_write_is_open(
     store: SQLiteCodeStore,
-):
+) -> None:
     session = await _session(store)
     with closing(sqlite3.connect(store.database.path, autocommit=True)) as writer:
-        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("BEGIN IMMEDIATE").close()
         try:
             writer.execute(
                 "UPDATE code_sessions SET title = 'uncommitted' WHERE id = ?",
                 (session.id,),
-            )
+            ).close()
             saved = await asyncio.wait_for(store.get_session(session.id), 3)
             history = await asyncio.wait_for(
                 store.read_history(session.id, None, ()), 3
             )
             assert saved == history.session == session
         finally:
-            writer.execute("ROLLBACK")
+            writer.execute("ROLLBACK").close()
 
 
 @pytest.mark.asyncio
 async def test_recovery_rolls_back_runs_when_prompt_expiration_fails(
     store: SQLiteCodeStore,
-):
+) -> None:
     session, run = await _admit(store, await _session(store))
     prompt = CodePrompt(
         id="prompt",
@@ -334,20 +338,22 @@ async def test_cancelled_code_write_delivers_outcome_before_database_close(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     fail: bool,
-):
+) -> None:
     entered, release = threading.Event(), threading.Event()
     closing_started = asyncio.Event()
     insert = code_store_module._insert
     session = CodeSession(id="new", cwd="/work", model="provider/model")
 
-    def blocked(connection: sqlite3.Connection, table: str, record: CodeSession):
+    def blocked(
+        connection: sqlite3.Connection, table: str, record: CodeSession
+    ) -> None:
         insert(connection, table, record)
         entered.set()
         assert release.wait(5)
         if fail:
             raise sqlite3.OperationalError("injected write failure")
 
-    async def close_database():
+    async def close_database() -> None:
         closing_started.set()
         await store.database.close()
 
@@ -356,7 +362,7 @@ async def test_cancelled_code_write_delivers_outcome_before_database_close(
     closing_task = None
     try:
         assert await asyncio.to_thread(entered.wait, 3)
-        writing.cancel()
+        cancel_pending(writing)
         closing_task = asyncio.create_task(close_database())
         await asyncio.wait_for(closing_started.wait(), 3)
         assert not closing_task.done()
@@ -385,14 +391,16 @@ async def test_cancelled_code_write_delivers_outcome_before_database_close(
     finally:
         release.set()
         await asyncio.gather(
-            writing, *([closing_task] if closing_task else []), return_exceptions=True
+            writing,
+            *([closing_task] if closing_task is not None else []),
+            return_exceptions=True,
         )
 
 
 @pytest.mark.asyncio
 async def test_history_snapshot_decodes_only_selected_records_and_chunks_includes(
     store: SQLiteCodeStore, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     session, run = await _admit(store, await _session(store))
     items = tuple(
         CodeItem(
@@ -422,7 +430,7 @@ async def test_history_snapshot_decodes_only_selected_records_and_chunks_include
     decoded: list[type[Record]] = []
     record = code_store_module._record
 
-    def observe[T: Record](model: type[T], row: sqlite3.Row):
+    def observe[T: Record](model: type[T], row: sqlite3.Row) -> T:
         decoded.append(model)
         return record(model, row)
 
@@ -433,7 +441,7 @@ async def test_history_snapshot_decodes_only_selected_records_and_chunks_include
     assert decoded.count(CodeRun) <= 2 * len(first.runs) + 1
     decoded.clear()
     seed = await store.execution_seed(session.id)
-    assert seed.sequence == 1242 and not seed.items and not seed.prompts
+    assert seed.sequence == 1242 and seed.items == () and seed.prompts == ()
     assert len(seed.runs) == 1 and decoded.count(CodeRun) == 2
     included = await store.read_history(session.id, None, [item.id for item in items])
     assert {item.id for item in items} <= {item.id for item in included.items}
@@ -443,7 +451,7 @@ async def test_history_snapshot_decodes_only_selected_records_and_chunks_include
 @pytest.mark.asyncio
 async def test_history_component_reads_share_one_sqlite_snapshot(
     store: SQLiteCodeStore, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     session, run = await _admit(store, await _session(store))
     await store.save_progress(
         session, session.revision, run=run.model_copy(update={"status": "completed"})
@@ -455,16 +463,16 @@ async def test_history_component_reads_share_one_sqlite_snapshot(
         session_id: str,
         before: tuple[int, int] | None,
         limit: int,
-    ):
+    ) -> CodeItemPage:
         result = page(connection, session_id, before, limit)
         with closing(sqlite3.connect(store.database.path)) as writer, writer:
             writer.execute(
                 "UPDATE code_sessions SET title = 'new' WHERE id = ?", (session.id,)
-            )
+            ).close()
             writer.execute(
                 "UPDATE code_items SET text = 'changed' WHERE session_id = ?",
                 (session.id,),
-            )
+            ).close()
         return result
 
     monkeypatch.setattr(code_store_module, "_item_page", change_after_page)
@@ -478,7 +486,7 @@ async def test_history_component_reads_share_one_sqlite_snapshot(
 @pytest.mark.asyncio
 async def test_active_prompt_and_identity_queries_have_indexed_access(
     store: SQLiteCodeStore,
-):
+) -> None:
     with closing(sqlite3.connect(store.database.path)) as connection:
         queries = (
             (
@@ -502,7 +510,7 @@ async def test_active_prompt_and_identity_queries_have_indexed_access(
 @pytest.mark.asyncio
 async def test_mode_and_original_defaults_survive_restart_and_cannot_be_rewritten(
     store: SQLiteCodeStore, tmp_path: Path
-):
+) -> None:
     session = await _session(store)
     with closing(sqlite3.connect(tmp_path / "code.db")) as connection:
         assert connection.execute(
@@ -537,7 +545,7 @@ async def test_mode_and_original_defaults_survive_restart_and_cannot_be_rewritte
 @pytest.mark.asyncio
 async def test_context_usage_progress_and_settings_use_existing_session_writes(
     store: SQLiteCodeStore,
-):
+) -> None:
     session = await _session(store)
     snapshot = session.model_copy(update={"context_used_tokens": 12_438})
     await store.save_progress(snapshot, session.revision)
@@ -560,7 +568,7 @@ async def test_context_usage_progress_and_settings_use_existing_session_writes(
 @pytest.mark.asyncio
 async def test_mode_is_guarded_by_sqlite_busy_and_run_immutability(
     store: SQLiteCodeStore,
-):
+) -> None:
     session, run = await _admit(store, await _session(store))
     with pytest.raises(CodeConflictError):
         await store.update_settings(
@@ -580,21 +588,23 @@ async def test_mode_is_guarded_by_sqlite_busy_and_run_immutability(
 @pytest.mark.asyncio
 async def test_version_one_database_gains_mode_without_losing_history(
     database_factory: DatabaseFactory, store: SQLiteCodeStore, tmp_path: Path
-):
+) -> None:
     session, run = await _admit(store, await _session(store))
     items = await store.items(session.id, None, None)
     await store.close()
     await store.database.close()
     with closing(sqlite3.connect(tmp_path / "code.db")) as connection, connection:
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN mode")
+        connection.execute("ALTER TABLE code_sessions DROP COLUMN mode").close()
         connection.execute(
             "ALTER TABLE code_sessions DROP COLUMN native_permission_defaults"
-        )
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN context_used_tokens")
-        connection.execute("ALTER TABLE code_runs DROP COLUMN mode")
-        connection.execute("DROP INDEX code_prompts_active")
+        ).close()
+        connection.execute(
+            "ALTER TABLE code_sessions DROP COLUMN context_used_tokens"
+        ).close()
+        connection.execute("ALTER TABLE code_runs DROP COLUMN mode").close()
+        connection.execute("DROP INDEX code_prompts_active").close()
         drop_messaging_schema(connection)
-        connection.execute("PRAGMA user_version = 1")
+        connection.execute("PRAGMA user_version = 1").close()
     for _ in range(2):
         store = SQLiteCodeStore(
             database_factory(tmp_path / "code.db", tmp_path / "code.lock")
@@ -609,11 +619,11 @@ async def test_version_one_database_gains_mode_without_losing_history(
         with closing(sqlite3.connect(tmp_path / "code.db")) as connection:
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
             with pytest.raises(sqlite3.IntegrityError):
-                connection.execute("UPDATE code_sessions SET mode = 'unknown'")
+                connection.execute("UPDATE code_sessions SET mode = 'unknown'").close()
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute(
                     "UPDATE code_sessions SET native_permission_defaults = '[]'"
-                )
+                ).close()
         await store.close()
         await store.database.close()
 
@@ -621,15 +631,17 @@ async def test_version_one_database_gains_mode_without_losing_history(
 @pytest.mark.asyncio
 async def test_version_two_database_gains_nullable_context_usage(
     database_factory: DatabaseFactory, store: SQLiteCodeStore, tmp_path: Path
-):
+) -> None:
     session = await _session(store)
     await store.close()
     await store.database.close()
     with closing(sqlite3.connect(tmp_path / "code.db")) as connection, connection:
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN context_used_tokens")
-        connection.execute("DROP INDEX code_prompts_active")
+        connection.execute(
+            "ALTER TABLE code_sessions DROP COLUMN context_used_tokens"
+        ).close()
+        connection.execute("DROP INDEX code_prompts_active").close()
         drop_messaging_schema(connection)
-        connection.execute("PRAGMA user_version = 2")
+        connection.execute("PRAGMA user_version = 2").close()
     for _ in range(2):
         store = SQLiteCodeStore(
             database_factory(tmp_path / "code.db", tmp_path / "code.lock")
@@ -647,13 +659,13 @@ async def test_version_two_database_gains_nullable_context_usage(
                 connection.execute(
                     "UPDATE code_sessions SET context_used_tokens = -1 WHERE id = ?",
                     (session.id,),
-                )
+                ).close()
         await store.close()
         await store.database.close()
 
 
 @pytest.mark.asyncio
-async def test_admission_is_atomic_and_idempotent(store: SQLiteCodeStore):
+async def test_admission_is_atomic_and_idempotent(store: SQLiteCodeStore) -> None:
     session = await _session(store)
     results = await asyncio.gather(
         _admit(store, session), _admit(store, session), return_exceptions=True
@@ -689,11 +701,11 @@ async def test_admission_is_atomic_and_idempotent(store: SQLiteCodeStore):
 @pytest.mark.asyncio
 async def test_schema_rejects_second_active_run_and_cross_session_item_link(
     store: SQLiteCodeStore, tmp_path: Path
-):
+) -> None:
     session, run = await _admit(store, await _session(store))
     other = await _session(store)
     with closing(sqlite3.connect(tmp_path / "code.db")) as connection:
-        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA foreign_keys = ON").close()
         code_runs_info: list[tuple[int, str, str, int, str | None, int]] = (
             connection.execute("PRAGMA table_info(code_runs)").fetchall()
         )
@@ -709,7 +721,7 @@ async def test_schema_rejects_second_active_run_and_cross_session_item_link(
         with pytest.raises(sqlite3.IntegrityError):
             connection.execute(
                 f"INSERT INTO code_runs SELECT {','.join(expressions)} FROM code_runs"
-            )
+            ).close()
         code_items_info: list[tuple[int, str, str, int, str | None, int]] = (
             connection.execute("PRAGMA table_info(code_items)").fetchall()
         )
@@ -719,12 +731,14 @@ async def test_schema_rejects_second_active_run_and_cross_session_item_link(
             connection.execute(
                 f"INSERT INTO code_items SELECT {','.join(expressions)} FROM code_items",
                 (other.id,),
-            )
+            ).close()
     assert await store.get_run(session.id, run.id) == run
 
 
 @pytest.mark.asyncio
-async def test_prompt_claim_and_settings_are_guarded_in_storage(store: SQLiteCodeStore):
+async def test_prompt_claim_and_settings_are_guarded_in_storage(
+    store: SQLiteCodeStore,
+) -> None:
     session, run = await _admit(store, await _session(store))
     await store.save_progress(
         session, session.revision, run=run.model_copy(update={"status": "completed"})
@@ -797,7 +811,7 @@ async def test_prompt_claim_and_settings_are_guarded_in_storage(store: SQLiteCod
 @pytest.mark.asyncio
 async def test_recovered_old_output_pages_with_its_original_run_outcome(
     store: SQLiteCodeStore,
-):
+) -> None:
     session, old = await _admit(store, await _session(store))
     old = old.model_copy(update={"status": "failed", "error": "first failed"})
     await store.save_progress(session, session.revision, run=old)
@@ -823,7 +837,7 @@ async def test_recovered_old_output_pages_with_its_original_run_outcome(
 @pytest.mark.asyncio
 async def test_prompt_entry_and_form_are_atomic_and_linked_in_storage(
     store: SQLiteCodeStore, tmp_path: Path
-):
+) -> None:
     session, run = await _admit(store, await _session(store))
     prompt = CodePrompt(
         id=str(uuid.uuid4()),
@@ -858,12 +872,14 @@ async def test_prompt_entry_and_form_are_atomic_and_linked_in_storage(
     )
     other = await _session(store)
     with closing(sqlite3.connect(tmp_path / "code.db")) as connection:
-        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA foreign_keys = ON").close()
         with pytest.raises(sqlite3.IntegrityError):
-            connection.execute("UPDATE code_prompts SET session_id = ?", (other.id,))
+            connection.execute(
+                "UPDATE code_prompts SET session_id = ?", (other.id,)
+            ).close()
         connection.rollback()
         with pytest.raises(sqlite3.IntegrityError):
-            connection.execute("UPDATE code_prompts SET id = 'unlinked'")
+            connection.execute("UPDATE code_prompts SET id = 'unlinked'").close()
     assert await store.prompts(session.id) == (prompt,)
 
 
@@ -881,7 +897,9 @@ CREATE TABLE code_prompts(
 """
 
 
-async def _legacy_prompt_database(store: SQLiteCodeStore, path: Path):
+async def _legacy_prompt_database(
+    store: SQLiteCodeStore, path: Path
+) -> tuple[CodeSession, CodeRun, CodeRun, tuple[CodeItem, ...], tuple[CodePrompt, ...]]:
     session, old = await _admit(store, await _session(store))
     await store.save_progress(
         session,
@@ -945,16 +963,18 @@ async def _legacy_prompt_database(store: SQLiteCodeStore, path: Path):
         for index, (turn, item, status) in enumerate(cases)
     )
     with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute("DROP TABLE code_prompts")
-        connection.execute(_LEGACY_PROMPTS)
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN mode")
+        connection.execute("DROP TABLE code_prompts").close()
+        connection.execute(_LEGACY_PROMPTS).close()
+        connection.execute("ALTER TABLE code_sessions DROP COLUMN mode").close()
         connection.execute(
             "ALTER TABLE code_sessions DROP COLUMN native_permission_defaults"
-        )
-        connection.execute("ALTER TABLE code_sessions DROP COLUMN context_used_tokens")
-        connection.execute("ALTER TABLE code_runs DROP COLUMN mode")
+        ).close()
+        connection.execute(
+            "ALTER TABLE code_sessions DROP COLUMN context_used_tokens"
+        ).close()
+        connection.execute("ALTER TABLE code_runs DROP COLUMN mode").close()
         drop_messaging_schema(connection)
-        connection.execute("PRAGMA user_version = 0")
+        connection.execute("PRAGMA user_version = 0").close()
         for prompt in prompts:
             connection.execute(
                 "INSERT INTO code_prompts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -972,14 +992,14 @@ async def _legacy_prompt_database(store: SQLiteCodeStore, path: Path):
                     prompt.response_id,
                     prompt.error,
                 ),
-            )
+            ).close()
     return session, old, latest, original, prompts
 
 
 @pytest.mark.asyncio
 async def test_legacy_prompts_migrate_once_to_run_ends_without_resequencing(
     database_factory: DatabaseFactory, store: SQLiteCodeStore, tmp_path: Path
-):
+) -> None:
     path = tmp_path / "code.db"
     session, old, latest, original, prompts = await _legacy_prompt_database(store, path)
     for _ in range(2):
@@ -1028,7 +1048,7 @@ async def test_legacy_prompts_migrate_once_to_run_ends_without_resequencing(
 @pytest.mark.asyncio
 async def test_failed_prompt_migration_rolls_back_items_schema_and_version(
     database_factory: DatabaseFactory, store: SQLiteCodeStore, tmp_path: Path
-):
+) -> None:
     path = tmp_path / "code.db"
     _, _, _, original, prompts = await _legacy_prompt_database(store, path)
     with closing(sqlite3.connect(path)) as connection, connection:
@@ -1037,7 +1057,7 @@ async def test_failed_prompt_migration_rolls_back_items_schema_and_version(
             "WHEN NEW.id = '"
             + prompts[1].id
             + "' BEGIN SELECT RAISE(ABORT, 'blocked'); END"
-        )
+        ).close()
     with pytest.raises(CodeConflictError):
         store = SQLiteCodeStore(
             database_factory(tmp_path / "code.db", tmp_path / "code.lock")
@@ -1055,7 +1075,7 @@ async def test_failed_prompt_migration_rolls_back_items_schema_and_version(
             connection.execute("PRAGMA foreign_key_list(code_prompts)").fetchall()
         )
         assert not any(row[2] == "code_items" for row in foreign_keys)
-        connection.execute("DROP TRIGGER refuse_second_prompt")
+        connection.execute("DROP TRIGGER refuse_second_prompt").close()
     store = SQLiteCodeStore(
         database_factory(tmp_path / "code.db", tmp_path / "code.lock")
     )
@@ -1065,7 +1085,7 @@ async def test_failed_prompt_migration_rolls_back_items_schema_and_version(
     ) + len(prompts)
 
 
-def drop_messaging_schema(connection: sqlite3.Connection):
+def drop_messaging_schema(connection: sqlite3.Connection) -> None:
     for table in (
         "messaging_references",
         "messaging_nodes",
@@ -1073,4 +1093,4 @@ def drop_messaging_schema(connection: sqlite3.Connection):
         "messaging_managed_messages",
         "messaging_legacy_import",
     ):
-        connection.execute(f"DROP TABLE {table}")
+        connection.execute(f"DROP TABLE {table}").close()

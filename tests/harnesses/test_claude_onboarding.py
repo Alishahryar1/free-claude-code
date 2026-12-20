@@ -1,12 +1,13 @@
 import json
 from pathlib import Path
+from typing import Never
 
 import pytest
 
 from free_claude_code.harnesses import claude_onboarding
 
 
-def test_missing_state_status_does_not_create_files(tmp_path: Path):
+def test_missing_state_status_does_not_create_files(tmp_path: Path) -> None:
     path = tmp_path / "missing" / ".claude.json"
     assert claude_onboarding.status(path) == {
         "completed": False,
@@ -20,9 +21,9 @@ def test_missing_state_status_does_not_create_files(tmp_path: Path):
 @pytest.mark.parametrize("flag", [None, False, 1, "true", True])
 def test_complete_preserves_values_and_is_idempotent(
     tmp_path: Path, flag: bool | int | str | None
-):
+) -> None:
     path = tmp_path / ".claude.json"
-    path.write_text(
+    _ = path.write_text(
         json.dumps(
             {"theme": "dark", "keep": "\U0001f600", "hasCompletedOnboarding": flag}
         )
@@ -45,34 +46,34 @@ def test_complete_preserves_values_and_is_idempotent(
 
 
 @pytest.mark.parametrize("source", ["{invalid", "[]", '{"a":1,"a":2}', '{"a":NaN}'])
-def test_invalid_state_is_never_overwritten(tmp_path: Path, source: str):
+def test_invalid_state_is_never_overwritten(tmp_path: Path, source: str) -> None:
     path = tmp_path / ".claude.json"
-    path.write_text(source)
+    _ = path.write_text(source)
     for operation in (claude_onboarding.status, claude_onboarding.complete):
         with pytest.raises(ValueError):
-            operation(path)
+            _ = operation(path)
         assert path.read_text() == source
 
 
 def test_failed_write_preserves_original_and_removes_temporary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     path = tmp_path / ".claude.json"
-    path.write_text('{"theme":"dark"}')
+    _ = path.write_text('{"theme":"dark"}')
 
-    def fail(self: object, target: object):
+    def fail(self: object, target: object) -> Never:
         raise PermissionError("denied")
 
     monkeypatch.setattr(Path, "replace", fail)
     with pytest.raises(PermissionError):
-        claude_onboarding.complete(path)
+        _ = claude_onboarding.complete(path)
     assert path.read_text() == '{"theme":"dark"}'
     assert list(tmp_path.iterdir()) == [path]
 
 
-def test_symlink_is_preserved(tmp_path: Path):
+def test_symlink_is_preserved(tmp_path: Path) -> None:
     target, link = tmp_path / "state.json", tmp_path / ".claude.json"
-    target.write_text('{"theme":"dark"}')
+    _ = target.write_text('{"theme":"dark"}')
     try:
         link.symlink_to(target.name)
     except OSError as exc:
@@ -90,6 +91,6 @@ def test_symlink_is_preserved(tmp_path: Path):
     }
 
 
-def test_default_state_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_default_state_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     assert claude_onboarding.state_path() == tmp_path / ".claude.json"

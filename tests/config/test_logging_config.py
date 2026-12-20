@@ -19,7 +19,7 @@ def test_log_capture_does_not_feed_back_into_interception(
     caplog: pytest.LogCaptureFixture,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     monkeypatch.setattr(logging.root, "handlers", [logging_config.InterceptHandler()])
     with caplog.at_level(logging.WARNING):
         logger.info("below capture level")
@@ -36,12 +36,12 @@ def test_configure_logging_creates_parent_directories(tmp_path: Path) -> None:
     assert log_file.is_file()
 
 
-def test_native_json_preserves_bound_and_request_context(tmp_path: Path):
+def test_native_json_preserves_bound_and_request_context(tmp_path: Path) -> None:
     log_file = tmp_path / "context.log"
     configure_logging(log_file, force=True)
     with logger.contextualize(request_id="req-test", session_id="session-test"):
         logger.bind(provider_id="provider-test", run_id="run-test").info("completed")
-    logger.complete()
+    _ = logger.complete()
     row = decode_object(log_file.read_text(encoding="utf-8"))
     assert object_payload(row["record"])["extra"] == {
         "request_id": "req-test",
@@ -54,7 +54,9 @@ def test_native_json_preserves_bound_and_request_context(tmp_path: Path):
 
 
 @pytest.mark.parametrize("stdlib", [False, True])
-def test_native_json_preserves_exception_chain_and_stack(tmp_path: Path, stdlib: bool):
+def test_native_json_preserves_exception_chain_and_stack(
+    tmp_path: Path, stdlib: bool
+) -> None:
     log_file = tmp_path / "exception.log"
     configure_logging(log_file, force=True)
     try:
@@ -67,7 +69,7 @@ def test_native_json_preserves_exception_chain_and_stack(tmp_path: Path, stdlib:
             logging.getLogger("test.exception").exception("request failed")
         else:
             logger.exception("request failed")
-    logger.complete()
+    _ = logger.complete()
     rows = log_file.read_text(encoding="utf-8").splitlines()
     assert len(rows) == 1
     row = decode_object(rows[0])
@@ -86,7 +88,7 @@ def test_native_json_preserves_exception_chain_and_stack(tmp_path: Path, stdlib:
 @pytest.mark.parametrize("stdlib", [False, True])
 def test_exception_logs_omit_local_values_but_keep_explicit_context(
     tmp_path: Path, stdlib: bool
-):
+) -> None:
     log_file = tmp_path / "exception.log"
     configure_logging(log_file, force=True)
     secret = "DUMMY_EXCEPTION_CREDENTIAL"
@@ -99,7 +101,7 @@ def test_exception_logs_omit_local_values_but_keep_explicit_context(
                 logging.getLogger("test.exception").exception("request failed")
             else:
                 logger.exception("request failed")
-    logger.complete()
+    _ = logger.complete()
 
     text = log_file.read_text(encoding="utf-8")
     assert secret not in text
@@ -112,7 +114,7 @@ def test_exception_logs_omit_local_values_but_keep_explicit_context(
     assert "KeyError: 'Request-ID'" in string_payload(row["text"])
 
 
-def test_logging_preserves_records_across_process_restarts(tmp_path: Path):
+def test_logging_preserves_records_across_process_restarts(tmp_path: Path) -> None:
     log_file = tmp_path / "server.log"
     script = """
 import sys
@@ -124,7 +126,7 @@ logger.complete()
 logger.remove()
 """
     for message in ("first run", "second run"):
-        subprocess.run(
+        _ = subprocess.run(
             [sys.executable, "-c", script, str(log_file), message],
             check=True,
             capture_output=True,
@@ -144,13 +146,13 @@ logger.remove()
     ]
 
 
-def test_forced_logging_reconfiguration_preserves_records(tmp_path: Path):
+def test_forced_logging_reconfiguration_preserves_records(tmp_path: Path) -> None:
     log_file = tmp_path / "server.log"
     configure_logging(log_file, force=True)
     logger.info("before reconfiguration")
     configure_logging(log_file, force=True)
     logger.info("after reconfiguration")
-    logger.complete()
+    _ = logger.complete()
     records = [
         load_json_value(line)
         for line in log_file.read_text(encoding="utf-8").splitlines()
@@ -164,7 +166,7 @@ def test_forced_logging_reconfiguration_preserves_records(tmp_path: Path):
     ]
 
 
-def test_configure_logging_writes_json_to_file(tmp_path: Path):
+def test_configure_logging_writes_json_to_file(tmp_path: Path) -> None:
     """configure_logging writes JSON lines to the specified file."""
     log_file = str(tmp_path / "test.log")
     configure_logging(log_file, force=True)
@@ -176,10 +178,10 @@ def test_configure_logging_writes_json_to_file(tmp_path: Path):
     # Force flush - loguru may buffer
     from loguru import logger as loguru_logger
 
-    loguru_logger.complete()
+    _ = loguru_logger.complete()
 
     content = Path(log_file).read_text(encoding="utf-8")
-    lines = [line for line in content.strip().split("\n") if line]
+    lines = [line for line in content.strip().split("\n") if line != ""]
     assert len(lines) >= 1
 
     # Each line should be valid JSON
@@ -192,7 +194,7 @@ def test_configure_logging_writes_json_to_file(tmp_path: Path):
         )
 
 
-def test_configure_logging_idempotent(tmp_path: Path):
+def test_configure_logging_idempotent(tmp_path: Path) -> None:
     """configure_logging is idempotent - safe to call twice with force."""
     log_file = str(tmp_path / "test.log")
     configure_logging(log_file, force=True)
@@ -202,7 +204,7 @@ def test_configure_logging_idempotent(tmp_path: Path):
     logger.info("After second configure")
 
 
-def test_configure_logging_replaces_sink_when_path_changes(tmp_path: Path):
+def test_configure_logging_replaces_sink_when_path_changes(tmp_path: Path) -> None:
     """A path-only restart switches destinations without truncating either file."""
     first_log = tmp_path / "first.log"
     second_log = tmp_path / "nested" / "second.log"
@@ -211,10 +213,10 @@ def test_configure_logging_replaces_sink_when_path_changes(tmp_path: Path):
     logger.info("first destination")
     from loguru import logger as loguru_logger
 
-    loguru_logger.complete()
+    _ = loguru_logger.complete()
     configure_logging(second_log)
     logger.info("second destination")
-    loguru_logger.complete()
+    _ = loguru_logger.complete()
 
     first_text = first_log.read_text(encoding="utf-8")
     second_text = second_log.read_text(encoding="utf-8")
@@ -231,11 +233,11 @@ def test_configure_logging_replaces_sink_when_path_changes(tmp_path: Path):
         "first line\nsecond line \u2603",
     ],
 )
-def test_native_json_preserves_message_text(tmp_path: Path, message: str):
+def test_native_json_preserves_message_text(tmp_path: Path, message: str) -> None:
     log_file = tmp_path / "message.log"
     configure_logging(log_file, force=True)
     logger.info(message)
-    logger.complete()
+    _ = logger.complete()
     lines = log_file.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
     row = decode_object(lines[0])
@@ -275,7 +277,7 @@ def test_openai_request_payload_debug_requires_verbose_third_party(
         verbose_third_party=False,
     )
     openai_logger.debug(marker)
-    logger.complete()
+    _ = logger.complete()
     assert marker not in log_file.read_text(encoding="utf-8")
 
     configure_logging(
@@ -285,7 +287,7 @@ def test_openai_request_payload_debug_requires_verbose_third_party(
         verbose_third_party=True,
     )
     openai_logger.debug(marker)
-    logger.complete()
+    _ = logger.complete()
     assert marker in log_file.read_text(encoding="utf-8")
 
 
@@ -296,7 +298,7 @@ def test_configure_logging_respects_level(tmp_path: Path) -> None:
 
     logger.debug("should not appear")
     logger.info("should appear")
-    logger.complete()
+    _ = logger.complete()
 
     text = Path(log_file).read_text(encoding="utf-8")
     assert "should appear" in text
@@ -310,7 +312,7 @@ def test_configure_logging_defaults_to_info(tmp_path: Path) -> None:
 
     logger.debug("debug message")
     logger.info("info message")
-    logger.complete()
+    _ = logger.complete()
 
     text = Path(log_file).read_text(encoding="utf-8")
     assert "debug message" not in text
@@ -321,9 +323,11 @@ def test_file_sink_bounds_rotated_log_retention(tmp_path: Path) -> None:
     """Five archives plus the active 50 MB file bound normal disk usage."""
     log_file = tmp_path / "bounded.log"
 
-    with patch.object(logging_config.logger, "add", return_value=1) as add:
-        logging_config._add_file_sink(log_file, "INFO")
+    with patch.object(logger, "add", wraps=logger.add) as add:
+        configure_logging(log_file, force=True)
 
+    add.assert_called_once()
+    assert add.call_args.args[0] == log_file.resolve()
     assert add.call_args.kwargs["rotation"] == "50 MB"
     assert add.call_args.kwargs["retention"] == 5
 
@@ -335,13 +339,13 @@ def test_configure_logging_handles_level_change_on_restart(tmp_path: Path) -> No
     # First call: DEBUG level
     configure_logging(log_file, force=True, level="DEBUG")
     logger.debug("first debug")
-    logger.complete()
+    _ = logger.complete()
 
     # Second call: change to INFO (simulates supervised restart)
     configure_logging(log_file, level="INFO")
     logger.debug("second debug")
     logger.info("second info")
-    logger.complete()
+    _ = logger.complete()
 
     text = Path(log_file).read_text(encoding="utf-8")
     # First DEBUG message was written before the level change
@@ -357,12 +361,12 @@ def test_configure_logging_skips_when_level_unchanged(tmp_path: Path) -> None:
     log_file = str(tmp_path / "same.log")
     configure_logging(log_file, force=True, level="WARNING")
     logger.warning("first warning")
-    logger.complete()
+    _ = logger.complete()
 
     # Second call with same level — should be a no-op for the sink
     configure_logging(log_file, level="WARNING")
     logger.warning("second warning")
-    logger.complete()
+    _ = logger.complete()
 
     text = Path(log_file).read_text(encoding="utf-8")
     assert "first warning" in text
@@ -390,5 +394,5 @@ def test_configure_logging_updates_verbosity_on_same_level(tmp_path: Path) -> No
 
     # Log file sink still works
     logger.info("still logging")
-    logger.complete()
+    _ = logger.complete()
     assert "still logging" in Path(log_file).read_text(encoding="utf-8")

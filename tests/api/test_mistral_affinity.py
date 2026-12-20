@@ -1,7 +1,7 @@
 """Mistral affinity reaches upstream requests through both public APIs."""
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import override
 from unittest.mock import patch
@@ -11,29 +11,29 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 
-from free_claude_code.config.settings import Settings
+from free_claude_code.config.loader import settings_from_env
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.mistral import MistralProvider
 from tests.api.support import create_test_app, provider_manager_for_app
+from tests.providers.opencode_support import chat_event_stream
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_opencode import _chat_event_stream
 from tests.wire_payload import response_object
 
 
 @asynccontextmanager
 async def mistral_wire(
     handler: Callable[[httpx2.Request, int], Awaitable[httpx2.Response]] | None = None,
-):
+) -> AsyncGenerator[tuple[httpx.AsyncClient, list[httpx2.Request]]]:
     requests = []
 
-    async def generation(request: httpx2.Request):
+    async def generation(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         if handler is not None:
             return await handler(request, len(requests))
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_chat_event_stream("hello"),
+            text=chat_event_stream("hello"),
         )
 
     def sdk(
@@ -65,10 +65,12 @@ async def mistral_wire(
             admission=immediate_admission(provider_name="mistral"),
         )
     app = create_test_app(
-        Settings(
-            model="mistral/mistral-large-latest",
-            mistral_api_keys="test-mistral-key",
-            proxy_auth_enabled=False,
+        settings_from_env(
+            {
+                "MODEL": "mistral/mistral-large-latest",
+                "MISTRAL_API_KEY": "test-mistral-key",
+                "PROXY_AUTH_ENABLED": False,
+            }
         ),
         providers={"mistral": provider},
     )
@@ -96,7 +98,9 @@ async def mistral_wire(
         "x-fcc-launch-id",
     ],
 )
-async def test_affinity_for_existing_harness_identity(ingress: str, header: str):
+async def test_affinity_for_existing_harness_identity(
+    ingress: str, header: str
+) -> None:
     payload: JsonObject = {"model": "mistral/mistral-large-latest", "stream": True}
     if ingress == "messages":
         payload.update(messages=[{"role": "user", "content": "hello"}], max_tokens=128)
@@ -113,7 +117,7 @@ async def test_affinity_for_existing_harness_identity(ingress: str, header: str)
 
 class InterruptedStream(httpx2.AsyncByteStream):
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         event = {
             "id": "chatcmpl-test",
             "object": "chat.completion.chunk",
@@ -133,8 +137,8 @@ class InterruptedStream(httpx2.AsyncByteStream):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("session_id", [None, "conversation-a"])
-async def test_nonstream_recovery_keeps_affinity(session_id: str | None):
-    async def handler(request: object, number: int):
+async def test_nonstream_recovery_keeps_affinity(session_id: str | None) -> None:
+    async def handler(request: object, number: int) -> httpx2.Response:
         if number == 1:
             return httpx2.Response(
                 200,
@@ -144,7 +148,7 @@ async def test_nonstream_recovery_keeps_affinity(session_id: str | None):
         return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            text=_chat_event_stream("recovered"),
+            text=chat_event_stream("recovered"),
         )
 
     async with mistral_wire(handler) as (client, requests):
@@ -156,7 +160,9 @@ async def test_nonstream_recovery_keeps_affinity(session_id: str | None):
                 "max_tokens": 32768,
                 "messages": [{"role": "user", "content": "long answer"}],
             },
-            headers={"x-opencode-session": session_id} if session_id else {},
+            headers={"x-opencode-session": session_id}
+            if session_id not in (None, "")
+            else {},
         )
         assert response.status_code == 200
         assert len(requests) == 2

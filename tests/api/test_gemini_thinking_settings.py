@@ -9,8 +9,8 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.gemini import GeminiProvider
 from tests.api.support import create_test_app
+from tests.providers.gemini_support import gemini_sse
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_gemini import _sse
 from tests.wire_payload import decode_object, object_payload
 
 
@@ -32,17 +32,17 @@ from tests.wire_payload import decode_object, object_payload
 @pytest.mark.parametrize("visible", [False, True])
 def test_native_root_route_and_fallback_precedence(
     root: str, route: str, fallback: str | None, expected: JsonObject, visible: bool
-):
+) -> None:
     sent = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         body = decode_object(request.content)
         sent.append((request.url.path, body))
         if fallback is not None and "/primary:" in request.url.path:
             return httpx.Response(
                 503, json={"error": {"message": "temporarily unavailable"}}
             )
-        return _sse([{"text": "answer"}])
+        return gemini_sse([{"text": "answer"}])
 
     provider = GeminiProvider(
         make_provider_config(api_key="key", base_url=GEMINI_DEFAULT_BASE),

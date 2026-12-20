@@ -95,14 +95,14 @@ def test_portable_image_url_rejects_unrepresentable_source(
     source: dict[str, str], message: str
 ) -> None:
     with pytest.raises(AnthropicImageSourceError, match=message):
-        portable_anthropic_image_url(source)
+        _ = portable_anthropic_image_url(source)
 
 
 def test_image_source_error_does_not_expose_payload() -> None:
     secret_payload = "SECRET_IMAGE_PAYLOAD"
 
     with pytest.raises(AnthropicImageSourceError) as exc_info:
-        portable_anthropic_image_url(
+        _ = portable_anthropic_image_url(
             {
                 "type": "base64",
                 "media_type": "image/png",

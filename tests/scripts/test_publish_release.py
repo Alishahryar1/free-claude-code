@@ -17,26 +17,28 @@ from tests.scripts.test_version_policy import commit, git, write
 @pytest.mark.parametrize(
     "kind,expected", [("patch", "6.2.67"), ("minor", "6.3.0"), ("major", "7.0.0")]
 )
-def test_one_increment(kind: str, expected: str):
+def test_one_increment(kind: str, expected: str) -> None:
     assert next_version("6.2.66", kind) == expected
 
 
 @pytest.fixture(scope="session")
-def releases_template(tmp_path_factory: pytest.TempPathFactory):
+def releases_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tmp_path = tmp_path_factory.mktemp("publish-release-template")
-    git(tmp_path, "init", "--template=", "-b", "main")
+    _ = git(tmp_path, "init", "--template=", "-b", "main")
     write(tmp_path, "src/file.py", "base")
     write(tmp_path, "scripts/build_macos_launcher.py", "# target builder")
     write(tmp_path, "scripts/validate_release.py", "# target validator")
     base = commit(tmp_path)
-    git(tmp_path, "tag", "v1.2.3")
-    git(tmp_path, "update-ref", "refs/remotes/origin/main", base)
+    _ = git(tmp_path, "tag", "v1.2.3")
+    _ = git(tmp_path, "update-ref", "refs/remotes/origin/main", base)
     return tmp_path
 
 
 @pytest.fixture
-def releases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, releases_template: Path):
-    shutil.copytree(releases_template, tmp_path, dirs_exist_ok=True)
+def releases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, releases_template: Path
+) -> tuple[Path, FakeRemote]:
+    _ = shutil.copytree(releases_template, tmp_path, dirs_exist_ok=True)
     monkeypatch.chdir(tmp_path)
     state = FakeRemote(tmp_path)
     monkeypatch.setattr(publishing, "command", state.command)
@@ -59,7 +61,7 @@ class Release(TypedDict):
 
 
 class FakeRemote:
-    def __init__(self, repo: Path):
+    def __init__(self, repo: Path) -> None:
         self.repo = repo
         self.releases: dict[str, Release] = {
             "v1.2.3": {
@@ -70,22 +72,22 @@ class FakeRemote:
                 "assets": [],
             }
         }
-        self.files = {}
-        self.calls = []
+        self.files: dict[tuple[str, str], bytes] = {}
+        self.calls: list[list[str]] = []
         self.fail: str | None = None
         self.builds = 0
-        self.native_builds = []
-        self.uploaded = {}
+        self.native_builds: list[str] = []
+        self.uploaded: dict[str, bytes] = {}
         self.real_command = publishing.command
 
-    def command(self, args: list[str], *, cwd: Path | None = None):
+    def command(self, args: list[str], *, cwd: Path | None = None) -> str:
         if "--repo" in args:
             args = args[: args.index("--repo")]
         self.calls.append(args)
         if args[0] == "git":
             if args[1] in {"fetch", "push"}:
                 return ""
-            return git(Path(cwd or self.repo), *args[1:])
+            return git(Path(cwd if cwd is not None else self.repo), *args[1:])
         if args[:2] == ["gh", "api"]:
             endpoint = next(arg for arg in args if arg.startswith("repos/"))
             fields = dict(
@@ -136,12 +138,12 @@ class FakeRemote:
             self.releases[tag]["assets"] = [
                 a for a in self.releases[tag]["assets"] if a["name"] != name
             ]
-            self.files.pop((tag, name), None)
+            _ = self.files.pop((tag, name), None)
         elif args[:3] == ["gh", "release", "download"]:
             tag = args[3]
             dest = Path(args[args.index("--dir") + 1])
             for asset in self.releases[tag]["assets"]:
-                (dest / asset["name"]).write_bytes(self.files[tag, asset["name"]])
+                _ = (dest / asset["name"]).write_bytes(self.files[tag, asset["name"]])
         elif args[:3] == ["gh", "release", "edit"]:
             if self.fail == "finalize":
                 self.fail: str | None = None
@@ -155,7 +157,7 @@ class FakeRemote:
             version = git(Path(cwd), "describe", "--tags", "--exact-match")[1:]
             out = Path(args[args.index("--out-dir") + 1])
             for name in publishing.distribution_names(version):
-                (out / name).write_bytes(f"build {self.builds}: {name}".encode())
+                _ = (out / name).write_bytes(f"build {self.builds}: {name}".encode())
         elif args[:2] == ["uv", "publish"]:
             for file in map(Path, args[4:]):
                 data = file.read_bytes()
@@ -176,17 +178,19 @@ class FakeRemote:
             raise AssertionError(args)
         return ""
 
-    def advance(self, title: str = "patch: Change", path: str = "src/file.py"):
+    def advance(self, title: str = "patch: Change", path: str = "src/file.py") -> str:
         write(self.repo, path, title)
         head = commit(self.repo, title)
-        git(self.repo, "update-ref", "refs/remotes/origin/main", head)
+        _ = git(self.repo, "update-ref", "refs/remotes/origin/main", head)
         return head
 
-    def publisher(self):
+    def publisher(self) -> publishing.Publisher:
         return publishing.Publisher("owner/repo")
 
 
-def test_nonrelease_never_allocates_or_builds(releases: tuple[Path, FakeRemote]):
+def test_nonrelease_never_allocates_or_builds(
+    releases: tuple[Path, FakeRemote],
+) -> None:
     _, remote = releases
     head = remote.advance("Explain usage", "README.md")
     remote.publisher().publish(head)
@@ -196,7 +200,7 @@ def test_nonrelease_never_allocates_or_builds(releases: tuple[Path, FakeRemote])
 
 def test_native_preparation_uses_release_commit_despite_dirty_current_checkout(
     releases: tuple[Path, FakeRemote],
-):
+) -> None:
     repo, remote = releases
     head = remote.advance()
     write(
@@ -211,9 +215,9 @@ def test_native_preparation_uses_release_commit_despite_dirty_current_checkout(
 
 def test_historical_release_without_native_builder_can_resume(
     releases: tuple[Path, FakeRemote],
-):
+) -> None:
     repo, remote = releases
-    git(repo, "rm", "scripts/build_macos_launcher.py")
+    _ = git(repo, "rm", "scripts/build_macos_launcher.py")
     head = remote.advance()
     remote.fail = "publish"
     with pytest.raises(RuntimeError, match="interrupted publication"):
@@ -228,7 +232,7 @@ def test_stale_release_list_does_not_block_staging(
     releases: tuple[Path, FakeRemote],
     monkeypatch: pytest.MonkeyPatch,
     existing_draft: bool,
-):
+) -> None:
     _, remote = releases
     head = remote.advance()
     if existing_draft:
@@ -237,7 +241,7 @@ def test_stale_release_list_does_not_block_staging(
             remote.publisher().publish(head)
     listed = json.dumps([list(remote.releases.values())])
 
-    def stale_listing(args: list[str], *, cwd: Path | None = None):
+    def stale_listing(args: list[str], *, cwd: Path | None = None) -> str:
         if args[:2] == ["gh", "api"] and any(
             arg.endswith("/releases?per_page=100") for arg in args
         ):
@@ -253,7 +257,7 @@ def test_stale_release_list_does_not_block_staging(
 @pytest.mark.parametrize("failure", ["stage", "publish", "finalize"])
 def test_retries_keep_version_and_published_bytes(
     releases: tuple[Path, FakeRemote], failure: str
-):
+) -> None:
     repo, remote = releases
     head = remote.advance()
     remote.fail = failure
@@ -274,7 +278,7 @@ def test_retries_keep_version_and_published_bytes(
 
 def test_later_commit_waits_even_if_previous_failed_before_tag(
     releases: tuple[Path, FakeRemote],
-):
+) -> None:
     _, remote = releases
     first = remote.advance()
     second = remote.advance("minor: Second")
@@ -287,7 +291,7 @@ def test_later_commit_waits_even_if_previous_failed_before_tag(
 
 def test_later_commit_waits_for_draft_and_old_retry_is_noop(
     releases: tuple[Path, FakeRemote],
-):
+) -> None:
     _, remote = releases
     first = remote.advance()
     remote.fail = "publish"
@@ -305,10 +309,10 @@ def test_later_commit_waits_for_draft_and_old_retry_is_noop(
 
 def test_publish_after_withdrawn_draft_and_reject_its_retry(
     releases: tuple[Path, FakeRemote], monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     repo, remote = releases
     withdrawn = remote.advance("patch: Withdrawn change")
-    git(repo, "tag", "v1.2.4", withdrawn)
+    _ = git(repo, "tag", "v1.2.4", withdrawn)
     withdrawn_release: Release = {
         "id": 2,
         "tag_name": "v1.2.4",
@@ -333,38 +337,42 @@ def test_publish_after_withdrawn_draft_and_reject_its_retry(
 
 def test_tag_collision_and_extra_target_tag_are_rejected(
     releases: tuple[Path, FakeRemote],
-):
+) -> None:
     repo, remote = releases
     head = remote.advance()
-    git(repo, "tag", "v1.2.4", "v1.2.3")
+    _ = git(repo, "tag", "v1.2.4", "v1.2.3")
     with pytest.raises(ValueError):
         remote.publisher().publish(head)
-    git(repo, "tag", "-d", "v1.2.4")
-    git(repo, "tag", "v9.0.0", head)
+    _ = git(repo, "tag", "-d", "v1.2.4")
+    _ = git(repo, "tag", "v9.0.0", head)
     with pytest.raises(ValueError, match="another version"):
         remote.publisher().publish(head)
 
 
-def test_target_must_be_main_ancestor(releases: tuple[Path, FakeRemote]):
+def test_target_must_be_main_ancestor(releases: tuple[Path, FakeRemote]) -> None:
     repo, remote = releases
-    git(repo, "checkout", "-b", "other")
+    _ = git(repo, "checkout", "-b", "other")
     write(repo, "src/other.py", "other")
     head = commit(repo, "patch: Other")
     with pytest.raises(ValueError, match="main"):
         remote.publisher().publish(head)
 
 
-def test_malformed_or_bypassed_title_cannot_publish(releases: tuple[Path, FakeRemote]):
+def test_malformed_or_bypassed_title_cannot_publish(
+    releases: tuple[Path, FakeRemote],
+) -> None:
     _, remote = releases
     head = remote.advance("Oops")
     with pytest.raises(ValueError, match="require"):
         remote.publisher().publish(head)
 
 
-def test_reserved_tag_and_missing_draft_can_resume(releases: tuple[Path, FakeRemote]):
+def test_reserved_tag_and_missing_draft_can_resume(
+    releases: tuple[Path, FakeRemote],
+) -> None:
     repo, remote = releases
     head = remote.advance()
-    git(repo, "tag", "v1.2.4", head)
+    _ = git(repo, "tag", "v1.2.4", head)
     remote.publisher().publish(head)
     assert remote.builds == 1
     assert not remote.releases["v1.2.4"]["draft"]
@@ -372,7 +380,7 @@ def test_reserved_tag_and_missing_draft_can_resume(releases: tuple[Path, FakeRem
 
 def test_staged_bytes_are_verified_before_any_retry_upload(
     releases: tuple[Path, FakeRemote],
-):
+) -> None:
     _, remote = releases
     head = remote.advance()
     remote.fail = "publish"
@@ -388,7 +396,7 @@ def test_staged_bytes_are_verified_before_any_retry_upload(
 
 def test_no_release_does_not_wait_for_an_unfinished_release(
     releases: tuple[Path, FakeRemote],
-):
+) -> None:
     _, remote = releases
     first = remote.advance()
     remote.fail = "publish"

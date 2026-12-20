@@ -5,8 +5,6 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from free_claude_code.core.json_types import load_json_value
-
 from ..history_replay import decode_replay, is_replay, readable_reasoning
 from ..json_types import (
     JsonObject,
@@ -14,8 +12,11 @@ from ..json_types import (
     json_array,
     json_object,
     json_objects,
+    json_objects_or_empty,
     json_text,
+    load_json_value,
 )
+from ..openai_request_hints import OPENAI_REQUEST_HINTS
 
 
 class ChatConversionError(ValueError):
@@ -39,20 +40,21 @@ class ChatRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_messages(self) -> Self:
-        if not self.model.strip():
+        if self.model.strip() == "":
             raise ValueError("model must not be blank")
         if self.stream_options is not None and (
             "include_usage" in self.stream_options
             and not isinstance(self.stream_options["include_usage"], (bool, type(None)))
         ):
             raise ValueError("stream_options.include_usage must be a boolean")
-        for tool in self.tools or []:
+        tools = self.tools if self.tools is not None else ()
+        for tool in tools:
             kind = tool.get("type")
             declaration = tool.get(str(kind))
             if kind in {"function", "custom"} and (
                 not isinstance(declaration, dict)
                 or not isinstance(name := declaration.get("name"), str)
-                or not name.strip()
+                or name.strip() == ""
             ):
                 raise ValueError("Tool declarations require a name")
         choice = self.tool_choice
@@ -71,7 +73,7 @@ class ChatRequest(BaseModel):
             elif (
                 not isinstance(chosen, dict)
                 or not isinstance(chosen.get("name"), str)
-                or not chosen["name"]
+                or chosen["name"] == ""
             ):
                 raise ValueError("Named tool_choice requires a tool name")
         if (
@@ -101,7 +103,7 @@ class ChatRequest(BaseModel):
             content = message.get("content")
             if content is not None and not isinstance(content, (str, list)):
                 raise ValueError("Chat content must be a string, array or null")
-            if message.get("role") == "tool" and not message.get("tool_call_id"):
+            if message.get("role") == "tool" and not bool(message.get("tool_call_id")):
                 raise ValueError("Tool messages require tool_call_id")
             for part in content_parts(content):
                 if part.get("type") == "text" and not isinstance(part.get("text"), str):
@@ -112,14 +114,16 @@ class ChatRequest(BaseModel):
                         image.get("url"), str
                     ):
                         raise ValueError("image_url requires a URL")
-            calls = message.get("tool_calls") or []
+            calls: JsonValue = message.get("tool_calls")
+            if not bool(calls):
+                calls = []
             if not isinstance(calls, list):
                 raise ValueError("tool_calls must be an array")
             for call in calls:
                 if (
                     not isinstance(call, dict)
                     or not isinstance(call.get("id"), str)
-                    or not call["id"]
+                    or call["id"] == ""
                 ):
                     raise ValueError("Tool calls require an ID")
                 kind = call.get("type")
@@ -127,14 +131,16 @@ class ChatRequest(BaseModel):
                 if kind in {"function", "custom"} and (
                     not isinstance(function, dict)
                     or not isinstance(function.get("name"), str)
-                    or not function["name"]
+                    or function["name"] == ""
                     or not isinstance(
                         function.get("arguments" if kind == "function" else "input"),
                         str,
                     )
                 ):
                     raise ValueError("Tool calls require a name and string arguments")
-            details = message.get("reasoning_details") or []
+            details: JsonValue = message.get("reasoning_details")
+            if not bool(details):
+                details = []
             if not isinstance(details, list) or any(
                 not isinstance(detail, dict) for detail in details
             ):
@@ -149,6 +155,13 @@ class ChatRequest(BaseModel):
 
     def body(self) -> JsonObject:
         return self.model_dump(mode="json", exclude_unset=True)
+
+    @property
+    def output_token_limit(self) -> int | None:
+        """Use the Chat completion limit before its legacy max_tokens alias."""
+        if self.max_completion_tokens is not None:
+            return self.max_completion_tokens
+        return self.max_tokens
 
     @property
     def include_usage(self) -> bool:
@@ -172,9 +185,11 @@ def translated_body(request: ChatRequest, *, supported: set[str]) -> JsonObject:
     unsupported = [
         key
         for key, value in body.items()
-        if key not in common | supported and value is not None
+        if key not in common | supported | OPENAI_REQUEST_HINTS and value is not None
     ]
-    if set(request.stream_options or {}) - {"include_usage"}:
+    if request.stream_options is not None and not {"include_usage"}.issuperset(
+        request.stream_options
+    ):
         unsupported.append("stream_options")
     if (
         isinstance(request.tool_choice, dict)
@@ -183,7 +198,7 @@ def translated_body(request: ChatRequest, *, supported: set[str]) -> JsonObject:
         unsupported.append("tool_choice")
     if body.get("n") not in (None, 1):
         unsupported.append("n")
-    if unsupported:
+    if len(unsupported) > 0:
         raise ChatConversionError(
             f"This destination cannot represent Chat fields: {', '.join(sorted(unsupported))}"
         )
@@ -220,7 +235,11 @@ def function_calls(message: JsonObject) -> list[JsonObject]:
             or not isinstance(call.get("id"), str)
         ):
             raise ChatConversionError("Only named function tool calls are supported")
-        if set(call) - {"id", "type", "function"}:
+        # The Chat SDK retains the stream position on completed calls. Only
+        # the call ID links a result to its request.
+        if not {"id", "type", "function", "index"}.issuperset(call):
+            raise ChatConversionError("Unsupported tool call metadata")
+        if "index" in call and (type(call["index"]) is not int or call["index"] < 0):
             raise ChatConversionError("Unsupported tool call metadata")
         result.append(call)
     return result
@@ -247,7 +266,7 @@ def validate_message_fields(message: JsonObject) -> None:
         "reasoning_details",
         "refusal",
     }
-    if unsupported:
+    if len(unsupported) > 0:
         raise ChatConversionError(
             f"Unsupported Chat message fields: {sorted(unsupported)}"
         )
@@ -280,24 +299,34 @@ def _messages_content(value: JsonValue) -> list[JsonValue]:
 
 
 def _reasoning_items(message: JsonObject) -> list[JsonObject]:
-    details = json_objects(message.get("reasoning_details") or [])
+    details = json_objects_or_empty(message.get("reasoning_details"))
     readable: list[tuple[JsonValue, str, bool]] = [
         (None, text, False)
         for key in ("reasoning_content", "reasoning")
-        if isinstance(text := message.get(key), str) and text
+        if isinstance(text := message.get(key), str) and text != ""
     ]
     carriers: list[JsonObject] = []
+    previous: tuple[str, int] | None = None
+    owner: JsonValue = None
     for detail in details:
         kind = detail.get("type")
         if kind == "reasoning.encrypted":
             carriers.append(detail)
+            previous = None
         elif kind in ("reasoning.text", "reasoning.summary"):
-            if detail.get("signature"):
+            if bool(detail.get("signature")):
                 raise ChatConversionError(
                     "Signed reasoning details require native Chat egress"
                 )
+            # Raw stream consumers may return fragments separately. Only the
+            # first fragment of an indexed record carries its source ID.
+            index = detail.get("index")
+            position = (kind, index) if type(index) is int and index >= 0 else None
+            if "id" in detail or position is None or position != previous:
+                owner = detail.get("id")
+            previous = position
             readable.extend(
-                (detail.get("id"), text, summary)
+                (owner, text, summary)
                 for text, summary in readable_reasoning({"reasoning_details": [detail]})
             )
         else:
@@ -318,7 +347,7 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
                     if owner == source and kind == summary
                 )
                 original = "".join(text for text, kind in native if kind == summary)
-                if echoed and echoed != original:
+                if echoed != "" and echoed != original:
                     raise ChatConversionError(
                         "Readable reasoning changed its protected replay record"
                     )
@@ -356,11 +385,11 @@ def _reasoning_items(message: JsonObject) -> list[JsonObject]:
 
 def _tools(body: JsonObject) -> list[JsonObject]:
     result = []
-    for tool in json_objects(body.get("tools") or []):
+    for tool in json_objects_or_empty(body.get("tools")):
         function = tool.get("function")
         if tool.get("type") != "function" or not isinstance(function, dict):
             raise ChatConversionError("Only function tools can be translated")
-        if set(function) - {"name", "description", "parameters", "strict"}:
+        if not {"name", "description", "parameters", "strict"}.issuperset(function):
             raise ChatConversionError("Unsupported function declaration fields")
         result.append(function)
     return result
@@ -394,7 +423,7 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
             system.extend(parts)
             continue
         parts = _messages_content(message.get("content"))
-        if message.get("refusal"):
+        if bool(message.get("refusal")):
             parts.append({"type": "text", "text": message["refusal"]})
         if role == "tool":
             parts = [
@@ -422,7 +451,7 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
                 }
                 for call in function_calls(message)
             )
-        if messages and messages[-1]["role"] == role:
+        if len(messages) > 0 and messages[-1]["role"] == role:
             json_array(messages[-1]["content"]).extend(parts)
         else:
             messages.append({"role": role, "content": parts})
@@ -431,19 +460,18 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
         "messages": messages,
         "stream": True,
     }
-    if system:
+    if len(system) > 0:
         result["system"] = system
     for key in ("temperature", "top_p"):
         if body.get(key) is not None:
             result[key] = body[key]
-    result["max_tokens"] = (
-        body.get("max_completion_tokens") or body.get("max_tokens") or 4096
-    )
+    limit = request.output_token_limit
+    result["max_tokens"] = 4096 if limit is None else limit
     if body.get("stop") is not None:
         result["stop_sequences"] = (
             [body["stop"]] if isinstance(body["stop"], str) else body["stop"]
         )
-    if tools := _tools(body):
+    if len(tools := _tools(body)) > 0:
         result["tools"] = [
             {
                 "name": tool["name"],
@@ -469,8 +497,11 @@ def chat_messages_body(request: ChatRequest) -> JsonObject:
         )
     if body.get("parallel_tool_calls") is not None:
         choice_payload = json_object(result.setdefault("tool_choice", {"type": "auto"}))
-        choice_payload["disable_parallel_tool_use"] = not body["parallel_tool_calls"]
-    if fmt := request.response_format:
+        choice_payload["disable_parallel_tool_use"] = not bool(
+            body["parallel_tool_calls"]
+        )
+    fmt = request.response_format
+    if fmt is not None and len(fmt) > 0:
         if fmt.get("type") == "json_schema":
             result["output_config"] = {
                 "format": {
@@ -525,7 +556,6 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
             "metadata",
             "store",
             "service_tier",
-            "user",
         },
     )
     items: list[JsonObject] = []
@@ -533,8 +563,10 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
         validate_message_fields(message)
         role = json_text(message["role"])
         if role == "tool":
-            output = message.get("content") or ""
-            if isinstance(output, list):
+            output = message.get("content")
+            if not bool(output):
+                output = ""
+            elif isinstance(output, list):
                 output = _responses_content(output, role="tool")
             items.append(
                 {
@@ -547,9 +579,9 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
         if role == "assistant":
             items.extend(_reasoning_items(message))
         parts = _responses_content(message.get("content"), role=role)
-        if message.get("refusal"):
+        if bool(message.get("refusal")):
             parts.append({"type": "refusal", "refusal": message["refusal"]})
-        if parts:
+        if len(parts) > 0:
             items.append({"role": role, "content": parts})
         items.extend(
             {
@@ -574,13 +606,13 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
         "metadata",
         "store",
         "service_tier",
-        "user",
+        *sorted(OPENAI_REQUEST_HINTS),
     ):
         if body.get(key) is not None:
             result[key] = body[key]
-    if limit := body.get("max_completion_tokens") or body.get("max_tokens"):
+    if (limit := request.output_token_limit) is not None:
         result["max_output_tokens"] = limit
-    if tools := _tools(body):
+    if len(tools := _tools(body)) > 0:
         # Responses defaults to strict normalization; Chat defaults to non-strict.
         result["tools"] = [
             {
@@ -601,7 +633,8 @@ def chat_responses_body(request: ChatRequest) -> JsonObject:
         )
     if body.get("reasoning_effort") is not None:
         result["reasoning"] = {"effort": body["reasoning_effort"]}
-    if fmt := request.response_format:
+    fmt = request.response_format
+    if fmt is not None and len(fmt) > 0:
         result["text"] = {
             "format": {"type": "json_schema", **json_object(fmt["json_schema"])}
             if fmt.get("type") == "json_schema"

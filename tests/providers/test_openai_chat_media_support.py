@@ -1,7 +1,5 @@
 """Recognizing media rejections and replacing media in Chat requests."""
 
-from typing import Any
-
 import httpx2
 import openai
 import pytest
@@ -22,10 +20,15 @@ VLLM = (
     "enabled. Use --enable-multimodal flag to enable multimodal processing."
 )
 _REQUEST = httpx2.Request("POST", "https://upstream.invalid/v1/chat/completions")
-IMAGE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,YQ=="}}
+IMAGE: JsonObject = {
+    "type": "image_url",
+    "image_url": {"url": "data:image/png;base64,YQ=="},
+}
 
 
-def _status_error(message: str, *, status: int = 400, body: object = None):
+def _status_error(
+    message: str, *, status: int = 400, body: object = None
+) -> openai.APIStatusError:
     response = httpx2.Response(status, request=_REQUEST)
     error_type = {400: openai.BadRequestError, 500: openai.InternalServerError}.get(
         status, openai.APIStatusError
@@ -33,9 +36,11 @@ def _status_error(message: str, *, status: int = 400, body: object = None):
     return error_type(message, response=response, body=body)
 
 
-def _in_stream(body: object) -> openai.APIError:
-    message = body.get("message") if isinstance(body, dict) else None
-    return openai.APIError(str(message or "error"), _REQUEST, body=body)
+def _in_stream(body: JsonObject) -> openai.APIError:
+    message = body.get("message")
+    return openai.APIError(
+        str(message if bool(message) else "error"), _REQUEST, body=body
+    )
 
 
 @pytest.mark.parametrize(
@@ -52,7 +57,7 @@ def _in_stream(body: object) -> openai.APIError:
         ),
     ],
 )
-def test_media_rejections_are_recognized(error: Exception):
+def test_media_rejections_are_recognized(error: Exception) -> None:
     assert is_media_rejection(error)
 
 
@@ -70,11 +75,11 @@ def test_media_rejections_are_recognized(error: Exception):
         ValueError(VLLM),
     ],
 )
-def test_other_failures_are_not_media_rejections(error: Exception):
+def test_other_failures_are_not_media_rejections(error: Exception) -> None:
     assert not is_media_rejection(error)
 
 
-def test_each_media_part_becomes_a_note_in_place():
+def test_each_media_part_becomes_a_note_in_place() -> None:
     audio = {"type": "input_audio", "input_audio": {"data": "YQ==", "format": "wav"}}
     video = {"type": "video_url", "video_url": {"url": "https://v.invalid/a.mp4"}}
     text = {"type": "text", "text": "Read these"}
@@ -92,27 +97,28 @@ def test_each_media_part_becomes_a_note_in_place():
     assert stripped is not None
     corrected, replaced = stripped
     assert replaced == 4
-    assert corrected["messages"][1]["content"] == [
+    messages = object_array(corrected["messages"])
+    assert messages[1]["content"] == [
         text,
         {"type": "text", "text": omitted_media_note("image")},
         {"type": "text", "text": omitted_media_note("audio")},
         {"type": "text", "text": omitted_media_note("image")},
         {"type": "text", "text": omitted_media_note("video")},
     ]
-    assert corrected["messages"][0] is body["messages"][0]
-    assert corrected["messages"][2] is body["messages"][2]
+    assert messages[0] is body["messages"][0]
+    assert messages[2] is body["messages"][2]
     assert body["messages"][1]["content"][1] is IMAGE
 
 
-def test_note_asks_the_model_to_tell_the_user():
+def test_note_asks_the_model_to_tell_the_user() -> None:
     assert omitted_media_note("image") == (
         "[image omitted: this model cannot accept image input. "
         "Tell the user the image was not seen.]"
     )
 
 
-def test_relocated_tool_images_keep_their_history_marker():
-    parts: list[Any] = [{"type": "text", "text": "Image-bearing output:"}, IMAGE]
+def test_relocated_tool_images_keep_their_history_marker() -> None:
+    parts: list[JsonObject] = [{"type": "text", "text": "Image-bearing output:"}, IMAGE]
     relocated = ChatToolResultImages(role="user", content=parts)
     body = {"model": "m", "messages": [relocated]}
 
@@ -141,15 +147,15 @@ def test_relocated_tool_images_keep_their_history_marker():
         {"model": "m"},
     ],
 )
-def test_a_body_without_media_is_left_alone(body: JsonObject):
+def test_a_body_without_media_is_left_alone(body: JsonObject) -> None:
     assert without_media(body) is None
 
 
-def test_correction_teaches_only_the_rejected_model():
+def test_correction_teaches_only_the_rejected_model() -> None:
     memory = TextOnlyModels()
-    with_image: dict[str, Any] = {"messages": [{"role": "user", "content": [IMAGE]}]}
-    rejected: dict[str, Any] = {"model": "text-only", **with_image}
-    other: dict[str, Any] = {"model": "vision", **with_image}
+    with_image: JsonObject = {"messages": [{"role": "user", "content": [IMAGE]}]}
+    rejected: JsonObject = {"model": "text-only", **with_image}
+    other: JsonObject = {"model": "vision", **with_image}
 
     proposal = memory.correct(
         Rejection(_in_stream({"message": VLLM}), rejected, rejected)
@@ -157,8 +163,7 @@ def test_correction_teaches_only_the_rejected_model():
 
     assert proposal is not None
     assert proposal.note == "replaced 1 media part with a note"
-    corrected: dict[str, Any] = dict(proposal.body)
-    assert corrected["messages"][0]["content"] == [
+    assert object_array(proposal.body["messages"])[0]["content"] == [
         {"type": "text", "text": omitted_media_note("image")}
     ]
     assert memory.strip(rejected) == (rejected, 0)
@@ -168,9 +173,9 @@ def test_correction_teaches_only_the_rejected_model():
     assert memory.strip(other) == (other, 0)
 
 
-def test_correction_without_media_proposes_nothing():
+def test_correction_without_media_proposes_nothing() -> None:
     memory = TextOnlyModels()
-    body: dict[str, Any] = {
+    body: JsonObject = {
         "model": "m",
         "messages": [{"role": "user", "content": "hello"}],
     }

@@ -5,63 +5,46 @@ see: upstream requests, admission outcomes, raised failures and traces.
 """
 
 import json
-from collections.abc import AsyncIterator, Iterator
-from typing import TYPE_CHECKING, Any
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
+from typing import Never
 
 import httpx
 import pytest
-from loguru import logger
-
-from tests.wire_payload import object_payload
-
-if TYPE_CHECKING:
-    from loguru import Message
 
 from free_claude_code.config.provider_catalog import GEMINI_DEFAULT_BASE
+from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
 )
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING
+from free_claude_code.core.trace import TraceFields
 from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.gemini.transport import GeminiTransport
 from free_claude_code.providers.history_negotiation import HistoryModeCache
 from tests.api.test_delivered_stream_recovery import text_events
 from tests.api.test_hidden_stream_retries import delivered
-from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_gemini import _request as gemini_ingress_request
-from tests.providers.test_gemini import _sse as gemini_sse
-from tests.providers.test_history_transports import _harness
-from tests.providers.test_stream_failure_resolution_transports import (
-    _drain_gemini,
-    _events,
-    _gemini,
-    _outcomes,
+from tests.provider_calls import provider_call
+from tests.providers.admission_support import attempt_outcomes, trace_events
+from tests.providers.chat_support import make_chat_transport
+from tests.providers.gemini_support import (
+    drain_gemini,
+    gemini_provider,
+    gemini_sse,
+    messages_ingress,
 )
-from tests.wire_payload import decode_object
+from tests.providers.history_support import history_harness
+from tests.providers.messages_support import messages_transport
+from tests.providers.responses_support import responses_client, responses_transport
+from tests.providers.support import immediate_admission, make_provider_config
+from tests.wire_payload import decode_object, object_payload
 
 HISTORY = [{"role": "user", "content": "greet"}]
 HARNESSED = ["chat", "messages", "responses"]
-
-
-@pytest.fixture
-def traces() -> Iterator[list[dict[str, Any]]]:
-    payloads: list[dict[str, Any]] = []
-
-    def sink(message: Message) -> None:
-        payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
-        if isinstance(payload, dict):
-            payloads.append(payload)
-
-    handle = logger.add(sink, level="DEBUG")
-    try:
-        yield payloads
-    finally:
-        logger.remove(handle)
 
 
 _SENT_FIELDS = {
@@ -75,9 +58,9 @@ _SENT_FIELDS = {
 _COMPLETED_FIELDS = {"provider", "request_id", "transport"}
 
 
-def _lifecycle(payloads: list[dict[str, Any]]) -> tuple[int, int]:
-    sent = _events(payloads, "provider.request.sent")
-    completed = _events(payloads, "provider.response.completed")
+def _lifecycle(payloads: list[TraceFields]) -> tuple[int, int]:
+    sent = trace_events(payloads, "provider.request.sent")
+    completed = trace_events(payloads, "provider.response.completed")
     assert all(set(payload) >= _SENT_FIELDS for payload in sent)
     assert all(set(payload) >= _COMPLETED_FIELDS for payload in completed)
     return len(sent), len(completed)
@@ -99,7 +82,7 @@ class _UnreachableEndpoint:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def endpoint(self, *, force_refresh: bool = False):
+    async def endpoint(self, *, force_refresh: bool = False) -> Never:
         self.calls += 1
         raise ExecutionFailure(
             kind=FailureKind.UPSTREAM,
@@ -120,26 +103,28 @@ LIFECYCLE_TRACES = {
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", HARNESSED)
 async def test_successful_request_lifecycle_traces(
-    protocol: str, traces: list[JsonObject]
-):
-    async with _harness(
+    protocol: str, traces: list[TraceFields]
+) -> None:
+    async with history_harness(
         protocol, lambda _bodies: (200, text_events(protocol, "hi"))
     ) as (send, _bodies, _):
         assert await _drain(send("messages", HISTORY)) is None
 
     assert _lifecycle(traces) == LIFECYCLE_TRACES[protocol]
-    assert _outcomes(traces) == [("generation", "accepted")]
+    assert attempt_outcomes(traces) == [("generation", "accepted")]
 
 
 @pytest.mark.asyncio
-async def test_gemini_successful_request_lifecycle_traces(traces: list[JsonObject]):
-    def callback(_request: object):
+async def test_gemini_successful_request_lifecycle_traces(
+    traces: list[TraceFields],
+) -> None:
+    def callback(_request: object) -> httpx.Response:
         return gemini_sse([{"text": "ok"}])
 
-    await _drain_gemini(_gemini(callback, max_attempts=2))
+    await drain_gemini(gemini_provider(callback, max_attempts=2))
 
     assert _lifecycle(traces) == LIFECYCLE_TRACES["gemini"]
-    assert _outcomes(traces) == [("generation", "accepted")]
+    assert attempt_outcomes(traces) == [("generation", "accepted")]
 
 
 # A credential failure is not a provider call: it opens no attempt and is
@@ -150,23 +135,44 @@ ENDPOINT_FAILURE: tuple[int, list[tuple[str, str]]] = (1, [])
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", HARNESSED)
 async def test_endpoint_failure_opens_no_attempt(
-    protocol: str, traces: list[JsonObject]
-):
+    protocol: str, traces: list[TraceFields]
+) -> None:
     context = _UnreachableEndpoint()
-    async with _harness(
-        protocol,
-        lambda _bodies: (200, text_events(protocol, "hi")),
-        max_attempts=2,
-    ) as (send, bodies, _):
-        status = await _drain(send("messages", HISTORY, endpoint_context=context))
+
+    def unexpected_request(_request: object) -> Never:
+        pytest.fail("An unavailable endpoint must fail before sending a request")
+
+    admission = immediate_admission(max_attempts=2)
+    async with AsyncExitStack() as stack:
+        if protocol == "messages":
+            client = await stack.enter_async_context(
+                httpx.AsyncClient(transport=httpx.MockTransport(unexpected_request))
+            )
+            transport = messages_transport(client, admission)
+        else:
+            sdk = await stack.enter_async_context(responses_client(unexpected_request))
+            transport = (
+                make_chat_transport(sdk, admission=admission)
+                if protocol == "chat"
+                else responses_transport(sdk, admission=admission)
+            )
+        request = MessagesRequest.model_validate(
+            {"model": "requested", "messages": HISTORY}
+        )
+        status = await _drain(
+            transport.stream_messages(
+                request, provider_call("public-alias"), endpoint_context=context
+            )
+        )
 
     assert status == 503
-    assert bodies == []
-    assert (context.calls, _outcomes(traces)) == ENDPOINT_FAILURE
+    assert (context.calls, attempt_outcomes(traces)) == ENDPOINT_FAILURE
 
 
 @pytest.mark.asyncio
-async def test_gemini_endpoint_failure_opens_no_attempt(traces: list[JsonObject]):
+async def test_gemini_endpoint_failure_opens_no_attempt(
+    traces: list[TraceFields],
+) -> None:
     context = _UnreachableEndpoint()
     sent: list[httpx.Request] = []
 
@@ -184,16 +190,15 @@ async def test_gemini_endpoint_failure_opens_no_attempt(traces: list[JsonObject]
         status = await _drain(
             transport.stream(
                 {"model": "gemini-test", "contents": [{"parts": [{"text": "hi"}]}]},
+                provider_call("public", request_id="endpoint"),
                 endpoint_context=context,
-                request_id="endpoint",
-                response_model="public",
                 output_factory=lambda: None,
             )
         )
 
     assert status == 503
     assert sent == []
-    assert (context.calls, _outcomes(traces)) == ENDPOINT_FAILURE
+    assert (context.calls, attempt_outcomes(traces)) == ENDPOINT_FAILURE
 
 
 EXHAUSTED_STATUS = {"chat": 503, "responses": 503, "messages": 529, "gemini": 529}
@@ -202,36 +207,36 @@ EXHAUSTED_STATUS = {"chat": 503, "responses": 503, "messages": 529, "gemini": 52
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", HARNESSED)
 async def test_exhausted_attempts_resolve_each_failure_once(
-    protocol: str, traces: list[JsonObject]
-):
-    async with _harness(
+    protocol: str, traces: list[TraceFields]
+) -> None:
+    async with history_harness(
         protocol, lambda _bodies: (503, {"message": "busy"}), max_attempts=2
     ) as (send, bodies, _):
         status = await _drain(send("messages", HISTORY))
 
     assert len(bodies) == 2
     assert status == EXHAUSTED_STATUS[protocol]
-    assert _outcomes(traces) == [("generation", "retryable_failure")] * 2
-    assert len(_events(traces, "provider.response.error")) == 1
+    assert attempt_outcomes(traces) == [("generation", "retryable_failure")] * 2
+    assert len(trace_events(traces, "provider.response.error")) == 1
 
 
 @pytest.mark.asyncio
 async def test_gemini_exhausted_attempts_resolve_each_failure_once(
-    traces: list[JsonObject],
-):
+    traces: list[TraceFields],
+) -> None:
     calls = []
 
-    def reply(_request):
+    def reply(_request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(503, json={"error": {"message": "busy"}})
 
     with pytest.raises(ExecutionFailure) as caught:
-        await _drain_gemini(_gemini(reply, max_attempts=2))
+        await drain_gemini(gemini_provider(reply, max_attempts=2))
 
     assert len(calls) == 2
     assert caught.value.status_code == EXHAUSTED_STATUS["gemini"]
-    assert _outcomes(traces) == [("generation", "retryable_failure")] * 2
-    assert len(_events(traces, "provider.response.error")) == 1
+    assert attempt_outcomes(traces) == [("generation", "retryable_failure")] * 2
+    assert len(trace_events(traces, "provider.response.error")) == 1
 
 
 THINKING_REQUIRED = {"message": "Thinking cannot be disabled"}
@@ -242,15 +247,17 @@ OFF_FIELD = {"chat": "reasoning", "messages": "thinking", "responses": "reasonin
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", HARNESSED)
-async def test_continuation_still_drops_a_rejected_reasoning_control(protocol: str):
-    def reply(bodies: list[JsonObject]):
+async def test_continuation_still_drops_a_rejected_reasoning_control(
+    protocol: str,
+) -> None:
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 200, text_events(protocol, "Hello ", complete=False)
         if len(bodies) == 2:
             return 400, THINKING_REQUIRED
         return 200, text_events(protocol, "world.")
 
-    async with _harness(protocol, reply) as (send, bodies, _):
+    async with history_harness(protocol, reply) as (send, bodies, _):
         await delivered(
             send("messages", HISTORY, reasoning=ReasoningPolicy.prefer_off()),
             "messages",
@@ -261,10 +268,10 @@ async def test_continuation_still_drops_a_rejected_reasoning_control(protocol: s
 
 
 @pytest.mark.asyncio
-async def test_gemini_continuation_drops_a_rejected_reasoning_control():
-    bodies: list[dict[str, Any]] = []
+async def test_gemini_continuation_drops_a_rejected_reasoning_control() -> None:
+    bodies: list[JsonObject] = []
 
-    def reply(request: httpx.Request):
+    def reply(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         if len(bodies) == 1:
             partial = {
@@ -289,22 +296,18 @@ async def test_gemini_continuation_drops_a_rejected_reasoning_control():
         admission=immediate_admission(max_attempts=5),
         transport=httpx.MockTransport(reply),
     )
-    request = gemini_ingress_request("messages").model_copy(
-        update={"model": "gemini-2.5-flash"}
-    )
+    request = messages_ingress().model_copy(update={"model": "gemini-2.5-flash"})
     try:
         await delivered(
             provider.stream_messages(
-                request,
-                reasoning=ReasoningPolicy.prefer_off(),
-                response_model="public",
+                request, provider_call("public", reasoning=ReasoningPolicy.prefer_off())
             ),
             "messages",
         )
     finally:
         await provider.cleanup()
 
-    configs: list[JsonObject] = [body["generationConfig"] for body in bodies]
+    configs = [object_payload(body["generationConfig"]) for body in bodies]
     assert [
         "thinkingBudget" in object_payload(config.get("thinkingConfig", {}))
         for config in configs

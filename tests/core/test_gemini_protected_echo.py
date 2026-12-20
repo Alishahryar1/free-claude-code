@@ -6,7 +6,7 @@ from hashlib import sha256
 import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.gemini.errors import GeminiConversionError
 from free_claude_code.core.gemini.replay import (
@@ -43,7 +43,7 @@ ORIGIN = ReplayOrigin("provider", "chat", "https://source.invalid", "account", "
 @pytest.mark.parametrize("thought", ["Same", "🧠é"])
 def test_mixed_equal_thoughts_keep_only_protected_echo_exemption(
     protocol: WireProtocol, visible: bool, edited: bool, thought: str
-):
+) -> None:
     output = GeminiOutput("response", "model", include_thoughts=visible)
     native: JsonObject = {
         "reasoning_details": [
@@ -84,7 +84,7 @@ def test_mixed_equal_thoughts_keep_only_protected_echo_exemption(
         assert (
             assistant.get("reasoning_content", "") == ("Edited" if edited else thought)
             if visible
-            else not assistant.get("reasoning_content")
+            else not bool(assistant.get("reasoning_content"))
         )
     # Foreign protected state keeps its existing fallback; ordinary thinking is separate.
     ordinary: list[str] = []
@@ -113,7 +113,7 @@ def test_mixed_equal_thoughts_keep_only_protected_echo_exemption(
 )
 def test_malformed_protected_ranges_are_rejected(
     ranges: tuple[tuple[int, int, int], ...],
-):
+) -> None:
     record = ReplayRecord(
         ORIGIN,
         {
@@ -131,10 +131,10 @@ def test_malformed_protected_ranges_are_rejected(
         )
     )
     with pytest.raises(GeminiConversionError, match="Malformed"):
-        decode_bundle(signature)
+        _ = decode_bundle(signature)
 
 
-def test_protected_ranges_cannot_exceed_verified_visible_text():
+def test_protected_ranges_cannot_exceed_verified_visible_text() -> None:
     record = ReplayRecord(
         ORIGIN,
         {
@@ -163,12 +163,12 @@ def test_protected_ranges_cannot_exceed_verified_visible_text():
         ]
     )
     with pytest.raises(GeminiConversionError, match="exceeds thought text"):
-        build(incoming, "chat")
+        _ = build(incoming, "chat")
 
 
 def test_protected_pending_metadata_is_bounded_at_capture(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     monkeypatch.setattr(
         "free_claude_code.core.gemini.response.RECOVERY_RETENTION_BYTES", 100
     )
@@ -188,7 +188,7 @@ def test_protected_pending_metadata_is_bounded_at_capture(
 
 def test_required_call_metadata_is_bounded_before_finish(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     monkeypatch.setattr(
         "free_claude_code.core.gemini.response.RECOVERY_RETENTION_BYTES", 100
     )
@@ -199,9 +199,9 @@ def test_required_call_metadata_is_bounded_before_finish(
         )
 
 
-def test_signature_only_record_does_not_claim_independent_readable_text():
+def test_signature_only_record_does_not_claim_independent_readable_text() -> None:
     output = GeminiOutput("response", "model", include_thoughts=True)
-    output.part({"thought": True, "text": "Ordinary"}, source=0)
+    _ = output.part({"thought": True, "text": "Ordinary"}, source=0)
     output.capture(
         ReplayRecord(
             ORIGIN,
@@ -224,4 +224,6 @@ def test_signature_only_record_does_not_claim_independent_readable_text():
     )
     assert bundle is not None
     assert len(bundle.records) == 1
-    assert not bundle.protected_echo and bundle.thought_echo_sha256 is None
+    assert (
+        bundle.protected_echo is None or len(bundle.protected_echo) == 0
+    ) and bundle.thought_echo_sha256 is None

@@ -10,7 +10,7 @@ from free_claude_code.core.anthropic.server_tool_sse import (
     web_search_result_block,
     web_tool_error_block,
 )
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.web_tools import WebFetchResult, WebSearchResult
 from tests.wire_payload import object_payload
@@ -50,7 +50,7 @@ def test_local_tool_event_order_linked_results_and_usage(
     expected_end: JsonObject,
     tool_name: str,
     failed: bool,
-):
+) -> None:
     context = ServerToolResponseContext(
         message_id="msg_local",
         tool_id="srvtoolu_local",

@@ -11,13 +11,13 @@ from smoke.conftest import provider_xdist_group
 from smoke.lib.config import ProviderModel
 
 
-def test_provider_groups_stay_on_one_worker(tmp_path: Path):
+def test_provider_groups_stay_on_one_worker(tmp_path: Path) -> None:
     groups = {
         name: provider_xdist_group(ProviderModel(name, f"{name}/model", "test"))
         for name in ("alpha", "beta")
     }
     module = tmp_path / "test_grouping.py"
-    module.write_text(
+    _ = module.write_text(
         textwrap.dedent(f"""
         import json
         from pathlib import Path
@@ -34,7 +34,7 @@ def test_provider_groups_stay_on_one_worker(tmp_path: Path):
     """)
     )
     config = tmp_path / "pytest.ini"
-    config.write_text("[pytest]\n")
+    _ = config.write_text("[pytest]\n")
     env = {
         key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")
     }

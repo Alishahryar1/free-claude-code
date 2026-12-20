@@ -3,12 +3,17 @@
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
+from free_claude_code.cli import desktop
 from free_claude_code.cli.commands import ServerStatus, ServerSupervisor
-from free_claude_code.cli.desktop import DesktopController
+from free_claude_code.cli.desktop import (
+    DesktopController,
+    DesktopTrayFactory,
+    ServerOwner,
+)
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 
@@ -212,152 +217,110 @@ def test_restart_during_server_startup_is_accepted_without_waiting() -> None:
     assert not controller_thread.is_alive()
 
 
-def _start_desktop_from_mock(shell: MagicMock) -> None:
-    assert shell.call_args is not None
-    start: object = shell.call_args.args[3]
-    assert callable(start)
-    start()
+class _DesktopLaunch:
+    """Run the desktop startup callback synchronously, without a tray or server."""
+
+    def __init__(self) -> None:
+        self.settings = _settings()
+        self.acquire = Mock(return_value=True)
+        self.release = Mock()
+        self.open_admin = Mock(return_value=True)
+        self.run_server = Mock()
+        self.stop_event = threading.Event()
+        self.supervisor = Mock(
+            spec=ServerSupervisor, run=self.run_server, stop_event=self.stop_event
+        )
+        self.owner = Mock(return_value=self.supervisor)
+        self.tray_factory = Mock()
+        self.shell = Mock(side_effect=self._make_controller)
+        self.run = Mock()
+        self.quit = Mock()
+
+    def _make_controller(
+        self,
+        supervisor: ServerOwner,
+        tray_factory: DesktopTrayFactory,
+        open_admin: Callable[[], None],
+        run_server: Callable[[], None],
+    ) -> Mock:
+        self.run.side_effect = run_server
+        return Mock(spec_set=DesktopController, run=self.run, quit=self.quit)
+
+    def attach_to_existing(
+        self, *, existing_server: Callable[[Settings], bool], **options: object
+    ) -> bool:
+        return existing_server(self.settings)
+
+    def launch(self, *, auto_started: bool = False) -> None:
+        lock = Mock(
+            spec_set=InterprocessFileLock, acquire=self.acquire, release=self.release
+        )
+        with (
+            patch.object(desktop, "load_server_settings", return_value=self.settings),
+            patch.object(desktop, "InterprocessFileLock", return_value=lock),
+            patch.object(desktop, "open_admin_when_ready", self.open_admin),
+            patch.object(desktop, "ServerSupervisor", self.owner),
+            patch.object(desktop, "DesktopController", self.shell),
+        ):
+            desktop.launch_desktop(self.tray_factory, auto_started=auto_started)
 
 
 def test_second_desktop_launch_opens_existing_admin_without_new_server() -> None:
-    from free_claude_code.cli import desktop
+    app = _DesktopLaunch()
+    app.acquire.return_value = False
+    app.launch()
 
-    settings = _settings()
-    instance_lock = MagicMock()
-    instance_lock.acquire.return_value = False
-
-    controller = MagicMock()
-    mock_supervisor = MagicMock()
-    with (
-        patch.object(desktop, "load_server_settings", return_value=settings),
-        patch.object(desktop, "InterprocessFileLock", return_value=instance_lock),
-        patch.object(desktop, "open_admin_when_ready", return_value=True) as open_admin,
-        patch.object(
-            desktop, "ServerSupervisor", return_value=mock_supervisor
-        ) as supervisor,
-        patch.object(desktop, "DesktopController", return_value=controller) as shell,
-    ):
-        controller.run.side_effect = lambda: _start_desktop_from_mock(shell)
-        desktop.launch_desktop(MagicMock())
-
-    open_admin.assert_called_once_with(settings, stop_event=mock_supervisor.stop_event)
-    supervisor.assert_called_once_with(console_logging=False)
-    mock_supervisor.run.assert_not_called()
-    instance_lock.release.assert_not_called()
+    app.open_admin.assert_called_once_with(app.settings, stop_event=app.stop_event)
+    app.owner.assert_called_once_with(console_logging=False)
+    app.run_server.assert_not_called()
+    app.release.assert_not_called()
 
 
 @pytest.mark.parametrize("loser", ["singleton", "existing_server"])
 def test_automatically_started_duplicate_does_not_open_admin(
     loser: str,
 ) -> None:
-    from free_claude_code.cli import desktop
+    app = _DesktopLaunch()
+    app.acquire.return_value = loser != "singleton"
+    if loser == "existing_server":
+        app.run_server.side_effect = app.attach_to_existing
+    app.launch(auto_started=True)
 
-    settings = _settings()
-    instance_lock = MagicMock()
-    instance_lock.acquire.return_value = loser != "singleton"
-    controller = MagicMock()
-    mock_supervisor = MagicMock()
-    with (
-        patch.object(desktop, "load_server_settings", return_value=settings),
-        patch.object(desktop, "InterprocessFileLock", return_value=instance_lock),
-        patch.object(desktop, "open_admin_when_ready") as open_admin,
-        patch.object(desktop, "ServerSupervisor", return_value=mock_supervisor),
-        patch.object(desktop, "DesktopController", return_value=controller) as shell,
-    ):
-        controller.run.side_effect = lambda: _start_desktop_from_mock(shell)
-        if loser == "existing_server":
-
-            def attach_to_existing(
-                *, existing_server: Callable[[Settings], bool], **options: object
-            ) -> bool:
-                return existing_server(settings)
-
-            mock_supervisor.run.side_effect = attach_to_existing
-        desktop.launch_desktop(MagicMock(), auto_started=True)
-
-    open_admin.assert_not_called()
-    controller.quit.assert_called_once_with()
+    app.open_admin.assert_not_called()
+    app.quit.assert_called_once_with()
 
 
 @pytest.mark.parametrize("endpoint_ready", [False, True])
 def test_desktop_attaches_to_terminal_server_instead_of_binding_twice(
     endpoint_ready: bool,
 ) -> None:
-    from free_claude_code.cli import desktop
+    app = _DesktopLaunch()
+    app.open_admin.return_value = endpoint_ready
+    app.run_server.side_effect = app.attach_to_existing
+    app.launch()
 
-    settings = _settings()
-    instance_lock = MagicMock()
-    instance_lock.acquire.return_value = True
-
-    controller = MagicMock()
-    mock_supervisor = MagicMock()
-    with (
-        patch.object(desktop, "load_server_settings", return_value=settings),
-        patch.object(desktop, "InterprocessFileLock", return_value=instance_lock),
-        patch.object(
-            desktop, "open_admin_when_ready", return_value=endpoint_ready
-        ) as open_admin,
-        patch.object(
-            desktop, "ServerSupervisor", return_value=mock_supervisor
-        ) as supervisor,
-        patch.object(desktop, "DesktopController", return_value=controller) as shell,
-    ):
-        controller.run.side_effect = lambda: _start_desktop_from_mock(shell)
-
-        def attach_to_existing(
-            *, existing_server: Callable[[Settings], bool], **options: object
-        ) -> bool:
-            return existing_server(settings)
-
-        mock_supervisor.run.side_effect = attach_to_existing
-        desktop.launch_desktop(MagicMock())
-
-    open_admin.assert_called_once_with(settings, stop_event=mock_supervisor.stop_event)
-    supervisor.assert_called_once_with(console_logging=False)
-    mock_supervisor.run.assert_called_once()
-    instance_lock.release.assert_called_once_with()
-    controller.quit.assert_called_once_with()
+    app.open_admin.assert_called_once_with(app.settings, stop_event=app.stop_event)
+    app.owner.assert_called_once_with(console_logging=False)
+    app.run_server.assert_called_once()
+    app.release.assert_called_once_with()
+    app.quit.assert_called_once_with()
 
 
 def test_fresh_desktop_launch_uses_console_free_supervisor() -> None:
-    from free_claude_code.cli import desktop
+    app = _DesktopLaunch()
+    app.launch()
 
-    settings = _settings()
-    instance_lock = MagicMock()
-    instance_lock.acquire.return_value = True
-    supervisor = MagicMock()
-    controller = MagicMock()
-
-    with (
-        patch.object(desktop, "load_server_settings", return_value=settings),
-        patch.object(desktop, "InterprocessFileLock", return_value=instance_lock),
-        patch.object(desktop, "ServerSupervisor", return_value=supervisor) as owner,
-        patch.object(desktop, "DesktopController", return_value=controller) as shell,
-    ):
-        tray_factory = MagicMock()
-        controller.run.side_effect = lambda: _start_desktop_from_mock(shell)
-        desktop.launch_desktop(tray_factory)
-
-    owner.assert_called_once_with(console_logging=False)
-    assert shell.call_args.args[:2] == (supervisor, tray_factory)
-    controller.run.assert_called_once_with()
-    instance_lock.release.assert_called_once_with()
+    app.owner.assert_called_once_with(console_logging=False)
+    assert app.shell.call_args is not None
+    assert app.shell.call_args.args[:2] == (app.supervisor, app.tray_factory)
+    app.run.assert_called_once_with()
+    app.release.assert_called_once_with()
 
 
-def test_desktop_lock_failure_closes_tray_without_starting_server():
-    from free_claude_code.cli import desktop
+def test_desktop_lock_failure_closes_tray_without_starting_server() -> None:
+    app = _DesktopLaunch()
+    app.acquire.side_effect = PermissionError("locked directory")
+    app.launch()
 
-    instance_lock = MagicMock()
-    instance_lock.acquire.side_effect = PermissionError("locked directory")
-    controller = MagicMock()
-    mock_supervisor = MagicMock()
-    with (
-        patch.object(desktop, "load_server_settings", return_value=_settings()),
-        patch.object(desktop, "InterprocessFileLock", return_value=instance_lock),
-        patch.object(desktop, "ServerSupervisor", return_value=mock_supervisor),
-        patch.object(desktop, "DesktopController", return_value=controller) as shell,
-    ):
-        controller.run.side_effect = lambda: _start_desktop_from_mock(shell)
-        desktop.launch_desktop(MagicMock())
-    controller.quit.assert_called_once()
-    mock_supervisor.run.assert_not_called()
+    app.quit.assert_called_once()
+    app.run_server.assert_not_called()

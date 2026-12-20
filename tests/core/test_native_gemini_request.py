@@ -1,16 +1,19 @@
 """Native Google requests preserve Parts and do not parse text tags."""
 
-from typing import Any, cast
-
 import pytest
 
 from free_claude_code.core.chat_completions.request import ChatRequest
-from free_claude_code.core.gemini.native_request import chat_to_gemini
+from free_claude_code.core.gemini import GeminiConversionError
+from free_claude_code.core.gemini.native_request import (
+    chat_to_gemini,
+    responses_to_gemini,
+)
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from tests.wire_payload import object_array, object_payload
 
 
-def test_chat_to_gemini_keeps_thoughts_typed_and_tool_ids():
+def test_chat_to_gemini_keeps_thoughts_typed_and_tool_ids() -> None:
     request = ChatRequest(
         model="models/model",
         messages=[
@@ -47,7 +50,7 @@ def test_chat_to_gemini_keeps_thoughts_typed_and_tool_ids():
     )
 
 
-def test_messages_auto_choice_without_tools_has_no_function_config():
+def test_messages_auto_choice_without_tools_has_no_function_config() -> None:
     from free_claude_code.core.anthropic.models import MessagesRequest
     from free_claude_code.core.gemini.native_request import messages_to_gemini
 
@@ -59,7 +62,7 @@ def test_messages_auto_choice_without_tools_has_no_function_config():
     assert "toolConfig" not in messages_to_gemini(request)
 
 
-def test_messages_object_tool_result_retains_complete_value():
+def test_messages_object_tool_result_retains_complete_value() -> None:
     from free_claude_code.core.anthropic.models import MessagesRequest
     from free_claude_code.core.gemini.native_request import messages_to_gemini
 
@@ -84,13 +87,17 @@ def test_messages_object_tool_result_retains_complete_value():
             },
         ],
     )
-    result = cast(dict[str, Any], messages_to_gemini(request))
-    assert result["contents"][-1]["parts"][0]["functionResponse"]["response"][
-        "output"
-    ] == {"count": 3, "nested": {"ok": True}}
+    result = messages_to_gemini(request)
+    turn = object_array(result["contents"])[-1]
+    part = object_array(turn["parts"])[0]
+    function = object_payload(part["functionResponse"])
+    assert object_payload(function["response"])["output"] == {
+        "count": 3,
+        "nested": {"ok": True},
+    }
 
 
-def test_messages_tool_result_and_followup_remain_distinct_turns():
+def test_messages_tool_result_and_followup_remain_distinct_turns() -> None:
     from free_claude_code.core.anthropic.models import MessagesRequest
     from free_claude_code.core.gemini.native_request import messages_to_gemini
 
@@ -143,21 +150,21 @@ def test_messages_tool_result_and_followup_remain_distinct_turns():
     ]
 
 
-def test_gemini_25_effort_uses_supported_numeric_budget():
+def test_gemini_25_effort_uses_supported_numeric_budget() -> None:
     from free_claude_code.core.gemini.native_request import apply_reasoning
     from free_claude_code.core.reasoning import ReasoningEffort, ReasoningPolicy
 
     for model in ("gemini-2.5-flash", "models/gemini-2.5-pro", "gemini-2.5-flash-lite"):
         for effort in ReasoningEffort:
-            body: dict[str, Any] = {"model": model}
+            body: JsonObject = {"model": model}
             apply_reasoning(body, ReasoningPolicy.on(effort=effort))
-            assert body["generationConfig"]["thinkingConfig"] == {
+            assert object_payload(body["generationConfig"])["thinkingConfig"] == {
                 "includeThoughts": True,
                 "thinkingBudget": effort.budget_tokens,
             }
 
 
-def test_messages_strict_tool_guarantee_is_rejected_for_gemini():
+def test_messages_strict_tool_guarantee_is_rejected_for_gemini() -> None:
     from free_claude_code.core.anthropic.models import MessagesRequest
     from free_claude_code.core.gemini.native_request import messages_to_gemini
 
@@ -167,10 +174,10 @@ def test_messages_strict_tool_guarantee_is_rejected_for_gemini():
         tools=[{"name": "read", "input_schema": {"type": "object"}, "strict": True}],
     )
     with pytest.raises(ValueError, match="strict"):
-        messages_to_gemini(request)
+        _ = messages_to_gemini(request)
 
 
-def test_messages_noop_context_management_keeps_claude_code_compatible():
+def test_messages_noop_context_management_keeps_claude_code_compatible() -> None:
     from free_claude_code.core.anthropic.models import MessagesRequest
     from free_claude_code.core.gemini.native_request import messages_to_gemini
 
@@ -184,3 +191,29 @@ def test_messages_noop_context_management_keeps_claude_code_compatible():
     result = messages_to_gemini(request)
     assert result["contents"] == [{"role": "user", "parts": [{"text": "hello"}]}]
     assert "context_management" not in result
+
+
+def test_responses_openai_request_hints_are_omitted() -> None:
+    plain = {"model": "gemini-2.5-flash", "input": "hello"}
+    hinted = OpenAIResponsesRequest.model_validate(
+        {
+            **plain,
+            "prompt_cache_key": "session",
+            "prompt_cache_retention": "24h",
+            "safety_identifier": "person",
+            "user": "person",
+        }
+    )
+    assert responses_to_gemini(hinted) == responses_to_gemini(
+        OpenAIResponsesRequest.model_validate(plain)
+    )
+
+    bad_request = OpenAIResponsesRequest.model_validate(
+        {
+            "model": "gemini-2.5-flash",
+            "input": "hello",
+            "unsupported_future_field": True,
+        }
+    )
+    with pytest.raises(GeminiConversionError, match="unsupported_future_field"):
+        _ = responses_to_gemini(bad_request)

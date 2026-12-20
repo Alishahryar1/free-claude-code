@@ -12,19 +12,21 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.providers import admission_capacity as capacity_module
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
+    ProviderAttempt,
     ProviderOperationKind,
 )
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
+from tests.assertions import cancel_pending
 
 
-async def admit(controller: ProviderAdmissionController):
+async def admit(controller: ProviderAdmissionController) -> ProviderAttempt:
     return await controller.start_execution().open_attempt(
         ProviderOperationKind.GENERATION
     )
 
 
-async def completed(controller: ProviderAdmissionController):
+async def completed(controller: ProviderAdmissionController) -> None:
     attempt = await admit(controller)
     await attempt.accept()
     await attempt.aclose()
@@ -36,7 +38,7 @@ class _Clock:
 
 
 @pytest.mark.asyncio
-async def test_limit_changes_preserve_occupied_slots_and_wake_waiters():
+async def test_limit_changes_preserve_occupied_slots_and_wake_waiters() -> None:
     controller = ProviderAdmissionController(
         provider_name="test", rate_limit=1000, max_concurrency=1
     )
@@ -62,7 +64,7 @@ async def test_limit_changes_preserve_occupied_slots_and_wake_waiters():
 @pytest.mark.asyncio
 async def test_waiting_for_concurrency_does_not_spend_rate_capacity(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     clock = _Clock(0.0)
     monkeypatch.setattr(
         capacity_module, "time", SimpleNamespace(monotonic=lambda: clock.now)
@@ -74,14 +76,14 @@ async def test_waiting_for_concurrency_does_not_spend_rate_capacity(
     clock.now = 11
     pending = asyncio.create_task(admit(controller))
     await asyncio.sleep(0)
-    pending.cancel()
+    cancel_pending(pending)
     await asyncio.gather(pending, return_exceptions=True)
     await first.aclose()
     await asyncio.wait_for(completed(controller), 1)
 
 
 @pytest.mark.asyncio
-async def test_rate_count_increase_wakes_waiter_without_clearing_history():
+async def test_rate_count_increase_wakes_waiter_without_clearing_history() -> None:
     controller = ProviderAdmissionController(
         provider_name="test", rate_limit=1, rate_window=60
     )
@@ -96,14 +98,14 @@ async def test_rate_count_increase_wakes_waiter_without_clearing_history():
     blocked = asyncio.create_task(admit(controller))
     await asyncio.sleep(0)
     assert not blocked.done()
-    blocked.cancel()
+    cancel_pending(blocked)
     await asyncio.gather(blocked, return_exceptions=True)
 
 
 @pytest.mark.asyncio
 async def test_longer_window_waits_only_until_discarded_history_expires(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     clock = _Clock(0.0)
     monkeypatch.setattr(
         capacity_module, "time", SimpleNamespace(monotonic=lambda: clock.now)
@@ -136,7 +138,7 @@ async def test_longer_window_waits_only_until_discarded_history_expires(
 @pytest.mark.asyncio
 async def test_shorter_window_wakes_waiter_and_longer_window_uses_retained_history(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     clock = _Clock(0.0)
     monkeypatch.setattr(
         capacity_module, "time", SimpleNamespace(monotonic=lambda: clock.now)
@@ -169,19 +171,19 @@ async def test_shorter_window_wakes_waiter_and_longer_window_uses_retained_histo
     ],
 )
 @pytest.mark.parametrize("value", [0, -1])
-def test_settings_reject_invalid_admission_limits(field: str, value: int):
+def test_settings_reject_invalid_admission_limits(field: str, value: int) -> None:
     with pytest.raises(ValidationError):
-        Settings.model_validate({field: value})
+        _ = Settings.model_validate({field: value})
 
 
 @pytest.mark.parametrize("window", [float("inf"), float("nan"), 0, -1])
-def test_internal_policy_rejects_invalid_window(window: float | int):
+def test_internal_policy_rejects_invalid_window(window: float | int) -> None:
     with pytest.raises(ValueError, match="rate_window"):
-        ProviderAdmissionLimits(1, window, 1, PROVIDER_MAX_ATTEMPTS_DEFAULT)
+        _ = ProviderAdmissionLimits(1, window, 1, PROVIDER_MAX_ATTEMPTS_DEFAULT)
 
 
 @pytest.mark.asyncio
-async def test_attempt_budget_follows_settings_and_applies_to_new_executions():
+async def test_attempt_budget_follows_settings_and_applies_to_new_executions() -> None:
     registry = ProviderAdmissionRegistry(
         ProviderAdmissionLimits.from_settings(Settings(provider_max_attempts=3))
     )

@@ -1,4 +1,5 @@
 import os
+from collections.abc import Sequence
 
 from free_claude_code.cli.managed.claude import (
     MANAGED_CLAUDE_MODEL_TIER,
@@ -14,29 +15,13 @@ from free_claude_code.cli.managed.diagnostics import classify_managed_claude_std
 from free_claude_code.harnesses.claude import build_claude_proxy_env
 
 
-def _config(**overrides: object) -> ManagedClaudeConfig:
-    workspace_path = overrides.get("workspace_path", os.path.normpath("/tmp/workspace"))
-    proxy_root_url = overrides.get("proxy_root_url", "http://localhost:8082")
-    raw_allowed_dirs = overrides.get("allowed_dirs")
-    allowed_dirs: list[str] = []
-    if raw_allowed_dirs is not None:
-        assert isinstance(raw_allowed_dirs, list)
-        for directory in raw_allowed_dirs:
-            assert isinstance(directory, str)
-            allowed_dirs.append(directory)
-    claude_bin = overrides.get("claude_bin", "claude")
-    auth_token = overrides.get("auth_token", "proxy-token")
-
-    assert isinstance(workspace_path, str)
-    assert isinstance(proxy_root_url, str)
-    assert isinstance(claude_bin, str)
-    assert isinstance(auth_token, str)
+def _config(*, allowed_dirs: Sequence[str] = ()) -> ManagedClaudeConfig:
     return ManagedClaudeConfig(
-        workspace_path=workspace_path,
-        proxy_root_url=proxy_root_url,
-        allowed_dirs=allowed_dirs,
-        claude_bin=claude_bin,
-        auth_token=auth_token,
+        workspace_path=os.path.normpath("/tmp/workspace"),
+        proxy_root_url="http://localhost:8082",
+        allowed_dirs=list(allowed_dirs),
+        claude_bin="claude",
+        auth_token="proxy-token",
     )
 
 
@@ -72,6 +57,7 @@ def test_managed_claude_builds_new_task_command_and_env() -> None:
     assert invocation.env["ANTHROPIC_AUTH_TOKEN"] == "proxy-token"
     assert invocation.env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"
     assert invocation.env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] == "1"
+    assert "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" not in invocation.env
     assert invocation.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "190000"
     assert "DISABLE_AUTOUPDATER" not in invocation.env
     assert invocation.env["DISABLE_FEEDBACK_COMMAND"] == "1"

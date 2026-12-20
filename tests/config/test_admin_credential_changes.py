@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from free_claude_code.config.admin.persistence import (
+    PreparedAdminUpdate,
     prepare_admin_update,
 )
 from free_claude_code.config.admin.values import MASKED_SECRET, load_config_response
@@ -17,7 +18,7 @@ from tests.wire_payload import object_payload
 
 def prepare(
     updates: Mapping[str, str | None], snapshot: ManagedConfigSnapshot, active: Settings
-):
+) -> PreparedAdminUpdate:
     public = load_config_response(snapshot, revision_key=b"test-revision-key")
     rows = public["fields"]
     assert isinstance(rows, list)
@@ -33,7 +34,9 @@ def prepare(
     )
 
 
-def test_changed_keys_exclude_masks_noops_and_removals(monkeypatch: pytest.MonkeyPatch):
+def test_changed_keys_exclude_masks_noops_and_removals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     store = ManagedConfigStore()
     store.initialize()
@@ -54,11 +57,11 @@ def test_changed_keys_exclude_masks_noops_and_removals(monkeypatch: pytest.Monke
     )
     assert "GROQ_API_KEY" in changed.changed_keys
     assert changed.settings is not None
-    assert changed.settings.groq_api_keys == (SecretStr("new-key"),)
-    assert changed.settings.groq_proxy == "http://localhost:8080"
+    assert changed.settings.providers["groq"].api_keys == (SecretStr("new-key"),)
+    assert changed.settings.providers["groq"].proxy == "http://localhost:8080"
 
 
-def test_process_locked_key_is_not_a_change(monkeypatch: pytest.MonkeyPatch):
+def test_process_locked_key_is_not_a_change(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GROQ_API_KEY", "process-key")
     store = ManagedConfigStore()
     store.initialize()
@@ -67,5 +70,5 @@ def test_process_locked_key_is_not_a_change(monkeypatch: pytest.MonkeyPatch):
     assert prepared.valid
     assert prepared.changed_keys == ()
     assert prepared.settings is not None
-    assert prepared.settings.groq_api_keys == (SecretStr("process-key"),)
+    assert prepared.settings.providers["groq"].api_keys == (SecretStr("process-key"),)
     assert prepared.credential_submissions[0].credentials == (SecretStr("process-key"),)

@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from typing import Never
 
 import pytest
 
@@ -7,10 +8,10 @@ import pytest
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
 def test_other_platforms_do_not_load_windows_ui(
     monkeypatch: pytest.MonkeyPatch, platform: str
-):
+) -> None:
     from free_claude_code.core import windows_dpi
 
-    def load_windows(*_args, **_kwargs):
+    def load_windows(*_args: object, **_kwargs: object) -> Never:
         pytest.fail("Windows UI library loaded on another platform")
 
     monkeypatch.setattr(windows_dpi.sys, "platform", platform)
@@ -20,7 +21,7 @@ def test_other_platforms_do_not_load_windows_ui(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows DPI APIs")
 @pytest.mark.parametrize("preset", ["none", "system", "per-monitor"])
-def test_native_windows_use_scaling_and_respect_existing_awareness(preset: str):
+def test_native_windows_use_scaling_and_respect_existing_awareness(preset: str) -> None:
     # DPI awareness is process-wide and can only be set once. Each case needs
     # its own process so other tests and the test runner keep their own mode.
     result = subprocess.run(

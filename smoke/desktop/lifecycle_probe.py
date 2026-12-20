@@ -22,7 +22,7 @@ class _Timer(Protocol):
 _installed = False
 
 
-def _spawned_child(queue: Queue[dict[str, str | None]]):
+def _spawned_child(queue: Queue[dict[str, str | None]]) -> None:
     import free_claude_code
 
     queue.put(
@@ -60,10 +60,10 @@ def subprocess_checks() -> JsonObject:
     return {"folder": selected, "child": result}
 
 
-def install():
+def install() -> None:
     global _installed
     case = os.environ.get("FCC_NATIVE_CASE")
-    if not case or _installed:
+    if case in (None, "") or _installed:
         return
     _installed = True
     if "FCC_NATIVE_DIALOG_RESULT" in os.environ:
@@ -79,7 +79,7 @@ def install():
                 raise SystemExit(0)
             original_exec(path, tuple(argv))
 
-        patch.object(os, "execv", dialog_exec).start()
+        _ = patch.object(os, "execv", dialog_exec).start()
     identity = import_module("fcc_identity_probe")
     if case == "identity":
         from free_claude_code.cli import desktop_entrypoint
@@ -87,7 +87,7 @@ def install():
         main: Callable[[], None] | None = getattr(identity, "main", None)
         if main is None:
             raise RuntimeError("The native identity probe has no main entry point")
-        patch.object(desktop_entrypoint, "launch", main).start()
+        _ = patch.object(desktop_entrypoint, "launch", main).start()
         return
     from free_claude_code.cli.desktop_tray import PystrayDesktopTray
     from free_claude_code.runtime.integration_service import IntegrationService
@@ -97,17 +97,17 @@ def install():
     def skip_refresh(manager: ProviderRuntimeManager) -> None:
         pass
 
-    patch.object(
+    _ = patch.object(
         ProviderRuntimeManager, "start_model_list_refresh", skip_refresh
     ).start()
 
-    async def no_integrations(service: IntegrationService):
+    async def no_integrations(service: IntegrationService) -> None:
         return None
 
-    patch.object(IntegrationService, "start", no_integrations).start()
+    _ = patch.object(IntegrationService, "start", no_integrations).start()
     original_run = PystrayDesktopTray.run
 
-    def observed_run(self: PystrayDesktopTray, setup: Callable[[], None]):
+    def observed_run(self: PystrayDesktopTray, setup: Callable[[], None]) -> None:
         output = Path(os.environ["FCC_MACOS_PROBE_OUTPUT"])
         control = output.with_suffix(".command")
         process_report: Callable[[], JsonObject] | None = getattr(
@@ -172,4 +172,4 @@ def install():
             report["loop_finished"] = True
             write_report(output, report)
 
-    patch.object(PystrayDesktopTray, "run", observed_run).start()
+    _ = patch.object(PystrayDesktopTray, "run", observed_run).start()

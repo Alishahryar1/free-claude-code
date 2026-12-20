@@ -2,20 +2,21 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Mapping
-from typing import Any, cast, override
-from unittest.mock import MagicMock, patch
+from collections.abc import AsyncIterator
+from contextlib import AbstractContextManager
+from typing import override
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
-from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.loader import compose_settings_snapshot
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import ReasoningReplayMode
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject
@@ -23,9 +24,7 @@ from free_claude_code.core.openai_responses import (
     OpenAIResponsesRequest,
     openai_error_from_failure,
 )
-from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.openai_chat import (
     NO_REASONING,
     OpenAIChatProfile,
@@ -59,18 +58,17 @@ class CanonicalFailureProvider:
         self._message = message
         self._retryable = retryable
         self._grouped = grouped
-        self.stream_kwargs: list[dict[str, Any]] = []
+        self.stream_calls: list[ProviderCall] = []
 
     async def stream_messages(
         self,
         _request: object,
-        **kwargs: Any,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
-        self.stream_kwargs.append(kwargs)
+        self.stream_calls.append(call)
         for chunk in self._chunks:
             yield StreamOutput((chunk,))
-        request_id: str = kwargs["request_id"]
-        failure = self._failure(request_id)
+        failure = self._failure(call.request_id)
         if self._grouped:
             raise self._grouped_failure(failure)
         raise failure
@@ -78,12 +76,11 @@ class CanonicalFailureProvider:
     async def stream_responses(
         self,
         _request: OpenAIResponsesRequest,
-        **kwargs: Any,
+        call: ProviderCall,
     ) -> AsyncIterator[StreamOutput]:
-        self.stream_kwargs.append(kwargs)
-        request_id: str = kwargs["request_id"]
-        failure = self._failure(request_id)
-        if not self._chunks:
+        self.stream_calls.append(call)
+        failure = self._failure(call.request_id)
+        if len(self._chunks) == 0:
             if self._grouped:
                 raise self._grouped_failure(failure)
             raise failure
@@ -117,25 +114,16 @@ class ResponsesFailureProvider:
         self.close_calls = 0
 
     async def stream_responses(
-        self,
-        _request: OpenAIResponsesRequest,
-        *,
-        input_tokens: int,
-        request_id: str,
-        response_model: str,
-        reasoning: ReasoningPolicy,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+        self, _request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        del input_tokens, response_model, reasoning
+        pass
         try:
             for chunk in self._responses_chunks:
                 yield StreamOutput((chunk,))
             raise ExecutionFailure(
                 FailureKind.TIMEOUT,
                 504,
-                f"Provider read timed out.\n\nRequest ID: {request_id}",
+                f"Provider read timed out.\n\nRequest ID: {call.request_id}",
                 False,
             )
         finally:
@@ -234,7 +222,7 @@ def _partial_responses_stream(failure: ExecutionFailure) -> list[str]:
                 response_id=response_id,
                 status="failed",
                 output=[message],
-                error=cast(JsonObject, openai_error_from_failure(failure)),
+                error=openai_error_from_failure(failure),
             ),
         },
     )
@@ -257,7 +245,7 @@ def _responses_wire_payload(
         "object": "response",
         "model": "nvidia_nim/test-model",
         "status": status,
-        "output": output or [],
+        "output": output if output is not None and len(output) > 0 else [],
         "error": error,
         "usage": None,
     }
@@ -267,7 +255,7 @@ def _client_for(
     provider: CanonicalFailureProvider | ResponsesFailureProvider | OpenAIChatProvider,
     *,
     settings: Settings | None = None,
-):
+) -> tuple[AbstractContextManager[MagicMock | AsyncMock], TestClient]:
     app = create_test_app(settings)
     return (
         patch("free_claude_code.api.routes.resolve_provider", return_value=provider),
@@ -279,12 +267,12 @@ def _client_for(
 @pytest.mark.parametrize("partial", [False, True])
 def test_retired_progress_value_does_not_interrupt_slow_response(
     path: str, partial: bool, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     closed = []
 
     class SlowStream(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             chunks = [
                 ("data: " + json.dumps(event) + "\n\n").encode()
                 for event in text_events("chat", "Hello")
@@ -302,7 +290,7 @@ def test_retired_progress_value_does_not_interrupt_slow_response(
             yield b"data: [DONE]\n\n"
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             closed.append(True)
 
     sdk = AsyncOpenAI(
@@ -437,7 +425,7 @@ def test_sdk_stream_invalid_request_preserves_public_error_semantics(
     assert request_id in string_payload(object_payload(error)["message"])
 
 
-def _terminal_trace(trace_mock: MagicMock) -> dict[str, Any]:
+def _terminal_trace(trace_mock: MagicMock) -> JsonObject:
     return dict(
         next(
             call.kwargs
@@ -600,7 +588,7 @@ def test_messages_pre_start_execution_failure_is_correlated_terminal_json() -> N
         },
         "request_id": request_id,
     }
-    assert provider.stream_kwargs[0]["request_id"] == request_id
+    assert provider.stream_calls[0].request_id == request_id
 
 
 @pytest.mark.parametrize(
@@ -780,7 +768,7 @@ def test_responses_pre_start_execution_failure_is_correlated_terminal_json() -> 
             "code": None,
         }
     }
-    assert provider.stream_kwargs[0]["request_id"] == request_id
+    assert provider.stream_calls[0].request_id == request_id
 
 
 def test_messages_post_start_execution_failure_follows_closed_block() -> None:

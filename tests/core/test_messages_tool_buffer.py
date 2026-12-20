@@ -9,7 +9,7 @@ def event(kind: str, **data: JsonValue) -> tuple[str, JsonObject]:
     return kind, {"type": kind, **data}
 
 
-def test_stopped_tool_waits_for_successful_message_reason():
+def test_stopped_tool_waits_for_successful_message_reason() -> None:
     buffer = MessagesToolCallBuffer()
     start = event(
         "content_block_start",
@@ -29,16 +29,24 @@ def test_stopped_tool_waits_for_successful_message_reason():
 
 
 @pytest.mark.parametrize("reason", ["max_tokens", "refusal", "pause_turn"])
-def test_truncation_discards_stopped_tool_and_releases_later_text(reason: str):
+def test_truncation_discards_stopped_tool_and_releases_later_text(reason: str) -> None:
     buffer = MessagesToolCallBuffer()
-    buffer.feed(
-        *event(
-            "content_block_start",
-            index=0,
-            content_block={"type": "tool_use", "id": "a", "name": "read", "input": {}},
+    assert (
+        buffer.feed(
+            *event(
+                "content_block_start",
+                index=0,
+                content_block={
+                    "type": "tool_use",
+                    "id": "a",
+                    "name": "read",
+                    "input": {},
+                },
+            )
         )
+        == []
     )
-    buffer.feed(*event("content_block_stop", index=0))
+    assert buffer.feed(*event("content_block_stop", index=0)) == []
     text = event(
         "content_block_start", index=1, content_block={"type": "text", "text": "later"}
     )
@@ -47,32 +55,48 @@ def test_truncation_discards_stopped_tool_and_releases_later_text(reason: str):
     assert buffer.feed(*terminal) == [(text,), (terminal,)]
 
 
-def test_failure_does_not_promote_stopped_tool():
+def test_failure_does_not_promote_stopped_tool() -> None:
     buffer = MessagesToolCallBuffer()
-    buffer.feed(
-        *event(
-            "content_block_start",
-            index=0,
-            content_block={"type": "tool_use", "id": "a", "name": "read", "input": {}},
+    assert (
+        buffer.feed(
+            *event(
+                "content_block_start",
+                index=0,
+                content_block={
+                    "type": "tool_use",
+                    "id": "a",
+                    "name": "read",
+                    "input": {},
+                },
+            )
         )
+        == []
     )
-    buffer.feed(*event("content_block_stop", index=0))
+    assert buffer.feed(*event("content_block_stop", index=0)) == []
     assert buffer.abandon() == []
 
 
-def test_confirmed_tool_cannot_emit_late_argument_fragments():
+def test_confirmed_tool_cannot_emit_late_argument_fragments() -> None:
     buffer = MessagesToolCallBuffer()
-    buffer.feed(
-        *event(
-            "content_block_start",
-            index=0,
-            content_block={"type": "tool_use", "id": "a", "name": "read", "input": {}},
-        )
-    )
-    buffer.feed(*event("content_block_stop", index=0))
-    buffer.feed(*event("message_delta", delta={"stop_reason": "tool_use"}))
-    with pytest.raises(ExecutionFailure):
+    assert (
         buffer.feed(
+            *event(
+                "content_block_start",
+                index=0,
+                content_block={
+                    "type": "tool_use",
+                    "id": "a",
+                    "name": "read",
+                    "input": {},
+                },
+            )
+        )
+        == []
+    )
+    assert buffer.feed(*event("content_block_stop", index=0)) == []
+    assert buffer.feed(*event("message_delta", delta={"stop_reason": "tool_use"})) != []
+    with pytest.raises(ExecutionFailure):
+        _ = buffer.feed(
             *event(
                 "content_block_delta",
                 index=0,
@@ -81,27 +105,30 @@ def test_confirmed_tool_cannot_emit_late_argument_fragments():
         )
 
 
-def test_confirmed_messages_tools_cannot_share_an_execution_id():
+def test_confirmed_messages_tools_cannot_share_an_execution_id() -> None:
     buffer = MessagesToolCallBuffer()
     for index in (0, 1):
-        buffer.feed(
-            *event(
-                "content_block_start",
-                index=index,
-                content_block={
-                    "type": "tool_use",
-                    "id": "duplicate",
-                    "name": "read",
-                    "input": {},
-                },
+        assert (
+            buffer.feed(
+                *event(
+                    "content_block_start",
+                    index=index,
+                    content_block={
+                        "type": "tool_use",
+                        "id": "duplicate",
+                        "name": "read",
+                        "input": {},
+                    },
+                )
             )
+            == []
         )
-        buffer.feed(*event("content_block_stop", index=index))
+        assert buffer.feed(*event("content_block_stop", index=index)) == []
     with pytest.raises(ExecutionFailure):
-        buffer.feed(*event("message_delta", delta={"stop_reason": "tool_use"}))
+        _ = buffer.feed(*event("message_delta", delta={"stop_reason": "tool_use"}))
 
 
-def test_native_messages_index_bookkeeping_has_a_fixed_record_bound():
+def test_native_messages_index_bookkeeping_has_a_fixed_record_bound() -> None:
     from free_claude_code.core.anthropic.native_stream import MessagesBlockIndexMap
     from free_claude_code.core.tool_call_buffer import (
         MAX_PENDING_RECORDS,
@@ -111,7 +138,7 @@ def test_native_messages_index_bookkeeping_has_a_fixed_record_bound():
     indexes = MessagesBlockIndexMap()
     with pytest.raises(ToolBufferLimitError):
         for index in range(MAX_PENDING_RECORDS + 1):
-            indexes.project(
+            _ = indexes.project(
                 "content_block_start",
                 {"index": index, "content_block": {"type": "text", "text": ""}},
             )

@@ -15,7 +15,7 @@ from tests.api.support import create_test_app
 @pytest.mark.parametrize("client_token", [None, "different-terminal-token"])
 def test_independent_codex_token_authenticates_with_server(
     monkeypatch: pytest.MonkeyPatch, managed_token: str | None, client_token: str | None
-):
+) -> None:
     store = ManagedConfigStore()
     store.initialize({})
     values = dict(store.read({}).managed)
@@ -26,7 +26,7 @@ def test_independent_codex_token_authenticates_with_server(
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "server-terminal-token")
     settings = store.read().settings
     child_env = dict(os.environ)
-    child_env.pop("ANTHROPIC_AUTH_TOKEN", None)
+    _ = child_env.pop("ANTHROPIC_AUTH_TOKEN", None)
     if client_token is not None:
         child_env["ANTHROPIC_AUTH_TOKEN"] = client_token
     result = subprocess.run(
@@ -52,5 +52,10 @@ def test_independent_codex_token_authenticates_with_server(
             "/v1/models", headers={"Authorization": f"Bearer {result.stdout.strip()}"}
         )
         assert response.status_code == 200
-    assert result.stdout == (managed_token or "freecc") + "\n"
-    assert settings.proxy_auth_token == (managed_token or "freecc")
+    assert (
+        result.stdout
+        == (managed_token if managed_token not in (None, "") else "freecc") + "\n"
+    )
+    assert settings.proxy_auth_token == (
+        managed_token if managed_token not in (None, "") else "freecc"
+    )

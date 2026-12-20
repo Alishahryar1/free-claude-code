@@ -18,7 +18,7 @@ class AsyncReadWriteLock:
     async def read(self) -> AsyncGenerator[None]:
         async with self._condition:
             await self._condition.wait_for(
-                lambda: not self._writer and not self._waiting_writers
+                lambda: not self._writer and self._waiting_writers == 0
             )
             self._readers += 1
         try:
@@ -32,7 +32,7 @@ class AsyncReadWriteLock:
             self._waiting_writers += 1
             try:
                 await self._condition.wait_for(
-                    lambda: not self._writer and not self._readers
+                    lambda: not self._writer and self._readers == 0
                 )
                 self._writer = True
             finally:

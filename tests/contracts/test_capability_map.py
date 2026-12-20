@@ -36,14 +36,14 @@ def test_capability_contracts_are_decision_complete() -> None:
 
     for contract in CAPABILITY_CONTRACTS:
         assert contract.feature_id in known_features, contract
-        assert contract.capability.strip(), contract
-        assert contract.subfeature.strip(), contract
-        assert contract.owner.strip(), contract
-        assert contract.inputs.strip(), contract
-        assert contract.outputs.strip(), contract
-        assert contract.failure.strip(), contract
+        assert contract.capability.strip() != "", contract
+        assert contract.subfeature.strip() != "", contract
+        assert contract.owner.strip() != "", contract
+        assert contract.inputs.strip() != "", contract
+        assert contract.outputs.strip() != "", contract
+        assert contract.failure.strip() != "", contract
 
-        assert contract.pytest_tests or contract.smoke_tests, contract
+        assert len(contract.pytest_tests) > 0 or len(contract.smoke_tests) > 0, contract
 
 
 def test_capability_contract_owners_do_not_reference_removed_request_pipeline() -> None:

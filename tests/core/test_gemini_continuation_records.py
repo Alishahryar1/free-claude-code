@@ -25,7 +25,7 @@ from tests.core.test_native_gemini_history import ORIGIN
 from tests.wire_payload import array_payload, object_array
 
 
-def recovered(*, echo: bool = True):
+def recovered(*, echo: bool = True) -> ReplayRecord:
     return ReplayRecord(
         ORIGIN,
         {
@@ -46,7 +46,7 @@ def recovered(*, echo: bool = True):
     )
 
 
-def request(record: ReplayRecord):
+def request(record: ReplayRecord) -> dict[str, list[JsonObject]]:
     return {
         "contents": [
             {"role": "user", "parts": [{"text": "original"}]},
@@ -66,7 +66,7 @@ def request(record: ReplayRecord):
 @pytest.mark.parametrize("removed_prefix", [False, True])
 def test_roundtrip_restores_exact_context_and_native_parts(
     mode: HistoryMode, removed_prefix: bool
-):
+) -> None:
     record = recovered()
     assert record.continuation is not None
     if removed_prefix:
@@ -92,7 +92,7 @@ def test_roundtrip_restores_exact_context_and_native_parts(
 
 
 @pytest.mark.parametrize("damage", ["text", "origin", "unfinished"])
-def test_invalid_echo_or_origin_never_replays(damage: str):
+def test_invalid_echo_or_origin_never_replays(damage: str) -> None:
     record = recovered(echo=damage != "unfinished")
     body = request(record)
     origin = ORIGIN
@@ -101,7 +101,7 @@ def test_invalid_echo_or_origin_never_replays(damage: str):
     if damage == "origin":
         origin = replace(ORIGIN, connection="other-account")
     with pytest.raises(HistoryReplayError):
-        prepare_history(body, origin)
+        _ = prepare_history(body, origin)
 
 
 @pytest.mark.parametrize(
@@ -116,7 +116,7 @@ def test_invalid_echo_or_origin_never_replays(damage: str):
         "extra_context",
     ],
 )
-def test_continuation_metadata_is_validated(damage: str):
+def test_continuation_metadata_is_validated(damage: str) -> None:
     record = recovered()
     assert record.continuation is not None and record.continuation.echo is not None
     context: list[JsonObject] = deepcopy(list(record.continuation.context))
@@ -139,20 +139,20 @@ def test_continuation_metadata_is_validated(damage: str):
     if damage == "foreign_protocol":
         record = replace(record, origin=replace(ORIGIN, protocol="chat"))
     with pytest.raises(HistoryReplayError):
-        encode_replay(record)
+        _ = encode_replay(record)
 
 
-def test_complete_encoded_record_is_bounded(monkeypatch: pytest.MonkeyPatch):
+def test_complete_encoded_record_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     record = recovered()
     size = len(encode_replay(record))
     monkeypatch.setattr(
         "free_claude_code.core.history_replay.RECOVERY_RETENTION_BYTES", size - 1
     )
     with pytest.raises(HistoryReplayError, match="retention"):
-        encode_replay(record)
+        _ = encode_replay(record)
 
 
-def test_captures_corrected_sent_context():
+def test_captures_corrected_sent_context() -> None:
     owner = ContinuationRequest("gemini")
     assert owner.sent_context({"contents": []}, source={}, source_paths={}) is None
     body: JsonObject = owner.build(
@@ -176,7 +176,7 @@ def test_captures_corrected_sent_context():
 
 
 @pytest.mark.parametrize("remove_prefix", [False, True])
-def test_context_mapping_excludes_expanded_previous_replay(remove_prefix: bool):
+def test_context_mapping_excludes_expanded_previous_replay(remove_prefix: bool) -> None:
     owner = ContinuationRequest("gemini")
     original: JsonObject = {**request(recovered()), "model": ORIGIN.model}
     body: JsonObject = owner.build(
@@ -207,7 +207,7 @@ def test_context_mapping_excludes_expanded_previous_replay(remove_prefix: bool):
 @pytest.mark.parametrize("mode", list(HistoryMode))
 def test_fragmented_model_turn_restores_once_and_maps_original_carrier(
     mode: HistoryMode,
-):
+) -> None:
     record = recovered()
     body = request(record)
     body["contents"][1:2] = [
@@ -234,7 +234,7 @@ def test_fragmented_model_turn_restores_once_and_maps_original_carrier(
 
 
 @pytest.mark.parametrize("damage", ["edited_prefix", "cross_user", "second_carrier"])
-def test_fragmented_replay_cannot_hide_edits_or_cross_turns(damage: str):
+def test_fragmented_replay_cannot_hide_edits_or_cross_turns(damage: str) -> None:
     record = recovered()
     body = request(record)
     carrier = {"thoughtSignature": encode_gemini_replay(record)}
@@ -251,10 +251,10 @@ def test_fragmented_replay_cannot_hide_edits_or_cross_turns(damage: str):
     else:
         body["contents"].insert(2, {"role": "model", "parts": [carrier]})
     with pytest.raises(HistoryReplayError):
-        prepare_history(body, ORIGIN)
+        _ = prepare_history(body, ORIGIN)
 
 
-def test_fragmented_previous_replay_does_not_absorb_injected_model_prefix():
+def test_fragmented_previous_replay_does_not_absorb_injected_model_prefix() -> None:
     record = recovered()
     source = request(record)
     source["contents"][1:] = [
@@ -277,7 +277,7 @@ def test_fragmented_previous_replay_does_not_absorb_injected_model_prefix():
     )
 
 
-def test_replay_works_in_a_fresh_process():
+def test_replay_works_in_a_fresh_process() -> None:
     record = recovered()
     script = """
 import json, sys
@@ -301,7 +301,7 @@ print(json.dumps(prepare_history(body,record.origin)))
     ]
 
 
-def test_recovered_tool_defaults_and_generated_id_preserve_original_call():
+def test_recovered_tool_defaults_and_generated_id_preserve_original_call() -> None:
     record = recovered()
     assert record.continuation is not None
     call = {"name": "read", "args": {}}

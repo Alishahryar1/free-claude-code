@@ -1,6 +1,5 @@
 """Native OpenAI Responses request and event handling."""
 
-import uuid
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import cast
@@ -10,8 +9,8 @@ from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
 
 from .errors import openai_error_from_failure
-from .events import _canonical_position, format_response_sse_event
-from .ids import tool_item_id_for_kind
+from .events import canonical_position, format_response_sse_event
+from .ids import new_response_id, tool_item_id_for_kind
 from .models import OpenAIResponsesRequest
 from .reasoning import responses_reasoning_config, responses_reasoning_policy
 
@@ -49,19 +48,19 @@ def build_native_responses_request(
     body["model"] = model
     body["stream"] = True
     body["store"] = False
-    body.pop("previous_response_id", None)
+    _ = body.pop("previous_response_id", None)
     if reasoning != responses_reasoning_policy(request.reasoning):
         raw_reasoning = body.get("reasoning")
         reasoning_config = (
             dict(raw_reasoning) if isinstance(raw_reasoning, dict) else {}
         )
-        reasoning_config.pop("effort", None)
+        _ = reasoning_config.pop("effort", None)
         for key, value in responses_reasoning_config(reasoning).items():
-            reasoning_config.setdefault(key, value)
-        if reasoning_config:
+            _ = reasoning_config.setdefault(key, value)
+        if len(reasoning_config) > 0:
             body["reasoning"] = reasoning_config
         else:
-            body.pop("reasoning", None)
+            _ = body.pop("reasoning", None)
     return body
 
 
@@ -101,10 +100,7 @@ class NativeResponsesRelay:
         data = cast(JsonObject, deepcopy(dict(payload)))
         # Recovery and output assembly use indexes as integer positions.
         for field in ("output_index", "content_index", "summary_index"):
-            if (
-                field in data
-                and (index := _canonical_position(data[field])) is not None
-            ):
+            if field in data and (index := canonical_position(data[field])) is not None:
                 data[field] = index
         response = data.get("response")
         if isinstance(response, dict):
@@ -117,18 +113,13 @@ class NativeResponsesRelay:
                     response[field] = int(timestamp)
             self._response = cast(JsonObject, deepcopy(response))
             response_id = response.get("id")
-            if isinstance(response_id, str) and response_id:
+            if isinstance(response_id, str) and response_id != "":
                 self._response_id = response_id
         data["sequence_number"] = self._next_sequence_number
         self._next_sequence_number += 1
         if event_type in _TERMINAL_EVENT_TYPES:
             self._terminal_type = event_type
         return data
-
-    def synthesize_failure(self, failure: ExecutionFailure) -> str:
-        return format_response_sse_event(
-            "response.failed", self.failure_payload(failure)
-        )
 
     def failure_payload(self, failure: ExecutionFailure) -> JsonObject:
         """Terminate one already-public truncated stream with a safe failure."""
@@ -137,21 +128,15 @@ class NativeResponsesRelay:
             raise ValueError(
                 f"Cannot synthesize failure after {self._terminal_type!r}."
             )
-        response = (
+        response: JsonObject = (
             deepcopy(self._response)
             if self._response is not None
-            else cast(
-                JsonObject,
-                {
-                    "id": self._response_id or f"resp_{uuid.uuid4().hex}",
-                    "object": "response",
-                    "output": [],
-                },
-            )
+            else {"object": "response", "output": []}
         )
-        response["id"] = (
-            self._response_id or response.get("id") or (f"resp_{uuid.uuid4().hex}")
-        )
+        if self._response_id is not None:
+            response["id"] = self._response_id
+        elif not bool(response.get("id")):
+            response["id"] = new_response_id()
         response["model"] = self._public_model
         response["status"] = "failed"
         response["error"] = cast(JsonValue, openai_error_from_failure(failure))

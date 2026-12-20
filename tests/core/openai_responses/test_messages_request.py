@@ -18,6 +18,7 @@ from free_claude_code.core.openai_responses import (
     ResponsesMessagesRequest,
     build_responses_messages_request,
 )
+from tests.wire_payload import array_payload
 
 _SCOPE = "github_copilot/anthropic_messages"
 _FUNCTION: JsonObject = {
@@ -36,7 +37,7 @@ _FUNCTION: JsonObject = {
 @pytest.mark.parametrize("arguments", ['{"x":NaN}', '{"x":"\\ud800"}'])
 def test_historical_arguments_must_be_serializable_native_json(arguments: str) -> None:
     with pytest.raises(ResponsesConversionError, match="finite JSON"):
-        _build(
+        _ = _build(
             {
                 "input": [
                     {
@@ -116,9 +117,9 @@ def _build(
 )
 def test_complete_request_still_requires_conversational_content(
     items: list[JsonObject],
-):
+) -> None:
     with pytest.raises(ResponsesConversionError):
-        _build({"input": items})
+        _ = _build({"input": items})
 
 
 def test_text_controls_and_stateless_history_policy() -> None:
@@ -133,6 +134,10 @@ def test_text_controls_and_stateless_history_policy() -> None:
             "temperature": 0.2,
             "top_p": 0.8,
             "metadata": {"user_id": "person"},
+            "prompt_cache_key": "session",
+            "prompt_cache_retention": "24h",
+            "safety_identifier": "person",
+            "user": "person",
         }
     )
     assert built.body == {
@@ -306,18 +311,18 @@ def test_tool_choices_preserve_declarations(
         {"tools": [_FUNCTION], "tool_choice": choice, "parallel_tool_calls": parallel}
     )
     assert built.body["tool_choice"] == expected
-    assert built.body["tools"]
+    assert len(array_payload(built.body["tools"])) > 0
 
 
 def test_named_choice_requires_declaration_and_manual_thinking_rejects_forcing() -> (
     None
 ):
     with pytest.raises(ResponsesConversionError, match="declared"):
-        _build(
+        _ = _build(
             {"tools": [_FUNCTION], "tool_choice": {"type": "function", "name": "other"}}
         )
     with pytest.raises(ResponsesConversionError, match="force a tool"):
-        _build(
+        _ = _build(
             {"tools": [_FUNCTION], "tool_choice": "required"},
             thinking={"type": "enabled", "budget_tokens": 1024},
         )
@@ -342,7 +347,7 @@ def test_duplicate_or_flattened_tool_identity_collisions_rejected(
     tools: list[JsonValue],
 ) -> None:
     with pytest.raises(ResponsesConversionError, match=r"Duplicate|collide"):
-        _build({"tools": tools})
+        _ = _build({"tools": tools})
 
 
 _CALL: JsonObject = {
@@ -384,7 +389,7 @@ def test_malformed_tool_history_is_rejected_before_inference(
     items: list[JsonValue],
 ) -> None:
     with pytest.raises(ResponsesConversionError):
-        _build({"tools": [_FUNCTION], "input": items})
+        _ = _build({"tools": [_FUNCTION], "input": items})
 
 
 @pytest.mark.parametrize(
@@ -435,7 +440,7 @@ def test_malformed_tool_history_is_rejected_before_inference(
 )
 def test_unrepresentable_input_is_explicitly_rejected(payload: JsonObject) -> None:
     with pytest.raises(ResponsesConversionError):
-        _build(payload)
+        _ = _build(payload)
 
 
 def test_json_schema_output_preserves_structure_and_descriptive_metadata() -> None:
@@ -487,4 +492,4 @@ def test_malformed_discriminators_produce_conversion_errors(
     payload: JsonObject,
 ) -> None:
     with pytest.raises(ResponsesConversionError):
-        _build(payload)
+        _ = _build(payload)

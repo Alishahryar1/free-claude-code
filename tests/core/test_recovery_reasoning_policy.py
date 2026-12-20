@@ -12,7 +12,7 @@ from free_claude_code.core.history_replay import (
 from free_claude_code.core.json_types import JsonObject
 
 
-def carrier(protocol: WireProtocol, native: JsonObject):
+def carrier(protocol: WireProtocol, native: JsonObject) -> str:
     return encode_replay(
         ReplayRecord(ReplayOrigin("test", protocol, "", "", "model"), native)
     )
@@ -84,7 +84,7 @@ def carrier(protocol: WireProtocol, native: JsonObject):
 )
 def test_public_carriers_follow_native_reasoning_semantics(
     surface: str, value: str, eligible: bool
-):
+) -> None:
     delivered = DeliveredResponse("responses" if surface == "responses" else "messages")
     if surface == "responses":
         delivered.observe(

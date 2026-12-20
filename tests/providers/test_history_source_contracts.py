@@ -1,7 +1,6 @@
 """Source ownership survives protocol conversion and targeted corrections."""
 
 from copy import deepcopy
-from typing import Any, cast
 
 import httpx
 import pytest
@@ -26,6 +25,8 @@ from free_claude_code.providers.history_replay import (
     history_retry_body,
     normalize_messages_history,
 )
+from tests.provider_calls import provider_call
+from tests.providers.history_support import history_harness, saved_reply
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -34,7 +35,7 @@ from tests.wire_payload import (
 )
 
 
-def origin(protocol: HistoryProtocol = "chat"):
+def origin(protocol: HistoryProtocol = "chat") -> ReplayOrigin:
     return ReplayOrigin("provider", protocol, "https://test.invalid", "key", "model")
 
 
@@ -42,7 +43,7 @@ def origin(protocol: HistoryProtocol = "chat"):
 @pytest.mark.parametrize("separate", [False, True])
 def test_messages_normalization_keeps_distinct_thoughts_but_not_aliases(
     wrapped: bool, separate: bool
-):
+) -> None:
     thought = "Stored thought"
     block = {"type": "thinking", "thinking": thought}
     if wrapped:
@@ -69,12 +70,11 @@ def test_messages_normalization_keeps_distinct_thoughts_but_not_aliases(
     converted = AnthropicToOpenAIConverter.convert_messages(
         normalized.messages, structured_reasoning_details=True
     )
-    wire = cast(dict[str, Any], prepare_history({"messages": converted}, origin()))
-    messages: list[JsonObject] = wire["messages"]
-    assert string_payload(messages[0]["reasoning_content"]).count(thought) == 1
-    assert (
-        "Independent thought" in wire["messages"][0]["reasoning_content"]
-    ) is separate
+    wire = prepare_history({"messages": converted}, origin())
+    messages = object_array(wire["messages"])
+    reasoning = string_payload(messages[0]["reasoning_content"])
+    assert reasoning.count(thought) == 1
+    assert ("Independent thought" in reasoning) is separate
     assert request.model_dump() == before
 
 
@@ -82,14 +82,14 @@ def test_messages_normalization_keeps_distinct_thoughts_but_not_aliases(
 @pytest.mark.parametrize("override", [False, True])
 def test_singleton_responses_id_correction_uses_owned_array_source(
     negotiate: bool, override: bool
-):
-    item = {
+) -> None:
+    item: JsonObject = {
         "type": "reasoning",
         "id": "rs_bad:id",
         "summary": [],
         "encrypted_content": "cipher",
     }
-    body = {"model": "model", "input": item}
+    body: JsonObject = {"model": "model", "input": item}
     if override:
         body = {"model": "model", "input": "Ignored", "extra_body": {"input": item}}
     before = deepcopy(body)
@@ -125,7 +125,7 @@ def test_singleton_responses_id_correction_uses_owned_array_source(
     assert body == before
 
 
-def test_unsigned_rejection_never_converts_thinking_into_prose():
+def test_unsigned_rejection_never_converts_thinking_into_prose() -> None:
     body: JsonObject = {
         "input": [
             {
@@ -152,7 +152,7 @@ def test_unsigned_rejection_never_converts_thinking_into_prose():
     assert history_retry_body(error, body, "responses") is None
 
 
-def test_equal_full_and_summary_text_remain_distinct_representations():
+def test_equal_full_and_summary_text_remain_distinct_representations() -> None:
     from free_claude_code.core.history_replay import readable_reasoning
 
     assert readable_reasoning(
@@ -164,7 +164,7 @@ def test_equal_full_and_summary_text_remain_distinct_representations():
 
 
 @pytest.mark.parametrize("separator", ["", "\n", "\n\n"])
-def test_aggregate_scalar_alias_keeps_each_native_part_once(separator: str):
+def test_aggregate_scalar_alias_keeps_each_native_part_once(separator: str) -> None:
     request = MessagesRequest.model_validate(
         {
             "model": "model",
@@ -194,12 +194,11 @@ def test_aggregate_scalar_alias_keeps_each_native_part_once(separator: str):
 @pytest.mark.parametrize("carrier", [False, True])
 async def test_sdk_history_override_keeps_scalar_detail_alias_once(
     scalar: str, carrier: bool
-):
+) -> None:
     from free_claude_code.core.reasoning import ReasoningPolicy
     from free_claude_code.providers.deepseek import DeepSeekProvider
     from tests.api.test_delivered_stream_recovery import text_events
     from tests.providers.support import immediate_admission, make_provider_config
-    from tests.providers.test_history_transports import _harness, _saved_reply
 
     detail = {"type": "reasoning.text", "text": "Plan"}
     if carrier:
@@ -229,7 +228,7 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
         }
     )
     before = request.model_dump()
-    async with _harness(
+    async with history_harness(
         "chat",
         lambda _: (200, text_events("chat", "Next")),
         chat_provider_factory=lambda: DeepSeekProvider(
@@ -237,13 +236,15 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
             admission=immediate_admission(),
         ),
     ) as (_, bodies, provider):
-        await _saved_reply(
+        await saved_reply(
             provider.stream_messages(
                 request,
-                input_tokens=0,
-                request_id="alias-regression",
-                response_model="public",
-                reasoning=ReasoningPolicy.on(),
+                provider_call(
+                    "public",
+                    request_id="alias-regression",
+                    reasoning=ReasoningPolicy.on(),
+                    input_tokens=0,
+                ),
             ),
             "messages",
         )
@@ -265,7 +266,7 @@ async def test_sdk_history_override_keeps_scalar_detail_alias_once(
 )
 def test_sdk_carrier_aliases_preserve_records_across_history_modes(
     mode: HistoryMode, scalar: str, thoughts: list[str], expected: str
-):
+) -> None:
     assistant = {
         "role": "assistant",
         "content": "Answer",
@@ -293,7 +294,7 @@ def test_sdk_carrier_aliases_preserve_records_across_history_modes(
         },
     }
     before = deepcopy(source)
-    resolved = cast(dict[str, Any], resolve_history_overrides(source))
+    resolved = resolve_history_overrides(source)
     wire = prepare_history(resolved, origin(), scope=mode)
     assert [
         m.get("reasoning_content")
@@ -304,13 +305,14 @@ def test_sdk_carrier_aliases_preserve_records_across_history_modes(
         expected if mode is not HistoryMode.NONE else None,
     ]
     assert (
-        resolved["messages"][1]["reasoning_details"] == assistant["reasoning_details"]
+        object_array(resolved["messages"])[1]["reasoning_details"]
+        == assistant["reasoning_details"]
     )
     assert wire["extra_body"] == {"temperature": 0.4}
     assert source == before
 
 
-def test_sdk_summary_carrier_does_not_absorb_independent_full_thinking():
+def test_sdk_summary_carrier_does_not_absorb_independent_full_thinking() -> None:
     detail = {"type": "reasoning.summary", "summary": "Plan"}
     source = {
         "extra_body": {

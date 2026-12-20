@@ -10,6 +10,6 @@ def format_exception_for_log(exc: BaseException, *, log_full_message: bool) -> s
 
 def text_len_hint(text: str | None) -> int:
     """Length of text for metadata-only logging (0 when missing)."""
-    if not text:
+    if text in (None, ""):
         return 0
     return len(text)

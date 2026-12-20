@@ -21,8 +21,9 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.providers.groq import GroqProvider
+from tests.provider_calls import provider_call
+from tests.providers.responses_support import responses_client
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_openai_responses_transport import _client
 from tests.wire_payload import decode_object, int_payload
 
 MODEL = "opaque-model-a"
@@ -58,7 +59,7 @@ def _ok() -> httpx2.Response:
                     {
                         "index": 0,
                         "delta": delta,
-                        "finish_reason": "stop" if not delta else None,
+                        "finish_reason": "stop" if len(delta) == 0 else None,
                     }
                 ],
             }
@@ -95,7 +96,7 @@ def _groq(reply: Reply, bodies: list[JsonObject]) -> GroqProvider:
 
     with patch(
         "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-        return_value=_client(handle),
+        return_value=responses_client(handle),
     ):
         return GroqProvider(
             make_provider_config(api_key="key", base_url=GROQ_DEFAULT_BASE),
@@ -120,7 +121,10 @@ async def _send(
         _ = [
             frame
             async for chunk in provider.stream_messages(
-                request, request_id="corrections", reasoning=reasoning
+                request,
+                provider_call(
+                    request.model, request_id="corrections", reasoning=reasoning
+                ),
             )
             for frame in chunk.frames
         ]
@@ -131,7 +135,7 @@ def _first_then_ok(first: httpx2.Response) -> Reply:
 
 
 @pytest.mark.asyncio
-async def test_output_cap_is_clamped_and_learned_for_the_next_request():
+async def test_output_cap_is_clamped_and_learned_for_the_next_request() -> None:
     bodies: list[JsonObject] = []
     provider = _groq(
         _first_then_ok(_rejected(_CAP, param="max_completion_tokens")), bodies
@@ -146,7 +150,7 @@ async def test_output_cap_is_clamped_and_learned_for_the_next_request():
 
 
 @pytest.mark.asyncio
-async def test_stream_usage_rejection_drops_only_the_usage_option():
+async def test_stream_usage_rejection_drops_only_the_usage_option() -> None:
     bodies: list[JsonObject] = []
     provider = _groq(_first_then_ok(_rejected(_USAGE)), bodies)
     try:
@@ -161,7 +165,7 @@ async def test_stream_usage_rejection_drops_only_the_usage_option():
 
 
 @pytest.mark.asyncio
-async def test_provider_correction_adjusts_the_rejected_field():
+async def test_provider_correction_adjusts_the_rejected_field() -> None:
     bodies: list[JsonObject] = []
     provider = _groq(_first_then_ok(_rejected(_VOCABULARY)), bodies)
     try:
@@ -173,7 +177,7 @@ async def test_provider_correction_adjusts_the_rejected_field():
 
 
 @pytest.mark.asyncio
-async def test_late_provider_correction_runs_after_the_standard_ones():
+async def test_late_provider_correction_runs_after_the_standard_ones() -> None:
     bodies: list[JsonObject] = []
     provider = _groq(
         _first_then_ok(
@@ -193,7 +197,7 @@ async def test_late_provider_correction_runs_after_the_standard_ones():
 
 
 @pytest.mark.asyncio
-async def test_each_correction_is_applied_at_most_once():
+async def test_each_correction_is_applied_at_most_once() -> None:
     bodies: list[JsonObject] = []
     provider = _groq(lambda bodies: _rejected(_USAGE), bodies)
     try:
@@ -207,7 +211,7 @@ async def test_each_correction_is_applied_at_most_once():
 
 
 @pytest.mark.asyncio
-async def test_unrelated_rejection_is_not_corrected():
+async def test_unrelated_rejection_is_not_corrected() -> None:
     bodies: list[JsonObject] = []
     provider = _groq(
         lambda bodies: _rejected("messages: invalid role 'wizard'"), bodies
@@ -222,7 +226,7 @@ async def test_unrelated_rejection_is_not_corrected():
 
 
 @pytest.mark.asyncio
-async def test_in_stream_rejection_without_a_status_is_not_corrected():
+async def test_in_stream_rejection_without_a_status_is_not_corrected() -> None:
     # The SDK raises an in-stream error without an HTTP status, which none of
     # the Chat corrections accept as a validation rejection.
     bodies: list[JsonObject] = []

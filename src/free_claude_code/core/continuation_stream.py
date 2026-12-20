@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4, uuid5
 
+from .chat_completions.response import chat_delta
 from .continuation_overlap import ContinuationOverlap
 from .delivered_response import (
     DeliveredResponse,
@@ -12,7 +13,13 @@ from .delivered_response import (
 )
 from .failures import ExecutionFailure, FailureKind
 from .gemini.response import gemini_finished, gemini_parts
-from .json_types import DecimalJsonObject, json_index, json_object, json_objects
+from .json_types import (
+    DecimalJsonObject,
+    json_index,
+    json_object,
+    json_objects,
+    json_objects_or_empty,
+)
 from .openai_responses import is_client_call
 
 if TYPE_CHECKING:
@@ -90,7 +97,7 @@ class ContinuationStream:
             self.delivered.wire_api == "responses"
             and payload.get("type")
             not in ("response.failed", "response.error", "error")
-            and responses_text_constraint(payload)
+            and responses_text_constraint(payload) not in (None, "")
         ):
             raise ExecutionFailure(
                 kind=FailureKind.UPSTREAM,
@@ -106,7 +113,7 @@ class ContinuationStream:
             return []
         if self.delivered.wire_api == "chat":
             for choice in json_objects(payload.get("choices", [])):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 if (
                     choice.get("logprobs") is not None
                     or choice.get("index") != 0
@@ -142,7 +149,7 @@ class ContinuationStream:
                 if key in self.delivered.header and key in data:
                     data[key] = self.delivered.header[key]
             for choice in json_objects(data.get("choices", [])):
-                delta = json_object(choice.get("delta") or {})
+                delta = chat_delta(choice)
                 for detail in json_objects(delta.get("reasoning_details", [])):
                     if isinstance(detail.get("id"), str):
                         detail["id"] = self._item_id(detail["id"])
@@ -188,7 +195,7 @@ class ContinuationStream:
                 and not self.made_progress
                 and not any(
                     any(
-                        json_object(choice.get("delta") or {}).get(key)
+                        chat_delta(choice).get(key)
                         for key in (
                             "content",
                             "reasoning",
@@ -206,7 +213,7 @@ class ContinuationStream:
                     message="The provider continuation completed without adding output.",
                     retryable=False,
                 )
-            data.pop("usage", None)
+            _ = data.pop("usage", None)
             return data
         if self.delivered.wire_api == "gemini":
             if (
@@ -214,7 +221,7 @@ class ContinuationStream:
                 and not self.handoff
                 and not self.made_progress
                 and not any(
-                    part.get("text") or part.get("functionCall")
+                    bool(part.get("text")) or bool(part.get("functionCall"))
                     for part in gemini_parts(data)
                 )
             ):
@@ -228,10 +235,12 @@ class ContinuationStream:
             # history. This adds no output and cannot satisfy the progress check.
             for candidate in json_objects(data.get("candidates", [])):
                 content = json_object(candidate.get("content", {}))
-                if candidate.get("finishReason") and not content.get("parts"):
+                if bool(candidate.get("finishReason")) and not bool(
+                    content.get("parts")
+                ):
                     candidate["content"] = {"role": "model", "parts": [{"text": ""}]}
             # Per-attempt usage cannot describe a synthesized multi-attempt answer.
-            data.pop("usageMetadata", None)
+            _ = data.pop("usageMetadata", None)
             return data
         kind = data.get("type")
         response = data.get("response")
@@ -271,9 +280,9 @@ class ContinuationStream:
         return any(
             is_client_call(item)
             or any(
-                part.get("text") or part.get("refusal")
+                bool(part.get("text")) or bool(part.get("refusal"))
                 for field in ("content", "summary")
-                for part in json_objects(item.get(field) or [])
+                for part in json_objects_or_empty(item.get(field))
             )
             for item in items
         )

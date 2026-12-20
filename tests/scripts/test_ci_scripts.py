@@ -35,7 +35,7 @@ def _path_without_uv() -> str:
     uv_names = ("uv", "uv.exe", "uv.cmd", "uv.bat")
     entries = []
     for raw_entry in os.environ.get("PATH", "").split(os.pathsep):
-        if not raw_entry:
+        if raw_entry == "":
             continue
         entry = Path(raw_entry)
         if any((entry / name).exists() for name in uv_names):
@@ -52,7 +52,9 @@ def _shell_interpreter() -> str:
 
 
 def _powershell_interpreter() -> str:
-    pwsh = shutil.which("pwsh") or shutil.which("powershell")
+    pwsh = shutil.which("pwsh")
+    if pwsh is None:
+        pwsh = shutil.which("powershell")
     if pwsh is None:
         pytest.skip("PowerShell is not available on this platform")
     return pwsh
@@ -83,7 +85,7 @@ def test_ci_rejects_pyrefly_suppressions(
         if directive == "ignore-errors"
         else f"{assignment}  {comment}\n"
     )
-    (tmp_path / f"sample{suffix}").write_text(source, encoding="utf-8")
+    _ = (tmp_path / f"sample{suffix}").write_text(source, encoding="utf-8")
     script = str(_repo_root() / "scripts" / script_name)
     if script_name == "ci.sh":
         command = [_shell_interpreter(), script, "--only", "suppressions"]
@@ -103,6 +105,27 @@ def test_ci_rejects_pyrefly_suppressions(
     assert comment in result.stdout
 
 
+def _pyrefly_check(sample: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pyrefly",
+            "check",
+            "--config",
+            str(_repo_root() / "pyproject.toml"),
+            "--output-format",
+            "min-text",
+            *options,
+            str(sample),
+        ],
+        cwd=sample.parent,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
 @pytest.mark.parametrize("suffix", [".py", ".pyi"])
 @pytest.mark.parametrize(
     ("source", "diagnostic"),
@@ -115,6 +138,7 @@ def test_ci_rejects_pyrefly_suppressions(
             "from typing import Any\npayload: Any\nvalue = payload.get('name')\n",
             "explicit-any-use",
         ),
+        ("from typing import Any\nx: Any\n", "explicit-any"),
         ("x: int = 'invalid'  # type:ignore\n", "bad-assignment"),
         ("x: int = 'invalid'  # pyrefly:\u0085ignore\n", "bad-assignment"),
         (f"# {'pyrefly: ignore-errors'}\nx: int = 'invalid'\n", "bad-assignment"),
@@ -124,26 +148,35 @@ def test_pyrefly_check_enforces_project_diagnostics(
     tmp_path: Path, suffix: str, source: str, diagnostic: str
 ) -> None:
     sample = tmp_path / f"sample{suffix}"
-    sample.write_text(source, encoding="utf-8")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pyrefly",
-            "check",
-            "--config",
-            str(_repo_root() / "pyproject.toml"),
-            "--output-format",
-            "min-text",
-            str(sample),
-        ],
-        cwd=tmp_path,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+    _ = sample.write_text(source, encoding="utf-8")
+    result = _pyrefly_check(sample)
     assert result.returncode == 1, result.stderr
     assert f"[{diagnostic}]" in result.stdout
+
+
+def test_pyrefly_baseline_allows_only_recorded_occurrences(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.py"
+    baseline = tmp_path / "baseline.json"
+
+    def check(*options: str) -> subprocess.CompletedProcess[str]:
+        return _pyrefly_check(sample, "--baseline", str(baseline), *options)
+
+    # Both errors have the same kind and column in the same file.
+    first = "x: int = 'bad'\n"
+    _ = sample.write_text(first, encoding="utf-8")
+    seed = check("--update-baseline")
+    assert "[bad-assignment]" in seed.stdout, seed.stderr
+    assert check("--error-stale-baseline").returncode == 0
+
+    _ = sample.write_text(first + "y: int = 'bad'\n", encoding="utf-8")
+    extra = check()
+    assert extra.returncode == 1, extra.stderr
+    assert extra.stdout.count("[bad-assignment]") == 1
+
+    _ = sample.write_text("x: int = 1\n", encoding="utf-8")
+    assert check("--error-stale-baseline").returncode == 1
+    assert check("--prune-baseline").returncode == 0
+    assert check("--error-stale-baseline").returncode == 0
 
 
 def test_ci_sh_runs_ci_checks_in_order() -> None:
@@ -163,7 +196,7 @@ def test_ci_sh_runs_ci_checks_in_order() -> None:
     assert "uv run ruff format" in text
     assert "uv run ruff format --check" not in text
     assert "uv run ruff check --fix" in text
-    assert "uv run pyrefly check" in text
+    assert "uv run pyrefly check --error-stale-baseline" in text
     assert "uv run pytest -v --tb=short" in text
     assert "uv run playwright install chromium" in text
     assert "uv run pytest e2e -v --tb=short" in text
@@ -311,7 +344,7 @@ def test_ci_ps1_runs_ci_checks_in_order() -> None:
     assert '"suppressions"' in text
     assert '"ruff-format"' in text
     assert '"ruff-check"' in text
-    assert '"pyrefly"' in text
+    assert '"run", "pyrefly", "check", "--error-stale-baseline"' in text
     assert '"pytest"' in text
     assert '"playwright"' in text
     assert "Select-String -Pattern" in text

@@ -119,7 +119,7 @@ def test_client_preference_preserves_client_policy() -> None:
 
 def test_unresolved_inherit_is_rejected() -> None:
     with pytest.raises(ValueError, match="must be resolved"):
-        resolve_reasoning_policy(_request(), ReasoningPreference.INHERIT)
+        _ = resolve_reasoning_policy(_request(), ReasoningPreference.INHERIT)
 
 
 @pytest.mark.parametrize(
@@ -166,12 +166,12 @@ def test_responses_route_preference_overrides_client_reasoning() -> None:
 @pytest.mark.parametrize("budget", [0, -1, True])
 def test_reasoning_budget_requires_a_positive_integer(budget: int) -> None:
     with pytest.raises(ValueError, match="positive integer"):
-        ReasoningPolicy.on(budget_tokens=budget)
+        _ = ReasoningPolicy.on(budget_tokens=budget)
 
 
 def test_reasoning_budget_requires_explicit_on_control() -> None:
     with pytest.raises(ValueError, match="control to be on"):
-        ReasoningPolicy(budget_tokens=100)
+        _ = ReasoningPolicy(budget_tokens=100)
 
 
 @pytest.mark.parametrize(

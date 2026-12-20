@@ -8,7 +8,9 @@ from typing import cast
 import pytest
 from pydantic import ValidationError
 
-from free_claude_code.core.continuation_request import ContinuationRequest
+from free_claude_code.core.continuation_request import (
+    gemini_continuation,
+)
 from free_claude_code.core.history_replay import (
     HistoryReplayError,
     decode_gemini_replay,
@@ -25,7 +27,7 @@ from tests.wire_payload import object_array
 
 @pytest.mark.parametrize("padded", [False, True])
 @pytest.mark.parametrize("urlsafe", [False, True])
-def test_native_bytes_can_be_reencoded_by_clients(padded: bool, urlsafe: bool):
+def test_native_bytes_can_be_reencoded_by_clients(padded: bool, urlsafe: bool) -> None:
     record = recovered()
     raw = encode_replay(record).encode()
     encoded = (base64.urlsafe_b64encode if urlsafe else base64.b64encode)(raw).decode()
@@ -49,9 +51,9 @@ def test_native_bytes_can_be_reencoded_by_clients(padded: bool, urlsafe: bool):
 @pytest.mark.parametrize(
     "raw", [b"fcc:history:v1:invalid", b"fcc:history:v9:anything", b"fcc:history:\xff"]
 )
-def test_recognized_malformed_native_replay_is_rejected(raw: bytes):
+def test_recognized_malformed_native_replay_is_rejected(raw: bytes) -> None:
     with pytest.raises(HistoryReplayError):
-        decode_gemini_replay(base64.b64encode(raw).decode())
+        _ = decode_gemini_replay(base64.b64encode(raw).decode())
 
 
 @pytest.mark.parametrize(
@@ -62,13 +64,13 @@ def test_recognized_malformed_native_replay_is_rejected(raw: bytes):
         base64.b64encode(b"provider-owned bytes").decode(),
     ],
 )
-def test_non_fcc_signature_is_not_reinterpreted(value: str):
+def test_non_fcc_signature_is_not_reinterpreted(value: str) -> None:
     assert decode_gemini_replay(value) is None
 
 
 def test_final_wrapped_size_is_bounded_on_encode_and_decode(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     record = recovered()
     inner = encode_replay(record)
     wrapped = encode_gemini_replay(record)
@@ -78,13 +80,13 @@ def test_final_wrapped_size_is_bounded_on_encode_and_decode(
     )
     assert encode_replay(record) == inner
     with pytest.raises(HistoryReplayError, match="retention"):
-        encode_gemini_replay(record)
+        _ = encode_gemini_replay(record)
     with pytest.raises(HistoryReplayError, match="retention"):
-        decode_gemini_replay(wrapped)
+        _ = decode_gemini_replay(wrapped)
 
 
 @pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e9999"])
-def test_public_echo_rejects_nonrepresentable_numbers(number: str):
+def test_public_echo_rejects_nonrepresentable_numbers(number: str) -> None:
     seed = ContinuationSeed(
         "gemini",
         (
@@ -95,13 +97,11 @@ def test_public_echo_rejects_nonrepresentable_numbers(number: str):
         ),
     )
     with pytest.raises(ValidationError):
-        ContinuationRequest("gemini").history(
-            seed, {"model": "model"}, allow_pending_calls=True
-        )
+        _ = gemini_continuation(seed, "model", allow_pending_calls=True)
 
 
 @pytest.mark.parametrize("edit", ["text", "origin", "draft"])
-def test_native_wrapper_preserves_provenance_and_echo_checks(edit: str):
+def test_native_wrapper_preserves_provenance_and_echo_checks(edit: str) -> None:
     record = recovered(echo=edit != "draft")
     body = request(record)
     object_array(object_array(body["contents"])[1]["parts"])[-1]["thoughtSignature"] = (
@@ -113,4 +113,4 @@ def test_native_wrapper_preserves_provenance_and_echo_checks(edit: str):
     elif edit == "origin":
         origin = replace(origin, connection="other")
     with pytest.raises(HistoryReplayError):
-        prepare_history(body, origin)
+        _ = prepare_history(body, origin)

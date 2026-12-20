@@ -1,33 +1,36 @@
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from free_claude_code.application.code_sessions import CodeService
 from free_claude_code.application.errors import ApplicationUnavailableError
+from free_claude_code.messaging.workflow import MessagingWorkflow
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from free_claude_code.runtime.sqlite_database import SQLiteDatabase
-from tests.runtime.test_application_runtime import (
+from tests.runtime.application_support import (
     TrackingFactory,
     TrackingMessagingRuntime,
     TrackingTranscriber,
-    _settings,
+    runtime_settings,
+    start_messaging,
 )
 
 
 @pytest.mark.asyncio
-async def test_close_cancels_both_feature_owners_before_acquiring_config_lock():
-    manager = ProviderRuntimeManager(_settings("nvidia_nim/model"))
-    database = AsyncMock(spec=SQLiteDatabase)
+async def test_close_cancels_both_feature_owners_before_acquiring_config_lock() -> None:
+    manager = ProviderRuntimeManager(runtime_settings("nvidia_nim/model"))
     import_started = asyncio.Event()
 
-    async def start_database():
+    async def start_database() -> None:
         import_started.set()
         await asyncio.Event().wait()
 
-    database.start.side_effect = start_database
+    database = MagicMock(spec_set=SQLiteDatabase)
+    database.start = AsyncMock(side_effect=start_database)
+    database.close = AsyncMock()
     runtime = ApplicationRuntime(
         manager,
         configuration=AsyncMock(spec=ConfigurationService),
@@ -39,7 +42,7 @@ async def test_close_cancels_both_feature_owners_before_acquiring_config_lock():
         async with runtime._config_lock:
             await runtime.start()
             await asyncio.wait_for(import_started.wait(), 5)
-            refresh = runtime._integrations._claude_update.task
+            refresh = runtime.integrations._claude_update.task
             assert refresh is not None and not refresh.done()
             messaging_tasks = tuple(runtime._messaging._startup_tasks)
             assert len(messaging_tasks) == 2
@@ -60,18 +63,18 @@ async def test_close_cancels_both_feature_owners_before_acquiring_config_lock():
 
 
 @pytest.mark.asyncio
-async def test_draining_runtime_rejects_new_feature_work():
+async def test_draining_runtime_rejects_new_feature_work() -> None:
     runtime = ApplicationRuntime(
-        ProviderRuntimeManager(_settings("nvidia_nim/model")),
+        ProviderRuntimeManager(runtime_settings("nvidia_nim/model")),
         configuration=AsyncMock(spec=ConfigurationService),
         transcriber=None,
     )
     try:
         runtime.begin_shutdown()
-        runtime._integrations.catalog_changed()
-        assert runtime._integrations._vscode_update.task is None
+        runtime.integrations.catalog_changed()
+        assert runtime.integrations._vscode_update.task is None
         with pytest.raises(ApplicationUnavailableError):
-            await runtime.refresh_claude_vscode()
+            await runtime.integrations.refresh_claude_vscode()
         with pytest.raises(ApplicationUnavailableError):
             runtime._messaging.start()
         assert runtime._messaging._startup_tasks == []
@@ -80,16 +83,19 @@ async def test_draining_runtime_rejects_new_feature_work():
 
 
 @pytest.mark.asyncio
-async def test_failed_messaging_drain_retains_shared_dependencies_until_retry():
+async def test_failed_messaging_drain_retains_shared_dependencies_until_retry() -> None:
     events = []
     factory = TrackingFactory()
     manager = ProviderRuntimeManager(
-        _settings("nvidia_nim/model"), runtime_factory=factory
+        runtime_settings("nvidia_nim/model").model_copy(
+            update={"messaging_platform": "telegram"}
+        ),
+        runtime_factory=factory,
     )
-    code = AsyncMock(spec=CodeService)
-    database = AsyncMock(spec=SQLiteDatabase)
-    code.close.side_effect = lambda: events.append("code.close")
-    database.close.side_effect = lambda: events.append("database.close")
+    code = MagicMock(spec_set=CodeService)
+    database = MagicMock(spec_set=SQLiteDatabase)
+    code.close = AsyncMock(side_effect=lambda: events.append("code.close"))
+    database.close = AsyncMock(side_effect=lambda: events.append("database.close"))
     transcriber = TrackingTranscriber(events)
     runtime = ApplicationRuntime(
         manager,
@@ -98,8 +104,10 @@ async def test_failed_messaging_drain_retains_shared_dependencies_until_retry():
         database=database,
         code_service=code,
     )
-    runtime._messaging._messaging_runtime = TrackingMessagingRuntime(
-        events, fail_quiesce_once=True
+    await start_messaging(
+        runtime,
+        TrackingMessagingRuntime(events, fail_quiesce_once=True),
+        MagicMock(spec=MessagingWorkflow),
     )
     try:
         assert not await runtime.close()

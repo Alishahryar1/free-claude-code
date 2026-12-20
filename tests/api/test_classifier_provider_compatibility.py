@@ -1,7 +1,9 @@
 """Claude Auto mode exercises the real handler/provider request boundary."""
 
 import json
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
+from typing import Literal
 from unittest.mock import AsyncMock, patch
 
 import httpx as native_httpx
@@ -20,11 +22,7 @@ from free_claude_code.config.reasoning import (
 )
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.anthropic.stream_contracts import (
-    parse_sse_text,
-    text_content,
-    thinking_content,
-)
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningCapability
 from free_claude_code.providers.gemini import GeminiProvider
@@ -33,13 +31,15 @@ from tests.api.model_fallback_support import (
     ControlledFallbackProvider,
     execution_failure,
 )
+from tests.providers.gemini_support import gemini_sse
 from tests.providers.support import (
     SDKStreamDouble,
     immediate_admission,
     make_provider_config,
+    scripted_chat,
     sdk_chat_chunk,
 )
-from tests.providers.test_gemini import _sse
+from tests.stream_contracts import text_content, thinking_content
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import decode_object, int_payload, object_payload
 
@@ -51,7 +51,7 @@ class ClassifierStream(SDKStreamDouble[ChatCompletionChunk]):
         self.closed = False
         super().__init__(self._iterate(), close=self.aclose)
 
-    async def _iterate(self):
+    async def _iterate(self) -> AsyncIterator[ChatCompletionChunk]:
         if self.error is not None:
             raise self.error
         for text, reasoning, finish in (
@@ -76,11 +76,11 @@ class ClassifierStream(SDKStreamDouble[ChatCompletionChunk]):
                 )
             )
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.closed = True
 
 
-def classifier_request():
+def classifier_request() -> MessagesRequest:
     return MessagesRequest.model_validate(
         {
             "model": "open_router/dynamic-route",
@@ -112,20 +112,16 @@ def classifier_request():
 @pytest.mark.parametrize("rejection", [None, "mandatory", "field", "unrelated"])
 async def test_native_gemini_classifier_preserves_reasoning_preparation(
     capability: str, off: bool, limit: int | None, rejection: str | None
-):
+) -> None:
     bodies = []
 
-    def reply(request: native_httpx.Request):
+    def reply(request: native_httpx.Request) -> native_httpx.Response:
         body = decode_object(request.content)
         bodies.append(body)
         config = body["generationConfig"]
-        if (
-            object_payload(object_payload(config)["thinkingConfig"]).get(
-                "thinkingBudget"
-            )
-            == 0
-            and rejection
-        ):
+        if object_payload(object_payload(config)["thinkingConfig"]).get(
+            "thinkingBudget"
+        ) == 0 and rejection not in (None, ""):
             error = {
                 "mandatory": {"message": "Thinking cannot be disabled"},
                 "field": {
@@ -135,7 +131,7 @@ async def test_native_gemini_classifier_preserves_reasoning_preparation(
                 "unrelated": {"message": "Invalid tool schema", "param": "tools"},
             }[rejection]
             return native_httpx.Response(400, json={"error": error})
-        return _sse(
+        return gemini_sse(
             [
                 {"text": "Private classifier reasoning", "thought": True},
                 {"text": "<severity>0</severity>"},
@@ -170,7 +166,7 @@ async def test_native_gemini_classifier_preserves_reasoning_preparation(
             assert json.loads(bytes(response.body))["content"] == [
                 {"type": "text", "text": "<severity>0</severity>"}
             ]
-            assert len(bodies) == (2 if off and rejection else 1)
+            assert len(bodies) == (2 if off and rejection not in (None, "") else 1)
         config = bodies[0]["generationConfig"]
         assert object_payload(config).get("maxOutputTokens") == limit
         assert (
@@ -213,10 +209,10 @@ async def test_native_gemini_classifier_preserves_reasoning_preparation(
 )
 async def test_openrouter_numeric_sse_rejection_uses_classifier_correction(
     error: JsonObject, corrects: bool
-):
+) -> None:
     bodies = []
 
-    def upstream(request: httpx.Request):
+    def upstream(request: httpx.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
         chunk: JsonObject = {
             "id": "gen-test",
@@ -257,13 +253,9 @@ async def test_openrouter_numeric_sse_rejection_uses_classifier_correction(
             admission=immediate_admission(),
         )
     try:
-
-        def resolve_provider(_: str, _api_key_number: int):
-            return provider
-
         response = await MessagesHandler(
             Settings(),
-            provider_resolver=AsyncMock(side_effect=resolve_provider),
+            provider_resolver=AsyncMock(return_value=provider),
             web_tools=StubWebToolsClient(),
         ).create(classifier_request())
         assert isinstance(response, JSONResponse)
@@ -291,12 +283,11 @@ async def test_openrouter_numeric_sse_rejection_uses_classifier_correction(
     ids=["off-ignored", "off-rejected", "off-stream-rejected"],
 )
 async def test_classifier_mandatory_reasoning_still_returns_verdict(
-    reject_off: bool | str, stream: bool, fallback_effort: ReasoningPreference | None
-):
-    provider = OpenRouterProvider(
-        make_provider_config(api_key="test", base_url="https://openrouter.test/v1"),
-        admission=immediate_admission(),
-    )
+    reject_off: bool | Literal["stream"],
+    stream: bool,
+    fallback_effort: ReasoningPreference | None,
+) -> None:
+    config = make_provider_config(api_key="test", base_url="https://openrouter.test/v1")
     bodies = []
     streams = []
     primary = ControlledFallbackProvider(failure=execution_failure("primary failed"))
@@ -311,10 +302,10 @@ async def test_classifier_mandatory_reasoning_still_returns_verdict(
         )
         request = request.model_copy(update={"model": "nvidia_nim/primary"})
 
-    async def upstream(**body: JsonValue):
+    async def upstream(**body: JsonValue) -> ClassifierStream:
         bodies.append(body)
         if (
-            reject_off
+            reject_off is not False
             and object_payload(
                 object_payload(body.get("extra_body", {})).get("reasoning", {})
             ).get("enabled")
@@ -353,9 +344,14 @@ async def test_classifier_mandatory_reasoning_still_returns_verdict(
         streams.append(result)
         return result
 
-    try:
+    async with scripted_chat(
+        OpenRouterProvider, config, admission=immediate_admission()
+    ) as (provider, create):
+        create.side_effect = upstream
 
-        def resolve_provider(provider_id: str, _api_key_number: int):
+        def resolve_provider(
+            provider_id: str, _api_key_number: int
+        ) -> ControlledFallbackProvider | OpenRouterProvider:
             return primary if provider_id == "nvidia_nim" else provider
 
         handler = MessagesHandler(
@@ -363,33 +359,26 @@ async def test_classifier_mandatory_reasoning_still_returns_verdict(
             provider_resolver=AsyncMock(side_effect=resolve_provider),
             web_tools=StubWebToolsClient(),
         )
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new=AsyncMock(side_effect=upstream),
-        ):
-            response = await handler.create(request)
-            assert isinstance(response, (JSONResponse, StreamingResponse))
-            assert response.status_code == 200
-            if stream:
-                assert isinstance(response, StreamingResponse)
-                raw = "".join([str(chunk) async for chunk in response.body_iterator])
-                events = parse_sse_text(raw)
-                assert text_content(events) == "<severity>0</severity>"
-                assert thinking_content(events) == ""
-                assert events[-1].event == "message_stop"
-            else:
-                assert isinstance(response, JSONResponse)
-                message = decode_object(bytes(response.body))
-                assert message["content"] == [
-                    {"type": "text", "text": "<severity>0</severity>"}
-                ]
-                assert message["stop_reason"] == "end_turn"
+        response = await handler.create(request)
+        assert isinstance(response, (JSONResponse, StreamingResponse))
+        assert response.status_code == 200
+        if stream:
+            assert isinstance(response, StreamingResponse)
+            raw = "".join([str(chunk) async for chunk in response.body_iterator])
+            events = parse_sse_text(raw)
+            assert text_content(events) == "<severity>0</severity>"
+            assert thinking_content(events) == ""
+            assert events[-1].event == "message_stop"
+        else:
+            assert isinstance(response, JSONResponse)
+            message = decode_object(bytes(response.body))
+            assert message["content"] == [
+                {"type": "text", "text": "<severity>0</severity>"}
+            ]
+            assert message["stop_reason"] == "end_turn"
         assert bodies[0]["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
-        assert len(bodies) == (2 if reject_off else 1)
+        assert len(bodies) == (2 if reject_off is not False else 1)
         assert all(stream.closed for stream in streams)
-    finally:
-        await provider.cleanup()
 
 
 @pytest.mark.asyncio
@@ -404,25 +393,21 @@ async def test_classifier_mandatory_reasoning_still_returns_verdict(
 )
 async def test_handler_uses_cached_capabilities_for_the_selected_provider(
     capability: str, off: bool, limit: int
-):
-    provider = OpenRouterProvider(
-        make_provider_config("test", "https://provider.invalid/v1"),
-        admission=immediate_admission(),
-    )
+) -> None:
+    config = make_provider_config("test", "https://provider.invalid/v1")
     bodies = []
 
-    async def upstream(**body: JsonValue):
+    async def upstream(**body: JsonValue) -> ClassifierStream:
         bodies.append(body)
         return ClassifierStream()
 
-    try:
-
-        def resolve_provider(_: str, _api_key_number: int):
-            return provider
-
+    async with scripted_chat(
+        OpenRouterProvider, config, admission=immediate_admission()
+    ) as (provider, create):
+        create.side_effect = upstream
         handler = MessagesHandler(
             Settings(),
-            provider_resolver=AsyncMock(side_effect=resolve_provider),
+            provider_resolver=AsyncMock(return_value=provider),
             model_info_lookup=lambda provider_id, model_id: next(
                 (
                     info
@@ -438,12 +423,7 @@ async def test_handler_uses_cached_capabilities_for_the_selected_provider(
             ),
             web_tools=StubWebToolsClient(),
         )
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new=AsyncMock(side_effect=upstream),
-        ):
-            response = await handler.create(classifier_request())
+        response = await handler.create(classifier_request())
         assert isinstance(response, JSONResponse) and response.status_code == 200
         assert json.loads(bytes(response.body))["content"] == [
             {"type": "text", "text": "<severity>0</severity>"}
@@ -455,5 +435,3 @@ async def test_handler_uses_cached_capabilities_for_the_selected_provider(
             is False
         ) is off
         assert bodies[0]["max_tokens"] == limit
-    finally:
-        await provider.cleanup()

@@ -14,7 +14,12 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.tool_call_buffer import RetentionBudget, ToolBufferLimitError
 from tests.core.test_chat_tool_buffer import call, event
-from tests.wire_payload import array_payload, object_array, object_payload
+from tests.wire_payload import (
+    array_payload,
+    object_array,
+    object_payload,
+    string_payload,
+)
 
 
 def terminal(reason: str = "stop", choice: int = 0) -> JsonObject:
@@ -40,7 +45,7 @@ def accounting(reason: str = "stop", choice: int = 0) -> JsonObject:
 
 def frames(
     outputs: Sequence[Mapping[str, JsonValue] | CompletedChatCall | CompletedChatBatch],
-):
+) -> list[JsonObject]:
     return [
         frame
         for item in outputs
@@ -53,9 +58,9 @@ def frames(
 @pytest.mark.parametrize("reason", ["stop", "tool_calls", "length", "content_filter"])
 def test_repeated_finish_is_an_accounting_frame_without_changing_input(
     native: bool, reason: str
-):
+) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal(reason))
+    assert buffer.feed(terminal(reason)) != []
     trailer = accounting(reason)
     trailer["provider_extension"] = {"keep": 7}
     original = deepcopy(trailer)
@@ -77,9 +82,9 @@ def test_repeated_finish_is_an_accounting_frame_without_changing_input(
 )
 def test_empty_optional_fields_do_not_create_late_content(
     native: bool, delta: JsonObject
-):
+) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     trailer = accounting()
     object_array(trailer["choices"])[0]["delta"] = delta
     assert frames(buffer.feed(trailer)) == [{**trailer, "choices": []}]
@@ -115,9 +120,9 @@ def test_empty_optional_fields_do_not_create_late_content(
 )
 def test_accounting_does_not_hide_late_content_or_contradictions(
     native: bool, change: JsonObject
-):
+) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     invalid = accounting()
     object_array(invalid["choices"])[0].update(change)
     # A valid active choice comes first: rejection must precede its state mutation.
@@ -125,21 +130,23 @@ def test_accounting_does_not_hide_late_content_or_contradictions(
         0, array_payload(terminal(choice=1)["choices"])[0]
     )
     with pytest.raises(ExecutionFailure):
-        buffer.feed(invalid)
-    assert frames(buffer.feed(terminal(choice=1)))
+        _ = buffer.feed(invalid)
+    assert len(frames(buffer.feed(terminal(choice=1)))) > 0
 
 
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize("usage", [None, [], "", 0])
-def test_empty_repeated_choice_requires_accounting(native: bool, usage: JsonValue):
+def test_empty_repeated_choice_requires_accounting(
+    native: bool, usage: JsonValue
+) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     with pytest.raises(ExecutionFailure):
-        buffer.feed({**terminal(), "usage": usage})
+        _ = buffer.feed({**terminal(), "usage": usage})
 
 
 @pytest.mark.parametrize("native", [False, True])
-def test_first_finish_with_usage_still_completes_a_call(native: bool):
+def test_first_finish_with_usage_still_completes_a_call(native: bool) -> None:
     buffer = ChatToolCallBuffer(native=native)
     first = accounting("tool_calls")
     object_array(first["choices"])[0]["delta"] = {
@@ -148,7 +155,9 @@ def test_first_finish_with_usage_still_completes_a_call(native: bool):
     result = buffer.feed(first)
     if native:
         assert isinstance(result[0], CompletedChatBatch)
-        assert frames(result)[0]["choices"][0]["delta"]["tool_calls"][0]["id"] == "a"
+        choice = object_array(frames(result)[0]["choices"])[0]
+        delta = object_payload(choice["delta"])
+        assert object_array(delta["tool_calls"])[0]["id"] == "a"
     else:
         assert len([x for x in result if isinstance(x, CompletedChatCall)]) == 1
     assert any(frame.get("usage") == first["usage"] for frame in frames(result))
@@ -158,9 +167,11 @@ def test_first_finish_with_usage_still_completes_a_call(native: bool):
 
 
 @pytest.mark.parametrize("native", [False, True])
-def test_mixed_accounting_and_active_tool_keeps_usage_and_source_order(native: bool):
+def test_mixed_accounting_and_active_tool_keeps_usage_and_source_order(
+    native: bool,
+) -> None:
     buffer = ChatToolCallBuffer(native=native)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     assert buffer.feed(event([call(0, "read", "{", "a")], choice=1)) == []
     mixed = accounting()
     array_payload(mixed["choices"]).append(
@@ -170,15 +181,17 @@ def test_mixed_accounting_and_active_tool_keeps_usage_and_source_order(native: b
     result = buffer.feed(terminal("tool_calls", 1))
     output = frames(result)
     assert any(frame.get("usage") == mixed["usage"] for frame in output)
-    assert all(c["index"] == 1 for frame in output for c in frame["choices"])
+    choices = [choice for frame in output for choice in object_array(frame["choices"])]
+    assert all(choice["index"] == 1 for choice in choices)
     if native:
         fragments = [
-            t
-            for frame in output
-            for c in frame["choices"]
-            for t in c["delta"].get("tool_calls", [])
+            string_payload(object_payload(tool["function"])["arguments"])
+            for choice in choices
+            for tool in object_array(
+                object_payload(choice["delta"]).get("tool_calls", [])
+            )
         ]
-        assert "".join(t["function"]["arguments"] for t in fragments) == "{}"
+        assert "".join(fragments) == "{}"
     else:
         assert isinstance(result[0], CompletedChatCall)
         assert object_payload(result[0].body["function"])["arguments"] == "{}"
@@ -187,35 +200,37 @@ def test_mixed_accounting_and_active_tool_keeps_usage_and_source_order(native: b
 @pytest.mark.parametrize("native", [False, True])
 def test_accounting_is_idempotent_but_finished_identity_retention_remains_bounded(
     native: bool,
-):
+) -> None:
     budget = RetentionBudget(max_records=4)
     buffer = ChatToolCallBuffer(native=native, budget=budget)
-    buffer.feed(terminal())
+    assert buffer.feed(terminal()) != []
     retained = (budget.bytes, budget.records)
     for _ in range(20):
-        buffer.feed(accounting())
+        assert buffer.feed(accounting()) != []
         assert (budget.bytes, budget.records) == retained
     with pytest.raises(ToolBufferLimitError):
         for index in range(1, 6):
-            buffer.feed(terminal(choice=index))
+            _ = buffer.feed(terminal(choice=index))
 
 
 @pytest.mark.parametrize("native", [False, True])
-def test_retained_finish_markers_count_toward_byte_limit(native: bool):
+def test_retained_finish_markers_count_toward_byte_limit(native: bool) -> None:
     buffer = ChatToolCallBuffer(native=native, budget=RetentionBudget(max_bytes=512))
     final = terminal()
     object_array(final["choices"])[0]["native_finish_reason"] = "x" * 600
     with pytest.raises(ToolBufferLimitError):
-        buffer.feed(final)
+        _ = buffer.feed(final)
 
 
 @pytest.mark.parametrize("native", [False, True])
-def test_duplicate_choice_index_is_rejected_before_first_completion(native: bool):
+def test_duplicate_choice_index_is_rejected_before_first_completion(
+    native: bool,
+) -> None:
     buffer = ChatToolCallBuffer(native=native)
     invalid = terminal()
     array_payload(invalid["choices"]).append(
         array_payload(event(content="late")["choices"])[0]
     )
     with pytest.raises(ExecutionFailure):
-        buffer.feed(invalid)
-    assert frames(buffer.feed(terminal()))
+        _ = buffer.feed(invalid)
+    assert len(frames(buffer.feed(terminal()))) > 0

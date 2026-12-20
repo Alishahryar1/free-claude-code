@@ -15,10 +15,10 @@ VALIDATOR = Path(__file__).resolve().parents[2] / "scripts/validate_release.py"
 
 
 @pytest.fixture
-def release(tmp_path: Path):
+def release(tmp_path: Path) -> tuple[Path, dict[str, str], dict[str, str]]:
     repo = tmp_path / "project"
     repo.mkdir()
-    git(repo, "init")
+    _ = git(repo, "init")
     files = {
         "pyproject.toml": '[project]\nname="free-claude-code"\ndynamic=["version"]\n[project.scripts]\nfcc-server="free_claude_code.cli:serve"\n[project.gui-scripts]\nfcc-desktop="free_claude_code.desktop:launch"\n',
         "README.md": "readme",
@@ -35,7 +35,7 @@ def release(tmp_path: Path):
     }
     for name, content in files.items():
         write(repo, name, content)
-    git(repo, "add", ".")
+    _ = git(repo, "add", ".")
     # Generated templates are deliberately absent from git ls-files.
     for architecture in ("arm64", "x86_64"):
         files[f"src/free_claude_code/assets/macos/fcc-desktop-{architecture}"] = (
@@ -61,11 +61,13 @@ def release(tmp_path: Path):
     return repo, wheel, sdist
 
 
-def validate(release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path):
+def validate(
+    release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path
+) -> subprocess.CompletedProcess[str]:
     repo, wheel, sdist = release
     dist = tmp_path / "built"
     dist.mkdir()
-    (dist / ".gitignore").write_text("*")
+    _ = (dist / ".gitignore").write_text("*")
     with zipfile.ZipFile(
         dist / "free_claude_code-1.2.3-py3-none-any.whl", "w"
     ) as archive:
@@ -88,9 +90,28 @@ def validate(release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Pat
 
 def test_complete_release_passes(
     release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path
-):
+) -> None:
     result = validate(release, tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        "",
+        'dynamic="version"',
+        'dynamic=["description"]',
+        'version="1.2.3"\ndynamic=["version"]',
+    ],
+)
+def test_release_requires_dynamic_version_metadata(
+    release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path, metadata: str
+) -> None:
+    repo, _, _ = release
+    write(repo, "pyproject.toml", f'[project]\nname="free-claude-code"\n{metadata}\n')
+    result = validate(release, tmp_path)
+    assert result.returncode != 0
+    assert "Release source must use dynamic version metadata" in result.stdout
 
 
 @pytest.mark.parametrize("archive", [1, 2])
@@ -110,7 +131,7 @@ def test_missing_wheel_or_sdist_content_fails(
     tmp_path: Path,
     archive: int,
     suffix: str,
-):
+) -> None:
     if archive == 2:
         suffix = {
             "scripts/fcc-update.cmd": "scripts/update/fcc-update.cmd",
@@ -127,7 +148,7 @@ def test_missing_wheel_or_sdist_content_fails(
 
 def test_wrong_version_or_entrypoint_fails(
     release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path
-):
+) -> None:
     release[1]["free_claude_code-1.2.3.dist-info/entry_points.txt"] = (
         "[console_scripts]\nfcc-server=wrong:command\n"
     )
@@ -138,7 +159,7 @@ def test_wrong_version_or_entrypoint_fails(
 
 def test_mismatched_metadata_fails(
     release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path
-):
+) -> None:
     release[2]["free_claude_code-1.2.3/PKG-INFO"] = (
         "Name: free-claude-code\nVersion: 0.1.0\n"
     )
@@ -149,7 +170,7 @@ def test_mismatched_metadata_fails(
 
 def test_mismatched_native_templates_fail(
     release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path
-):
+) -> None:
     release[1]["free_claude_code/assets/macos/fcc-desktop-arm64"] = "different"
     result = validate(release, tmp_path)
     assert result.returncode != 0
@@ -161,7 +182,7 @@ def test_mismatched_native_templates_fail(
 )
 def test_native_sources_required_in_sdist(
     release: tuple[Path, dict[str, str], dict[str, str]], tmp_path: Path, name: str
-):
+) -> None:
     del release[2][f"free_claude_code-1.2.3/{name}"]
     result = validate(release, tmp_path)
     assert result.returncode != 0

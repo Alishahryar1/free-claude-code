@@ -20,29 +20,33 @@ def workflow() -> Workflow:
 
 
 @pytest.mark.parametrize("suite", ["pytest", "playwright"])
-def test_shard_jobs_use_generated_matrices_and_existing_parallelism(suite: str):
+def test_shard_jobs_use_generated_matrices_and_existing_parallelism(suite: str) -> None:
     config = workflow()
     prepare = config["jobs"]["prepare-shards"]
+    assert "outputs" in prepare
     assert f"{suite}_matrix" in prepare["outputs"]
     generate = next(step for step in prepare["steps"] if step.get("id") == "matrix")
+    assert "env" in config and "run" in generate
     for os_name in ("linux", "windows", "macos"):
         variable = f"CI_{suite.upper()}_{os_name.upper()}_SHARDS"
-        shard_count(config["env"][variable])
+        assert shard_count(config["env"][variable]) > 0
         assert f'--{suite}-{os_name}-shards "${variable}"' in generate["run"]
     job = config["jobs"][f"{suite}-shards"]
-    assert job["needs"] == "prepare-shards"
+    assert job.get("needs") == "prepare-shards"
+    assert "strategy" in job
     assert job["strategy"]["matrix"] == (
         "${{ fromJSON(needs.prepare-shards.outputs." + suite + "_matrix) }}"
     )
-    assert job["strategy"]["fail-fast"] is False
+    assert job["strategy"].get("fail-fast") is False
     assert "max-parallel" not in job["strategy"]
     assert "continue-on-error" not in job
     assert job["runs-on"] == "${{ matrix.runner }}"
+    assert "name" in job
     assert "${{ matrix.shard }}/${{ matrix.shards }}" in job["name"]
     command = next(
         step["run"]
         for step in job["steps"]
-        if step.get("run", "").startswith("uv run --locked pytest ")
+        if "run" in step and step["run"].startswith("uv run --locked pytest ")
     )
     assert "--splits ${{ matrix.shards }}" in command
     assert "--group ${{ matrix.shard }}" in command
@@ -53,8 +57,9 @@ def test_shard_jobs_use_generated_matrices_and_existing_parallelism(suite: str):
     assert "||" not in command
 
 
-def test_workflow_uses_three_shards_except_two_for_macos_pytest():
+def test_workflow_uses_three_shards_except_two_for_macos_pytest() -> None:
     config = workflow()
+    assert "env" in config
     assert {
         key: value for key, value in config["env"].items() if key.endswith("_SHARDS")
     } == {
@@ -70,16 +75,16 @@ def test_workflow_uses_three_shards_except_two_for_macos_pytest():
 @pytest.mark.parametrize("suite", ["pytest", "playwright"])
 def test_external_timing_path_preserves_config_and_collection_scope(
     tmp_path: Path, suite: str
-):
+) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-    (checkout / "pyproject.toml").write_text(
+    _ = (checkout / "pyproject.toml").write_text(
         '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', encoding="utf-8"
     )
     for directory in ("tests", "e2e", "smoke"):
         path = checkout / directory
         path.mkdir()
-        (path / f"test_{directory}.py").write_text(
+        _ = (path / f"test_{directory}.py").write_text(
             'raise RuntimeError("Live smoke must not be collected")\n'
             if directory == "smoke"
             else f"def test_{directory}(): pass\n",
@@ -88,15 +93,17 @@ def test_external_timing_path_preserves_config_and_collection_scope(
     runner_temp = tmp_path / "runner temp"
     timing_path = runner_temp / "fcc-ci-timings/working/durations.json"
     timing_path.parent.mkdir(parents=True)
-    timing_path.write_text("{}", encoding="utf-8")
+    _ = timing_path.write_text("{}", encoding="utf-8")
     job = workflow()["jobs"][f"{suite}-shards"]
-    command = next(
-        step["run"]
+    run_step = next(
+        step
         for step in job["steps"]
         if step.get("name") == ("Run pytest" if suite == "pytest" else "Run Playwright")
     )
+    assert "run" in run_step
     command = (
-        command.replace("${{ runner.temp }}", runner_temp.as_posix())
+        run_step["run"]
+        .replace("${{ runner.temp }}", runner_temp.as_posix())
         .replace("${{ matrix.shards }}", "1")
         .replace("${{ matrix.shard }}", "1")
     )
@@ -116,13 +123,14 @@ def test_external_timing_path_preserves_config_and_collection_scope(
     assert f"test_{target}.py" in result.stdout
 
 
-def test_browser_artifacts_identify_each_shard_and_run_attempt():
+def test_browser_artifacts_identify_each_shard_and_run_attempt() -> None:
     job = workflow()["jobs"]["playwright-shards"]
     upload = next(
         step
         for step in job["steps"]
         if step.get("name") == "Upload Playwright failure artifacts"
     )
+    assert "with" in upload
     name = upload["with"]["name"]
     assert isinstance(name, str)
     for field in (
@@ -134,29 +142,33 @@ def test_browser_artifacts_identify_each_shard_and_run_attempt():
         "github.run_attempt",
     ):
         assert "${{ " + field + " }}" in name
-    assert upload["if"] == "failure()"
+    assert upload.get("if") == "failure()"
     assert upload["with"]["path"] == "test-results/"
     assert upload["with"]["retention-days"] == 7
 
 
-def test_timing_preparation_freezes_one_input_and_reuses_it_on_reruns():
+def test_timing_preparation_freezes_one_input_and_reuses_it_on_reruns() -> None:
     prepare = workflow()["jobs"]["prepare-shards"]
-    assert prepare["permissions"] == {"contents": "read", "actions": "read"}
+    assert prepare.get("permissions") == {"contents": "read", "actions": "read"}
     steps = {step.get("id"): step for step in prepare["steps"]}
-    assert steps["timings"]["run"] == "python -m scripts.ci_timings prepare"
+    timings = steps["timings"]
+    assert timings.get("run") == "python -m scripts.ci_timings prepare"
+    assert "env" in timings
     assert (
-        steps["timings"]["env"]["CI_PYTEST_MATRIX"]
+        timings["env"]["CI_PYTEST_MATRIX"]
         == "${{ steps.matrix.outputs.pytest_matrix }}"
     )
     assert (
-        steps["timings"]["env"]["CI_PLAYWRIGHT_MATRIX"]
+        timings["env"]["CI_PLAYWRIGHT_MATRIX"]
         == "${{ steps.matrix.outputs.playwright_matrix }}"
     )
     freeze = steps["freeze"]
-    assert freeze["if"] == "steps.timings.outputs.artifact_id == ''"
+    assert freeze.get("if") == "steps.timings.outputs.artifact_id == ''"
+    assert "with" in freeze
     assert freeze["with"]["name"] == "ci-timings-input-v1"
     assert freeze["with"]["retention-days"] == 30
     assert freeze["with"].get("overwrite", False) is False
+    assert "outputs" in prepare
     assert (
         prepare["outputs"]["timings_input_id"]
         == "${{ steps.timings.outputs.artifact_id || steps.freeze.outputs.artifact-id }}"
@@ -164,9 +176,12 @@ def test_timing_preparation_freezes_one_input_and_reuses_it_on_reruns():
 
 
 @pytest.mark.parametrize("suite", ["pytest", "playwright"])
-def test_timing_shards_share_the_frozen_input_and_upload_only_after_success(suite: str):
+def test_timing_shards_share_the_frozen_input_and_upload_only_after_success(
+    suite: str,
+) -> None:
     job = workflow()["jobs"][f"{suite}-shards"]
-    assert job["permissions"] == {"contents": "read"}
+    assert job.get("permissions") == {"contents": "read"}
+    assert "env" in job
     assert job["env"]["CI_TIMINGS_SUITE"] == suite
     assert (
         job["env"]["CI_TIMINGS_INPUT_ID"]
@@ -176,12 +191,14 @@ def test_timing_shards_share_the_frozen_input_and_upload_only_after_success(suit
     restore = next(
         step for step in steps if step.get("name") == "Restore frozen timing input"
     )
+    assert "with" in restore
     assert restore["with"]["artifact-ids"] == job["env"]["CI_TIMINGS_INPUT_ID"]
     command = next(
         step
         for step in steps
-        if step.get("run", "").startswith("uv run --locked pytest ")
+        if "run" in step and step["run"].startswith("uv run --locked pytest ")
     )
+    assert "run" in command
     assert "--store-durations --clean-durations" in command["run"]
     assert (
         '--durations-path "${{ runner.temp }}/fcc-ci-timings/working/durations.json"'
@@ -198,6 +215,7 @@ def test_timing_shards_share_the_frozen_input_and_upload_only_after_success(suit
     assert (
         "if" not in record and "if" not in upload
     )  # Actions' default success() guard.
+    assert "with" in upload
     artifact_name = upload["with"]["name"]
     assert (
         isinstance(artifact_name, str) and "${{ github.run_attempt }}" in artifact_name
@@ -206,29 +224,32 @@ def test_timing_shards_share_the_frozen_input_and_upload_only_after_success(suit
     assert upload["with"]["if-no-files-found"] == "error"
 
 
-def test_timing_collector_publishes_only_complete_current_attempts():
+def test_timing_collector_publishes_only_complete_current_attempts() -> None:
     job = workflow()["jobs"]["collect-test-timings"]
+    assert "needs" in job
     assert set(job["needs"]) == {
         "prepare-shards",
         "pytest-summary",
         "playwright-summary",
     }
     assert "if" not in job
-    assert job["permissions"] == {"contents": "read"}
+    assert job.get("permissions") == {"contents": "read"}
     download = next(
         step
         for step in job["steps"]
         if step.get("name") == "Download current-attempt shard timings"
     )
+    assert "with" in download
     assert (
         download["with"]["pattern"]
         == "ci-timings-shard-v1-*-attempt-${{ github.run_attempt }}"
     )
-    assert not download["with"].get("merge-multiple", False)
+    assert download["with"].get("merge-multiple", False) is False
     upload = next(
         step for step in job["steps"] if step.get("name") == "Publish complete timings"
     )
-    assert upload["if"] == "steps.merge.outputs.complete == 'true'"
+    assert upload.get("if") == "steps.merge.outputs.complete == 'true'"
+    assert "with" in upload
     assert upload["with"]["retention-days"] == 30
 
 
@@ -243,11 +264,12 @@ def test_timing_collector_publishes_only_complete_current_attempts():
 )
 def test_summary_only_passes_when_preparation_and_all_shards_succeed(
     suite: str, preparation: str, shards: str
-):
+) -> None:
     job = workflow()["jobs"][f"{suite}-summary"]
-    assert job["name"] == suite
+    assert job.get("name") == suite
+    assert "needs" in job
     assert set(job["needs"]) == {"prepare-shards", f"{suite}-shards"}
-    assert job["if"] == "${{ always() }}"
+    assert job.get("if") == "${{ always() }}"
     assert "continue-on-error" not in job
     assert len(job["steps"]) == 1
     step = job["steps"][0]
@@ -255,14 +277,15 @@ def test_summary_only_passes_when_preparation_and_all_shards_succeed(
         "PREPARATION_RESULT": "${{ needs.prepare-shards.result }}",
         "SHARDS_RESULT": "${{ needs." + suite + "-shards.result }}",
     }
-    assert step["env"] == expected_env
+    assert "run" in step
+    assert step.get("env") == expected_env
     bash = shutil.which("bash")
     if os.name == "nt":
         # WSL's bash.exe does not inherit arbitrary Windows environment variables.
         git = shutil.which("git")
         bash = (
             shutil.which("bash", path=str(Path(git).parents[1] / "bin"))
-            if git
+            if git is not None
             else None
         )
     if bash is None:

@@ -1,15 +1,22 @@
 """Attempt completion and public publication share one response lifecycle."""
 
+import gc
+from collections.abc import AsyncIterator
 from copy import deepcopy
+from weakref import ref
 
 import pytest
 
+from free_claude_code.api.stream_delivery import PublicResponseStream
 from free_claude_code.application.response_collection import WireProtocol
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.continuation_stream import ContinuationStream
-from free_claude_code.core.json_types import JsonObject
-from free_claude_code.core.stream_delivery import current_stream_delivery
-from free_claude_code.core.stream_output import completed_output
+from free_claude_code.core.json_types import DecimalJsonObject, JsonObject
+from free_claude_code.core.stream_delivery import (
+    StreamDeliveryState,
+    current_stream_delivery,
+)
+from free_claude_code.core.stream_output import StreamOutput, completed_output
 from free_claude_code.providers.request_correction import (
     Correction,
     RequestCorrector,
@@ -17,9 +24,14 @@ from free_claude_code.providers.request_correction import (
 from free_claude_code.providers.request_correction.rejection import Rejection
 from tests.api.test_delivered_stream_recovery import public_text, text_events
 from tests.api.test_hidden_stream_retries import delivered
-from tests.api.test_tool_call_buffer import _call, _frames, _response, _start
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.providers.test_history_transports import _harness
+from tests.api.tool_streams import (
+    read_tools,
+    sse_frames,
+    stream_response,
+    stream_start,
+    tool_call_events,
+)
+from tests.providers.history_support import history_harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -30,26 +42,59 @@ from tests.wire_payload import (
 
 
 @pytest.mark.asyncio
-async def test_completion_proof_survives_replay_hold_until_later_text():
+@pytest.mark.parametrize(
+    "consume", [False, True], ids=["before-first-packet", "after-commit"]
+)
+async def test_retained_prefix_does_not_keep_stream_alive(consume: bool) -> None:
+    async def source() -> AsyncIterator[StreamOutput]:
+        for event in text_events("responses", "Hello"):
+            yield completed_output(sse_frames("responses", [(event["type"], event)]))
+
+    response = await stream_response("responses", source())
+    stream = response.body_iterator
+    assert isinstance(stream, PublicResponseStream)
+    state = stream.state
+    if consume:
+        async for _ in stream:
+            pass
+
+    stream_ref = ref(stream)
+    publication_ref = ref(stream._publication)
+    decoder_ref = ref(stream._publication._decoder)
+    del stream, response
+    _ = gc.collect()
+
+    assert stream_ref() is None
+    assert publication_ref() is None
+    assert decoder_ref() is None
+    prefix = state.prefix
+    assert prefix is not None
+    assert prefix.text == ("Hello" if consume else "")
+
+
+@pytest.mark.asyncio
+async def test_completion_proof_survives_replay_hold_until_later_text() -> None:
     observed = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         for value in text_events("responses", "Hello ", complete=False):
-            yield completed_output(_frames("responses", [(value["type"], value)]))
+            yield completed_output(sse_frames("responses", [(value["type"], value)]))
         state.begin_continuation()
         state.begin_attempt()
         for value in text_events("responses", "He", complete=False):
-            yield completed_output(_frames("responses", [(value["type"], value)]))
-        yield completed_output(_frames("responses", _call("responses", index=1)))
+            yield completed_output(sse_frames("responses", [(value["type"], value)]))
+        yield completed_output(
+            sse_frames("responses", tool_call_events("responses", index=1))
+        )
         assert state.prefix is not None and not state.prefix.has_calls
         value = text_events("responses", "llo world.", complete=False)[-1]
-        yield completed_output(_frames("responses", [(value["type"], value)]))
+        yield completed_output(sse_frames("responses", [(value["type"], value)]))
         assert state.prefix is not None
         observed.append(state.prefix.has_calls)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     try:
         async for _ in response.body_iterator:
             pass
@@ -63,8 +108,8 @@ async def test_completion_proof_survives_replay_hold_until_later_text():
 @pytest.mark.parametrize("snapshot_only", [False, True])
 async def test_continuation_preserves_call_completed_by_terminal_snapshot(
     preceding_text: bool, snapshot_only: bool
-):
-    def reply(bodies: list[JsonObject]):
+) -> None:
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         tool = deepcopy(tool_events("responses", '{"path":"file"}'))
@@ -90,12 +135,12 @@ async def test_continuation_preserves_call_completed_by_terminal_snapshot(
         ]
         return 200, [{**event, "sequence_number": i} for i, event in enumerate(events)]
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send(
                 "responses",
                 [{"role": "user", "content": "greet and read"}],
-                tools=_tools("responses"),
+                tools=read_tools("responses"),
             ),
             "responses",
         )
@@ -119,16 +164,22 @@ async def test_continuation_preserves_call_completed_by_terminal_snapshot(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("activity", ["metadata", "withheld_tools", "text"])
-async def test_body_correction_depends_on_current_attempt_publication(activity: str):
+async def test_body_correction_depends_on_current_attempt_publication(
+    activity: str,
+) -> None:
     visible = activity == "text"
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         if len(bodies) == 2:
             prefix = text_events("responses", "world ", complete=False)
-            hidden = _frames(
-                "responses", [_call("responses", 0)[0], _call("responses", 1)[0]]
+            hidden = sse_frames(
+                "responses",
+                [
+                    tool_call_events("responses", 0)[0],
+                    tool_call_events("responses", 1)[0],
+                ],
             )
             return 200, [
                 *(prefix if visible else prefix[:1]),
@@ -156,7 +207,7 @@ async def test_body_correction_depends_on_current_attempt_publication(activity: 
         },
         {"role": "user", "content": "greet"},
     ]
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send("responses", history), "responses")
     events = parse_sse_text(raw)
     assert len(bodies) == (2 if visible else 3)
@@ -168,19 +219,23 @@ async def test_body_correction_depends_on_current_attempt_publication(activity: 
 
 
 @pytest.mark.asyncio
-async def test_released_tool_packet_is_complete_before_upstream_resumes():
+async def test_released_tool_packet_is_complete_before_upstream_resumes() -> None:
     resumed = []
     states = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         states.append(state)
-        yield completed_output(("".join(_frames("responses", [_start("responses")])),))
-        yield completed_output(("".join(_frames("responses", _call("responses"))),))
+        yield completed_output(
+            ("".join(sse_frames("responses", [stream_start("responses")])),)
+        )
+        yield completed_output(
+            ("".join(sse_frames("responses", tool_call_events("responses"))),)
+        )
         resumed.append(state.content_released)
 
-    response = await _response("responses", source())
+    response = await stream_response("responses", source())
     try:
         iterator = aiter(response.body_iterator)
         assert parse_sse_text(str(await anext(iterator)))[0].event == "response.created"
@@ -199,30 +254,39 @@ async def test_released_tool_packet_is_complete_before_upstream_resumes():
 @pytest.mark.asyncio
 async def test_public_transform_failure_preserves_returned_packets_and_emits_error(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     original = ContinuationStream.prepare
     closed = []
+    delivery: StreamDeliveryState | None = None
+    observed_prefixes: list[str] = []
 
-    def prepare(self: ContinuationStream, payload: JsonObject):
+    def prepare(
+        self: ContinuationStream, payload: JsonObject
+    ) -> list[DecimalJsonObject]:
         if payload["type"] == "response.output_text.done":
+            assert delivery is not None
+            prefix = delivery.prefix
+            assert prefix is not None
+            observed_prefixes.append(prefix.text)
             raise ValueError("public transform failed")
         return original(self, object_payload(payload))
 
     monkeypatch.setattr(ContinuationStream, "prepare", prepare)
 
-    async def source():
-        state = current_stream_delivery()
-        assert state is not None
+    async def source() -> AsyncIterator[StreamOutput]:
+        nonlocal delivery
+        delivery = current_stream_delivery()
+        assert delivery is not None
         try:
             for event in text_events("responses", "Hello ", complete=False):
                 yield completed_output(
-                    (_frames("responses", [(event["type"], event)])[0],)
+                    (sse_frames("responses", [(event["type"], event)])[0],)
                 )
-            state.begin_continuation()
+            delivery.begin_continuation()
             yield completed_output(
                 (
                     "".join(
-                        _frames(
+                        sse_frames(
                             "responses",
                             [
                                 (event["type"], event)
@@ -239,6 +303,7 @@ async def test_public_transform_failure_preserves_returned_packets_and_emits_err
     events = parse_sse_text(raw)
     assert public_text(events, "responses") == "Hello "
     assert events[-1].event == "response.failed"
+    assert observed_prefixes == ["Hello "]
     assert sum(e.event == "response.failed" for e in events) == 1
     assert not any(e.event == "response.completed" for e in events)
     assert closed == [True]
@@ -246,14 +311,16 @@ async def test_public_transform_failure_preserves_returned_packets_and_emits_err
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("text", ["Hello world.", "world.", "Hello ", ""])
-async def test_terminal_only_text_uses_the_same_overlap_and_progress_rule(text: str):
-    def reply(bodies: list[JsonObject]):
+async def test_terminal_only_text_uses_the_same_overlap_and_progress_rule(
+    text: str,
+) -> None:
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = text_events("responses", text)
         return 200, [events[0], events[-1]]
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -278,8 +345,8 @@ async def test_terminal_only_text_uses_the_same_overlap_and_progress_rule(text: 
 @pytest.mark.parametrize("kind", ["reasoning", "web_search_call", "message"])
 async def test_final_only_native_state_is_checked_before_continuation_publication(
     kind: str,
-):
-    def reply(bodies: list[JsonObject]):
+) -> None:
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = text_events("responses", "")
@@ -295,7 +362,7 @@ async def test_final_only_native_state_is_checked_before_continuation_publicatio
         object_payload(events[-1]["response"])["output"] = [item]
         return 200, [events[0], events[-1]]
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -305,15 +372,15 @@ async def test_final_only_native_state_is_checked_before_continuation_publicatio
 
 
 @pytest.mark.asyncio
-async def test_filtered_snapshot_does_not_change_overlap_target_identity():
-    def reply(bodies: list[JsonObject]):
+async def test_filtered_snapshot_does_not_change_overlap_target_identity() -> None:
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         text = text_events("responses", "Hello world.")
         for event in text:
             if "output_index" in event:
                 event["output_index"] = 1
-        call = _call("responses", 0)[0]
+        call = tool_call_events("responses", 0)[0]
         terminal = text[-1]
         array_payload(object_payload(terminal["response"])["output"]).insert(
             0, call[1]["item"]
@@ -321,7 +388,7 @@ async def test_filtered_snapshot_does_not_change_overlap_target_identity():
         events = [*text[:-1], {"type": call[0], **call[1]}, terminal]
         return 200, [{**event, "sequence_number": i} for i, event in enumerate(events)]
 
-    async with _harness("responses", reply, max_attempts=2) as (send, _, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, _, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "greet"}]), "responses"
         )
@@ -335,18 +402,24 @@ async def test_filtered_snapshot_does_not_change_overlap_target_identity():
 
 
 @pytest.mark.asyncio
-async def test_attempt_resets_are_atomic_and_old_closures_do_not_commit_new_attempt():
+async def test_attempt_resets_are_atomic_and_old_closures_do_not_commit_new_attempt() -> (
+    None
+):
     attempts = []
 
-    async def source():
+    async def source() -> AsyncIterator[StreamOutput]:
         state = current_stream_delivery()
         assert state is not None
         state.begin_attempt()
         for event in text_events("responses", "Hello ", complete=False):
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
         state.begin_continuation()
         state.begin_attempt()
-        yield completed_output((_frames("responses", [_start("responses")])[0],))
+        yield completed_output(
+            (sse_frames("responses", [stream_start("responses")])[0],)
+        )
         attempts.append(state.attempt_content_released)
 
         yield completed_output(('event: response.output_item.added\ndata: {"type":',))
@@ -355,7 +428,9 @@ async def test_attempt_resets_are_atomic_and_old_closures_do_not_commit_new_atte
         state.begin_attempt()
         state.begin_attempt()
         for event in text_events("responses", "world."):
-            yield completed_output((_frames("responses", [(event["type"], event)])[0],))
+            yield completed_output(
+                (sse_frames("responses", [(event["type"], event)])[0],)
+            )
         attempts.append(state.attempt_content_released)
 
     raw = await delivered(source(), "responses")
@@ -373,11 +448,11 @@ async def test_attempt_resets_are_atomic_and_old_closures_do_not_commit_new_atte
 @pytest.mark.parametrize("visible", [False, True])
 async def test_shared_correction_guard_uses_public_attempt_effects(
     monkeypatch: pytest.MonkeyPatch, protocol: str, wire: WireProtocol, visible: bool
-):
+) -> None:
     marker = "injected request correction"
     proposals = []
 
-    def correction(self: object, rejection: Rejection):
+    def correction(self: object, rejection: Rejection) -> Correction | None:
         if marker not in str(rejection.error):
             return None
         proposals.append(True)
@@ -385,7 +460,7 @@ async def test_shared_correction_guard_uses_public_attempt_effects(
 
     monkeypatch.setattr(RequestCorrector, "correct", correction)
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events(protocol, "Hello ", complete=False)
         if len(bodies) == 2:
@@ -408,7 +483,7 @@ async def test_shared_correction_guard_uses_public_attempt_effects(
             return 200, events
         return 200, text_events(protocol, "world.")
 
-    async with _harness(protocol, reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness(protocol, reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "greet"}]), wire)
     events = parse_sse_text(raw)
     assert len(bodies) == (2 if visible else 3)

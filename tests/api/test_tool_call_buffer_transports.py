@@ -2,12 +2,12 @@
 
 import pytest
 
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.open_router import OpenRouterProvider
-from tests.api.test_tool_call_buffer import _response
+from tests.api.tool_streams import read_tools, stream_response
+from tests.providers.history_support import history_harness
 from tests.providers.support import immediate_admission, make_provider_config
-from tests.providers.test_history_transports import _harness
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -17,26 +17,19 @@ from tests.wire_payload import (
 )
 
 
-def _tools(wire: str) -> list[JsonObject]:
-    return (
-        [{"type": "function", "name": "read", "parameters": {"type": "object"}}]
-        if wire == "responses"
-        else [{"name": "read", "input_schema": {"type": "object"}}]
-    )
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["chat", "messages", "responses"])
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 @pytest.mark.parametrize("arguments", ['{"path":"x"}', '{"path":', "null"])
 async def test_real_transport_arguments_reach_http_unchanged(
     protocol: str, wire: str, arguments: str
-):
-    async with _harness(
+) -> None:
+    async with history_harness(
         protocol, lambda _: (200, tool_events(protocol, arguments))
     ) as (send, bodies, _):
-        response = await _response(
-            wire, send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire))
+        response = await stream_response(
+            wire,
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
         )
         result = "".join([str(chunk) async for chunk in response.body_iterator])
         await response.aclose()
@@ -65,7 +58,7 @@ async def test_real_transport_arguments_reach_http_unchanged(
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_real_transport_cutoff_cannot_complete_partial_tool(
     protocol: str, wire: str
-):
+) -> None:
     events = tool_events(protocol, "x")
     arguments = '{"path":"' + "x" * 70_000
     if protocol == "chat":
@@ -137,20 +130,21 @@ async def test_real_transport_cutoff_cannot_complete_partial_tool(
             },
         ]
 
-    def chat_provider():
+    def chat_provider() -> OpenRouterProvider:
         return OpenRouterProvider(
             make_provider_config(api_key="key", base_url="https://provider.invalid/v1"),
             admission=immediate_admission(max_attempts=1),
         )
 
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda _: (200, events),
         chat_provider_factory=chat_provider,
         max_attempts=1,
     ) as (send, bodies, _):
-        response = await _response(
-            wire, send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire))
+        response = await stream_response(
+            wire,
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
         )
         result = "".join([str(chunk) async for chunk in response.body_iterator])
         await response.aclose()
@@ -164,7 +158,9 @@ async def test_real_transport_cutoff_cannot_complete_partial_tool(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
-async def test_native_signed_thinking_interleaves_with_parallel_tool_calls(wire: str):
+async def test_native_signed_thinking_interleaves_with_parallel_tool_calls(
+    wire: str,
+) -> None:
     events: list[JsonObject] = [
         tool_events("messages", "x")[0],
         {
@@ -225,9 +221,14 @@ async def test_native_signed_thinking_interleaves_with_parallel_tool_calls(wire:
         },
         {"type": "message_stop"},
     ]
-    async with _harness("messages", lambda _: (200, events)) as (send, bodies, _):
-        response = await _response(
-            wire, send(wire, [{"role": "user", "content": "read"}], tools=_tools(wire))
+    async with history_harness("messages", lambda _: (200, events)) as (
+        send,
+        bodies,
+        _,
+    ):
+        response = await stream_response(
+            wire,
+            send(wire, [{"role": "user", "content": "read"}], tools=read_tools(wire)),
         )
         result = "".join([str(chunk) async for chunk in response.body_iterator])
         await response.aclose()

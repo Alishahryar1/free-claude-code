@@ -28,11 +28,13 @@ from free_claude_code.config.admin.state import ConfigInputValue, ValueState
 from free_claude_code.config.admin.status import provider_config_status
 from free_claude_code.config.loader import clear_settings_cache
 from free_claude_code.config.model_refs import parse_provider_type
+from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.server_urls import local_admin_url
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.async_rwlock import AsyncReadWriteLock
 from free_claude_code.core.async_tasks import run_sync_owned
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 from free_claude_code.messaging.voice import Transcriber
 from free_claude_code.providers.credential_validation import (
@@ -45,7 +47,7 @@ from .folder_picker import NativeFolderPicker
 from .integration_service import IntegrationService
 from .lifecycle import best_effort
 from .messaging_service import MessagingService
-from .provider_manager import ProviderRuntimeManager
+from .provider_manager import ProviderRuntimeManager, local_api_base
 from .retired_chat import remove_retired_chat_history
 from .sqlite_database import SQLiteDatabase
 
@@ -60,7 +62,7 @@ _PROVIDER_CHECK_FAILURE_MESSAGE = (
 def startup_failure_message(settings: Settings, exc: Exception) -> str:
     """Return the existing concise ASGI startup failure message."""
     if isinstance(exc, ApplicationUnavailableError):
-        return exc.message.strip() or "Server startup failed."
+        return text_or(exc.message.strip(), "Server startup failed.")
     if settings.log_api_error_tracebacks:
         return f"{type(exc).__name__}: {exc}"
     return f"Server startup failed: exc_type={type(exc).__name__}"
@@ -81,7 +83,7 @@ async def _await_owned_task[T](
             if cancellation is None:
                 cancellation = exc
                 if cancel_on_interrupt is not None and cancel_on_interrupt():
-                    task.cancel()
+                    _ = task.cancel()
     try:
         result = task.result()
     except BaseException as exc:
@@ -120,7 +122,9 @@ class ApplicationRuntime:
         self._database = database
         self._folder_picker = NativeFolderPicker()
         self._restart_callback = restart_callback
-        self._connected_accounts = dict(connected_accounts or {})
+        self._connected_accounts = (
+            dict(connected_accounts) if connected_accounts is not None else {}
+        )
         self._connected_account_revisions = {
             provider_id: manager.status().revision
             for provider_id, manager in self._connected_accounts.items()
@@ -151,6 +155,10 @@ class ApplicationRuntime:
             transcriber=transcriber,
             transcriber_factory=transcriber_factory,
         )
+
+    @property
+    def integrations(self) -> IntegrationService:
+        return self._integrations
 
     @property
     def instance_id(self) -> str:
@@ -244,7 +252,7 @@ class ApplicationRuntime:
             self._messaging.cancel_background_tasks()
             for task in self._startup_tasks:
                 if not task.done():
-                    task.cancel()
+                    _ = task.cancel()
             await self._integrations.wait_background_tasks()
             await self._messaging.wait_background_tasks()
             results = await asyncio.gather(*self._startup_tasks, return_exceptions=True)
@@ -307,7 +315,7 @@ class ApplicationRuntime:
             rejected = [
                 check for check in checks if check.status == CredentialStatus.REJECTED
             ]
-            if rejected:
+            if len(rejected) > 0:
                 return prepared.validation_response() | {
                     "applied": False,
                     "valid": False,
@@ -345,7 +353,7 @@ class ApplicationRuntime:
     ) -> JsonObject:
         assert prepared.settings is not None
         async with self._config_publication.write():
-            if prepared.pending_fields:
+            if len(prepared.pending_fields) > 0:
                 result = await commit()
             else:
                 result: JsonObject = {}
@@ -359,7 +367,7 @@ class ApplicationRuntime:
                     reason="admin_apply",
                 )
             self._pending_fields = list(prepared.pending_fields)
-            automatic = bool(prepared.pending_fields and self._signal_restart())
+            automatic = len(prepared.pending_fields) > 0 and self._signal_restart()
             if automatic:
                 self._pending_fields = []
             result["restart"] = self._restart_metadata(
@@ -376,83 +384,8 @@ class ApplicationRuntime:
     async def admin_values(self) -> ValueState:
         return await self._configuration.admin_values()
 
-    async def vscode_chat_status(self) -> JsonObject:
-        return await self._integrations.vscode_chat_status()
-
-    async def connect_vscode_chat(self) -> JsonObject:
-        return await self._integrations.connect_vscode_chat()
-
-    async def disconnect_vscode_chat(self) -> JsonObject:
-        return await self._integrations.disconnect_vscode_chat()
-
-    async def refresh_vscode_chat(self) -> JsonObject:
-        return await self._integrations.refresh_vscode_chat()
-
-    async def claude_vscode_status(self) -> JsonObject:
-        return await self._integrations.claude_vscode_status()
-
-    async def claude_onboarding_status(self) -> JsonObject:
-        return await self._integrations.claude_onboarding_status()
-
-    async def complete_claude_onboarding(self) -> JsonObject:
-        return await self._integrations.complete_claude_onboarding()
-
-    async def connect_claude_vscode(self) -> JsonObject:
-        return await self._integrations.connect_claude_vscode()
-
-    async def disconnect_claude_vscode(self) -> JsonObject:
-        return await self._integrations.disconnect_claude_vscode()
-
-    async def refresh_claude_vscode(self) -> JsonObject:
-        return await self._integrations.refresh_claude_vscode()
-
-    async def refresh_codex_integration(self) -> JsonObject:
-        return await self._integrations.refresh_codex_integration()
-
-    async def jetbrains_acp_status(self) -> JsonObject:
-        return await self._integrations.jetbrains_acp_status()
-
-    async def connect_jetbrains_acp(self) -> JsonObject:
-        return await self._integrations.connect_jetbrains_acp()
-
-    async def disconnect_jetbrains_acp(self) -> JsonObject:
-        return await self._integrations.disconnect_jetbrains_acp()
-
-    async def refresh_jetbrains_acp(self) -> JsonObject:
-        return await self._integrations.refresh_jetbrains_acp()
-
-    async def dsh_desktop_status(self) -> JsonObject:
-        return await self._integrations.dsh_desktop_status()
-
-    async def connect_dsh_desktop(self) -> JsonObject:
-        return await self._integrations.connect_dsh_desktop()
-
-    async def disconnect_dsh_desktop(self) -> JsonObject:
-        return await self._integrations.disconnect_dsh_desktop()
-
-    async def refresh_dsh_desktop(self) -> JsonObject:
-        return await self._integrations.refresh_dsh_desktop()
-
-    async def claude_desktop_status(self) -> JsonObject:
-        return await self._integrations.claude_desktop_status()
-
-    async def connect_claude_desktop(self) -> JsonObject:
-        return await self._integrations.connect_claude_desktop()
-
-    async def disconnect_claude_desktop(self) -> JsonObject:
-        return await self._integrations.disconnect_claude_desktop()
-
-    async def refresh_claude_desktop(self) -> JsonObject:
-        return await self._integrations.refresh_claude_desktop()
-
-    async def codex_integration_status(self) -> JsonObject:
-        return await self._integrations.codex_integration_status()
-
-    async def connect_codex(self) -> JsonObject:
-        return await self._integrations.connect_codex()
-
-    async def disconnect_codex(self) -> JsonObject:
-        return await self._integrations.disconnect_codex()
+    def local_api_base(self, provider_id: str) -> str | None:
+        return local_api_base(self.settings, PROVIDER_CATALOG[provider_id])
 
     async def admin_status(self) -> JsonObject:
         values = await self.admin_values()
@@ -463,7 +396,7 @@ class ApplicationRuntime:
             "startup": {
                 **self.provider_manager.catalog_status(),
                 "code": self._code_service.storage_status()
-                if self._code_service
+                if self._code_service is not None
                 else {"state": "disabled"},
                 "messaging": self._messaging.snapshot(),
                 "integrations": self._integrations.snapshot(),
@@ -482,7 +415,7 @@ class ApplicationRuntime:
 
     async def test_provider(self, provider_id: str) -> JsonObject:
         result = await self.provider_manager.refresh_provider(provider_id)
-        if result.failed_provider_ids:
+        if len(result.failed_provider_ids) > 0:
             return {
                 "provider_id": provider_id,
                 "ok": False,
