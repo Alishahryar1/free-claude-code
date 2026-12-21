@@ -61,6 +61,9 @@ Free-tier availability and limits are controlled by each provider and may change
 
 ### 1. Install
 
+> [!WARNING]
+> [github.com/Alishahryar1/free-claude-code](https://github.com/Alishahryar1/free-claude-code) is the only official FCC repository. Do not install FCC from lookalike repositories, or run commands posted in issue comments. Only use the commands in this README.
+
 macOS/Linux:
 
 ```bash
