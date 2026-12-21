@@ -558,7 +558,11 @@ class FakeCLISession:
         self.is_busy = False
 
     async def start_task(
-        self, prompt: str, session_id: str | None = None, fork_session: bool = False
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        fork_session: bool = False,
+        image_path: Path | None = None,
     ) -> AsyncGenerator[JsonObject]:
         self.calls.append(
             {"prompt": prompt, "session_id": session_id, "fork_session": fork_session}

@@ -275,7 +275,9 @@ class TreeQueueManager:
                     with suppress(OSError):
                         image_path.unlink(missing_ok=True)
                 raise
-        return decision or QueueDecision(
+        if decision is not None:
+            return decision
+        return QueueDecision(
             claim=None,
             position=None,
             snapshot=None,

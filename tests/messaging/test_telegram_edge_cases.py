@@ -5,11 +5,12 @@ from typing import Never
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from telegram import Message, PhotoSize
+from telegram import Message, PhotoSize, Update
 from telegram.error import NetworkError, RetryAfter, TelegramError
 
 from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.models import IncomingMessage
+from free_claude_code.messaging.platforms.image_flow import ImageFlow
 from tests.messaging.doubles import run_immediately
 from tests.messaging.telegram_support import (
     MockApplicationBuilder,
@@ -402,9 +403,7 @@ async def test_photo_dispatched_to_image_flow() -> None:
             123, 456, message_id=7, photo=[PhotoSize("photo", "p1", 8, 8)]
         )
         handlers = await start_telegram(platform)
-        with patch.object(
-            platform._image_flow, "handle", new_callable=AsyncMock
-        ) as handle:
+        with patch.object(ImageFlow, "handle", new_callable=AsyncMock) as handle:
             assert await dispatch(handlers, update)
             handle.assert_awaited_once()
         handler.assert_not_called()
@@ -421,13 +420,13 @@ async def test_telegram_photo_request_from_update_authorized() -> None:
 
         context = MagicMock()
 
-        update = MagicMock()
-        update.message.photo = [MagicMock(file_id="small"), MagicMock(file_id="large")]
-        update.message.caption = "Describe this"
-        update.message.message_id = 3
-        update.effective_user.id = 123
-        update.effective_chat.id = 456
-        update.message.reply_to_message = None
+        update = telegram_update(
+            123,
+            456,
+            message_id=3,
+            photo=[PhotoSize("small", "p1", 8, 8), PhotoSize("large", "p2", 16, 16)],
+            caption="Describe this",
+        )
 
         request = telegram_photo_request_from_update(
             update, context, allowed_user_id="123"
@@ -456,9 +455,7 @@ async def test_telegram_photo_request_from_update_unauthorized(
         )
 
         context = MagicMock()
-        update = MagicMock()
-        update.message.photo = [MagicMock(file_id="file_1")]
-        update.effective_user.id = 999  # Unauthorized
+        update = telegram_update(999, 456, photo=[PhotoSize("file_1", "p1", 8, 8)])
 
         request = telegram_photo_request_from_update(
             update, context, allowed_user_id=allowed_user_id
@@ -477,8 +474,7 @@ async def test_telegram_photo_request_from_update_no_message() -> None:
         )
 
         context = MagicMock()
-        update = MagicMock()
-        update.message = None
+        update = Update(update_id=1)
 
         request = telegram_photo_request_from_update(
             update, context, allowed_user_id="123"
@@ -504,20 +500,20 @@ def test_image_suffix_from_metadata() -> None:
 
 @pytest.mark.asyncio
 async def test_image_flow_downloads_and_passes_to_handler() -> None:
-    from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+    from free_claude_code.messaging.platforms.image_flow import ImageRequest
 
     flow = ImageFlow(
         log_raw_messaging_content=False,
         log_api_error_tracebacks=False,
     )
 
-    handler_called = False
+    handler_called = AsyncMock()
     received_image = None
     temp_path: Path | None = None
 
     async def message_handler(incoming: IncomingMessage) -> None:
-        nonlocal handler_called, received_image, temp_path
-        handler_called = True
+        nonlocal received_image, temp_path
+        await handler_called(incoming)
         received_image = incoming
         temp_path = incoming.image_path
         assert temp_path is not None
@@ -554,7 +550,7 @@ async def test_image_flow_downloads_and_passes_to_handler() -> None:
     )
 
     assert result is True
-    assert handler_called is True
+    handler_called.assert_awaited_once()
     assert received_image is not None
     assert received_image.image_path is not None
     assert received_image.image_file_id == "file_123"
@@ -566,7 +562,7 @@ async def test_image_flow_downloads_and_passes_to_handler() -> None:
 
 @pytest.mark.asyncio
 async def test_image_flow_uses_caption_as_text() -> None:
-    from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+    from free_claude_code.messaging.platforms.image_flow import ImageRequest
 
     flow = ImageFlow(
         log_raw_messaging_content=False,
@@ -617,18 +613,17 @@ async def test_image_flow_uses_caption_as_text() -> None:
 
 @pytest.mark.asyncio
 async def test_image_flow_rejects_oversized_file() -> None:
-    from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+    from free_claude_code.messaging.platforms.image_flow import ImageRequest
 
     flow = ImageFlow(
         log_raw_messaging_content=False,
         log_api_error_tracebacks=False,
     )
 
-    handler_called = False
+    handler_called = AsyncMock()
 
     async def message_handler(incoming: IncomingMessage) -> None:
-        nonlocal handler_called
-        handler_called = True
+        await handler_called(incoming)
 
     async def download_to(tmp_path: Path) -> None:
         _ = tmp_path.write_bytes(b"x" * (30 * 1024 * 1024))  # 30MB > 25MB limit
@@ -661,24 +656,23 @@ async def test_image_flow_rejects_oversized_file() -> None:
     )
 
     assert result is True
-    assert handler_called is False
+    handler_called.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_image_flow_deletes_temp_file_when_handoff_fails() -> None:
-    from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+    from free_claude_code.messaging.platforms.image_flow import ImageRequest
 
     flow = ImageFlow(
         log_raw_messaging_content=False,
         log_api_error_tracebacks=False,
     )
 
-    handler_called = False
+    handler_called = AsyncMock()
     temp_path: Path | None = None
 
     async def message_handler(incoming: IncomingMessage) -> None:
-        nonlocal handler_called
-        handler_called = True
+        await handler_called(incoming)
         raise RuntimeError("session-pool error: no Claude slots available")
 
     async def download_to(tmp_path: Path) -> None:
@@ -716,7 +710,7 @@ async def test_image_flow_deletes_temp_file_when_handoff_fails() -> None:
             queue_delete_messages=delete_messages,
         )
 
-    assert handler_called is True
+    handler_called.assert_awaited_once()
     assert temp_path is not None
     assert not temp_path.exists()
     reply_text.assert_not_awaited()

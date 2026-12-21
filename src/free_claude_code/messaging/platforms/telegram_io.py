@@ -230,11 +230,11 @@ class TelegramMessenger:
     ) -> str | None:
         """Send a Telegram photo immediately."""
         app = self._get_application()
-        if not app or not app.bot:
+        if app is None:
             raise RuntimeError("Telegram application or bot not initialized")
 
         async def _do_send(_parse_mode: str | None) -> str:
-            reply_id = int(reply_to) if reply_to else None
+            reply_id = int(reply_to) if reply_to not in (None, "") else None
             if message_thread_id is None:
                 msg = await app.bot.send_photo(
                     chat_id=chat_id,

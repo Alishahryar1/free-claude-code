@@ -9,6 +9,7 @@ from pathlib import Path
 from loguru import logger
 
 from free_claude_code.core.diagnostics import format_user_error_preview
+from free_claude_code.core.text import text_or
 
 from ..models import IncomingMessage, MessageScope
 
@@ -57,8 +58,8 @@ def image_suffix_from_metadata(
     default: str = ".jpg",
 ) -> str:
     """Choose a temp-file suffix from platform attachment metadata."""
-    normalized_filename = (filename or "").lower()
-    normalized_content_type = (content_type or "").lower()
+    normalized_filename = text_or(filename, "").lower()
+    normalized_content_type = text_or(content_type, "").lower()
 
     if "jpeg" in normalized_content_type or "jpg" in normalized_content_type:
         return ".jpg"
@@ -127,7 +128,7 @@ class ImageFlow:
             _validate_image_file(tmp_path)
 
             incoming = IncomingMessage(
-                text=request.caption or "[image]",
+                text=text_or(request.caption, "[image]"),
                 chat_id=request.chat_id,
                 user_id=request.user_id,
                 message_id=request.message_id,

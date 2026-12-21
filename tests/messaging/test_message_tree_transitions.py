@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -212,13 +213,13 @@ async def test_status_subtree_preserves_prompt_siblings_and_invalidates_resume()
 
 
 @pytest.mark.asyncio
-async def test_cancel_all_deletes_queued_node_image(tmp_path) -> None:
+async def test_cancel_all_collects_queued_node_image(tmp_path: Path) -> None:
     tree = _tree()
     root = await tree.enqueue_or_claim("root")
     assert root.claim is not None
 
     image_file = tmp_path / "queued.png"
-    image_file.write_bytes(b"image data")
+    _ = image_file.write_bytes(b"image data")
     queued = await tree.add_and_enqueue(
         "queued",
         _SCOPE,
@@ -243,12 +244,14 @@ async def test_cancel_all_deletes_queued_node_image(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_remove_message_subtree_deletes_removed_node_image(tmp_path) -> None:
+async def test_remove_message_subtree_collects_removed_node_image(
+    tmp_path: Path,
+) -> None:
     tree = _tree()
     await tree.enqueue_or_claim("root")
 
     image_file = tmp_path / "child.png"
-    image_file.write_bytes(b"image data")
+    _ = image_file.write_bytes(b"image data")
     await tree.add_and_enqueue(
         "child",
         _SCOPE,

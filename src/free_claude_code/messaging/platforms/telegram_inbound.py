@@ -182,7 +182,9 @@ def telegram_photo_request_from_update(
         else None
     )
     reply_to = (
-        str(message.reply_to_message.message_id) if message.reply_to_message else None
+        str(message.reply_to_message.message_id)
+        if message.reply_to_message is not None
+        else None
     )
 
     async def _download_to(tmp_path: Path) -> None:

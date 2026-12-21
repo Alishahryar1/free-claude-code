@@ -1102,11 +1102,11 @@ async def test_node_runner_uses_claim_parent_session_for_fork(
 @pytest.mark.asyncio
 async def test_node_runner_passes_image_path_to_start_task(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
+    mock_cli_manager: MockCliManager,
     tmp_path: Path,
 ) -> None:
     image_file = tmp_path / "test.png"
-    image_file.write_bytes(b"fake image data")
+    _ = image_file.write_bytes(b"fake image data")
     claim = _claim(prompt="describe this", image_path=image_file)
     session = _session([{"type": "exit", "code": 0}])
     mock_cli_manager.get_or_create_session.return_value = (

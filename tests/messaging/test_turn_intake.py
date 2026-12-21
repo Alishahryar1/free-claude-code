@@ -1,5 +1,6 @@
 """Tests for messaging turn intake admission outcomes."""
 
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,10 +17,9 @@ _SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
 
 def _make_intake(decision: QueueDecision) -> MessagingTurnIntake:
-    outbound = AsyncMock()
+    outbound = MagicMock()
     outbound.queue_send_message = AsyncMock(return_value="status_1")
     outbound.queue_edit_message = AsyncMock()
-    outbound.queue_delete_messages = AsyncMock()
     session_store = AsyncMock()
     return MessagingTurnIntake(
         platform_name="telegram",
@@ -34,9 +34,9 @@ def _make_intake(decision: QueueDecision) -> MessagingTurnIntake:
 
 
 @pytest.mark.asyncio
-async def test_rejected_admission_deletes_downloaded_image(tmp_path) -> None:
+async def test_rejected_admission_deletes_downloaded_image(tmp_path: Path) -> None:
     image_file = tmp_path / "photo.jpg"
-    image_file.write_bytes(b"image data")
+    _ = image_file.write_bytes(b"image data")
 
     decision = QueueDecision(
         claim=None,
@@ -55,8 +55,13 @@ async def test_rejected_admission_deletes_downloaded_image(tmp_path) -> None:
         image_path=image_file,
     )
 
-    with patch(
-        "free_claude_code.messaging.turn_intake.dispatch_command", return_value=False
+    delete_messages = AsyncMock()
+    with (
+        patch.object(intake.outbound, "queue_delete_messages", new=delete_messages),
+        patch(
+            "free_claude_code.messaging.turn_intake.dispatch_command",
+            return_value=False,
+        ),
     ):
         await intake.handle_message(
             incoming,
@@ -64,4 +69,4 @@ async def test_rejected_admission_deletes_downloaded_image(tmp_path) -> None:
         )
 
     assert not image_file.exists()
-    intake.outbound.queue_delete_messages.assert_awaited_once()
+    delete_messages.assert_awaited_once()
