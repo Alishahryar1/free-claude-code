@@ -1,5 +1,6 @@
 """Recovery observes native reasoning without changing its wire or replay meaning."""
 
+from collections.abc import AsyncIterator
 from copy import deepcopy
 
 import pytest
@@ -14,7 +15,7 @@ from tests.api.test_delivered_stream_recovery import (
     text_events,
 )
 from tests.api.test_hidden_stream_retries import delivered
-from tests.providers.test_history_transports import _events_for, _harness
+from tests.providers.history_support import events_for, history_harness
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -23,8 +24,14 @@ from tests.wire_payload import (
 )
 
 
-def reasoning_events(*, field: str = "summary", seeded: str = "", closed: bool = True):
-    events = deepcopy(_events_for("responses"))
+def reasoning_events(
+    *,
+    field: str = "summary",
+    seeded: str = "",
+    closed: bool = True,
+    delta: str = "Find 17.",
+) -> list[JsonObject]:
+    events = deepcopy(events_for("responses"))
     part_type = "summary_text" if field == "summary" else "reasoning_text"
     for event in events:
         item = event.get("item")
@@ -36,26 +43,25 @@ def reasoning_events(*, field: str = "summary", seeded: str = "", closed: bool =
             )
         )
         for item in items:
-            item.pop("encrypted_content", None)
+            _ = item.pop("encrypted_content", None)
             item["content"] = None
             item.update(summary=[])
             text = (
                 seeded
                 if string_payload(event["type"]).endswith(".added")
-                else seeded + "Find 17."
+                else seeded + delta
             )
-            if text:
+            if text != "":
                 item[field] = [{"type": part_type, "text": text}]
-        if (
-            event["type"] == "response.reasoning_summary_text.delta"
-            and field == "content"
-        ):
-            event["type"] = "response.reasoning_text.delta"
-            event["content_index"] = event.pop("summary_index")
+        if event["type"] == "response.reasoning_summary_text.delta":
+            event["delta"] = delta
+            if field == "content":
+                event["type"] = "response.reasoning_text.delta"
+                event["content_index"] = event.pop("summary_index")
     return events if closed else events[:3]
 
 
-def followed_by_text(events: list[JsonObject], text: str):
+def followed_by_text(events: list[JsonObject], text: str) -> list[JsonObject]:
     result = deepcopy(events)
     tail = text_events("responses", text, complete=False)[1:]
     for event in tail:
@@ -72,7 +78,7 @@ def followed_by_text(events: list[JsonObject], text: str):
 async def test_nullable_reasoning_content_preserves_healthy_response(
     wire: WireProtocol,
 ) -> None:
-    events = _events_for("responses")
+    events = events_for("responses")
     for event in events:
         if "item" in event:
             object_payload(event["item"])["content"] = None
@@ -80,7 +86,9 @@ async def test_nullable_reasoning_content_preserves_healthy_response(
             object_payload(event.get("response", {})).get("output", [])
         ):
             item["content"] = None
-    async with _harness("responses", lambda _: (200, events), max_attempts=1) as (
+    async with history_harness(
+        "responses", lambda _: (200, events), max_attempts=1
+    ) as (
         send,
         bodies,
         _,
@@ -107,7 +115,7 @@ async def test_readable_reasoning_continues_from_released_content(
     if closed:
         first = first[:-1]
     first = followed_by_text(first, "Hello ")
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -133,7 +141,7 @@ async def test_readable_reasoning_continues_from_released_content(
 async def test_readable_reasoning_is_allowed_in_the_continuation(
     wire: WireProtocol,
 ) -> None:
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -156,8 +164,8 @@ async def test_completed_readable_carrier_without_deltas_counts_as_output(
     wire: WireProtocol,
 ) -> None:
     continuation = reasoning_events()
-    continuation.pop(2)
-    async with _harness(
+    del continuation[2]
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -178,9 +186,9 @@ async def test_completed_readable_carrier_without_deltas_is_continuation_context
     wire: WireProtocol,
 ) -> None:
     first = reasoning_events()[:-1]
-    first.pop(2)
+    del first[2]
     first = followed_by_text(first, "Hello ")
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -197,7 +205,7 @@ async def test_completed_readable_carrier_without_deltas_is_continuation_context
 @pytest.mark.asyncio
 async def test_nullable_reasoning_in_terminal_only_continuation_is_output() -> None:
     continuation = reasoning_events()
-    async with _harness(
+    async with history_harness(
         "responses",
         lambda bodies: (
             200,
@@ -233,12 +241,12 @@ async def test_synthetic_reasoning_closure_preserves_followup_history(
         reasoning_events(field=field, seeded=seeded, closed=False), "Hello "
     )
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, first
         return 200, text_events("responses", "world." if len(bodies) == 2 else "Next.")
 
-    async with _harness("responses", reply, max_attempts=2) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=2) as (send, bodies, _):
         raw = await delivered(
             send("responses", [{"role": "user", "content": "solve"}]), "responses"
         )
@@ -272,14 +280,14 @@ async def test_readable_reasoning_survives_repeated_continuation_and_followup(
 ) -> None:
     second = followed_by_text(reasoning_events()[:-1], "middle ")
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "First ", complete=False)
         if len(bodies) == 2:
             return 200, second
         return 200, text_events("responses", "last." if len(bodies) == 3 else "Next.")
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "solve"}]), wire)
         events = parse_sse_text(raw)
         assert_completed(events, wire)
@@ -289,7 +297,7 @@ async def test_readable_reasoning_survives_repeated_continuation_and_followup(
             output = object_payload(events[-1].data["response"])["output"]
         else:
 
-            async def chunks():
+            async def chunks() -> AsyncIterator[str]:
                 yield raw
 
             message, error, stopped = await aggregate_anthropic_sse_to_message(chunks())
@@ -325,7 +333,7 @@ async def test_native_failure_snapshot_preserves_error_and_blocks_recovery(
         "message": "Model failed to continue.",
     }
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, list[JsonObject]]:
         if len(bodies) == 1:
             return 200, text_events("responses", "Hello ", complete=False)
         events = text_events("responses", "Unpublished failure snapshot")
@@ -365,7 +373,7 @@ async def test_native_failure_snapshot_preserves_error_and_blocks_recovery(
             )
         return 200, [events[0], final]
 
-    async with _harness("responses", reply, max_attempts=3) as (send, bodies, _):
+    async with history_harness("responses", reply, max_attempts=3) as (send, bodies, _):
         raw = await delivered(send(wire, [{"role": "user", "content": "solve"}]), wire)
     events = parse_sse_text(raw)
     assert len(bodies) == 2

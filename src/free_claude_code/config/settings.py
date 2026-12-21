@@ -1,19 +1,24 @@
 """Pure, validated application settings schema."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from functools import cache
 from types import MappingProxyType
-from typing import Annotated
+from typing import Annotated, override
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StringConstraints,
+    WrapSerializer,
     field_validator,
     model_validator,
 )
+
+from free_claude_code.core.text import text_or
 
 from .api_keys import ApiKeyList
 from .constants import (
@@ -32,7 +37,7 @@ from .reasoning import ReasoningPreference
 
 
 def _empty_to_none(value: object) -> object:
-    if isinstance(value, str) and not value.strip():
+    if isinstance(value, str) and value.strip() == "":
         return None
     return value
 
@@ -49,51 +54,85 @@ OptionalNonEmptyString = Annotated[
 
 def _validate_model_ref(value: str) -> str:
     provider, separator, model = value.partition("/")
-    if not separator or not provider:
+    if separator == "" or provider == "":
         raise ValueError(
             "Model must be prefixed with provider type. "
             f"Valid providers: {', '.join(SUPPORTED_PROVIDER_IDS)}. "
             "Format: provider_type/model/name"
         )
-    if not model:
+    if model == "":
         raise ValueError("Model reference must include a non-empty model suffix.")
     return value
+
+
+class _ReadOnlyMapping[T](Mapping[str, T]):
+    """Own a copy of validated entries and expose only the mapping interface."""
+
+    __slots__ = ("_values",)
+
+    def __init__(self, values: Mapping[str, T]) -> None:
+        self._values = dict(values)
+
+    @override
+    def __getitem__(self, key: str) -> T:
+        return self._values[key]
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    @override
+    def __len__(self) -> int:
+        return len(self._values)
+
+
+def _serialize_mapping(
+    values: Mapping[str, object], handler: SerializerFunctionWrapHandler
+) -> object:
+    return handler(dict(values))
+
+
+type _FrozenMapping[T] = Annotated[
+    Mapping[str, T],
+    AfterValidator(_ReadOnlyMapping),
+    WrapSerializer(_serialize_mapping),
+]
 
 
 class ProviderSettings(BaseModel):
     """One built-in provider's configured values."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        hide_input_in_errors=True,
+        revalidate_instances="always",
+    )
 
     api_keys: ApiKeyList = ()
     base_url: OptionalNonEmptyString = None
     proxy: OptionalNonEmptyString = None
     # Declared ProviderOption values by name: set values, else defaults.
-    options: Mapping[str, str] = Field(default_factory=dict)
+    options: _FrozenMapping[NonEmptyString] = Field(
+        default_factory=lambda: _ReadOnlyMapping[str]({})
+    )
 
 
-def _provider_values(
-    descriptor: ProviderDescriptor, env: Mapping[str, object]
-) -> dict[str, object]:
-    options: dict[str, str] = {}
-    for option in descriptor.options:
-        value = env.get(option.env)
-        text = value.strip() if isinstance(value, str) else ""
-        if text or option.default is not None:
-            options[option.name] = text or option.default or ""
+def provider_option_defaults(descriptor: ProviderDescriptor) -> dict[str, str]:
     return {
-        "api_keys": env.get(descriptor.credential_env or "", ()),
-        "base_url": env.get(descriptor.base_url_env or ""),
-        "proxy": env.get(descriptor.proxy_env or ""),
-        "options": options,
+        option.name: option.default
+        for option in descriptor.options
+        if option.default is not None
     }
 
 
-def _unset_providers() -> dict[str, ProviderSettings]:
-    return {
-        provider_id: ProviderSettings.model_validate(_provider_values(descriptor, {}))
-        for provider_id, descriptor in PROVIDER_CATALOG.items()
-    }
+def _unset_providers() -> Mapping[str, ProviderSettings]:
+    return _ReadOnlyMapping(
+        {
+            provider_id: ProviderSettings(options=provider_option_defaults(descriptor))
+            for provider_id, descriptor in PROVIDER_CATALOG.items()
+        }
+    )
 
 
 class Settings(BaseModel):
@@ -103,7 +142,7 @@ class Settings(BaseModel):
         frozen=True,
         validate_default=True,
         populate_by_name=True,
-        extra="ignore",
+        extra="forbid",
         hide_input_in_errors=True,
     )
 
@@ -112,22 +151,46 @@ class Settings(BaseModel):
     ] = Field(default=(), validation_alias="FCC_CUSTOM_PROVIDERS")
 
     # Every catalog provider, keyed by provider ID.
-    providers: Mapping[str, ProviderSettings] = Field(default_factory=_unset_providers)
+    providers: _FrozenMapping[ProviderSettings] = Field(
+        default_factory=_unset_providers
+    )
 
-    @model_validator(mode="before")
+    @field_validator("providers")
     @classmethod
-    def collect_provider_settings(cls, value: object) -> object:
-        """Gather each catalog provider's env keys into its own settings."""
-        if not isinstance(value, Mapping):
-            return value
-        env: Mapping[str, object] = value
-        return {
-            **env,
-            "providers": {
-                provider_id: _provider_values(descriptor, env)
-                for provider_id, descriptor in PROVIDER_CATALOG.items()
-            },
-        }
+    def validate_providers(
+        cls, providers: Mapping[str, ProviderSettings]
+    ) -> Mapping[str, ProviderSettings]:
+        if providers.keys() != PROVIDER_CATALOG.keys():
+            raise ValueError("Expected settings for exactly the built-in providers")
+        keys_by_env: dict[str, ApiKeyList] = {}
+        for provider_id, descriptor in PROVIDER_CATALOG.items():
+            provider = providers[provider_id]
+            if provider.base_url not in (None, "") and descriptor.base_url_env in (
+                None,
+                "",
+            ):
+                raise ValueError(f"{provider_id} has a fixed base URL")
+            if (key := descriptor.credential_env) not in (None, ""):
+                if keys_by_env.setdefault(key, provider.api_keys) != provider.api_keys:
+                    raise ValueError(
+                        f"Providers sharing {key} must use the same ordered keys"
+                    )
+            elif len(provider.api_keys) > 0:
+                raise ValueError(f"{provider_id} has no API key list")
+            if provider.proxy not in (None, "") and descriptor.proxy_env in (None, ""):
+                raise ValueError(f"{provider_id} has no configurable proxy")
+            if (
+                len(
+                    provider.options.keys()
+                    - {option.name for option in descriptor.options}
+                )
+                > 0
+            ):
+                raise ValueError(f"Unknown option for {provider_id}")
+            for option in descriptor.options:
+                if option.default is not None and option.name not in provider.options:
+                    raise ValueError(f"Missing {provider_id} option {option.name}")
+        return providers
 
     @property
     def provider_ids(self) -> tuple[str, ...]:
@@ -157,7 +220,13 @@ class Settings(BaseModel):
             "model_fallbacks",
         ):
             value: str | tuple[ModelFallback, ...] | None = getattr(self, field)
-            refs = value if isinstance(value, tuple) else (value,) if value else ()
+            refs = (
+                value
+                if isinstance(value, tuple)
+                else (value,)
+                if value not in (None, "")
+                else ()
+            )
             for ref in refs:
                 model_ref = ref.model if isinstance(ref, ModelFallback) else ref
                 provider_id = model_ref.partition("/")[0]
@@ -170,7 +239,10 @@ class Settings(BaseModel):
                     descriptor = PROVIDER_CATALOG.get(provider_id)
                     if definition is not None:
                         keys = definition.api_keys
-                    elif descriptor is not None and descriptor.credential_env:
+                    elif descriptor is not None and descriptor.credential_env not in (
+                        None,
+                        "",
+                    ):
                         keys = self.providers[provider_id].api_keys
                     else:
                         raise ValueError(
@@ -433,8 +505,8 @@ class Settings(BaseModel):
     @field_validator("web_fetch_allowed_schemes")
     @classmethod
     def validate_web_fetch_allowed_schemes(cls, v: str) -> str:
-        schemes = [part.strip().lower() for part in v.split(",") if part.strip()]
-        if not schemes:
+        schemes = [part.strip().lower() for part in v.split(",") if part.strip() != ""]
+        if len(schemes) == 0:
             raise ValueError("web_fetch_allowed_schemes must list at least one scheme")
         for scheme in schemes:
             if not scheme.isascii() or not scheme.isalpha():
@@ -471,7 +543,7 @@ class Settings(BaseModel):
         if (
             self.voice_note_enabled
             and self.whisper_device == "nvidia_nim"
-            and not self.providers["nvidia_nim"].api_keys
+            and len(self.providers["nvidia_nim"].api_keys) == 0
         ):
             raise ValueError(
                 "NVIDIA_NIM_API_KEY is required when WHISPER_DEVICE is 'nvidia_nim'. "
@@ -524,7 +596,7 @@ def env_setting(settings: Settings, key: str) -> object:
         if key == descriptor.credential_env:
             return provider.api_keys
         if key == descriptor.base_url_env:
-            return provider.base_url or descriptor.default_base_url
+            return text_or(provider.base_url, descriptor.default_base_url)
         if key == descriptor.proxy_env:
             return provider.proxy
         for option in descriptor.options:

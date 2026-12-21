@@ -8,8 +8,13 @@ from typing import cast
 
 from free_claude_code.config.server_urls import same_proxy_url
 from free_claude_code.core.json_types import JsonObject
-from free_claude_code.harnesses.claude import HOST_MANAGED, claude_proxy_values
-from free_claude_code.harnesses.config_file import atomic_write_text, decode_json
+from free_claude_code.core.text import text_or
+from free_claude_code.harnesses.claude import HOST_MANAGED, claude_ide_values
+from free_claude_code.harnesses.config_file import (
+    atomic_write_text,
+    read_json,
+    xdg_config_home,
+)
 
 _ENV = "claudeCode.environmentVariables"
 _LOGIN = "claudeCode.disableLoginPrompt"
@@ -19,25 +24,22 @@ def settings_path() -> Path:
     """Locate the current user's standard native VS Code settings."""
     home = Path.home()
     if sys.platform == "win32":
-        root = Path(os.environ.get("APPDATA") or home / "AppData/Roaming")
+        root = Path(text_or(os.environ.get("APPDATA"), home / "AppData/Roaming"))
     elif sys.platform == "darwin":
         root = home / "Library/Application Support"
     else:
-        root = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
-        if not root.is_absolute():
-            root = home / ".config"
+        root = xdg_config_home(home)
     return root / "Code/User/settings.json"
 
 
 def _read_object(path: Path) -> JsonObject:
     try:
-        source = path.read_text(encoding="utf-8-sig")
+        document = read_json(path)
     except FileNotFoundError:
         return {}
-    document = decode_json(source)
     if not isinstance(document, dict):
         raise ValueError("Settings must be an object")
-    return cast(JsonObject, document)
+    return document
 
 
 def _read(path: Path, names: set[str]) -> tuple[JsonObject, list[JsonObject]]:
@@ -99,7 +101,7 @@ def _connect(
 def refresh_connected(path: Path, proxy_root_url: str, auth_token: str) -> bool:
     """Apply current settings only to an existing connection, even from release one."""
     path = path.resolve()
-    values = claude_proxy_values(proxy_root_url, auth_token)
+    values = claude_ide_values(proxy_root_url, auth_token)
     document, entries = _read(path, set(values))
     if not _connected(document, entries, values):
         return False
@@ -110,17 +112,17 @@ def _disconnect(
     path: Path, document: JsonObject, entries: list[JsonObject], values: dict[str, str]
 ) -> None:
     before = json.dumps(document, allow_nan=False)
-    document.pop(_LOGIN, None)
+    _ = document.pop(_LOGIN, None)
     retained = [
         entry
         for entry in entries
         if entry["name"] not in values and entry["name"] != HOST_MANAGED
     ]
     if len(retained) != len(entries):
-        if retained:
+        if len(retained) > 0:
             document[_ENV] = retained
         else:
-            document.pop(_ENV, None)
+            _ = document.pop(_ENV, None)
     if json.dumps(document, allow_nan=False) != before:
         atomic_write_text(path, json.dumps(document, indent=2, allow_nan=False) + "\n")
 
@@ -130,7 +132,7 @@ def disconnect_existing(
 ) -> bool:
     """Remove a recognized connection; stop cleanup when ownership is uncertain."""
     path = path.resolve()
-    values = claude_proxy_values(proxy_root_url or "", auth_token or "")
+    values = claude_ide_values(text_or(proxy_root_url, ""), text_or(auth_token, ""))
     document, entries = _read(path, set(values))
     environment = {entry["name"]: entry["value"] for entry in entries}
     matching_url = proxy_root_url is not None and same_proxy_url(
@@ -163,10 +165,10 @@ def configure(
 ) -> JsonObject:
     """Inspect, connect, or disconnect; preserve unrelated values, not formatting."""
     path = path.resolve()
-    values = claude_proxy_values(proxy_root_url, auth_token)
+    values = claude_ide_values(proxy_root_url, auth_token)
     document, entries = _read(path, set(values))
     if connected is True:
-        _connect(path, document, entries, values)
+        _ = _connect(path, document, entries, values)
     elif connected is False:
         _disconnect(path, document, entries, values)
     if connected is not None:

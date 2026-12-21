@@ -66,7 +66,7 @@ class Candidate:
 
 
 def ok(*frames: str) -> Candidate:
-    return Candidate(frames=frames or ("ok",), release=True)
+    return Candidate(frames=frames if len(frames) > 0 else ("ok",), release=True)
 
 
 def open_fails(failure: ExecutionFailure) -> Candidate:
@@ -129,7 +129,12 @@ async def _run(
         continuation: ContinuationSeed | None,
     ) -> AsyncIterator[StreamOutput]:
         outcome.opened.append(
-            (index, continuation.readable_text("text") if continuation else None)
+            (
+                index,
+                continuation.readable_text("text")
+                if continuation is not None
+                else None,
+            )
         )
         candidate = script[index]
         if candidate.at_open:
@@ -363,12 +368,16 @@ async def test_lmstudio_budget_rejection_of_a_continuation_keeps_the_seed() -> N
         yield StreamOutput(("last",))
 
     seeds: list[str | None] = []
-    async with provider_with_http(handler) as lmstudio:
+    async with provider_with_http(handler) as (lmstudio, _, _):
 
         async def open_candidate(
-            index: int, _candidate, continuation: ContinuationSeed | None
-        ):
-            seeds.append(continuation.readable_text("text") if continuation else None)
+            index: int,
+            _candidate: ProviderModelCandidate,
+            continuation: ContinuationSeed | None,
+        ) -> AsyncIterator[StreamOutput]:
+            seeds.append(
+                continuation.readable_text("text") if continuation is not None else None
+            )
             if index == 1:
                 return lmstudio.stream_messages(
                     make_request(),

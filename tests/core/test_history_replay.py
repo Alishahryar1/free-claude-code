@@ -2,7 +2,7 @@
 
 import json
 from copy import deepcopy
-from typing import Any, Literal, cast
+from typing import Literal
 
 import pytest
 
@@ -28,7 +28,7 @@ def _origin(
     protocol: HistoryProtocol = "responses",
     connection: str = "connection-a",
     model: str = "arbitrary",
-):
+) -> ReplayOrigin:
     return ReplayOrigin(provider, protocol, "https://example.org/v1", connection, model)
 
 
@@ -58,13 +58,10 @@ def test_response_history_roundtrip_across_providers_and_restart() -> None:
     original = deepcopy(saved)
     foreign = prepare_history(saved, _origin("b"))
     assert foreign["input"] == saved["input"][1:]
-    restored = cast(
-        dict[str, Any],
-        prepare_history(
-            decode_object(json.dumps(saved)), _origin(model="completely-different")
-        ),
+    restored = prepare_history(
+        decode_object(json.dumps(saved)), _origin(model="completely-different")
     )
-    assert restored["input"][0] == native
+    assert object_array(restored["input"])[0] == native
     assert saved == original
     assert prepare_history(saved, _origin("b")) == foreign
 
@@ -148,8 +145,8 @@ def test_messages_native_blocks_are_exact_after_carrier_replay(
         else {"type": "redacted_thinking", "data": carrier}
     )
     saved = {"messages": [{"role": "assistant", "content": [public]}]}
-    result = cast(dict[str, Any], prepare_history(saved, origin))
-    assert result["messages"][0]["content"] == [block]
+    result = prepare_history(saved, origin)
+    assert object_array(result["messages"])[0]["content"] == [block]
 
 
 def test_native_replay_connection_is_scoped_but_model_name_is_not_a_rule() -> None:
@@ -167,9 +164,9 @@ def test_native_replay_connection_is_scoped_but_model_name_is_not_a_rule() -> No
 
 def test_codec_rejects_malformed_and_nonfinite_payloads() -> None:
     with pytest.raises(HistoryReplayError):
-        decode_replay("fcc:history:v1:broken")
+        _ = decode_replay("fcc:history:v1:broken")
     with pytest.raises(HistoryReplayError):
-        encode_replay(
+        _ = encode_replay(
             ReplayRecord(_origin(), {"type": "reasoning", "extension": float("nan")})
         )
 
@@ -246,10 +243,10 @@ def _associated(
     *,
     group_id: str = "group-a",
     origin: ReplayOrigin | None = None,
-):
+) -> str:
     return encode_replay(
         AssociatedReplayRecord(
-            origin or _origin(protocol="chat"),
+            origin if origin is not None else _origin(protocol="chat"),
             {"reasoning_details": [{"type": "reasoning.encrypted", "data": data}]},
             group_id,
             part,
@@ -346,7 +343,7 @@ def test_conflicting_replay_associations_are_rejected(case: str) -> None:
     else:
         blocks[1] = {"type": "thinking", "thinking": "plan", "signature": final["data"]}
     with pytest.raises(HistoryReplayError):
-        resolve_messages_replay(blocks)
+        _ = resolve_messages_replay(blocks)
 
 
 def test_unrelated_native_and_older_replay_blocks_are_unchanged() -> None:

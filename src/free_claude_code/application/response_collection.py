@@ -10,6 +10,7 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import (
     json_index,
     json_object,
+    json_object_or_empty,
     json_objects,
     load_json_value,
 )
@@ -112,13 +113,13 @@ def _validate(
             for event in AnthropicSSEDecoder().feed(raw):
                 data = event.data
                 kind = data.get("type")
-                if kind in ("error", "response.error", "response.failed") or data.get(
-                    "error"
+                if kind in ("error", "response.error", "response.failed") or bool(
+                    data.get("error")
                 ):
                     error = data.get("error")
-                    if not error:
+                    if not bool(error):
                         error = json_object(data.get("response", {})).get("error")
-                    error = json_object(error or {})
+                    error = json_object_or_empty(error)
                     if protocol == "messages":
                         raise anthropic_failure_from_error(error)
                     raise _failure(
@@ -147,7 +148,7 @@ def _validate(
                         )
     if protocol == "chat":
         terminal = chat_done and bool(choices) and all(choices.values())
-    if not terminal or decoder.finish_frames():
+    if not terminal or len(decoder.finish_frames()) > 0:
         raise _failure("Provider response ended without a complete protocol terminal")
 
 

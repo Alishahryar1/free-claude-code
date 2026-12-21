@@ -99,7 +99,7 @@ def _schema_version(connection: sqlite3.Connection) -> int:
             "SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'",
         )
     }
-    if version == 0 and not tables:
+    if version == 0 and len(tables) == 0:
         return version
     columns = _BASE_COLUMNS | (_MESSAGING_COLUMNS if version >= 4 else {})
     if tables != columns.keys():
@@ -142,7 +142,7 @@ def _check_path(path: Path) -> None:
 
 def _relocate(source: Path, destination: Path) -> None:
     with closing(_connect(source, existing=True)) as connection:
-        _schema_version(connection)
+        _ = _schema_version(connection)
         if (
             mode := query_rows(connection, "PRAGMA journal_mode").fetchone()
         ) is not None and mode[0] == "wal":
@@ -169,7 +169,7 @@ def _relocate(source: Path, destination: Path) -> None:
         raise sqlite3.DatabaseError(
             "FCC has both legacy and current databases. Resolve the file conflict before starting Code."
         )
-    source.rename(destination)
+    _ = source.rename(destination)
 
 
 def initialize_database(path: Path, legacy_path: Path | None = None) -> None:
@@ -209,7 +209,7 @@ def initialize_database(path: Path, legacy_path: Path | None = None) -> None:
         for next_version, upgrade in MIGRATIONS:
             if next_version <= version:
                 continue
-            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("BEGIN IMMEDIATE").close()
             try:
                 upgrade(connection)
                 if (
@@ -219,11 +219,11 @@ def initialize_database(path: Path, legacy_path: Path | None = None) -> None:
                     raise sqlite3.DatabaseError(
                         "FCC database has an invalid record link."
                     )
-                connection.execute(f"PRAGMA user_version={next_version}")
-                connection.execute("COMMIT")
+                connection.execute(f"PRAGMA user_version={next_version}").close()
+                connection.execute("COMMIT").close()
             except BaseException:
                 if connection.in_transaction:
-                    connection.execute("ROLLBACK")
+                    connection.execute("ROLLBACK").close()
                 raise
 
 
@@ -339,14 +339,14 @@ class SQLiteDatabase:
             lease.close()
             raise
         try:
-            connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            connection.execute("BEGIN IMMEDIATE" if write else "BEGIN").close()
             result = operation(connection)
-            connection.execute("COMMIT")
+            connection.execute("COMMIT").close()
             return result
         except BaseException as exc:
             try:
                 if connection.in_transaction:
-                    connection.execute("ROLLBACK")
+                    connection.execute("ROLLBACK").close()
                 if connection.in_transaction:
                     raise sqlite3.OperationalError(
                         "FCC storage rollback did not finish"
@@ -402,7 +402,7 @@ class SQLiteDatabase:
     async def close(self) -> None:
         async with self._lifecycle:
             self._closing = True
-            if self._operations:
+            if len(self._operations) > 0:
                 drain = asyncio.gather(*self._operations, return_exceptions=True)
                 while not drain.done():
                     try:

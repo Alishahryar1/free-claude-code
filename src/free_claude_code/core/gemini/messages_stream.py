@@ -48,7 +48,7 @@ class GeminiMessagesStream:
             message = payload.get("message")
             assert isinstance(message, Mapping)
             self._read_usage(message.get("usage"))
-            self._usage.pop("output_tokens", None)
+            _ = self._usage.pop("output_tokens", None)
         elif event_type == "message_delta":
             self._read_usage(payload.get("usage"))
         elif event_type == "content_block_start":
@@ -59,9 +59,9 @@ class GeminiMessagesStream:
                 raise conversion_failure(
                     f"Gemini cannot represent upstream Messages block {kind}"
                 )
-            if kind == "text" and content.get("text"):
+            if kind == "text" and bool(content.get("text")):
                 return self._output.part({"text": content["text"]})
-            if kind == "thinking" and content.get("thinking"):
+            if kind == "thinking" and bool(content.get("thinking")):
                 return self._output.part(
                     {"text": content["thinking"], "thought": True},
                     source=cast(int, payload["index"]),

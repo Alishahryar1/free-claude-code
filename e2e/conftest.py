@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Iterator, Sequence
 from pathlib import Path
+from typing import Never
 
 import pytest
 import uvicorn
@@ -40,11 +41,13 @@ from free_claude_code.harnesses import (
     jetbrains_acp_integration,
     vscode_chat_integration,
 )
+from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.credential_validation import (
     CredentialCheck,
     CredentialStatus,
 )
+from free_claude_code.providers.history_negotiation import HistoryModeCache
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.asgi import RuntimeASGIApp
@@ -121,12 +124,12 @@ class _ModelListingProvider(BaseProvider):
 
 
 @pytest.fixture
-def code_control(tmp_path: Path):
+def code_control(tmp_path: Path) -> CodeControl:
     return CodeControl(tmp_path / "code")
 
 
 @pytest.fixture
-def admin_client_files():
+def admin_client_files() -> None:
     """Allow integration tests to seed client files before server startup."""
 
 
@@ -134,7 +137,7 @@ def admin_client_files():
 def provider_load_guard(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     attempted: list[str] = []
 
-    def forbidden(provider_id: str, *_args):
+    def forbidden(provider_id: str, *_args: object) -> Never:
         attempted.append(provider_id)
         raise AssertionError(f"Browser fixture loaded real provider: {provider_id}")
 
@@ -220,7 +223,7 @@ def admin_base_url(
 
     async def verified_credentials(
         settings: object, submissions: Sequence[CredentialSubmission]
-    ):
+    ) -> tuple[CredentialCheck, ...]:
         return tuple(
             CredentialCheck(
                 submission.key,
@@ -279,9 +282,9 @@ def admin_base_url(
     async def fixture_provider(
         provider_id: str,
         _settings: Settings,
-        _admission_registry,
-        _api_key_number,
-        _history_cache=None,
+        _admission_registry: ProviderAdmissionRegistry,
+        _api_key_number: int,
+        _history_cache: HistoryModeCache,
     ) -> BaseProvider:
         if provider_id not in providers:
             raise AssertionError(f"Missing browser fixture provider: {provider_id}")
@@ -337,7 +340,6 @@ def admin_base_url(
     async def local_provider_result(
         provider_id: str,
         base_url: str,
-        path: str,
     ) -> dict[str, object]:
         return {
             "provider_id": provider_id,
@@ -415,7 +417,7 @@ def close_browser_connections_before_server_teardown(
     del admin_base_url
     yield
     if not page.is_closed():
-        page.goto("about:blank")
+        _ = page.goto("about:blank")
         # Context disposal can otherwise leak an unfinished route.fetch() error
         # into the next test's Playwright call.
         page.unroute_all(behavior="ignoreErrors")

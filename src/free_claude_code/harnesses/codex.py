@@ -47,7 +47,7 @@ def codex_config_values(
         # Wait about 25 days for FCC recovery; zero would time out immediately.
         "model_providers.fcc.stream_idle_timeout_ms": 2_147_483_647,
     }
-    if model:
+    if model not in (None, ""):
         values["model"] = model
     return values
 

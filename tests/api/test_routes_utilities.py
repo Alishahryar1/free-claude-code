@@ -14,12 +14,12 @@ from tests.wire_payload import object_payload, response_object, string_payload
 
 
 @pytest.fixture
-def app():
+def app() -> FastAPI:
     return create_test_app(Settings())
 
 
 @pytest.fixture
-def client(app: FastAPI):
+def client(app: FastAPI) -> TestClient:
     return TestClient(app)
 
 

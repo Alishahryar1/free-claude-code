@@ -3,8 +3,9 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Any, cast, override
-from unittest.mock import MagicMock, patch
+from contextlib import AbstractContextManager
+from typing import override
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
@@ -79,7 +80,7 @@ class CanonicalFailureProvider:
     ) -> AsyncIterator[StreamOutput]:
         self.stream_calls.append(call)
         failure = self._failure(call.request_id)
-        if not self._chunks:
+        if len(self._chunks) == 0:
             if self._grouped:
                 raise self._grouped_failure(failure)
             raise failure
@@ -221,7 +222,7 @@ def _partial_responses_stream(failure: ExecutionFailure) -> list[str]:
                 response_id=response_id,
                 status="failed",
                 output=[message],
-                error=cast(JsonObject, openai_error_from_failure(failure)),
+                error=openai_error_from_failure(failure),
             ),
         },
     )
@@ -244,7 +245,7 @@ def _responses_wire_payload(
         "object": "response",
         "model": "nvidia_nim/test-model",
         "status": status,
-        "output": output or [],
+        "output": output if output is not None and len(output) > 0 else [],
         "error": error,
         "usage": None,
     }
@@ -254,7 +255,7 @@ def _client_for(
     provider: CanonicalFailureProvider | ResponsesFailureProvider | OpenAIChatProvider,
     *,
     settings: Settings | None = None,
-):
+) -> tuple[AbstractContextManager[MagicMock | AsyncMock], TestClient]:
     app = create_test_app(settings)
     return (
         patch("free_claude_code.api.routes.resolve_provider", return_value=provider),
@@ -271,7 +272,7 @@ def test_retired_progress_value_does_not_interrupt_slow_response(
 
     class SlowStream(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             chunks = [
                 ("data: " + json.dumps(event) + "\n\n").encode()
                 for event in text_events("chat", "Hello")
@@ -289,7 +290,7 @@ def test_retired_progress_value_does_not_interrupt_slow_response(
             yield b"data: [DONE]\n\n"
 
         @override
-        async def aclose(self):
+        async def aclose(self) -> None:
             closed.append(True)
 
     sdk = AsyncOpenAI(
@@ -424,7 +425,7 @@ def test_sdk_stream_invalid_request_preserves_public_error_semantics(
     assert request_id in string_payload(object_payload(error)["message"])
 
 
-def _terminal_trace(trace_mock: MagicMock) -> dict[str, Any]:
+def _terminal_trace(trace_mock: MagicMock) -> JsonObject:
     return dict(
         next(
             call.kwargs

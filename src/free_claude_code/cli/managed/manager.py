@@ -39,7 +39,7 @@ class ManagedClaudeSessionManager:
         """
         self.workspace = workspace_path
         self.proxy_root_url = proxy_root_url
-        self.allowed_dirs = allowed_dirs or []
+        self.allowed_dirs = allowed_dirs if allowed_dirs is not None else []
         self.claude_bin = claude_bin
         self.auth_token = auth_token
         self._log_raw_cli_diagnostics = log_raw_cli_diagnostics
@@ -71,12 +71,12 @@ class ManagedClaudeSessionManager:
             if owned is session
         ]
         for session_id in pending_ids:
-            self._pending_sessions.pop(session_id, None)
+            _ = self._pending_sessions.pop(session_id, None)
         for real_id in real_ids:
-            self._sessions.pop(real_id, None)
+            _ = self._sessions.pop(real_id, None)
             temp_id = self._real_to_temp.pop(real_id, None)
             if temp_id is not None:
-                self._temp_to_real.pop(temp_id, None)
+                _ = self._temp_to_real.pop(temp_id, None)
         self._closing_sessions.discard(session)
 
     async def get_or_create_session(
@@ -89,7 +89,7 @@ class ManagedClaudeSessionManager:
             Tuple of (session instance, session_id, is_new_session)
         """
         async with self._lock:
-            if session_id:
+            if session_id not in (None, ""):
                 lookup_id = self._temp_to_real.get(session_id, session_id)
 
                 if lookup_id in self._sessions:
@@ -103,7 +103,11 @@ class ManagedClaudeSessionManager:
                         raise RuntimeError("Managed Claude session is closing.")
                     return session, lookup_id, False
 
-            temp_id = session_id if session_id else f"pending_{uuid.uuid4().hex[:8]}"
+            temp_id = (
+                session_id
+                if session_id not in (None, "")
+                else f"pending_{uuid.uuid4().hex[:8]}"
+            )
 
             new_session = ManagedClaudeSession(
                 workspace_path=self.workspace,
@@ -136,7 +140,7 @@ class ManagedClaudeSessionManager:
                 )
                 return False
 
-            self._pending_sessions.pop(temp_id)
+            del self._pending_sessions[temp_id]
             self._sessions[real_session_id] = session
             self._temp_to_real[temp_id] = real_session_id
             self._real_to_temp[real_session_id] = temp_id
@@ -192,7 +196,7 @@ class ManagedClaudeSessionManager:
                 else:
                     failures += 1
 
-            if failures:
+            if failures != 0:
                 raise RuntimeError(
                     f"Managed Claude session shutdown failures: {failures}."
                 )

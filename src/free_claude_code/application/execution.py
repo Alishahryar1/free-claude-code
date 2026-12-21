@@ -65,12 +65,18 @@ class ProviderExecutor:
         model_info_lookup: ModelInfoLookup | None = None,
     ) -> None:
         self._provider_resolver = provider_resolver
-        self._model_info_lookup = model_info_lookup or (lambda _provider, _model: None)
+        self._model_info_lookup = (
+            model_info_lookup
+            if model_info_lookup is not None
+            else (lambda _provider, _model: None)
+        )
         self._token_counter = token_counter
         self._responses_token_counter = responses_token_counter
         self._generation_id = generation_id
         self._log_raw_payloads = log_raw_payloads
-        self._request_headers = MappingProxyType(dict(request_headers or {}))
+        self._request_headers = MappingProxyType(
+            dict(request_headers) if request_headers is not None else {}
+        )
 
     def stream_native_messages(
         self,
@@ -257,7 +263,7 @@ class ProviderExecutor:
             request_snapshot=lambda: {
                 "model": routed.request.model,
                 "input_item_count": input_item_count,
-                "tool_count": len(routed.request.tools or ()),
+                "tool_count": len(routed.request.listed_tools),
             },
             ingress_count_name="input_item_count",
             ingress_count=input_item_count,

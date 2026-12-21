@@ -27,9 +27,14 @@ from .env_migrations import (
 from .errors import ConfigConflictError
 from .model_refs import normalize_retired_model_settings
 from .paths import config_lock_path, managed_env_path
-from .provider_catalog import PROVIDER_CATALOG
+from .provider_catalog import PROVIDER_CATALOG, ProviderDescriptor
 from .provider_proxies import invalid_provider_proxy_keys
-from .settings import Settings, settings_env_keys
+from .settings import (
+    ENV_KEY_BY_SETTING,
+    Settings,
+    provider_option_defaults,
+    settings_env_keys,
+)
 
 
 class InvalidConfigurationError(ValueError):
@@ -41,11 +46,12 @@ def format_validation_errors(exc: ValidationError) -> list[str]:
 
     errors: list[str] = []
     for error in exc.errors():
-        loc = _provider_env_key(error.get("loc", ())) or ".".join(
-            str(part) for part in error.get("loc", ())
-        )
+        path = error.get("loc", ())
+        loc = _provider_env_key(path)
+        if loc is None:
+            loc = ".".join(str(part) for part in path)
         message = error.get("msg", "Invalid value")
-        errors.append(f"{loc}: {message}" if loc else message)
+        errors.append(f"{loc}: {message}" if loc != "" else message)
     # A shared env key (ZAI_API_KEY) fails once per provider it sets.
     return list(dict.fromkeys(errors))
 
@@ -119,7 +125,7 @@ class ManagedConfigStore:
 
     def initialize(self, env: Mapping[str, str] | None = None) -> None:
         with self._storage_lock():
-            consolidate_managed_config(dict(os.environ if env is None else env))
+            _ = consolidate_managed_config(dict(os.environ if env is None else env))
 
     def _read_managed(self) -> dict[str, str]:
         if not self.path.is_file():
@@ -171,7 +177,7 @@ class ManagedConfigStore:
                 raise ConfigConflictError(
                     "Configuration changed while saving. Reopen the modal before saving again."
                 )
-            atomic_write_managed_config(values, path=self.path)
+            _ = atomic_write_managed_config(values, path=self.path)
 
     def repair_invalid_provider_proxies(
         self,
@@ -189,11 +195,43 @@ class ManagedConfigStore:
                 for key in invalid_provider_proxy_keys(managed)
                 if key not in process
             )
-            if removed:
+            if len(removed) > 0:
                 for key in removed:
-                    managed.pop(key)
-                atomic_write_managed_config(managed, path=self.path)
+                    del managed[key]
+                _ = atomic_write_managed_config(managed, path=self.path)
             return removed
+
+
+def _provider_values(
+    descriptor: ProviderDescriptor, env: Mapping[str, object]
+) -> dict[str, object]:
+    options = provider_option_defaults(descriptor)
+    for option in descriptor.options:
+        value = env.get(option.env)
+        if isinstance(value, str) and value.strip() != "":
+            options[option.name] = value.strip()
+    return {
+        "api_keys": env.get(descriptor.credential_env, ())
+        if descriptor.credential_env not in (None, "")
+        else (),
+        "base_url": env.get(descriptor.base_url_env)
+        if descriptor.base_url_env not in (None, "")
+        else None,
+        "proxy": env.get(descriptor.proxy_env)
+        if descriptor.proxy_env not in (None, "")
+        else None,
+        "options": options,
+    }
+
+
+def settings_from_env(values: Mapping[str, object]) -> Settings:
+    """Group one set of effective environment values before validation."""
+    fields = {key: values[key] for key in ENV_KEY_BY_SETTING.values() if key in values}
+    fields["providers"] = {
+        provider_id: _provider_values(descriptor, values)
+        for provider_id, descriptor in PROVIDER_CATALOG.items()
+    }
+    return Settings.model_validate(fields)
 
 
 def compose_settings_snapshot(
@@ -220,7 +258,7 @@ def compose_settings_snapshot(
         values[key] = process[key]
         sources[key] = ConfigSource.PROCESS
 
-    settings = Settings.model_validate(values)
+    settings = settings_from_env(values)
     return SettingsSnapshot(
         settings=settings,
         sources=MappingProxyType(sources),

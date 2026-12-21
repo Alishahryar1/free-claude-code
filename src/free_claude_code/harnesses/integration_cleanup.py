@@ -14,6 +14,7 @@ from free_claude_code.config.paths import (
 )
 from free_claude_code.config.server_urls import local_proxy_root_url
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.text import text_or
 from free_claude_code.harnesses import (
     antigravity,
     claude_desktop_integration,
@@ -63,7 +64,7 @@ class IntegrationPaths:
 def _path_exists(path: Path) -> bool:
     """Treat missing paths as absent, but let access failures stop uninstall."""
     try:
-        path.stat()
+        _ = path.stat()
     except FileNotFoundError:
         return False
     return True
@@ -89,7 +90,8 @@ def disconnect_integrations(paths: IntegrationPaths | None = None) -> None:
     A failed operation leaves the installed tool and its recovery data available.
     Earlier operations are idempotent, so uninstall can safely retry.
     """
-    paths = paths or IntegrationPaths.current()
+    if paths is None:
+        paths = IntegrationPaths.current()
     try:
         settings = _connection_settings(paths.env)
     except OSError, ValueError:
@@ -116,13 +118,13 @@ def disconnect_integrations(paths: IntegrationPaths | None = None) -> None:
         (
             "Codex",
             lambda: codex_integration.configure(
-                paths.codex, paths.codex_catalog, url or "", False
+                paths.codex, paths.codex_catalog, text_or(url, ""), False
             ),
         ),
         (
             "JetBrains ACP",
             lambda: jetbrains_acp_integration.configure(
-                paths.jetbrains, url or "", token or "", False
+                paths.jetbrains, text_or(url, ""), text_or(token, ""), False
             ),
         ),
         (
@@ -130,8 +132,8 @@ def disconnect_integrations(paths: IntegrationPaths | None = None) -> None:
             lambda: (
                 claude_desktop_integration.configure(
                     paths.desktop,
-                    url or "",
-                    token or "",
+                    text_or(url, ""),
+                    text_or(token, ""),
                     False,
                     disconnect_path=paths.desktop_disconnect,
                 )
@@ -150,7 +152,7 @@ def disconnect_integrations(paths: IntegrationPaths | None = None) -> None:
     )
     for name, operation in operations:
         try:
-            operation()
+            _ = operation()
         except OSError, ValueError:
             raise IntegrationCleanupError(
                 f"Could not disconnect {name}. Check its local settings and permissions, "

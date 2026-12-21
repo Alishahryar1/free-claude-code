@@ -1,15 +1,14 @@
 """Recovery reuses client-native delivered output through ordinary history policy."""
 
 from copy import deepcopy
-from typing import Any
 
 import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
+from free_claude_code.core.continuation_request import ContinuationRequest
 from free_claude_code.core.history_replay import HistoryMode, ReplayOrigin
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.continuation import ContinuationRequest
 from free_claude_code.providers.history_negotiation import (
     HistoryModeCache,
     HistoryNegotiation,
@@ -19,10 +18,12 @@ from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
 from tests.provider_calls import provider_call
+from tests.providers.history_support import history_harness, saved_reply
 from tests.providers.support import stream_provider_request
+from tests.wire_payload import object_array
 
 
-def native_seed(wire: WireProtocol):
+def native_seed(wire: WireProtocol) -> ContinuationSeed:
     items: list[JsonObject]
     if wire == "messages":
         items = [
@@ -63,8 +64,11 @@ def test_partial_thinking_is_governed_by_history_mode(
     source: JsonObject = ContinuationRequest(protocol).build(body, seed)
     origin = ReplayOrigin("provider", protocol, "https://test.invalid", "key", "model")
     cache = HistoryModeCache()
-    cache.update(
-        (origin.provider, origin.endpoint, origin.protocol, origin.model), 0, mode
+    assert (
+        cache.update(
+            (origin.provider, origin.endpoint, origin.protocol, origin.model), 0, mode
+        )
+        is not None
     )
     wire_body = HistoryNegotiation(cache, origin).prepare(
         source, origin, continuation=True
@@ -90,10 +94,13 @@ def test_current_keeps_current_history_and_prefix_but_not_old_thinking(
     source = ContinuationRequest(protocol).build(first, native_seed("messages"))
     origin = ReplayOrigin("provider", protocol, "https://test.invalid", "key", "model")
     cache = HistoryModeCache()
-    cache.update(
-        (origin.provider, origin.endpoint, origin.protocol, origin.model),
-        0,
-        HistoryMode.CURRENT,
+    assert (
+        cache.update(
+            (origin.provider, origin.endpoint, origin.protocol, origin.model),
+            0,
+            HistoryMode.CURRENT,
+        )
+        is not None
     )
     projected = HistoryNegotiation(cache, origin).prepare(
         source, origin, continuation=True
@@ -102,13 +109,13 @@ def test_current_keeps_current_history_and_prefix_but_not_old_thinking(
 
 
 def test_native_suffix_preserves_response_summary_meaning_and_input() -> None:
-    item: dict[str, Any] = {
+    item: JsonObject = {
         "type": "reasoning",
         "content": [{"type": "reasoning_text", "text": "Full"}],
         "summary": [{"type": "summary_text", "text": "Summary"}],
     }
     seed = ContinuationSeed(wire_api="responses", items=(item,))
-    item["summary"][0]["text"] = "Changed externally"
+    object_array(item["summary"])[0]["text"] = "Changed externally"
     source = ContinuationRequest("responses").build({"input": []}, seed)
     assert source["input"][0]["summary"][0]["text"] == "Summary"
     assert source["input"][0]["content"][0]["text"] == "Full"
@@ -146,7 +153,6 @@ async def test_fallback_prefix_follows_effective_sdk_history_override(
     from free_claude_code.providers.deepseek import DeepSeekProvider
     from tests.api.test_delivered_stream_recovery import text_events
     from tests.providers.support import immediate_admission, make_provider_config
-    from tests.providers.test_history_transports import _harness, _saved_reply
 
     field = "messages" if protocol == "chat" else "input"
     supplied = {
@@ -164,7 +170,7 @@ async def test_fallback_prefix_follows_effective_sdk_history_override(
     )
     before = request.model_dump()
     wire = "messages" if protocol == "chat" else "responses"
-    async with _harness(
+    async with history_harness(
         protocol,
         lambda _: (200, text_events(protocol, "Finished.")),
         chat_provider_factory=lambda: DeepSeekProvider(
@@ -195,7 +201,7 @@ async def test_fallback_prefix_follows_effective_sdk_history_override(
                 reasoning=ReasoningPolicy.on(),
                 continuation=native_seed(wire),
             )
-        await _saved_reply(stream, wire)
+        await saved_reply(stream, wire)
     assert len(bodies) == 1
     assert bodies[0]["model"] == "effective-model"
     assert "Effective question" in str(bodies[0][field])
