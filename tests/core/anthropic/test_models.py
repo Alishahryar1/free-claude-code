@@ -11,7 +11,6 @@ from free_claude_code.core.anthropic.models import (
     Message,
     MessagesRequest,
     TokenCountRequest,
-    Tool,
 )
 from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import object_payload
@@ -304,16 +303,23 @@ def test_openai_conversion_rejects_unknown_top_level_anthropic_extensions() -> N
         _ = build_base_request_body(request)
 
 
-# Pydantic's JSON mode stops at about 50 levels, so it gets a shallower schema.
-@pytest.mark.parametrize(("depth", "mode"), [(150, "python"), (40, "json")])
-def test_nested_tool_schema_survives_validation_and_dumping(
+# Each property adds two objects. 49 still fits the JSON serializer's depth limit.
+@pytest.mark.parametrize(("depth", "mode"), [(150, "python"), (49, "json")])
+def test_nested_request_objects_survive_validation_and_dumping(
     depth: int, mode: str
 ) -> None:
     schema: JsonObject = {"type": "object"}
     for _ in range(depth):
         schema = {"type": "object", "properties": {"child": schema}}
 
-    tool = Tool.model_validate({"name": "nested", "input_schema": schema})
+    body: JsonObject = {
+        "model": "m",
+        "messages": [{"role": "user", "content": "hello"}],
+        "tools": [{"name": "nested", "input_schema": schema}],
+        "metadata": schema,
+        "extra_body": schema,
+    }
+    request = MessagesRequest.model_validate(body)
 
-    assert tool.input_schema == schema
-    assert tool.model_dump(mode=mode)["input_schema"] == schema
+    assert request.listed_tools[0].input_schema == schema
+    assert request.model_dump(mode=mode, exclude_unset=True) == body

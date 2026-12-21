@@ -3,13 +3,19 @@
 from collections.abc import Sequence
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SkipValidation, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializeAsAny,
+    SkipValidation,
+    field_validator,
+)
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
 
-# These values arrive as decoded JSON. Skip the recursive check: it would walk every
-# tool schema on each request and reject deeply nested ones.
-_DecodedObject = dict[str, SkipValidation[JsonValue]]
+# Preserve the normal JSON depth limit for values already decoded from the request.
+_DecodedObject = dict[str, SerializeAsAny[SkipValidation[JsonValue]]]
 
 
 class _AnthropicBlockBase(BaseModel):
