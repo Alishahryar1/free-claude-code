@@ -184,6 +184,9 @@ class MessagingTurnIntake:
                 "Failed to remove rejected status message: {}",
                 type(exc).__name__,
             )
+        else:
+            if incoming.status_message_id == status_message_id:
+                incoming.status_message_id = None
         try:
             await self.session_store.forget_tracked_message_ids(
                 incoming.platform,

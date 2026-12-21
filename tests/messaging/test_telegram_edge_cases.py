@@ -10,8 +10,14 @@ from telegram.error import NetworkError, RetryAfter, TelegramError
 
 from free_claude_code.messaging.limiter import MessagingRateLimiter
 from free_claude_code.messaging.models import IncomingMessage
-from free_claude_code.messaging.platforms.image_flow import ImageFlow
-from tests.messaging.doubles import run_immediately
+from free_claude_code.messaging.platforms.image_flow import ImageFlow, ImageRequest
+from free_claude_code.messaging.workflow import MessagingWorkflow
+from tests.messaging.doubles import (
+    MockCliManager,
+    MockMessagingStore,
+    MockPlatform,
+    run_immediately,
+)
 from tests.messaging.telegram_support import (
     MockApplicationBuilder,
     connected_bot,
@@ -500,8 +506,6 @@ def test_image_suffix_from_metadata() -> None:
 
 @pytest.mark.asyncio
 async def test_image_flow_downloads_and_passes_to_handler() -> None:
-    from free_claude_code.messaging.platforms.image_flow import ImageRequest
-
     flow = ImageFlow(
         log_raw_messaging_content=False,
         log_api_error_tracebacks=False,
@@ -562,8 +566,6 @@ async def test_image_flow_downloads_and_passes_to_handler() -> None:
 
 @pytest.mark.asyncio
 async def test_image_flow_uses_caption_as_text() -> None:
-    from free_claude_code.messaging.platforms.image_flow import ImageRequest
-
     flow = ImageFlow(
         log_raw_messaging_content=False,
         log_api_error_tracebacks=False,
@@ -613,8 +615,6 @@ async def test_image_flow_uses_caption_as_text() -> None:
 
 @pytest.mark.asyncio
 async def test_image_flow_rejects_oversized_file() -> None:
-    from free_claude_code.messaging.platforms.image_flow import ImageRequest
-
     flow = ImageFlow(
         log_raw_messaging_content=False,
         log_api_error_tracebacks=False,
@@ -661,8 +661,6 @@ async def test_image_flow_rejects_oversized_file() -> None:
 
 @pytest.mark.asyncio
 async def test_image_flow_deletes_temp_file_when_handoff_fails() -> None:
-    from free_claude_code.messaging.platforms.image_flow import ImageRequest
-
     flow = ImageFlow(
         log_raw_messaging_content=False,
         log_api_error_tracebacks=False,
@@ -714,3 +712,44 @@ async def test_image_flow_deletes_temp_file_when_handoff_fails() -> None:
     assert temp_path is not None
     assert not temp_path.exists()
     reply_text.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_photo_stats_caption_removes_only_the_processing_status() -> None:
+    platform = MockPlatform()
+    platform.queue_send_message.side_effect = ["processing", "stats"]
+    cli_manager = MockCliManager()
+    workflow = MessagingWorkflow(
+        platform, cli_manager, MockMessagingStore(), platform_name="telegram"
+    )
+    flow = ImageFlow(log_raw_messaging_content=False, log_api_error_tracebacks=False)
+
+    async def download(path: Path) -> None:
+        _ = path.write_bytes(b"photo")
+
+    request = ImageRequest(
+        platform="telegram",
+        chat_id="chat",
+        user_id="user",
+        message_id="photo",
+        raw_event=None,
+        file_id="photo-file",
+        mime_type="image/jpeg",
+        temp_suffix=".jpg",
+        status_text="Processing image",
+        caption="/stats",
+        download_to=download,
+        reply_text=AsyncMock(),
+    )
+
+    assert await flow.handle(
+        request,
+        message_handler=workflow.handle_message,
+        queue_send_message=platform.queue_send_message,
+        queue_delete_messages=platform.queue_delete_messages,
+    )
+
+    assert platform.queue_send_message.await_count == 2
+    cli_manager.get_stats.assert_called_once()
+    cli_manager.get_or_create_session.assert_not_awaited()
+    platform.queue_delete_messages.assert_awaited_once_with("chat", ["processing"])

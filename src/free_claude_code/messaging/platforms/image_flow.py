@@ -147,12 +147,6 @@ class ImageFlow:
             await message_handler(incoming)
             return True
         except Exception as e:
-            if status_msg_id is not None and (
-                incoming is None or incoming.image_path is not None
-            ):
-                with contextlib.suppress(Exception):
-                    await queue_delete_messages(request.chat_id, [status_msg_id])
-
             if incoming is not None:
                 # The adapter reports workflow errors to the user.
                 raise
@@ -167,11 +161,18 @@ class ImageFlow:
                 await request.reply_text(IMAGE_DOWNLOAD_ERROR_MESSAGE)
             return True
         finally:
-            if tmp_path is not None and (
-                incoming is None or incoming.image_path is not None
-            ):
-                with contextlib.suppress(OSError):
-                    tmp_path.unlink(missing_ok=True)
+            # Admission transfers the image and its status to the queue.
+            # Commands and ignored captions leave both with ingress.
+            if incoming is None or incoming.image_path is not None:
+                if tmp_path is not None:
+                    with contextlib.suppress(OSError):
+                        tmp_path.unlink(missing_ok=True)
+                unused_status = (
+                    status_msg_id if incoming is None else incoming.status_message_id
+                )
+                if unused_status is not None:
+                    with contextlib.suppress(Exception):
+                        await queue_delete_messages(request.chat_id, [unused_status])
 
     def _log_image(self, request: ImageRequest) -> None:
         label = request.platform.upper()

@@ -745,12 +745,13 @@ async def test_queued_photo_survives_handler_cancellation_and_failed_save(
         download_to=download,
         reply_text=AsyncMock(),
     )
+    delete_status = AsyncMock()
     handler = asyncio.create_task(
         flow.handle(
             request,
             message_handler=workflow.handle_message,
             queue_send_message=AsyncMock(return_value="status-photo"),
-            queue_delete_messages=AsyncMock(),
+            queue_delete_messages=delete_status,
         )
     )
     try:
@@ -759,6 +760,7 @@ async def test_queued_photo_survives_handler_cancellation_and_failed_save(
         release_commit.set()
         with pytest.raises(asyncio.CancelledError):
             await handler
+        delete_status.assert_not_awaited()
         assert image_path is not None
         assert image_path.read_bytes() == b"photo"
 
