@@ -1,11 +1,15 @@
 """Pydantic models for the Anthropic Messages protocol."""
 
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation, field_validator
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
+
+# These values arrive as decoded JSON. Skip the recursive check: it would walk every
+# tool schema on each request and reject deeply nested ones.
+_DecodedObject = dict[str, SkipValidation[JsonValue]]
 
 
 class _AnthropicBlockBase(BaseModel):
@@ -105,7 +109,7 @@ class Tool(_AnthropicBlockBase):
     name: str
     type: str | None = None
     description: str | None = None
-    input_schema: dict[str, Any] | None = None
+    input_schema: _DecodedObject | None = None
 
 
 class ThinkingConfig(BaseModel):
@@ -131,14 +135,14 @@ class MessagesRequest(BaseModel):
     temperature: float | None = None
     top_p: float | None = None
     top_k: int | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: _DecodedObject | None = None
     tools: list[Tool] | None = None
     tool_choice: JsonObject | None = None
     thinking: ThinkingConfig | None = None
     context_management: dict[str, object] | None = None
     output_config: dict[str, object] | None = None
     mcp_servers: list[dict[str, object]] | None = None
-    extra_body: dict[str, Any] | None = None
+    extra_body: _DecodedObject | None = None
     # Only native Anthropic passthrough can carry Claude Code's server review.
     safeguards: list[JsonObject] | None = Field(default=None, exclude=True)
     betas: list[str] | None = Field(default=None, exclude=True)

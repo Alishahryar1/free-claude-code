@@ -390,8 +390,8 @@ class NativeChatStreamPresenter(_ChatPresentation):
     def observe_upstream_chunk(self, chunk: ChatCompletionChunk) -> None:
         pass
 
-    def start_events(self) -> Iterator[str]:
-        return iter(())
+    def start_events(self) -> Iterable[str]:
+        return ()
 
     def feed(self, chunk: ChatCompletionChunk) -> Iterator[StreamOutput]:
         payload = native_chunk_payload(chunk)
@@ -418,14 +418,14 @@ class NativeChatStreamPresenter(_ChatPresentation):
                 assert isinstance(item, dict)
                 yield StreamOutput((self._relay.feed(item),))
 
-    def finish_upstream(self) -> Iterator[str]:
+    def finish_upstream(self) -> Iterable[str]:
         if not self._relay.normal_stop_seen:
             raise TruncatedProviderStreamError(
                 "Native Chat stream ended before all choices completed"
             )
-        return iter(())
+        return ()
 
-    def prepare_completion(self, *, pad_empty: bool) -> Iterator[str]:
+    def prepare_completion(self, *, pad_empty: bool) -> Iterable[str]:
         provider_input = usage_int(self._usage_info, "prompt_tokens")
         completion = usage_int(self._usage_info, "completion_tokens")
         self._completion = ChatCompletionSummary(
@@ -434,7 +434,7 @@ class NativeChatStreamPresenter(_ChatPresentation):
             provider_input if provider_input is not None else self._output.input_tokens,
             provider_input,
         )
-        return iter(())
+        return ()
 
     def terminal_events(self, *, usage: ChatStreamUsage) -> Iterator[str]:
         yield from self._relay.finish()

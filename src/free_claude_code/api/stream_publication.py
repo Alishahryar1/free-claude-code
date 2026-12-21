@@ -1,7 +1,7 @@
 """Project response frames and track their publication as one packet."""
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from copy import deepcopy
 from itertools import chain
 from typing import Literal
@@ -199,9 +199,9 @@ class PacketPublication:
         )
         return map(self._format, self._continuation.boundary())
 
-    def handoff_frames(self) -> Iterator[str]:
+    def handoff_frames(self) -> Iterable[str]:
         if not self._continuation.handoff:
-            return iter(())
+            return ()
         frames = map(self._format, self._delivered.handoff_events())
         if self._wire_api == "chat":
             return chain(frames, ("data: [DONE]\n\n",))

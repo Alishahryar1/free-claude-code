@@ -3,7 +3,7 @@
 import time
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol, override
 
@@ -41,7 +41,7 @@ class ReasoningReplayLifecycle(Protocol):
 
     def before_reasoning(self, output: ChatStreamOutput) -> Iterator[str]: ...
 
-    def before_content(self, output: ChatStreamOutput) -> Iterator[str]: ...
+    def before_content(self, output: ChatStreamOutput) -> Iterable[str]: ...
 
     def finish(self, output: ChatStreamOutput) -> Iterator[str]: ...
 

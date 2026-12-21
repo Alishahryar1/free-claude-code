@@ -1,6 +1,6 @@
 """Provider-specific Chat adaptation, independent of HTTP resource ownership."""
 
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import replace
 
 from openai.types.chat import ChatCompletionChunk
@@ -121,9 +121,9 @@ class OpenAIChatBehavior:
         output: ChatStreamOutput,
         *,
         output_reasoning: bool,
-    ) -> Iterator[str]:
+    ) -> Iterable[str]:
         """Hook for provider-specific reasoning."""
-        return iter(())
+        return ()
 
     def retry_request_body(self, error: Exception, body: JsonObject) -> Proposal | None:
         """Return a corrected request for one retry, or None."""

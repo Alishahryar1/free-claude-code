@@ -1,6 +1,6 @@
 """Run the public response iterator and commit each projected packet."""
 
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable
 from copy import deepcopy
 
 from free_claude_code.core.async_iterators import try_close_async_iterator
@@ -130,10 +130,10 @@ class PublicResponseStream(AsyncIterator[str]):
                 yield StreamOutput((frame,)), True
             yield packet, False
 
-    def _synchronize(self) -> Iterator[str]:
+    def _synchronize(self) -> Iterable[str]:
         transition = self.state.transition
         if self._revision == self.state.attempt_revision and transition is None:
-            return iter(())
+            return ()
         self._revision = self.state.attempt_revision
         self.state.transition = None
         return self._publication.reset_attempt(
