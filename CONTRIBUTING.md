@@ -30,25 +30,20 @@ Use `uv run` for Python commands. Do not run the project with a global Python in
 
 ## Quality Checks
 
-Run the complete local CI sequence before opening a pull request:
+Install the pre-commit hook once per clone:
 
 ```bash
-./scripts/ci.sh
+uv run prek install
 ```
 
-```powershell
-.\scripts\ci.ps1
-```
+Each commit then checks for suppressions and legacy annotations, runs `ruff check --fix` and `ruff format`, and finishes with `pyrefly check`. If Ruff changes a file, stage it and commit again. To check every file without committing, run `uv run prek run --all-files`.
 
-Useful iteration flags are `--only`, `--skip`, and `--dry-run` on macOS/Linux, or `-Only`, `-Skip`, and `-DryRun` in PowerShell.
-
-Individual repair and test commands:
+Run the tests before opening a pull request:
 
 ```bash
-uv run ruff format
-uv run ruff check --fix
-uv run pyrefly check --error-stale-baseline
-uv run pytest -v --tb=short
+uv run pytest
+uv run playwright install chromium
+uv run pytest e2e
 ```
 
 Pyrefly uses the `all` preset. New warnings and errors fail CI. Existing findings are recorded in `pyrefly_baseline.json`. When you fix one, run `uv run pyrefly check --prune-baseline` and commit the smaller baseline with your fix. CI rejects stale entries and checks baseline changes against the base branch.
