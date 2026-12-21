@@ -747,43 +747,8 @@
       "name": "protected-access"
     },
     {
-      "column": 47,
-      "path": "tests/runtime/test_application_runtime.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 47,
-      "path": "tests/runtime/test_application_runtime.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 43,
-      "path": "tests/runtime/test_application_runtime.py",
-      "name": "protected-access"
-    },
-    {
       "column": 33,
       "path": "tests/runtime/test_application_runtime.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 24,
-      "path": "tests/runtime/test_catalog_independence.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 17,
-      "path": "tests/runtime/test_catalog_independence.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 21,
-      "path": "tests/runtime/test_catalog_independence.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 29,
-      "path": "tests/runtime/test_catalog_independence.py",
       "name": "protected-access"
     },
     {
@@ -902,37 +867,7 @@
       "name": "protected-access"
     },
     {
-      "column": 44,
-      "path": "tests/runtime/test_feature_lifecycle.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 45,
-      "path": "tests/runtime/test_feature_lifecycle.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 56,
-      "path": "tests/runtime/test_feature_lifecycle.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 37,
-      "path": "tests/runtime/test_feature_lifecycle.py",
-      "name": "protected-access"
-    },
-    {
       "column": 21,
-      "path": "tests/runtime/test_feature_lifecycle.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 24,
-      "path": "tests/runtime/test_feature_lifecycle.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 35,
       "path": "tests/runtime/test_feature_lifecycle.py",
       "name": "protected-access"
     },
@@ -944,11 +879,6 @@
     {
       "column": 18,
       "path": "tests/runtime/test_folder_picker.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 50,
-      "path": "tests/runtime/test_integration_startup.py",
       "name": "protected-access"
     },
     {
@@ -979,11 +909,6 @@
     {
       "column": 28,
       "path": "tests/runtime/test_provider_manager.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 39,
-      "path": "tests/runtime/test_retired_chat.py",
       "name": "protected-access"
     },
     {
@@ -1023,11 +948,6 @@
     },
     {
       "column": 24,
-      "path": "tests/runtime/test_sqlite_database.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 64,
       "path": "tests/runtime/test_sqlite_database.py",
       "name": "protected-access"
     },
