@@ -129,12 +129,17 @@ async def test_terminal_waiter_detaches_before_opening_next_attempt() -> None:
     follower = controller.start_execution(model="a")
     first = await open_generation_attempt(leader)
     second = await open_generation_attempt(follower)
-    for attempt in (first, second):
-        await attempt.fail(http_status_error(503))
-        await attempt.aclose()
-    released = weakref.ref(follower)
+    await first.fail(http_status_error(503))
+    await first.aclose()
+    error = http_status_error(503)
+    await second.fail(error)
+    await second.aclose()
+    # Only the follower's recovery state should retain this particular error.
+    released = weakref.ref(error)
+    del error, second
+    assert released() is not None
     follower.abandon()
-    del follower, second, attempt
+    del follower
     _ = gc.collect()
     assert released() is None
     leader.abandon()

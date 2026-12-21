@@ -21,7 +21,7 @@ from free_claude_code.application.connected_accounts import (
 )
 from free_claude_code.application.errors import ApplicationError
 from free_claude_code.application.model_catalog import read_model_catalog
-from free_claude_code.application.model_metadata import ProviderModelRefreshResult
+from free_claude_code.application.ports import ModelCatalogPort
 from free_claude_code.config.admin.custom_providers import CustomProviderMutation
 from free_claude_code.config.admin.manifest import FIELD_BY_KEY
 from free_claude_code.config.errors import ConfigConflictError
@@ -252,7 +252,7 @@ async def models(
     services: ApiServices = Depends(get_services),
 ) -> JsonObject:
     require_loopback_admin(request)
-    return _model_options(services)
+    return _model_options(services.requests)
 
 
 @router.get("/admin/api/integrations/claude-onboarding")
@@ -497,18 +497,13 @@ async def refresh_models(
 ) -> JsonObject:
     require_loopback_admin(request)
     result = await services.admin.refresh_models()
-    return _model_options(services, refresh_result=result)
+    return _model_options(result.catalog, result.failed_provider_ids)
 
 
 def _model_options(
-    services: ApiServices,
-    *,
-    refresh_result: ProviderModelRefreshResult | None = None,
+    source: ModelCatalogPort, failed_provider_ids: tuple[str, ...] = ()
 ) -> JsonObject:
-    catalog = read_model_catalog(services.requests)
-    failed_provider_ids = (
-        refresh_result.failed_provider_ids if refresh_result is not None else ()
-    )
+    catalog = read_model_catalog(source)
     return {
         "models": [model.provider_model_ref for model in catalog.models],
         "model_labels": {

@@ -13,7 +13,11 @@ from free_claude_code.application.model_metadata import (
     ProviderModelInfo,
     ProviderModelRefreshResult,
 )
-from free_claude_code.application.ports import ModelCatalogPort, ModelCatalogSnapshot
+from free_claude_code.application.ports import (
+    ModelCatalogPort,
+    ModelCatalogRefresh,
+    ModelCatalogSnapshot,
+)
 from free_claude_code.application.readiness import InitializationWait
 from free_claude_code.config.model_refs import split_provider_model_ref
 from free_claude_code.config.provider_catalog import (
@@ -270,7 +274,7 @@ class ProviderRuntimeManager:
 
     def _start_pass(
         self, *, refresh: bool = False
-    ) -> asyncio.Task[ProviderModelRefreshResult]:
+    ) -> asyncio.Task[tuple[ProviderModelRefreshResult, ...]]:
         generation = self._current.generation
         if not generation.catalog_started:
             generation.begin_catalog(self._connected_provider_ids())
@@ -286,11 +290,20 @@ class ProviderRuntimeManager:
         _ = self._readiness.start_encoder()
         _ = self._start_pass()
 
-    async def refresh_model_list_cache(self) -> ProviderModelRefreshResult:
-        async with self._replace_lock:
-            self._readiness.ensure_open()
-            task = self._start_pass(refresh=True)
-        return await asyncio.shield(task)
+    async def refresh_model_list_cache(self) -> ModelCatalogRefresh:
+        self._readiness.ensure_open()
+        record = None
+        try:
+            async with self._replace_lock:
+                record = self._retain_current()
+                task = self._start_pass(refresh=True)
+            results = await asyncio.shield(task)
+            if record is self._current:
+                self._synchronize_model_cache_scope()
+            return ModelCatalogRefresh(record.generation.snapshot(), results)
+        finally:
+            if record is not None:
+                await self._release(record)
 
     async def refresh_provider(self, provider_id: str) -> ProviderModelRefreshResult:
         record = self._retain_current()
@@ -386,7 +399,7 @@ class ProviderRuntimeManager:
 
     async def connected_provider_changed(
         self, provider_id: str, *, connected: bool
-    ) -> ProviderModelRefreshResult:
+    ) -> None:
         async with self._replace_lock, self._publication_lock:
             self._readiness.ensure_open()
             _ = self._start_pass()
@@ -394,7 +407,6 @@ class ProviderRuntimeManager:
                 provider_id, connected=connected
             )
             self._inventory_changed()
-        return ProviderModelRefreshResult()
 
     def _inventory_changed(self) -> None:
         self._catalog_revision += 1

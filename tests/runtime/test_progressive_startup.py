@@ -195,10 +195,11 @@ async def test_failed_discovery_construction_recovers_in_same_generation(
     generation = manager.current_generation_id
     try:
         result = await manager.refresh_provider("nvidia_nim")
-        assert result.failed_provider_ids == ("nvidia_nim",)
+        assert result.failure_message is not None
         if refresh:
             result = await manager.refresh_provider("nvidia_nim")
-            assert result.refreshed_provider_ids == ("nvidia_nim",)
+            assert result.failure_message is None
+            assert result.model_ids == ("one",)
         async with await manager.acquire() as lease:
             assert await lease.resolve_provider("nvidia_nim") is provider
             assert (lease.model_info("nvidia_nim", "one") is not None) is refresh
@@ -253,7 +254,7 @@ async def test_recovery_wait_uses_remaining_budget_without_orphaning_waiter(
     waiting = None
     try:
         result = await manager.refresh_provider("nvidia_nim")
-        assert result.failed_provider_ids == ("nvidia_nim",)
+        assert result.failure_message is not None
         existing_tasks = asyncio.all_tasks()
         waiting = asyncio.create_task(lease.resolve_provider("nvidia_nim"))
         await asyncio.wait_for(entered.wait(), 1)

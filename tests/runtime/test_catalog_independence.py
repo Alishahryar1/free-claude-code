@@ -31,6 +31,7 @@ from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.assertions import cancel_and_assert_cancelled
 from tests.runtime.catalog_support import finish_discovery, finish_publication
+from tests.runtime.test_provider_manager import RuntimeFactory
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import array_payload, object_payload, response_object
 
@@ -92,6 +93,89 @@ async def catalog_runtime() -> AsyncIterator[tuple[ApplicationRuntime, asyncio.E
     finally:
         release.set()
         await runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "keep_old_lease"),
+    [
+        ("/admin/api/models/refresh", False),
+        ("/admin/api/models/refresh", True),
+        ("/admin/api/providers/nvidia_nim/test", False),
+    ],
+)
+async def test_admin_refresh_returns_the_inventory_it_checked(
+    path: str, keep_old_lease: bool
+) -> None:
+    def settings(model: str) -> Settings:
+        return settings_from_env(
+            {"MODEL": f"nvidia_nim/{model}", "NVIDIA_NIM_API_KEY": "test"}
+        )
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    factory = RuntimeFactory()
+    manager = ProviderRuntimeManager(settings("original"), runtime_factory=factory)
+    runtime = ApplicationRuntime(
+        manager,
+        configuration=ConfigurationService(ManagedConfigStore()),
+        transcriber=None,
+    )
+    app = create_app(
+        ApiServices(
+            manager,
+            runtime,
+            runtime,
+            web_tools=StubWebToolsClient(),
+            integrations=runtime.integrations,
+        )
+    )
+
+    async def original() -> frozenset[ProviderModelInfo]:
+        entered.set()
+        await release.wait()
+        if keep_old_lease:
+            raise ConnectionError("old provider offline")
+        return frozenset({ProviderModelInfo("tested")})
+
+    async def commit() -> None:
+        factory.runtimes[1].provider.listing = frozenset(
+            {ProviderModelInfo("replacement")}
+        )
+
+    factory.runtimes[0].provider.listing = original
+    lease = await manager.acquire() if keep_old_lease else None
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+    ) as client:
+        request = asyncio.create_task(client.post(path))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(manager.replace(settings("new"), commit=commit), 2)
+            await manager.wait_for_model_catalog("nvidia_nim/new")
+            release.set()
+            response = await asyncio.wait_for(request, 2)
+            assert response.status_code == 200
+            data = response_object(response)
+            if path.endswith("/test"):
+                assert data == {
+                    "provider_id": "nvidia_nim",
+                    "ok": True,
+                    "models": ["tested"],
+                }
+            elif keep_old_lease:
+                assert data["models"] == ["nvidia_nim/original"]
+                assert data["failed_providers"] == ["nvidia_nim"]
+            else:
+                assert data["models"] == ["nvidia_nim/original", "nvidia_nim/tested"]
+                assert data["failed_providers"] == []
+            assert manager.cached_model_ids()["nvidia_nim"] == {"replacement"}
+        finally:
+            release.set()
+            await asyncio.gather(request, return_exceptions=True)
+            if lease is not None:
+                await lease.release()
+            await runtime.close()
+    factory.assert_closed()
 
 
 @pytest.mark.asyncio

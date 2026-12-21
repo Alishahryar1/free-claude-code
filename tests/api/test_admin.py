@@ -21,6 +21,7 @@ from free_claude_code.application.model_metadata import (
     ProviderModelInfo,
     ProviderModelRefreshResult,
 )
+from free_claude_code.application.ports import ModelCatalogRefresh, ModelCatalogSnapshot
 from free_claude_code.config.admin.values import MASKED_SECRET
 from free_claude_code.config.api_keys import normalize_api_keys
 from free_claude_code.config.env_files import (
@@ -996,16 +997,13 @@ def test_admin_model_refresh_returns_the_updated_canonical_catalog(
     app = create_test_app(settings)
     runtime = app_services(app).admin
 
-    async def refresh_models() -> ProviderModelRefreshResult:
-        provider_manager_for_app(app).cache_model_infos(
-            "deepseek",
-            {ProviderModelInfo("deepseek-reasoner")},
-        )
-        return ProviderModelRefreshResult(refreshed_provider_ids=("deepseek",))
-
-    monkeypatch.setattr(
-        runtime, "refresh_models", AsyncMock(side_effect=refresh_models)
+    result = ModelCatalogRefresh(
+        ModelCatalogSnapshot(
+            settings, (ProviderModelInfo("deepseek/deepseek-reasoner"),)
+        ),
+        (ProviderModelRefreshResult("deepseek", ("deepseek-reasoner",)),),
     )
+    monkeypatch.setattr(runtime, "refresh_models", AsyncMock(return_value=result))
 
     response = _local_client(app).post("/admin/api/models/refresh")
 
@@ -1032,9 +1030,14 @@ def test_admin_model_refresh_reports_partial_provider_failures(
         runtime,
         "refresh_models",
         AsyncMock(
-            return_value=ProviderModelRefreshResult(
-                refreshed_provider_ids=("deepseek",),
-                failed_provider_ids=("open_router",),
+            return_value=ModelCatalogRefresh(
+                ModelCatalogSnapshot(settings, ()),
+                (
+                    ProviderModelRefreshResult("deepseek"),
+                    ProviderModelRefreshResult(
+                        "open_router", failure_message="offline"
+                    ),
+                ),
             )
         ),
     )
@@ -2708,10 +2711,7 @@ def test_admin_provider_test_exposes_completed_attempt_failure() -> None:
     app = create_test_app()
     manager = provider_manager_for_app(app)
     message = "The model-list request returned HTTP 403."
-    result = ProviderModelRefreshResult(
-        failed_provider_ids=("nvidia_nim",),
-        failure_messages={"nvidia_nim": message},
-    )
+    result = ProviderModelRefreshResult("nvidia_nim", failure_message=message)
     with patch.object(manager, "refresh_provider", new=AsyncMock(return_value=result)):
         response = _local_client(app).post(
             "/admin/api/providers/nvidia_nim/test", json={}

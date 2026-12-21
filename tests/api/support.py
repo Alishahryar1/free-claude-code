@@ -12,7 +12,6 @@ from free_claude_code.api.dependencies import app_services
 from free_claude_code.api.ports import ApiServices
 from free_claude_code.application.code_sessions import CodeApplicationPort
 from free_claude_code.application.connected_accounts import ConnectedAccountPort
-from free_claude_code.application.model_metadata import ProviderModelRefreshResult
 from free_claude_code.config.loader import ManagedConfigStore
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
@@ -60,10 +59,10 @@ class _ApiGeneration(ProviderGeneration):
     @override
     async def _discover_provider(
         self, provider_id: str, *, refresh: bool
-    ) -> ProviderModelRefreshResult:
+    ) -> str | None:
         if refresh:
             return await super()._discover_provider(provider_id, refresh=True)
-        return ProviderModelRefreshResult()
+        return None
 
 
 class ApiTestRuntime(ProviderRuntimeManager):

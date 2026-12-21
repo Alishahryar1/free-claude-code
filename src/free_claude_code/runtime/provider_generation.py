@@ -85,7 +85,9 @@ class ProviderGeneration:
         self._initialized: set[str] = set()
         self._initial_ids: tuple[str, ...] | None = None
         self._initial_complete = False
-        self._refresh_task: asyncio.Task[ProviderModelRefreshResult] | None = None
+        self._refresh_task: (
+            asyncio.Task[tuple[ProviderModelRefreshResult, ...]] | None
+        ) = None
         for definition in self.settings.custom_providers:
             if len(definition.model_ids) > 0:
                 self.cache.cache_model_infos(
@@ -160,16 +162,21 @@ class ProviderGeneration:
     async def _initialize(
         self, provider_id: str, *, refresh: bool
     ) -> ProviderModelRefreshResult:
-        result = await self._discover_provider(provider_id, refresh=refresh)
+        failure = await self._discover_provider(provider_id, refresh=refresh)
         self._initialized.add(provider_id)
-        return result
+        if failure is not None:
+            return ProviderModelRefreshResult(provider_id, failure_message=failure)
+        return ProviderModelRefreshResult(
+            provider_id,
+            tuple(info.model_id for info in self.cache.provider_infos(provider_id)),
+        )
 
     async def _discover_provider(
         self, provider_id: str, *, refresh: bool
-    ) -> ProviderModelRefreshResult:
+    ) -> str | None:
         definition = self.settings.custom_provider(provider_id)
         if definition is not None and len(definition.model_ids) > 0:
-            return ProviderModelRefreshResult(refreshed_provider_ids=(provider_id,))
+            return None
         try:
             provider = await self.runtime.resolve_provider(provider_id)
             from free_claude_code.providers.admission import (
@@ -199,19 +206,14 @@ class ProviderGeneration:
                 provider_id,
                 message,
             )
-            result = ProviderModelRefreshResult(
-                failed_provider_ids=(provider_id,),
-                failure_messages={provider_id: message},
-            )
-        else:
-            self.cache_model_infos(provider_id, infos)
-            logger.info(
-                "Provider model discovery cached: provider={} models={}",
-                provider_id,
-                len(infos),
-            )
-            result = ProviderModelRefreshResult(refreshed_provider_ids=(provider_id,))
-        return result
+            return message
+        self.cache_model_infos(provider_id, infos)
+        logger.info(
+            "Provider model discovery cached: provider={} models={}",
+            provider_id,
+            len(infos),
+        )
+        return None
 
     def discovery_ids(self, connected: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(
@@ -232,7 +234,7 @@ class ProviderGeneration:
 
     def start_pass(
         self, *, refresh: bool = False
-    ) -> asyncio.Task[ProviderModelRefreshResult]:
+    ) -> asyncio.Task[tuple[ProviderModelRefreshResult, ...]]:
         assert self._initial_ids is not None
         if self._refresh_task is not None and not self._refresh_task.done():
             return self._refresh_task
@@ -241,7 +243,7 @@ class ProviderGeneration:
         self._refresh_task = asyncio.create_task(self._finish_pass())
         return self._refresh_task
 
-    async def _finish_pass(self) -> ProviderModelRefreshResult:
+    async def _finish_pass(self) -> tuple[ProviderModelRefreshResult, ...]:
         assert self._initial_ids is not None
         while True:
             tasks = tuple(
@@ -256,30 +258,13 @@ class ProviderGeneration:
             if isinstance(result, asyncio.CancelledError):
                 raise result
         self._initial_complete = True
-        failures = {
-            provider: message
+        return tuple(
+            result
             for result in results
             if isinstance(result, ProviderModelRefreshResult)
-            for provider, message in result.failure_messages.items()
-        }
-        failed_ids = tuple(
-            provider
-            for result in results
-            if isinstance(result, ProviderModelRefreshResult)
-            for provider in result.failed_provider_ids
-            if not is_optional_local_failure(
-                self.settings, provider, failures.get(provider)
+            and not is_optional_local_failure(
+                self.settings, result.provider_id, result.failure_message
             )
-        )
-        return ProviderModelRefreshResult(
-            refreshed_provider_ids=tuple(
-                provider
-                for result in results
-                if isinstance(result, ProviderModelRefreshResult)
-                for provider in result.refreshed_provider_ids
-            ),
-            failed_provider_ids=failed_ids,
-            failure_messages={provider: failures[provider] for provider in failed_ids},
         )
 
     async def connected_provider_changed(
@@ -312,8 +297,8 @@ class ProviderGeneration:
                 state = "failed"
             else:
                 result = task.result()
-                message = result.failure_messages.get(provider_id)
-                state = "failed" if len(result.failed_provider_ids) > 0 else "ready"
+                message = result.failure_message
+                state = "failed" if message is not None else "ready"
                 if is_optional_local_failure(self.settings, provider_id, message):
                     state = "unavailable"
                 elif message not in (None, ""):
@@ -333,7 +318,7 @@ class ProviderGeneration:
 
     async def stop_discovery(self) -> None:
         self.cancel_discovery()
-        tasks = list(self._tasks.values())
+        tasks: list[asyncio.Task[object]] = list(self._tasks.values())
         if self._refresh_task is not None:
             tasks.append(self._refresh_task)
         await asyncio.gather(*tasks, return_exceptions=True)

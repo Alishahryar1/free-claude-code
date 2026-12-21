@@ -25,11 +25,11 @@ from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime import provider_generation
 from free_claude_code.runtime.provider_manager import (
     ModelCatalogPublisher,
-    ProviderRuntimeManager,
 )
 from tests.assertions import cancel_and_assert_cancelled, require_present
 from tests.runtime.catalog_support import (
     CatalogProvider,
+    DiscoveryTestRuntime,
     finish_discovery,
     finish_publication,
 )
@@ -43,7 +43,7 @@ def manager_for(
     *,
     settings: Settings | None = None,
     model_catalog_publisher: ModelCatalogPublisher | None = None,
-) -> ProviderRuntimeManager:
+) -> DiscoveryTestRuntime:
     if settings is None:
         settings = Settings()
     all_providers = {
@@ -51,7 +51,7 @@ def manager_for(
         **{name: CatalogProvider(ConnectionError()) for name in LOCAL_IDS},
         **providers,
     }
-    return ProviderRuntimeManager(
+    return DiscoveryTestRuntime(
         settings,
         runtime_factory=lambda snapshot, registry, history_cache=None: ProviderRuntime(
             snapshot,
@@ -77,10 +77,8 @@ async def test_startup_discovers_unselected_locals_once_and_publishes_them() -> 
 
     manager = manager_for(providers, model_catalog_publisher=Publisher())
     try:
-        manager.start_model_list_refresh()
-        await finish_discovery(manager)
-        manager.start_model_list_refresh()
-        await finish_discovery(manager)
+        await manager.run_startup_discovery()
+        await manager.run_startup_discovery()
         await finish_publication(manager)
         assert set(LOCAL_IDS) <= manager.cached_model_ids().keys()
         assert all(value.list_calls == 1 for value in providers.values())
@@ -117,9 +115,7 @@ async def test_cancelled_local_waiter_preserves_probe_and_refresh_recovers_inven
         assert local.list_calls == 1
         assert manager.cached_model_ids()["ollama"] == {"installed"}
         local.listing = ConnectionError()
-        assert (await manager.refresh_provider("ollama")).failed_provider_ids == (
-            "ollama",
-        )
+        assert (await manager.refresh_provider("ollama")).failure_message is not None
         assert manager.cached_model_ids()["ollama"] == {"installed"}
         local.listing = frozenset({ProviderModelInfo("newly-installed")})
         await manager.refresh_model_list_cache()
@@ -231,8 +227,9 @@ async def test_optional_absence_is_quiet_but_shared_manual_test_keeps_failure(
         release.set()
         assert (await automatic).failed_provider_ids == ()
         result = await manual
-        assert result.failed_provider_ids == ("ollama",)
-        assert "private-url" not in str(result.failure_messages)
+        assert result.provider_id == "ollama"
+        assert result.failure_message is not None
+        assert "private-url" not in result.failure_message
         assert providers["ollama"].list_calls == 1
         assert (
             object_payload(manager.catalog_status()["providers"])["ollama"]

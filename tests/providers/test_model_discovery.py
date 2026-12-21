@@ -28,7 +28,6 @@ from free_claude_code.providers.open_router import OpenRouterProvider
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.providers.runtime.model_cache import ProviderModelCache
-from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.mock_calls import positional_arguments
 from tests.providers.support import (
     immediate_admission,
@@ -37,7 +36,7 @@ from tests.providers.support import (
     profiled_provider,
     provider_client,
 )
-from tests.runtime.catalog_support import finish_discovery
+from tests.runtime.catalog_support import DiscoveryTestRuntime
 
 
 def _settings(
@@ -65,7 +64,7 @@ def _settings(
 def _manager(
     settings: Settings,
     providers: dict[str, BaseProvider] | None = None,
-) -> ProviderRuntimeManager:
+) -> DiscoveryTestRuntime:
     providers = {
         **{
             provider_id: FakeProvider(error=ConnectionError("Local fixture is offline"))
@@ -73,7 +72,7 @@ def _manager(
         },
         **(providers if providers is not None else {}),
     }
-    return ProviderRuntimeManager(
+    return DiscoveryTestRuntime(
         settings,
         runtime_factory=lambda snapshot, admission_registry, history_cache=None: (
             ProviderRuntime(
@@ -509,8 +508,7 @@ async def test_startup_discovery_queries_each_successful_provider_once() -> None
     )
 
     await runtime.refresh_model_list_cache()
-    runtime.start_model_list_refresh()
-    await finish_discovery(runtime)
+    await runtime.run_startup_discovery()
 
     assert nim.model_list_calls == 1
     assert router.model_list_calls == 1

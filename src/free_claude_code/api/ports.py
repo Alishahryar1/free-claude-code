@@ -9,8 +9,11 @@ from free_claude_code.application.connected_accounts import (
     ConnectedAccountLoginMode,
     ConnectedAccountStatus,
 )
-from free_claude_code.application.model_metadata import ProviderModelRefreshResult
-from free_claude_code.application.ports import RequestRuntimePort, TaskController
+from free_claude_code.application.ports import (
+    ModelCatalogRefresh,
+    RequestRuntimePort,
+    TaskController,
+)
 from free_claude_code.application.web_tools.ports import WebToolsPort
 from free_claude_code.config.admin.custom_providers import CustomProviderMutation
 from free_claude_code.config.admin.state import ConfigInputValue, ValueState
@@ -94,7 +97,7 @@ class AdminRuntimePort(Protocol):
 
     async def test_provider(self, provider_id: str) -> JsonObject: ...
 
-    async def refresh_models(self) -> ProviderModelRefreshResult: ...
+    async def refresh_models(self) -> ModelCatalogRefresh: ...
 
     async def connected_account_status(
         self, provider_id: str

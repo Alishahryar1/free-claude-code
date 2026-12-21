@@ -1,6 +1,6 @@
 """Application-owned model metadata."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningCapability
@@ -20,8 +20,8 @@ class ProviderModelInfo:
 
 @dataclass(frozen=True, slots=True)
 class ProviderModelRefreshResult:
-    """Per-provider outcome of one model-catalog refresh."""
+    """The models or failure from a single provider check."""
 
-    refreshed_provider_ids: tuple[str, ...] = ()
-    failed_provider_ids: tuple[str, ...] = ()
-    failure_messages: dict[str, str] = field(default_factory=dict)
+    provider_id: str
+    model_ids: tuple[str, ...] = ()
+    failure_message: str | None = None

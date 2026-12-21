@@ -18,8 +18,7 @@ from free_claude_code.application.connected_accounts import (
 from free_claude_code.application.errors import (
     ApplicationUnavailableError,
 )
-from free_claude_code.application.model_metadata import ProviderModelRefreshResult
-from free_claude_code.application.ports import StopResult
+from free_claude_code.application.ports import ModelCatalogRefresh, StopResult
 from free_claude_code.config.admin.custom_providers import CustomProviderMutation
 from free_claude_code.config.admin.persistence import (
     PreparedAdminUpdate,
@@ -52,11 +51,6 @@ from .retired_chat import remove_retired_chat_history
 from .sqlite_database import SQLiteDatabase
 
 RestartCallback = Callable[[], None]
-
-
-_PROVIDER_CHECK_FAILURE_MESSAGE = (
-    "Could not refresh this provider's models. Verify its configuration and access."
-)
 
 
 def startup_failure_message(settings: Settings, exc: Exception) -> str:
@@ -415,23 +409,19 @@ class ApplicationRuntime:
 
     async def test_provider(self, provider_id: str) -> JsonObject:
         result = await self.provider_manager.refresh_provider(provider_id)
-        if len(result.failed_provider_ids) > 0:
+        if result.failure_message is not None:
             return {
                 "provider_id": provider_id,
                 "ok": False,
-                "message": result.failure_messages.get(
-                    provider_id, _PROVIDER_CHECK_FAILURE_MESSAGE
-                ),
+                "message": result.failure_message,
             }
         return {
             "provider_id": provider_id,
             "ok": True,
-            "models": sorted(
-                self.provider_manager.cached_model_ids().get(provider_id, ())
-            ),
+            "models": sorted(result.model_ids),
         }
 
-    async def refresh_models(self) -> ProviderModelRefreshResult:
+    async def refresh_models(self) -> ModelCatalogRefresh:
         return await self.provider_manager.refresh_model_list_cache()
 
     async def connected_account_status(

@@ -3,11 +3,14 @@
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Never
+from typing import Never, override
 
 import pytest
 
-from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.model_metadata import (
+    ProviderModelInfo,
+    ProviderModelRefreshResult,
+)
 from free_claude_code.application.ports import ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.async_rwlock import AsyncReadWriteLock
@@ -54,7 +57,26 @@ class CatalogProvider(BaseProvider):
         pytest.fail("Catalog discovery must not issue a Responses request")
 
 
+class DiscoveryTestRuntime(ProviderRuntimeManager):
+    """Observe the actual pass even when the initial catalog is already ready."""
+
+    _pass_task: asyncio.Task[tuple[ProviderModelRefreshResult, ...]] | None = None
+
+    @override
+    def _start_pass(
+        self, *, refresh: bool = False
+    ) -> asyncio.Task[tuple[ProviderModelRefreshResult, ...]]:
+        self._pass_task = super()._start_pass(refresh=refresh)
+        return self._pass_task
+
+    async def run_startup_discovery(self) -> None:
+        self.start_model_list_refresh()
+        assert self._pass_task is not None
+        await self._pass_task
+
+
 async def finish_discovery(manager: ProviderRuntimeManager) -> None:
+    """Wait for initial readiness, which stays true during later refreshes."""
     async with asyncio.timeout(5):
         while manager.catalog_status()["catalog"] != "ready":
             await asyncio.sleep(0)

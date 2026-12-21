@@ -29,6 +29,7 @@ from tests.mock_calls import keyword_arguments, positional_arguments
 from tests.providers.admission_support import capture_bindings
 from tests.runtime.catalog_support import (
     CatalogProvider,
+    DiscoveryTestRuntime,
     finish_discovery,
     finish_publication,
 )
@@ -158,7 +159,7 @@ async def test_discovery_error_follows_attempt_and_generation_without_losing_cac
         }
         assert manager.catalog_status()["provider_errors"] == {}
         release.set()
-        assert (await refresh).failure_messages == {}
+        assert (await refresh).failure_message is None
         assert manager.catalog_status()["providers"] == {
             "nvidia_nim": "ready",
             **local_states,
@@ -281,7 +282,7 @@ async def test_connected_provider_refresh_and_eviction_are_targeted() -> None:
 async def test_catalog_publication_tracks_warm_refresh_and_direct_cache() -> None:
     factory = RuntimeFactory()
     publisher = RecordingModelCatalogPublisher()
-    manager = ProviderRuntimeManager(
+    manager = DiscoveryTestRuntime(
         _settings("nvidia_nim/one"),
         runtime_factory=factory,
         model_catalog_publisher=publisher,
@@ -290,8 +291,7 @@ async def test_catalog_publication_tracks_warm_refresh_and_direct_cache() -> Non
 
     await manager.refresh_model_list_cache()
     await finish_publication(manager)
-    manager.start_model_list_refresh()
-    await finish_discovery(manager)
+    await manager.run_startup_discovery()
     manager.cache_model_infos(
         "nvidia_nim",
         {ProviderModelInfo("tested-model")},
@@ -498,7 +498,7 @@ async def test_targeted_refresh_keeps_its_generation_until_discovery_finishes() 
         await manager.replace(_settings("nvidia_nim/two"), commit=AsyncMock())
         assert original.cleanup_calls == 0
         release.set()
-        assert (await refresh).refreshed_provider_ids == ("nvidia_nim",)
+        assert (await refresh).model_ids == ("retired",)
         assert original.cleanup_calls == 1
         assert manager.cached_model_info("nvidia_nim", "retired") is None
     finally:
@@ -844,6 +844,39 @@ async def test_concurrent_replacements_are_serialized_in_call_order() -> None:
     assert manager.current_settings().model == "nvidia_nim/three"
     assert [runtime.cleanup_calls for runtime in factory.runtimes[:2]] == [1, 1]
     await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_rejects_queued_and_new_refreshes_during_replacement() -> None:
+    factory = RuntimeFactory()
+    manager = ProviderRuntimeManager(
+        _settings("nvidia_nim/one"), runtime_factory=factory
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def commit() -> None:
+        entered.set()
+        await release.wait()
+
+    replacing = asyncio.create_task(
+        manager.replace(_settings("nvidia_nim/two"), commit=commit)
+    )
+    await entered.wait()
+    queued = asyncio.create_task(manager.refresh_model_list_cache())
+    await asyncio.sleep(0)
+    assert not queued.done()
+    manager.begin_shutdown()
+    try:
+        with pytest.raises(ApplicationUnavailableError, match="shutting down"):
+            await asyncio.wait_for(manager.refresh_model_list_cache(), 1)
+        release.set()
+        await replacing
+        with pytest.raises(ApplicationUnavailableError, match="shutting down"):
+            await queued
+    finally:
+        release.set()
+        await asyncio.gather(replacing, queued, return_exceptions=True)
+        await manager.close()
 
 
 @pytest.mark.asyncio

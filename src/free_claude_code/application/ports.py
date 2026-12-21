@@ -15,7 +15,7 @@ from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
 
-from .model_metadata import ProviderModelInfo
+from .model_metadata import ProviderModelInfo, ProviderModelRefreshResult
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -124,6 +124,32 @@ class ModelCatalogSnapshot:
             ),
             None,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCatalogRefresh:
+    """Discovery outcomes and the catalog from the same settings generation."""
+
+    catalog: ModelCatalogSnapshot
+    results: tuple[ProviderModelRefreshResult, ...]
+
+    @property
+    def refreshed_provider_ids(self) -> tuple[str, ...]:
+        return tuple(r.provider_id for r in self.results if r.failure_message is None)
+
+    @property
+    def failed_provider_ids(self) -> tuple[str, ...]:
+        return tuple(
+            r.provider_id for r in self.results if r.failure_message is not None
+        )
+
+    @property
+    def failure_messages(self) -> dict[str, str]:
+        return {
+            r.provider_id: r.failure_message
+            for r in self.results
+            if r.failure_message is not None
+        }
 
 
 class RequestRuntimePort(ModelCatalogPort, Protocol):
