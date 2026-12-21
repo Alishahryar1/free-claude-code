@@ -14,8 +14,9 @@ from pydantic import (
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
 
-# Preserve the normal JSON depth limit for values already decoded from the request.
-_DecodedObject = dict[str, SerializeAsAny[SkipValidation[JsonValue]]]
+# Serialize decoded JSON at its native depth. Keep SkipValidation outermost so
+# Pydantic retains the JsonValue definition in the standalone Tool schema.
+_DecodedObject = dict[str, SkipValidation[SerializeAsAny[JsonValue]]]
 
 
 class _AnthropicBlockBase(BaseModel):

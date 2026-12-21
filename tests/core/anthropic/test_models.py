@@ -1,5 +1,6 @@
 import pytest
 from pydantic import BaseModel, ValidationError
+from pydantic.json_schema import JsonSchemaMode
 
 from free_claude_code.core.anthropic.conversion import (
     OpenAIConversionError,
@@ -11,6 +12,7 @@ from free_claude_code.core.anthropic.models import (
     Message,
     MessagesRequest,
     TokenCountRequest,
+    Tool,
 )
 from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import object_payload
@@ -230,6 +232,12 @@ def test_document_and_web_fetch_blocks_preserve_protocol_extensions() -> None:
     assert content[0].model_dump()["cache_control"] == {"type": "ephemeral"}
     assert isinstance(content[1], ContentBlockWebFetchToolResult)
     assert content[1].model_dump()["provider_extension"] is True
+
+
+@pytest.mark.parametrize("mode", ["validation", "serialization"])
+def test_tool_schema_can_be_generated_on_its_own(mode: JsonSchemaMode) -> None:
+    schema: JsonObject = Tool.model_json_schema(mode=mode)
+    assert "input_schema" in object_payload(schema["properties"])
 
 
 def test_content_block_descriptions_remain_in_the_public_schema() -> None:
