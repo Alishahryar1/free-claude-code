@@ -447,7 +447,8 @@ class _ResponsesAttempt(TransportAttempt):
         endpoint = self._endpoint
         if endpoint is not None:
             self._client = self._request_client.for_endpoint(
-                self._client, await endpoint.resolve()
+                self._client,
+                await self.context.source.execution.resolve_credential(endpoint),
             )
         self.body = resolve_history_overrides(self.body)
         origin = replay_origin(

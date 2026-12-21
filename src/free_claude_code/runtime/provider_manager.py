@@ -571,6 +571,10 @@ class ProviderRuntimeManager:
             "provider_errors": errors,
         }
 
+    def reset_admission_recovery(self, provider_id: str) -> None:
+        """Discard admission recovery after a successful interactive credential replacement."""
+        self._admission_registry.reset_recovery(provider_id)
+
     async def connected_provider_changed(
         self, provider_id: str, *, connected: bool
     ) -> ProviderModelRefreshResult:

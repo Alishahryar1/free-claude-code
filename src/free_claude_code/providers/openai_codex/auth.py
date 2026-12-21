@@ -6,7 +6,7 @@ import json
 import os
 import time
 import uuid
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -165,6 +165,7 @@ class OpenAIAuthManager:
         credential_path: Path | None = None,
         lock_path: Path | None = None,
         client: httpx.AsyncClient | None = None,
+        on_successful_login: Callable[[], None] | None = None,
     ) -> None:
         self._credential_path = (
             credential_path if credential_path is not None else openai_auth_path()
@@ -182,6 +183,7 @@ class OpenAIAuthManager:
             )
         )
         self._owns_client = client is None
+        self._on_successful_login = on_successful_login
         self._credentials: _Credentials | None = None
         self._revision = 0
         self._operation_lock = asyncio.Lock()
@@ -204,6 +206,12 @@ class OpenAIAuthManager:
             )
         if self._credentials is not None:
             self._revision = 1
+
+    def set_successful_login_callback(
+        self, callback: Callable[[], None] | None
+    ) -> None:
+        """Register a hook run after a successful interactive login."""
+        self._on_successful_login = callback
 
     def is_connected(self) -> bool:
         """Return whether renewable credentials are present."""
@@ -435,6 +443,10 @@ class OpenAIAuthManager:
                 self._credentials = credentials
                 self._revision += 1
                 self._last_error = None
+                # Only a successful interactive login reaches this branch; token
+                # refreshes and failed logins must not reset provider recovery.
+                if self._on_successful_login is not None:
+                    self._on_successful_login()
         finally:
             async with self._state_lock:
                 if self._login_task is asyncio.current_task():

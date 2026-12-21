@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from typing import Never
 from unittest.mock import AsyncMock
@@ -528,3 +529,92 @@ async def test_close_waits_for_pending_login_resource_cleanup(
     with pytest.raises(OpenAIReconnectRequired, match="shutting down"):
         await manager.access()
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_successful_login_callback_runs_only_on_success(tmp_path: Path) -> None:
+    id_token = _jwt(
+        {
+            "email": "person@example.com",
+            "https://api.openai.com/auth": {
+                "chatgpt_account_id": "account_1",
+            },
+        }
+    )
+
+    def handler(succeed: bool) -> Callable[[httpx.Request], httpx.Response]:
+        def respond(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/deviceauth/usercode"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "device_auth_id": "device_private",
+                        "user_code": "ABCD-EFGH",
+                        "interval": "0",
+                    },
+                    request=request,
+                )
+            if request.url.path.endswith("/deviceauth/token"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "authorization_code": "authorization_private",
+                        "code_challenge": "challenge",
+                        "code_verifier": "verifier_private",
+                    },
+                    request=request,
+                )
+            if request.url.path.endswith("/oauth/token"):
+                if not succeed:
+                    return httpx.Response(
+                        500, json={"error": "server_error"}, request=request
+                    )
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "opaque_access_token",
+                        "refresh_token": "refresh_private",
+                        "id_token": id_token,
+                    },
+                    request=request,
+                )
+            raise AssertionError(request.url)
+
+        return respond
+
+    async def wait_for_state(manager: OpenAIAuthManager, state: str) -> None:
+        for _ in range(300):
+            if manager.status().state == state:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"login did not reach {state}: {manager.status().state}")
+
+    calls: list[str] = []
+    ok_client = httpx.AsyncClient(transport=httpx.MockTransport(handler(True)))
+    ok_manager = OpenAIAuthManager(
+        credential_path=tmp_path / "ok.json",
+        lock_path=tmp_path / "ok.lock",
+        client=ok_client,
+        on_successful_login=lambda: calls.append("login"),
+    )
+    bad_client = httpx.AsyncClient(transport=httpx.MockTransport(handler(False)))
+    bad_manager = OpenAIAuthManager(
+        credential_path=tmp_path / "bad.json",
+        lock_path=tmp_path / "bad.lock",
+        client=bad_client,
+        on_successful_login=lambda: calls.append("login"),
+    )
+    try:
+        started = await ok_manager.start_login(ConnectedAccountLoginMode.DEVICE)
+        assert started.state == "connecting"
+        await wait_for_state(ok_manager, "connected")
+        assert calls == ["login"]
+        failed = await bad_manager.start_login(ConnectedAccountLoginMode.DEVICE)
+        assert failed.state == "connecting"
+        await wait_for_state(bad_manager, "error")
+        assert calls == ["login"]
+    finally:
+        await ok_manager.close()
+        await ok_client.aclose()
+        await bad_manager.close()
+        await bad_client.aclose()

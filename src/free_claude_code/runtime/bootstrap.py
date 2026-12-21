@@ -77,6 +77,9 @@ def build_asgi_app(
         ),
         model_catalog_publisher=CodexModelCatalogPublisher(),
     )
+    openai_auth.set_successful_login_callback(
+        lambda: provider_manager.reset_admission_recovery("openai")
+    )
     database = SQLiteDatabase(
         fcc_database_path(), code_lock_path(), legacy_path=legacy_code_database_path()
     )
