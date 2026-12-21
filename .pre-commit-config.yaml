@@ -25,7 +25,7 @@ repos:
         types_or: [python, pyi]
         require_serial: true
       # Deleting a file can break others, but Git passes no filename for it.
-      - id: pyrefly
+      - id: pyrefly-check
         name: pyrefly check
         entry: uv run --locked pyrefly check --error-stale-baseline
         language: system
