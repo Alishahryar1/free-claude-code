@@ -257,7 +257,7 @@ class ProviderExecution:
             return attempt
         except BaseException:
             if claim is not None:
-                self._close_attempt(claim)
+                self.close_attempt(claim)
             self._gate.capacity.release()
             await self._gate.abandon_probe(self, permit)
             raise
@@ -338,13 +338,15 @@ class ProviderExecution:
         if self.has_active_attempt:
             raise RuntimeError("provider execution already has an active attempt")
 
-    def _close_attempt(self, claim: _AttemptClaim) -> None:
+    def close_attempt(self, claim: _AttemptClaim) -> None:
+        """Release the active attempt if this claim still owns it."""
         if self._active_claim == claim:
             self._active_claim = None
             if self._state is not ProviderExecutionState.ACTIVE:
                 self._gate.detach(self)
 
-    def _record_failure(self, error: Exception) -> None:
+    def record_failure(self, error: Exception) -> None:
+        """Remember the latest attempt failure while the operation is active."""
         if self._state is ProviderExecutionState.ACTIVE:
             self._failure = error
 
@@ -419,7 +421,7 @@ class ProviderAttempt:
         """Resolve one deterministic request correction without provider backoff."""
         if self._resolved or self._closed:
             return ProviderCorrectionAction.FINAL
-        self._execution._record_failure(error)
+        self._execution.record_failure(error)
         status = reported_http_status(error)
         if self._execution.can_attempt:
             self._gate.correct_probe(self._execution, self._permit)
@@ -449,7 +451,7 @@ class ProviderAttempt:
         verdict = classify(effective_error)
         status = verdict.transient_status
         retryable = verdict.retryable
-        self._execution._record_failure(error)
+        self._execution.record_failure(error)
         if not retryable:
             self._gate.finish_probe(self._execution, self._permit, outcome="rejected")
             self._execution.fail(error)
@@ -509,7 +511,7 @@ class ProviderAttempt:
                 finally:
                     self._resolve("abandoned")
         finally:
-            self._execution._close_attempt(self._claim)
+            self._execution.close_attempt(self._claim)
             self._gate.capacity.release()
 
     def _resolve(

@@ -156,7 +156,7 @@ def file_lock(path: Path, *, wait: float) -> Generator[None]:
     record = f"{os.getpid()}\n".encode()
     identity = os.fstat(descriptor)
     try:
-        os.write(descriptor, record)
+        _ = os.write(descriptor, record)
         os.fsync(descriptor)
         yield
     finally:

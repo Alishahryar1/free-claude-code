@@ -11,6 +11,7 @@ from free_claude_code.core.anthropic.models import (
     Message,
     MessagesRequest,
     TokenCountRequest,
+    Tool,
 )
 from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import object_payload
@@ -301,3 +302,13 @@ def test_openai_conversion_rejects_unknown_top_level_anthropic_extensions() -> N
 
     with pytest.raises(OpenAIConversionError, match="client_extension"):
         _ = build_base_request_body(request)
+
+
+def test_deeply_nested_tool_schema_is_accepted_unchanged() -> None:
+    schema: JsonObject = {"type": "object"}
+    for _ in range(150):
+        schema = {"type": "object", "properties": {"child": schema}}
+
+    tool = Tool.model_validate({"name": "nested", "input_schema": schema})
+
+    assert tool.input_schema == schema

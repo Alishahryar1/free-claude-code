@@ -47,136 +47,6 @@
       "name": "implicit-reexport"
     },
     {
-      "column": 12,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-variable-type"
-    },
-    {
-      "column": 17,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 14,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-variable-type"
-    },
-    {
-      "column": 19,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 28,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 14,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 21,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 13,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 20,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 25,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-argument-type"
-    },
-    {
-      "column": 30,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 31,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-argument-type"
-    },
-    {
-      "column": 36,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 45,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 24,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 25,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 32,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 41,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 48,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 57,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 62,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 75,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 80,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
-      "column": 28,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-argument-type"
-    },
-    {
-      "column": 35,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-argument-type"
-    },
-    {
-      "column": 42,
-      "path": "smoke/desktop/identity_probe.py",
-      "name": "unknown-attribute-access"
-    },
-    {
       "column": 14,
       "path": "smoke/desktop/identity_probe.py",
       "name": "unknown-attribute-access"
@@ -312,16 +182,6 @@
       "name": "protected-access"
     },
     {
-      "column": 20,
-      "path": "src/free_claude_code/api/stream_delivery.py",
-      "name": "partially-any-return"
-    },
-    {
-      "column": 20,
-      "path": "src/free_claude_code/api/stream_publication.py",
-      "name": "partially-any-return"
-    },
-    {
       "column": 1,
       "path": "src/free_claude_code/cli/desktop_tray.py",
       "name": "untyped-import-no-stubs"
@@ -407,64 +267,9 @@
       "name": "unknown-attribute-access"
     },
     {
-      "column": 16,
-      "path": "src/free_claude_code/core/anthropic/conversion.py",
-      "name": "partially-any-return"
-    },
-    {
-      "column": 38,
-      "path": "src/free_claude_code/core/anthropic/conversion.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 47,
-      "path": "src/free_claude_code/core/anthropic/conversion.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 29,
-      "path": "src/free_claude_code/core/anthropic/models.py",
-      "name": "explicit-any"
-    },
-    {
-      "column": 25,
-      "path": "src/free_claude_code/core/anthropic/models.py",
-      "name": "explicit-any"
-    },
-    {
-      "column": 27,
-      "path": "src/free_claude_code/core/anthropic/models.py",
-      "name": "explicit-any"
-    },
-    {
-      "column": 16,
-      "path": "src/free_claude_code/core/chat_completions/request.py",
-      "name": "partially-any-return"
-    },
-    {
       "column": 20,
       "path": "src/free_claude_code/core/continuation_request.py",
       "name": "explicit-any"
-    },
-    {
-      "column": 28,
-      "path": "src/free_claude_code/core/failures.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 37,
-      "path": "src/free_claude_code/core/failures.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 45,
-      "path": "src/free_claude_code/core/failures.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 12,
-      "path": "src/free_claude_code/core/gemini/native_request.py",
-      "name": "partially-any-return"
     },
     {
       "column": 53,
@@ -482,79 +287,14 @@
       "name": "unknown-from-error"
     },
     {
-      "column": 9,
-      "path": "src/free_claude_code/harnesses/dsh_files.py",
-      "name": "unused-call-result"
-    },
-    {
       "column": 35,
       "path": "src/free_claude_code/messaging/limiter.py",
       "name": "partially-unknown-type"
     },
     {
-      "column": 53,
-      "path": "src/free_claude_code/messaging/transcription.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 29,
-      "path": "src/free_claude_code/messaging/transcription.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 60,
-      "path": "src/free_claude_code/messaging/transcription.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 9,
-      "path": "src/free_claude_code/messaging/transcription.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 9,
-      "path": "src/free_claude_code/messaging/transcription.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 9,
-      "path": "src/free_claude_code/messaging/transcription.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 21,
-      "path": "src/free_claude_code/messaging/transcription.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 37,
-      "path": "src/free_claude_code/messaging/transcription.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 25,
-      "path": "src/free_claude_code/providers/admission.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 25,
-      "path": "src/free_claude_code/providers/admission.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 29,
-      "path": "src/free_claude_code/providers/admission.py",
-      "name": "protected-access"
-    },
-    {
       "column": 21,
       "path": "src/free_claude_code/providers/continuation.py",
       "name": "explicit-any"
-    },
-    {
-      "column": 16,
-      "path": "src/free_claude_code/providers/google_openai/provider.py",
-      "name": "partially-any-return"
     },
     {
       "column": 16,
@@ -572,39 +312,9 @@
       "name": "unknown-from-error"
     },
     {
-      "column": 16,
-      "path": "src/free_claude_code/providers/openai_chat/behavior.py",
-      "name": "partially-any-return"
-    },
-    {
-      "column": 16,
-      "path": "src/free_claude_code/providers/openai_chat/presentation.py",
-      "name": "partially-any-return"
-    },
-    {
-      "column": 16,
-      "path": "src/free_claude_code/providers/openai_chat/presentation.py",
-      "name": "partially-any-return"
-    },
-    {
-      "column": 16,
-      "path": "src/free_claude_code/providers/openai_chat/presentation.py",
-      "name": "partially-any-return"
-    },
-    {
-      "column": 16,
-      "path": "src/free_claude_code/providers/openai_chat/reasoning_details.py",
-      "name": "partially-any-return"
-    },
-    {
       "column": 67,
       "path": "src/free_claude_code/providers/openai_chat/transport.py",
       "name": "explicit-any"
-    },
-    {
-      "column": 17,
-      "path": "src/free_claude_code/providers/openai_chat/transport.py",
-      "name": "unknown-argument-type"
     },
     {
       "column": 32,
@@ -657,152 +367,12 @@
       "name": "partially-unknown-type"
     },
     {
-      "column": 23,
-      "path": "src/free_claude_code/runtime/provider_manager.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 45,
-      "path": "src/free_claude_code/runtime/provider_manager.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 23,
-      "path": "src/free_claude_code/runtime/provider_manager.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 34,
-      "path": "src/free_claude_code/runtime/provider_manager.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 33,
-      "path": "src/free_claude_code/runtime/provider_manager.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 9,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0001_code_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 9,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0001_code_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0001_code_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0001_code_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0001_code_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0001_code_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 9,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0002_code_permissions.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0002_code_permissions.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0003_code_context_usage.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0004_messaging_schema.py",
-      "name": "unused-call-result"
-    },
-    {
-      "column": 5,
-      "path": "src/free_claude_code/runtime/sqlite_migrations/v0005_active_code_prompts.py",
-      "name": "unused-call-result"
-    },
-    {
       "column": 5,
       "path": "tests/api/support.py",
       "name": "protected-access"
     },
     {
       "column": 48,
-      "path": "tests/api/test_app_lifespan_and_errors.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 30,
       "path": "tests/api/test_app_lifespan_and_errors.py",
       "name": "protected-access"
     },
