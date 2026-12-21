@@ -155,8 +155,13 @@ def file_lock(path: Path, *, wait: float) -> Generator[None]:
             delay = min(delay * 2, 0.2)
     record = f"{os.getpid()}\n".encode()
     identity = os.fstat(descriptor)
+    written = 0
     try:
-        _ = os.write(descriptor, record)
+        while written < len(record):
+            count = os.write(descriptor, record[written:])
+            if count == 0:
+                raise OSError(errno.EIO, "Could not finish writing the DSH lock")
+            written += count
         os.fsync(descriptor)
         yield
     finally:
@@ -166,7 +171,7 @@ def file_lock(path: Path, *, wait: float) -> Generator[None]:
             if (current.st_dev, current.st_ino) == (
                 identity.st_dev,
                 identity.st_ino,
-            ) and path.read_bytes() == record:
+            ) and path.read_bytes() == record[:written]:
                 path.unlink()
         except FileNotFoundError:
             pass
