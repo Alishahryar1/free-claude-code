@@ -7,7 +7,11 @@ from pathlib import Path
 
 from free_claude_code.config.api_keys import api_key_values, normalize_api_keys
 from free_claude_code.config.loader import clear_settings_cache, get_settings
-from free_claude_code.config.model_refs import parse_model_name, parse_provider_type
+from free_claude_code.config.model_refs import (
+    parse_model_name,
+    parse_provider_type,
+    replace_retired_model_ref,
+)
 from free_claude_code.config.provider_catalog import (
     PROVIDER_CATALOG,
     SUPPORTED_PROVIDER_IDS,
@@ -365,8 +369,8 @@ def _normalize_provider_model(provider: str, raw_model: str) -> str:
         msg = f"FCC_SMOKE_MODEL_{provider.upper()} must not be empty"
         raise ValueError(msg)
     if "/" in model and parse_provider_type(model) == provider:
-        return model
-    return f"{provider}/{model}"
+        return replace_retired_model_ref(model)
+    return replace_retired_model_ref(f"{provider}/{model}")
 
 
 def nvidia_nim_cli_model_refs(
