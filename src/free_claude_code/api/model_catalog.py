@@ -112,13 +112,13 @@ SUPPORTED_CLAUDE_MODELS = [
         created_at=DISCOVERED_MODEL_CREATED_AT,
     ),
     ModelResponse(
-        id="claude-opus-5-5",
-        display_name="Claude Opus 5.5",
+        id="claude-opus-5-6",
+        display_name="Claude Opus 5.6",
         created_at=DISCOVERED_MODEL_CREATED_AT,
     ),
     ModelResponse(
-        id="claude-sonnet-5-5",
-        display_name="Claude Sonnet 5.5",
+        id="claude-sonnet-5-6",
+        display_name="Claude Sonnet 5.6",
         created_at=DISCOVERED_MODEL_CREATED_AT,
     ),
     ModelResponse(
