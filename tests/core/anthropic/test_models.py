@@ -304,11 +304,16 @@ def test_openai_conversion_rejects_unknown_top_level_anthropic_extensions() -> N
         _ = build_base_request_body(request)
 
 
-def test_deeply_nested_tool_schema_is_accepted_unchanged() -> None:
+# Pydantic's JSON mode stops at about 50 levels, so it gets a shallower schema.
+@pytest.mark.parametrize(("depth", "mode"), [(150, "python"), (40, "json")])
+def test_nested_tool_schema_survives_validation_and_dumping(
+    depth: int, mode: str
+) -> None:
     schema: JsonObject = {"type": "object"}
-    for _ in range(150):
+    for _ in range(depth):
         schema = {"type": "object", "properties": {"child": schema}}
 
     tool = Tool.model_validate({"name": "nested", "input_schema": schema})
 
     assert tool.input_schema == schema
+    assert tool.model_dump(mode=mode)["input_schema"] == schema
