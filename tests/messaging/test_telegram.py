@@ -1,7 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from telegram import Message, Voice
+from telegram import Message, PhotoSize, Voice
 from telegram.error import TelegramError
 
 from free_claude_code.messaging.limiter import MessagingRateLimiter
@@ -445,23 +445,33 @@ async def test_on_telegram_photo_with_caption(
 async def test_on_telegram_photo_handler_error_sends_error_message(
     telegram_platform: TelegramRuntime,
 ) -> None:
-    mock_update = MagicMock()
-    mock_update.message.photo = [MagicMock(file_id="file_1")]
-    mock_update.message.message_id = 5
-    mock_update.effective_user.id = 12345
-    mock_update.effective_chat.id = 6789
-    mock_update.message.reply_to_message = None
+    update = telegram_update(12345, 6789, photo=[PhotoSize("file_1", "pf", 8, 8)])
 
-    async def boom(_incoming):
+    async def boom(_incoming: IncomingMessage) -> None:
         raise RuntimeError("boom")
 
     telegram_platform.on_message(boom)
+    get_file = AsyncMock(return_value=MagicMock(download_to_drive=AsyncMock()))
+    context = MagicMock(bot=MagicMock(get_file=get_file))
+    handlers = await start_telegram(telegram_platform)
+    with (
+        patch.object(
+            telegram_platform.outbound,
+            "queue_send_message",
+            new=AsyncMock(return_value="status"),
+        ),
+        patch.object(
+            telegram_platform.outbound, "queue_delete_messages", new_callable=AsyncMock
+        ) as delete_status,
+        patch.object(
+            telegram_platform.outbound, "send_message", new_callable=AsyncMock
+        ) as send_error,
+    ):
+        assert await dispatch(handlers, update, context)
 
-    with patch.object(
-        telegram_platform.outbound, "send_message", new_callable=AsyncMock
-    ) as mock_send:
-        await telegram_platform._on_telegram_photo(mock_update, MagicMock())
-        mock_send.assert_awaited_once()
+    get_file.assert_awaited_once_with("file_1")
+    delete_status.assert_awaited_once_with("6789", ["status"])
+    send_error.assert_awaited_once()
 
 
 @pytest.mark.asyncio

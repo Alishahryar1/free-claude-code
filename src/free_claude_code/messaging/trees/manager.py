@@ -262,6 +262,11 @@ class TreeQueueManager:
                 with suppress(OSError):
                     image_path.unlink(missing_ok=True)
 
+        if decision is not None and decision.accepted:
+            # The transaction committed. Transfer ownership before returning
+            # to the caller, which may already be awaiting cancellation.
+            incoming.image_path = None
+
         if decision is not None and decision.claim is not None and tree is not None:
             try:
                 self._processor.launch(tree, decision.claim)
@@ -367,6 +372,9 @@ class TreeQueueManager:
                 if tree is not None
                 else FailureResult(affected=(), queue_update=None, snapshot=None)
             )
+        for path in result.files_to_delete:
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
         if result.queue_update is not None:
             await self._processor.notify_queue_updated(result.queue_update)
         return result
@@ -437,7 +445,9 @@ class TreeQueueManager:
         self, tree: MessageTree, claim: NodeClaim
     ) -> tuple[NodeUiTarget, ...]:
         """Called under the manager lock, after any intervening stop or clear."""
-        await tree.retire_claim(claim.claim_id)
+        for path in await tree.retire_claim(claim.claim_id):
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
         current = set(await tree.runnable_targets())
         targets = tuple(
             target for target in self._interrupted.get(tree, ()) if target in current
@@ -505,6 +515,9 @@ class TreeQueueManager:
                 return CancellationResult()
             transaction.watch(tree)
             transition = await tree.cancel_node(target.node_id)
+        for path in transition.files_to_delete:
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
         cancelled_task = (
             self._processor.cancel(transition.active_claim, reason)
             if transition.active_claim is not None
@@ -703,6 +716,12 @@ class TreeQueueManager:
         except MessagingStorageError:
             logger.warning("Messaging shutdown could not save interrupted state")
         finally:
+            # Shutdown closes admission and stops all execution even if the
+            # store rejects the final write. No queued image will run.
+            for transition in transitions:
+                for path in transition.files_to_delete:
+                    with suppress(OSError):
+                        path.unlink(missing_ok=True)
             cancelled = self._processor.cancel_all(CancellationReason.STOP)
         return CancellationResult(
             effects=tuple(

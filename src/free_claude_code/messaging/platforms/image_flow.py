@@ -1,6 +1,5 @@
 """Shared image handling flow for messaging platform adapters."""
 
-import asyncio
 import contextlib
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -104,6 +103,7 @@ class ImageFlow:
 
         status_msg_id: str | None = None
         tmp_path: Path | None = None
+        incoming: IncomingMessage | None = None
 
         try:
             delivered_status_id = await queue_send_message(
@@ -145,28 +145,16 @@ class ImageFlow:
 
             await message_handler(incoming)
             return True
-        except asyncio.CancelledError:
-            # The handoff to messaging never completed, so ImageFlow still
-            # owns the downloaded file. Remove it before re-raising.
-            if tmp_path is not None:
-                with contextlib.suppress(OSError):
-                    tmp_path.unlink(missing_ok=True)
-            raise
         except Exception as e:
-            # Clean up the downloaded file unless messaging completed the
-            # handoff. A failed admission, session-pool error, or delivery
-            # failure means the turn never reaches
-            # ManagedClaudeSession.start_task, so its cleanup never runs and
-            # ImageFlow must delete the file itself.
-            if tmp_path is not None:
-                with contextlib.suppress(OSError):
-                    tmp_path.unlink(missing_ok=True)
-
-            # Pre-handoff failure (download, validation, admission, etc.) -
-            # reply to user.
-            if status_msg_id is not None:
+            if status_msg_id is not None and (
+                incoming is None or incoming.image_path is not None
+            ):
                 with contextlib.suppress(Exception):
                     await queue_delete_messages(request.chat_id, [status_msg_id])
+
+            if incoming is not None:
+                # The adapter reports workflow errors to the user.
+                raise
 
             if isinstance(e, (ValueError, OSError)):
                 await request.reply_text(format_user_error_preview(e))
@@ -177,6 +165,12 @@ class ImageFlow:
                     logger.error("Image handling failed: exc_type={}", type(e).__name__)
                 await request.reply_text(IMAGE_DOWNLOAD_ERROR_MESSAGE)
             return True
+        finally:
+            if tmp_path is not None and (
+                incoming is None or incoming.image_path is not None
+            ):
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink(missing_ok=True)
 
     def _log_image(self, request: ImageRequest) -> None:
         label = request.platform.upper()

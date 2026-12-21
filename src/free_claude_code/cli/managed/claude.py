@@ -146,8 +146,9 @@ def build_managed_claude_command(
         MANAGED_CLAUDE_MODEL_TIER,
     ]
 
+    cmd.append("-p")
     if image_path is None:
-        cmd += ["-p", prompt]
+        cmd.append(prompt)
 
     cmd += [
         "--output-format",

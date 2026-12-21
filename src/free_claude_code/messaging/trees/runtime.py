@@ -76,12 +76,18 @@ class MessageTree:
             checkpoint.active,
         )
 
-    async def retire_claim(self, claim_id: str) -> None:
+    async def retire_claim(self, claim_id: str) -> tuple[Path, ...]:
         """Retire stopped execution without pretending to persist an outcome."""
         async with self._lock:
-            if self._active is not None and self._active.claim.claim_id == claim_id:
-                self._active = None
-                _ = self._queue.drain()
+            if self._active is None or self._active.claim.claim_id != claim_id:
+                return ()
+            self._active = None
+            return tuple(
+                node.image_path
+                for node_id in self._queue.drain()
+                if (node := self._graph.get_node(node_id)) is not None
+                and node.image_path is not None
+            )
 
     async def runnable_targets(self) -> tuple[NodeUiTarget, ...]:
         async with self._lock:
@@ -252,7 +258,10 @@ class MessageTree:
 
             queue_changed = self._queue.remove(node_id)
             cancelled_nodes: tuple[NodeUiTarget, ...] = ()
+            files_to_delete: tuple[Path, ...] = ()
             if node.state in (MessageState.PENDING, MessageState.IN_PROGRESS):
+                if active_claim is None and node.image_path is not None:
+                    files_to_delete = (node.image_path,)
                 node.mark_error()
                 cancelled_nodes = (self._ui_target(node),)
             elif node.state is MessageState.ERROR and active_claim is not None:
@@ -261,6 +270,7 @@ class MessageTree:
                 nodes=cancelled_nodes,
                 active_claim=active_claim,
                 queue_update=self._queue_entries() if queue_changed else None,
+                files_to_delete=files_to_delete,
             )
 
     async def cancel_all(
@@ -468,6 +478,7 @@ class MessageTree:
 
             affected: list[NodeUiTarget] = []
             queue_changed = False
+            files_to_delete: list[Path] = []
             if node.state is not MessageState.COMPLETED:
                 if node.state is not MessageState.ERROR:
                     node.mark_error()
@@ -478,6 +489,8 @@ class MessageTree:
                         child = self._graph.get_node(descendant_id)
                         if child is None or child.state is not MessageState.PENDING:
                             continue
+                        if child.image_path is not None:
+                            files_to_delete.append(child.image_path)
                         child.mark_error()
                         queue_changed = (
                             self._queue.remove(child.node_id) or queue_changed
@@ -488,6 +501,7 @@ class MessageTree:
                 affected=tuple(affected),
                 queue_update=self._queue_entries() if queue_changed else None,
                 snapshot=self._graph.snapshot(),
+                files_to_delete=tuple(files_to_delete),
             )
 
     async def resolve_reply(self, reference_id: str) -> ReplyTarget | None:

@@ -109,7 +109,7 @@ def test_managed_claude_builds_resume_and_fork_commands() -> None:
     assert "--fork-session" in fork.argv
 
 
-def test_managed_claude_omits_p_when_image_path_set() -> None:
+def test_managed_claude_reads_print_prompt_from_stdin_for_image() -> None:
     invocation = build_managed_claude_invocation(
         config=_config(),
         request=ManagedClaudeTaskRequest(
@@ -118,7 +118,8 @@ def test_managed_claude_omits_p_when_image_path_set() -> None:
         ),
         base_env={},
     )
-    assert "-p" not in invocation.argv
+    assert invocation.argv[invocation.argv.index("-p") + 1] == "--output-format"
+    assert "describe this" not in invocation.argv
     assert "--output-format" in invocation.argv
     assert "stream-json" in invocation.argv
 

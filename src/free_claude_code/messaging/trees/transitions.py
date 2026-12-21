@@ -156,6 +156,7 @@ class FailureResult:
     queue_update: tuple[QueueEntry, ...] | None
     snapshot: TreeSnapshot | None
     message: str | None = None
+    files_to_delete: tuple[Path, ...] = ()
 
 
 __all__ = [

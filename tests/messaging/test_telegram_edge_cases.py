@@ -513,19 +513,23 @@ async def test_image_flow_downloads_and_passes_to_handler() -> None:
 
     handler_called = False
     received_image = None
+    temp_path: Path | None = None
 
-    async def message_handler(incoming):
-        nonlocal handler_called, received_image
+    async def message_handler(incoming: IncomingMessage) -> None:
+        nonlocal handler_called, received_image, temp_path
         handler_called = True
         received_image = incoming
+        temp_path = incoming.image_path
+        assert temp_path is not None
+        assert temp_path.read_bytes() == b"fake-image-data"
 
-    async def download_to(tmp_path):
-        tmp_path.write_bytes(b"fake-image-data")
+    async def download_to(tmp_path: Path) -> None:
+        _ = tmp_path.write_bytes(b"fake-image-data")
 
-    async def send_message(*args, **kwargs):
+    async def send_message(*_args: object, **_kwargs: object) -> str:
         return "status_1"
 
-    async def delete_messages(*args, **kwargs):
+    async def delete_messages(*_args: object, **_kwargs: object) -> None:
         return None
 
     request = ImageRequest(
@@ -554,13 +558,10 @@ async def test_image_flow_downloads_and_passes_to_handler() -> None:
     assert received_image is not None
     assert received_image.image_path is not None
     assert received_image.image_file_id == "file_123"
-    assert received_image.image_path.read_bytes() == b"fake-image-data"
+    assert temp_path is not None
+    assert not temp_path.exists()
     assert received_image.text == "[image]"
     assert received_image.status_message_id == "status_1"
-
-    # Cleanup temp file
-    if received_image.image_path and received_image.image_path.exists():
-        received_image.image_path.unlink(missing_ok=True)
 
 
 @pytest.mark.asyncio
@@ -574,17 +575,17 @@ async def test_image_flow_uses_caption_as_text() -> None:
 
     received_image = None
 
-    async def message_handler(incoming):
+    async def message_handler(incoming: IncomingMessage) -> None:
         nonlocal received_image
         received_image = incoming
 
-    async def download_to(tmp_path):
-        tmp_path.write_bytes(b"fake-image-data")
+    async def download_to(tmp_path: Path) -> None:
+        _ = tmp_path.write_bytes(b"fake-image-data")
 
-    async def send_message(*args, **kwargs):
+    async def send_message(*_args: object, **_kwargs: object) -> str:
         return "status_1"
 
-    async def delete_messages(*args, **kwargs):
+    async def delete_messages(*_args: object, **_kwargs: object) -> None:
         return None
 
     request = ImageRequest(
@@ -613,10 +614,6 @@ async def test_image_flow_uses_caption_as_text() -> None:
     assert received_image is not None
     assert received_image.text == "Describe this image"
 
-    # Cleanup temp file
-    if received_image.image_path and received_image.image_path.exists():
-        received_image.image_path.unlink(missing_ok=True)
-
 
 @pytest.mark.asyncio
 async def test_image_flow_rejects_oversized_file() -> None:
@@ -629,17 +626,17 @@ async def test_image_flow_rejects_oversized_file() -> None:
 
     handler_called = False
 
-    async def message_handler(incoming):
+    async def message_handler(incoming: IncomingMessage) -> None:
         nonlocal handler_called
         handler_called = True
 
-    async def download_to(tmp_path):
-        tmp_path.write_bytes(b"x" * (30 * 1024 * 1024))  # 30MB > 25MB limit
+    async def download_to(tmp_path: Path) -> None:
+        _ = tmp_path.write_bytes(b"x" * (30 * 1024 * 1024))  # 30MB > 25MB limit
 
-    async def send_message(*args, **kwargs):
+    async def send_message(*_args: object, **_kwargs: object) -> str:
         return "status_1"
 
-    async def delete_messages(*args, **kwargs):
+    async def delete_messages(*_args: object, **_kwargs: object) -> None:
         return None
 
     request = ImageRequest(
@@ -679,20 +676,20 @@ async def test_image_flow_deletes_temp_file_when_handoff_fails() -> None:
     handler_called = False
     temp_path: Path | None = None
 
-    async def message_handler(incoming):
+    async def message_handler(incoming: IncomingMessage) -> None:
         nonlocal handler_called
         handler_called = True
         raise RuntimeError("session-pool error: no Claude slots available")
 
-    async def download_to(tmp_path):
+    async def download_to(tmp_path: Path) -> None:
         nonlocal temp_path
         temp_path = tmp_path
-        tmp_path.write_bytes(b"fake-image-data")
+        _ = tmp_path.write_bytes(b"fake-image-data")
 
-    async def send_message(*args, **kwargs):
+    async def send_message(*_args: object, **_kwargs: object) -> str:
         return "status_1"
 
-    async def delete_messages(*args, **kwargs):
+    async def delete_messages(*_args: object, **_kwargs: object) -> None:
         return None
 
     reply_text = AsyncMock()
@@ -711,17 +708,15 @@ async def test_image_flow_deletes_temp_file_when_handoff_fails() -> None:
         reply_text=reply_text,
     )
 
-    result = await flow.handle(
-        request,
-        message_handler=message_handler,
-        queue_send_message=send_message,
-        queue_delete_messages=delete_messages,
-    )
+    with pytest.raises(RuntimeError, match="session-pool error"):
+        await flow.handle(
+            request,
+            message_handler=message_handler,
+            queue_send_message=send_message,
+            queue_delete_messages=delete_messages,
+        )
 
-    assert result is True
     assert handler_called is True
-    # The handoff failed, so ImageFlow still owns the file and deletes it.
     assert temp_path is not None
     assert not temp_path.exists()
-    # The user still gets an error reply from ImageFlow itself.
-    reply_text.assert_awaited_once()
+    reply_text.assert_not_awaited()

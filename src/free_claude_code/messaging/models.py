@@ -43,7 +43,8 @@ class IncomingMessage:
     # Pre-sent status message ID (e.g. "Transcribing voice note..."); handler edits in place
     status_message_id: str | None = None
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
-    # Image attachment downloaded from the platform, if any.
+    # Image attachment still owned by ingress. Admission clears this after
+    # transferring the file to the queue.
     image_path: Path | None = None
     image_file_id: str | None = None
     image_mime_type: str | None = None
