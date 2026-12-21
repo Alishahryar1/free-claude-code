@@ -19,6 +19,7 @@ from ..voice import Transcriber, VoiceCancellationResult
 from .image_flow import ImageFlow
 from .ports import InboundMessageHandler
 from .telegram_inbound import (
+    is_allowed_telegram_user,
     telegram_photo_request_from_update,
     telegram_text_message_from_update,
     telegram_voice_request_from_update,
@@ -68,8 +69,12 @@ class TelegramRuntime:
         self.bot_token = bot_token
         self.allowed_user_id = allowed_user_id
         self.telegram_proxy_url = telegram_proxy_url
-        if not self.bot_token:
+        if self.bot_token in (None, ""):
             logger.warning("TELEGRAM_BOT_TOKEN not set")
+        if self.allowed_user_id in (None, ""):
+            logger.warning(
+                "ALLOWED_TELEGRAM_USER_ID not set; the Telegram bot will ignore everyone"
+            )
 
         self._application: (
             Application[
@@ -122,10 +127,10 @@ class TelegramRuntime:
 
     async def start(self) -> None:
         """Initialize and connect to Telegram."""
-        if not self.bot_token:
+        if self.bot_token in (None, ""):
             raise ValueError("TELEGRAM_BOT_TOKEN is required")
 
-        if self.telegram_proxy_url:
+        if self.telegram_proxy_url not in (None, ""):
             request = HTTPXRequest(
                 connection_pool_size=8,
                 connect_timeout=30.0,
@@ -160,9 +165,7 @@ class TelegramRuntime:
             MessageHandler(filters.COMMAND, self._on_telegram_message)
         )
         application.add_handler(MessageHandler(filters.VOICE, self._on_telegram_voice))
-        application.add_handler(
-            MessageHandler(filters.PHOTO, self._on_telegram_photo)
-        )
+        application.add_handler(MessageHandler(filters.PHOTO, self._on_telegram_photo))
 
         await self._retry_connection_step(
             application.initialize,
@@ -262,7 +265,13 @@ class TelegramRuntime:
     async def _on_start_command(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
-        if update.message:
+        if (
+            update.message is not None
+            and update.effective_user is not None
+            and is_allowed_telegram_user(
+                str(update.effective_user.id), self.allowed_user_id
+            )
+        ):
             await update.message.reply_text("👋 Hello! I am the Claude Code Proxy Bot.")
         await self._on_telegram_message(update, context)
 
@@ -302,15 +311,15 @@ class TelegramRuntime:
             if message is not None:
                 await message.reply_text(text)
 
-        if await self._voice_flow.reply_if_disabled(_reply_text):
-            return
-
         request = telegram_voice_request_from_update(
             update,
             context,
             allowed_user_id=self.allowed_user_id,
         )
         if request is None:
+            return
+
+        if await self._voice_flow.reply_if_disabled(_reply_text):
             return
 
         await self._voice_flow.handle(

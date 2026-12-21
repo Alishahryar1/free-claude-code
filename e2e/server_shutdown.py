@@ -69,7 +69,7 @@ def join_server(
         snapshot.set_result("Server loop unavailable for task snapshot")
     else:
         try:
-            control.loop.call_soon_threadsafe(capture)
+            _ = control.loop.call_soon_threadsafe(capture)
         except RuntimeError:
             snapshot.set_result("Server loop closed before task snapshot")
 

@@ -2,10 +2,10 @@
 
 import asyncio
 from collections.abc import Coroutine
-from typing import Any
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 
 from .command_context import ReplyClearResult, StopOutcome
@@ -38,7 +38,7 @@ from .voice import VoiceCancellationResult
 
 
 async def _finish_owned_operation[T](
-    operation: Coroutine[Any, Any, T],
+    operation: Coroutine[object, None, T],
     *,
     name: str,
 ) -> T:
@@ -50,8 +50,12 @@ async def _finish_owned_operation[T](
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError as exc:
-            if current is not None and current.cancelling():
-                cancellation = cancellation or exc
+            if (
+                cancellation is None
+                and current is not None
+                and current.cancelling() > 0
+            ):
+                cancellation = exc
         except Exception:
             break
 
@@ -101,7 +105,7 @@ class MessagingWorkflow:
         log_raw_cli_diagnostics: bool = False,
         log_messaging_error_details: bool = False,
     ) -> None:
-        self.platform_name = platform_name or "messaging"
+        self.platform_name = text_or(platform_name, "messaging")
         self.outbound = outbound
         self.voice_cancellation = voice_cancellation
         self.cli_manager = cli_manager
@@ -250,7 +254,7 @@ class MessagingWorkflow:
             )
             return
 
-        if not message_id:
+        if message_id in (None, ""):
             return
 
         publisher_task = asyncio.current_task()
@@ -269,7 +273,7 @@ class MessagingWorkflow:
         notice: MessagingStartupNotice,
         message_id: str,
         clear_generation: int,
-        publisher_task: asyncio.Task[Any] | None,
+        publisher_task: asyncio.Task[object] | None,
     ) -> None:
         """Commit one delivery receipt or compensate it outside the state lock."""
         async with self._state_lock:
@@ -349,7 +353,7 @@ class MessagingWorkflow:
             platform_message_id=incoming.message_id,
             reply_to_message_id=incoming.reply_to_message_id,
             thread_id=incoming.message_thread_id,
-            message_text=incoming.text or "",
+            message_text=text_or(incoming.text, ""),
         )
         with logger.contextualize(
             chat_id=incoming.chat_id,
@@ -628,7 +632,7 @@ class MessagingWorkflow:
         kind: str,
     ) -> bool:
         """Record an outgoing message ID for /clear and report ownership."""
-        if not msg_id:
+        if msg_id in (None, ""):
             return False
         try:
             await self.session_store.record_message_id(

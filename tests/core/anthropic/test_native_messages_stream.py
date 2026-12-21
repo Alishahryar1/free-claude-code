@@ -15,7 +15,7 @@ from free_claude_code.core.anthropic.sse_aggregation import (
     aggregate_anthropic_sse_to_message,
 )
 from free_claude_code.core.json_types import JsonObject, JsonValue
-from tests.wire_payload import object_payload
+from tests.wire_payload import object_array, object_payload
 
 _START: JsonObject = {
     "type": "message_start",
@@ -81,7 +81,11 @@ async def test_native_citations_survive_block_completion_and_fragmented_aggregat
 
     message, error, complete = await aggregate_anthropic_sse_to_message(stream())
     assert complete and error is None
-    assert message["content"][0]["citations"] == [citation]
+    assert message["id"] == "upstream-id"
+    assert message["model"] == "public"
+    assert message["native_extension"] == "kept"
+    assert message["usage"] == {"input_tokens": 3, "output_tokens": 2}
+    assert object_array(message["content"])[0]["citations"] == [citation]
 
 
 def test_relay_preserves_native_identity_and_extensions_without_mutating_input() -> (
@@ -171,37 +175,37 @@ async def test_fragmented_native_relay_preserves_nonstreaming_thinking_and_usage
 )
 def test_invalid_lifecycles_are_not_reported_as_success(event: JsonObject) -> None:
     relay = NativeMessagesRelay(public_model="public")
-    relay.feed("message_start", _START)
+    _ = relay.feed("message_start", _START)
     with pytest.raises(NativeMessagesError):
-        relay.feed(cast(str, event["type"]), event)
+        _ = relay.feed(cast(str, event["type"]), event)
     assert not relay.completed
 
 
 def test_reused_block_indexes_and_events_after_terminal_are_rejected() -> None:
     relay = NativeMessagesRelay(public_model="public")
-    relay.feed("message_start", _START)
+    _ = relay.feed("message_start", _START)
     start: JsonObject = {
         "type": "content_block_start",
         "index": 0,
         "content_block": {"type": "text", "text": ""},
     }
-    relay.feed("content_block_start", start)
-    relay.feed("content_block_stop", {"type": "content_block_stop", "index": 0})
+    _ = relay.feed("content_block_start", start)
+    _ = relay.feed("content_block_stop", {"type": "content_block_stop", "index": 0})
     with pytest.raises(NativeMessagesError, match="Duplicate"):
-        relay.feed("content_block_start", start)
-    relay.feed(
+        _ = relay.feed("content_block_start", start)
+    _ = relay.feed(
         "message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}
     )
-    relay.feed("message_stop", {"type": "message_stop"})
+    _ = relay.feed("message_stop", {"type": "message_stop"})
     with pytest.raises(NativeMessagesError, match="after message_stop"):
-        relay.feed("message_stop", {"type": "message_stop"})
+        _ = relay.feed("message_stop", {"type": "message_stop"})
 
 
 @pytest.mark.parametrize("partial", ['{"x":', "[]", '{"x":NaN}'])
 def test_invalid_json_tools_are_forwarded_for_harness_validation(partial: str) -> None:
     relay = NativeMessagesRelay(public_model="public")
-    relay.feed("message_start", _START)
-    relay.feed(
+    _ = relay.feed("message_start", _START)
+    _ = relay.feed(
         "content_block_start",
         {
             "type": "content_block_start",
@@ -214,7 +218,7 @@ def test_invalid_json_tools_are_forwarded_for_harness_validation(partial: str) -
             },
         },
     )
-    relay.feed(
+    _ = relay.feed(
         "content_block_delta",
         {
             "type": "content_block_delta",
@@ -222,11 +226,11 @@ def test_invalid_json_tools_are_forwarded_for_harness_validation(partial: str) -
             "delta": {"type": "input_json_delta", "partial_json": partial},
         },
     )
-    relay.feed("content_block_stop", {"type": "content_block_stop", "index": 0})
-    relay.feed(
+    _ = relay.feed("content_block_stop", {"type": "content_block_stop", "index": 0})
+    _ = relay.feed(
         "message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}}
     )
-    relay.feed("message_stop", {"type": "message_stop"})
+    _ = relay.feed("message_stop", {"type": "message_stop"})
     assert relay.completed
 
 
@@ -272,4 +276,4 @@ async def test_zero_argument_tool_resolves_empty_json_delta_to_start_input() -> 
 
     message, error, complete = await aggregate_anthropic_sse_to_message(stream())
     assert complete and error is None
-    assert message["content"][0]["input"] == {}
+    assert object_array(message["content"])[0]["input"] == {}

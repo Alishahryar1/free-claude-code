@@ -1,21 +1,22 @@
-import asyncio
 import contextlib
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Unpack
-from unittest.mock import AsyncMock, MagicMock
+from typing import TYPE_CHECKING, Unpack
 
 import pytest
 import pytest_asyncio
+from loguru import logger
 
 from free_claude_code.config import env_migrations, paths
 from free_claude_code.config.loader import clear_settings_cache
+from free_claude_code.core.json_types import is_wire_dict
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     bind_stream_delivery,
 )
+from free_claude_code.core.trace import TRACE_PAYLOAD_BINDING, TraceFields
 from free_claude_code.harnesses import (
     antigravity,
     claude_desktop_integration,
@@ -33,21 +34,52 @@ from tests.fixture_types import (
     IncomingMessageOverrides,
     MessagingStoreFactory,
 )
+from tests.messaging.doubles import (
+    MockCliManager,
+    MockCliSession,
+    MockMessagingStore,
+    MockPlatform,
+)
 from tests.providers.support import (
     immediate_admission,
     make_provider_config,
 )
+from tests.wire_payload import string_payload
+
+if TYPE_CHECKING:
+    from loguru import Message
+
+    from free_claude_code.providers.lmstudio import LMStudioProvider
+    from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
+    from free_claude_code.providers.open_router import OpenRouterProvider
+    from free_claude_code.providers.openai_chat import OpenAIChatProvider
 
 # Set deterministic process overrides before any test resolves Settings.
-os.environ.setdefault("NVIDIA_NIM_API_KEY", "test_key")
-os.environ.setdefault("MODEL", "nvidia_nim/test-model")
+_ = os.environ.setdefault("NVIDIA_NIM_API_KEY", "test_key")
+_ = os.environ.setdefault("MODEL", "nvidia_nim/test-model")
 os.environ["PTB_TIMEDELTA"] = "1"
 # Tests keep proxy authentication disabled unless a case enables it explicitly.
 os.environ["ANTHROPIC_AUTH_TOKEN"] = ""
 
 
+@pytest.fixture
+def traces() -> Iterator[list[TraceFields]]:
+    payloads: list[TraceFields] = []
+
+    def sink(message: Message) -> None:
+        payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
+        if is_wire_dict(payload):
+            payloads.append({string_payload(k): v for k, v in payload.items()})
+
+    handle = logger.add(sink, level="DEBUG")
+    try:
+        yield payloads
+    finally:
+        logger.remove(handle)
+
+
 @pytest.fixture(autouse=True)
-def _response_delivery_context(request: pytest.FixtureRequest):
+def _response_delivery_context(request: pytest.FixtureRequest) -> Iterator[None]:
     """Direct provider tests run inside an unreleased private response context."""
     if "api" in request.node.path.relative_to(Path(__file__).parent).parts:
         yield
@@ -57,7 +89,9 @@ def _response_delivery_context(request: pytest.FixtureRequest):
 
 
 @pytest.fixture(autouse=True)
-def _isolate_managed_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def _isolate_managed_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[None]:
     """Keep every test away from real home, checkout, and running-server config."""
 
     config_dir = tmp_path / ".fcc"
@@ -114,7 +148,7 @@ def _isolate_managed_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 
 @pytest.fixture
-def provider_config():
+def provider_config() -> ProviderConfig:
 
     return make_provider_config(
         api_key="test_key",
@@ -129,7 +163,7 @@ def provider_config():
 
 
 @pytest.fixture
-def nim_provider(provider_config: ProviderConfig):
+def nim_provider(provider_config: ProviderConfig) -> NvidiaNimProvider:
     from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 
     return NvidiaNimProvider(
@@ -139,14 +173,14 @@ def nim_provider(provider_config: ProviderConfig):
 
 
 @pytest.fixture
-def open_router_provider(provider_config: ProviderConfig):
+def open_router_provider(provider_config: ProviderConfig) -> OpenRouterProvider:
     from free_claude_code.providers.open_router import OpenRouterProvider
 
     return OpenRouterProvider(provider_config, admission=immediate_admission())
 
 
 @pytest.fixture
-def lmstudio_provider(provider_config: ProviderConfig):
+def lmstudio_provider(provider_config: ProviderConfig) -> LMStudioProvider:
     from free_claude_code.providers.lmstudio import LMStudioProvider
 
     lmstudio_config = make_provider_config(
@@ -163,7 +197,7 @@ def lmstudio_provider(provider_config: ProviderConfig):
 
 
 @pytest.fixture
-def llamacpp_provider(provider_config: object):
+def llamacpp_provider(provider_config: object) -> OpenAIChatProvider:
     from free_claude_code.providers.openai_chat import create_openai_chat_provider
 
     llamacpp_config = make_provider_config(
@@ -184,66 +218,23 @@ def llamacpp_provider(provider_config: object):
 
 
 @pytest.fixture
-def mock_cli_session():
-    from free_claude_code.messaging.managed_protocols import (
-        ManagedClaudeSessionProtocol,
-    )
-
-    session = MagicMock(spec=ManagedClaudeSessionProtocol)
-    session.start_task = MagicMock()  # This will return an async generator
-    session.is_busy = False
-    return session
+def mock_cli_session() -> MockCliSession:
+    return MockCliSession()
 
 
 @pytest.fixture
-def mock_cli_manager():
-    from free_claude_code.messaging.managed_protocols import (
-        ManagedClaudeSessionManagerProtocol,
-    )
-
-    manager = MagicMock(spec=ManagedClaudeSessionManagerProtocol)
-    manager.get_or_create_session = AsyncMock()
-    manager.register_real_session_id = AsyncMock(return_value=True)
-    manager.stop_all = AsyncMock()
-    manager.remove_session = AsyncMock(return_value=True)
-    manager.get_stats = MagicMock(return_value={"active_sessions": 0})
-    return manager
+def mock_cli_manager() -> MockCliManager:
+    return MockCliManager()
 
 
 @pytest.fixture
-def mock_platform():
-    from free_claude_code.messaging.platforms.ports import OutboundMessenger
-
-    platform = MagicMock(spec=OutboundMessenger)
-    platform.send_message = AsyncMock(return_value="msg_123")
-    platform.edit_message = AsyncMock()
-    platform.delete_message = AsyncMock()
-    platform.queue_send_message = AsyncMock(return_value="msg_123")
-    platform.queue_edit_message = AsyncMock()
-    platform.queue_delete_messages = AsyncMock()
-    platform.cancel_pending_voice = AsyncMock(return_value=None)
-    platform.cancel_all_pending_voices = AsyncMock(return_value=())
-    platform.cancel_pending_voices_in_scope = AsyncMock(return_value=())
-
-    def _fire_and_forget(task: object):
-        if asyncio.iscoroutine(task):
-            # Create a task to avoid "coroutine was never awaited" warning
-            return asyncio.create_task(task)
-        return None
-
-    platform.fire_and_forget = MagicMock(side_effect=_fire_and_forget)
-    return platform
+def mock_platform() -> MockPlatform:
+    return MockPlatform()
 
 
 @pytest.fixture
-def mock_session_store():
-    from free_claude_code.messaging.trees import ConversationSnapshot, MessagingStore
-
-    store = AsyncMock(spec=MessagingStore)
-    tracked_message_ids: list[str] = []
-    store.get_tracked_message_ids_for_chat.return_value = tracked_message_ids
-    store.load_conversation_snapshot.return_value = ConversationSnapshot()
-    return store
+def mock_session_store() -> MockMessagingStore:
+    return MockMessagingStore()
 
 
 @pytest.fixture
@@ -272,7 +263,7 @@ def incoming_message_factory() -> IncomingMessageFactory:
 
 
 @pytest.fixture(autouse=True)
-def _propagate_loguru_to_caplog(caplog: pytest.LogCaptureFixture):
+def _propagate_loguru_to_caplog(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
     """Capture Loguru directly without re-entering the stdlib interceptor."""
     from loguru import logger as loguru_logger
 
@@ -303,7 +294,7 @@ async def messaging_store_factory(
         *,
         storage_path: str | Path | None = None,
         managed_message_cap: int | None = None,
-    ):
+    ) -> SQLiteMessagingStore:
         path = Path(storage_path) if storage_path is not None else tmp_path / "fcc.db"
         database_path = path.with_suffix(".db")
         database = databases.get(database_path)
@@ -332,7 +323,9 @@ async def database_factory() -> AsyncIterator[DatabaseFactory]:
 
     databases = []
 
-    def create(path: Path, lock_path: Path, *, legacy_path: Path | None = None):
+    def create(
+        path: Path, lock_path: Path, *, legacy_path: Path | None = None
+    ) -> SQLiteDatabase:
         database = SQLiteDatabase(path, lock_path, legacy_path=legacy_path)
         databases.append(database)
         return database

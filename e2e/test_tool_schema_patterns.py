@@ -9,7 +9,7 @@ from tests.core.test_tool_schema_patterns import ARTIFACT_PATTERN
 from tests.wire_payload import object_payload, string_payload
 
 
-def test_artifact_pattern_matches_javascript_reference(page: Page):
+def test_artifact_pattern_matches_javascript_reference(page: Page) -> None:
     converted = string_payload(
         object_payload(translate_tool_schema_patterns({"pattern": ARTIFACT_PATTERN}))[
             "pattern"

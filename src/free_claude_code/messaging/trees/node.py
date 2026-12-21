@@ -45,7 +45,7 @@ class MessageNode:
         session_id: str | None = None,
     ) -> None:
         self.state = state
-        if session_id:
+        if session_id not in (None, ""):
             self.session_id = session_id
 
     def mark_error(self) -> None:

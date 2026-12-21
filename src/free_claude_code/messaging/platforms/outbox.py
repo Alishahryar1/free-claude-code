@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 from loguru import logger
 
@@ -38,7 +37,7 @@ class PlatformOutbox:
         self._send_photo = send_photo
         self._edit = edit
         self._delete_many = delete_many
-        self._background_tasks: set[asyncio.Future[Any]] = set()
+        self._background_tasks: set[asyncio.Future[object]] = set()
         self._closed = False
 
     async def queue_send_message(
@@ -130,7 +129,7 @@ class PlatformOutbox:
         """Queue or immediately bulk-delete platform messages."""
         self._require_open()
         ids_snapshot = tuple(message_ids)
-        if not ids_snapshot:
+        if len(ids_snapshot) == 0:
             return
 
         async def _delete_many() -> None:
@@ -143,11 +142,11 @@ class PlatformOutbox:
         else:
             await self._limiter.enqueue(_delete_many, dedup_key=dedup_key)
 
-    def fire_and_forget(self, task: Awaitable[Any]) -> None:
+    def fire_and_forget(self, task: Awaitable[object]) -> None:
         """Run and retain arbitrary outbound work until completion or shutdown."""
         future = asyncio.ensure_future(task)
         if self._closed:
-            future.cancel()
+            _ = future.cancel()
             raise RuntimeError("Platform outbox is closed.")
         self._background_tasks.add(future)
         future.add_done_callback(self._complete_background_task)
@@ -158,16 +157,16 @@ class PlatformOutbox:
             self._closed = True
         tasks = tuple(self._background_tasks)
         for task in tasks:
-            task.cancel()
+            _ = task.cancel()
         try:
-            if tasks:
+            if len(tasks) > 0:
                 await asyncio.gather(*tasks, return_exceptions=True)
         finally:
             self._background_tasks.difference_update(
                 task for task in tasks if task.done()
             )
 
-    def _complete_background_task(self, task: asyncio.Future[Any]) -> None:
+    def _complete_background_task(self, task: asyncio.Future[object]) -> None:
         self._background_tasks.discard(task)
         if task.cancelled():
             return

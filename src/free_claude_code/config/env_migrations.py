@@ -197,7 +197,7 @@ def consolidate_managed_config(
             )
             if normalized == base_values:
                 return ConfigMigrationResult(changed=False)
-            atomic_write_managed_config(normalized, path=managed)
+            _ = atomic_write_managed_config(normalized, path=managed)
             _log_model_repairs(base_values, normalized)
             return ConfigMigrationResult(changed=True)
         if schema == "1":
@@ -206,7 +206,7 @@ def consolidate_managed_config(
             )
             normalized = _normalize_credential_lists(repaired, process)
             normalized[FCC_CONFIG_SCHEMA_ENV] = CONFIG_SCHEMA_VERSION
-            atomic_write_managed_config(normalized, path=managed)
+            _ = atomic_write_managed_config(normalized, path=managed)
             _log_model_repairs(base_values, repaired)
             return ConfigMigrationResult(changed=True)
         if schema not in {None, ""}:
@@ -235,18 +235,18 @@ def consolidate_managed_config(
         imported.append(explicit_path.resolve())
 
     for key in _RETIRED_ENV_KEYS:
-        values.pop(key, None)
-    values.pop(FCC_CONFIG_SCHEMA_ENV, None)
+        _ = values.pop(key, None)
+    _ = values.pop(FCC_CONFIG_SCHEMA_ENV, None)
     _materialize_auth_state(values, process, had_legacy_state=base_path is not None)
     for key in tuple(values):
-        if key in known and key != FCC_CONFIG_SCHEMA_ENV and not values[key].strip():
-            values.pop(key)
+        if key in known and key != FCC_CONFIG_SCHEMA_ENV and values[key].strip() == "":
+            del values[key]
     values[FCC_CONFIG_SCHEMA_ENV] = CONFIG_SCHEMA_VERSION
     normalized = _normalize_credential_lists(
         normalize_retired_model_settings(values, preserve_empty_overrides=False),
         process,
     )
-    atomic_write_managed_config(normalized, path=managed)
+    _ = atomic_write_managed_config(normalized, path=managed)
     _log_model_repairs(values, normalized)
     return ConfigMigrationResult(changed=True, imported_from=tuple(imported))
 
@@ -268,7 +268,7 @@ def _normalize_credential_lists(
                 continue
             raise ValueError(f"{key}: {exc}") from None
         if encoded is None:
-            normalized.pop(key)
+            del normalized[key]
         else:
             normalized[key] = encoded
     if CUSTOM_PROVIDERS_ENV in normalized:
@@ -296,7 +296,7 @@ def _normalize_credential_lists(
 
 def _log_model_repairs(before: Mapping[str, str], after: Mapping[str, str]) -> None:
     changed = sorted(key for key in before if before[key] != after.get(key))
-    if changed:
+    if len(changed) > 0:
         logger.info(
             "Repaired retired model selections in managed config: {}",
             ", ".join(changed),
@@ -311,7 +311,7 @@ def atomic_write_managed_config(
 ) -> str:
     """Atomically write canonical managed config and return the rendered text."""
 
-    target = path or managed_env_path()
+    target = path if path is not None else managed_env_path()
     rendered = render_managed_config(values, mask_secrets=mask_secrets)
     if mask_secrets:
         return rendered
@@ -320,7 +320,7 @@ def atomic_write_managed_config(
     temp_path = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
         with temp_path.open("x", encoding="utf-8", newline="\n") as handle:
-            handle.write(rendered)
+            _ = handle.write(rendered)
             handle.flush()
             os.fsync(handle.fileno())
         if os.name != "nt":
@@ -352,9 +352,11 @@ def render_managed_config(
     configured = [
         key
         for key in canonical
-        if key != FCC_CONFIG_SCHEMA_ENV and key in known and canonical[key].strip()
+        if key != FCC_CONFIG_SCHEMA_ENV
+        and key in known
+        and canonical[key].strip() != ""
     ]
-    if configured:
+    if len(configured) > 0:
         lines.extend(("", "# Configured settings"))
         for key in sorted(configured):
             value = (
@@ -363,7 +365,7 @@ def render_managed_config(
             lines.append(f"{key}={quote_env_value(value)}")
 
     unknown = [key for key in canonical if key not in known]
-    if unknown:
+    if len(unknown) > 0:
         lines.extend(("", "# Preserved unrecognized settings"))
         lines.extend(
             f"{key}={quote_env_value('********' if mask_secrets else canonical[key])}"
@@ -377,7 +379,7 @@ def quote_env_value(value: str) -> str:
 
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     if (
-        not value
+        value == ""
         or any(char.isspace() for char in value)
         or any(char in value for char in ('"', "#", "=", "$"))
     ):
@@ -401,7 +403,7 @@ def migrate_env_setting_in_text(
         if match is None or match.group("key") != migration.old_key:
             continue
         remainder = line[match.end() :]
-        if migration.value_map:
+        if len(migration.value_map) > 0:
             remainder = _mapped_value(remainder, migration.value_map)
         for old_prefix, new_prefix in migration.value_prefix_map:
             remainder = _mapped_prefix_value(remainder, old_prefix, new_prefix)
@@ -430,7 +432,7 @@ def _read_text(path: Path | None) -> str:
 
 
 def _read_required_text(path: Path) -> str:
-    dotenv_values_from_file(path)
+    _ = dotenv_values_from_file(path)
     try:
         return path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -456,7 +458,7 @@ def _materialize_auth_state(
         return
     if ANTHROPIC_AUTH_TOKEN_ENV in values:
         values[PROXY_AUTH_ENABLED_ENV] = (
-            "true" if values[ANTHROPIC_AUTH_TOKEN_ENV].strip() else "false"
+            "true" if values[ANTHROPIC_AUTH_TOKEN_ENV].strip() != "" else "false"
         )
         return
     if had_legacy_state:
@@ -488,7 +490,7 @@ def _mapped_value(value: str, mapping: tuple[tuple[str, str], ...]) -> str:
     replacement = dict(mapping).get(normalized)
     if replacement is None:
         return value
-    suffix = f" #{comment}" if separator else ""
+    suffix = f" #{comment}" if separator != "" else ""
     return f"{replacement}{suffix}{newline}"
 
 

@@ -191,3 +191,20 @@ def test_category_is_fcc_failure_kind_not_provider_label(
 
     assert "Category: upstream\n" in message
     assert json.dumps(body, separators=(",", ":")) in message
+
+
+@pytest.mark.parametrize(
+    ("body", "exception", "expected"),
+    [
+        ("response body", "fallback", "response body"),
+        ("", "fallback", "fallback"),
+        (None, "fallback", "fallback"),
+        ("  ", "fallback", "  "),
+        (None, None, ""),
+    ],
+)
+def test_rejection_text_prefers_provider_body(
+    body: str | None, exception: str | None, expected: str
+) -> None:
+    detail = UpstreamErrorDetail(body_text=body, exception_text=exception)
+    assert detail.rejection_text == expected

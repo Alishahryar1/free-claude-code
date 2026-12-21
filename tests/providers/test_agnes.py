@@ -1,26 +1,26 @@
 """Tests for the Agnes AI OpenAI-chat provider profile."""
 
-from typing import Any
-from unittest.mock import patch
+from functools import partial
 
-import httpx
+import httpx2
 import pytest
-from openai import AsyncOpenAI
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.provider_catalog import AGNES_DEFAULT_BASE
-from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.providers.openai_chat import OpenAIChatProvider
+from tests.providers.request_factory import minimal_messages_request
 from tests.providers.support import (
     REASONING_OFF,
     REASONING_ON,
+    assert_chat_client,
     immediate_admission,
+    list_models_with_responses,
     make_provider_config,
+    messages_chat_body,
     profiled_provider,
-    reasoning_for,
 )
 from tests.wire_payload import array_payload, object_payload
 
@@ -37,21 +37,16 @@ def agnes_provider() -> OpenAIChatProvider:
     )
 
 
-def _request(**overrides: Any) -> MessagesRequest:
-    payload: dict[str, Any] = {
-        "model": "agnes-2.0-flash",
-        "messages": [{"role": "user", "content": "Hello"}],
-    }
-    payload.update(overrides)
-    return MessagesRequest.model_validate(payload)
+_request = partial(minimal_messages_request, "agnes-2.0-flash")
 
 
 def test_init_uses_documented_endpoint(
     agnes_provider: OpenAIChatProvider,
 ) -> None:
-    assert agnes_provider._api_key == "test-agnes-key"
-    assert agnes_provider._base_url == AGNES_DEFAULT_BASE
-    assert agnes_provider._provider_name == "AGNES"
+    assert_chat_client(
+        agnes_provider, api_key="test-agnes-key", base_url=AGNES_DEFAULT_BASE
+    )
+    assert agnes_provider.profile.provider_name == "AGNES"
 
 
 def test_build_request_body_preserves_common_chat_tools_and_images(
@@ -87,10 +82,7 @@ def test_build_request_body_preserves_common_chat_tools_and_images(
         ],
     )
 
-    body = agnes_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(agnes_provider, request)
 
     assert body["model"] == "agnes-2.0-flash"
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
@@ -124,7 +116,7 @@ def test_build_request_body_encodes_documented_thinking_control(
 ) -> None:
     request = _request()
 
-    body = agnes_provider._chat._build_request_body(request, reasoning=reasoning)
+    body = messages_chat_body(agnes_provider, request, reasoning=reasoning)
 
     assert body["extra_body"] == {"chat_template_kwargs": {"enable_thinking": enabled}}
 
@@ -134,9 +126,8 @@ def test_build_request_body_omits_thinking_control_for_provider_default(
 ) -> None:
     request = _request()
 
-    body = agnes_provider._chat._build_request_body(
-        request,
-        reasoning=ReasoningPolicy.provider_default(),
+    body = messages_chat_body(
+        agnes_provider, request, reasoning=ReasoningPolicy.provider_default()
     )
 
     assert "extra_body" not in body
@@ -159,10 +150,7 @@ def test_build_request_body_keeps_readable_reasoning_separate(
         ]
     )
 
-    body = agnes_provider._chat._build_request_body(
-        request,
-        reasoning=reasoning_for(request),
-    )
+    body = messages_chat_body(agnes_provider, request)
 
     assistant = array_payload(body["messages"])[1]
     assert assistant == {
@@ -180,54 +168,32 @@ def test_build_request_body_rejects_caller_reasoning_override(
     request = _request(extra_body={field: "caller-owned"})
 
     with pytest.raises(InvalidRequestError, match="must not override reasoning"):
-        agnes_provider._chat._build_request_body(request, reasoning=REASONING_ON)
+        _ = messages_chat_body(agnes_provider, request, reasoning=REASONING_ON)
 
 
 @pytest.mark.asyncio
 async def test_model_catalog_uses_documented_endpoint_and_auth() -> None:
-    requests: list[httpx.Request] = []
+    provider = profiled_provider(
+        "agnes",
+        make_provider_config(api_key="wire-agnes-key", base_url=AGNES_DEFAULT_BASE),
+    )
+    response = httpx2.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": "agnes-2.0-flash",
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "agnes-ai",
+                }
+            ],
+        },
+    )
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        return httpx.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": "agnes-2.0-flash",
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": "agnes-ai",
-                    }
-                ],
-            },
-        )
-
-    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-
-    def build_client(*args: Any, **kwargs: Any) -> AsyncOpenAI:
-        kwargs["http_client"] = http_client
-        return AsyncOpenAI(*args, **kwargs)
-
-    with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
-        side_effect=build_client,
-    ):
-        provider = profiled_provider(
-            "agnes",
-            make_provider_config(
-                api_key="wire-agnes-key",
-                base_url=AGNES_DEFAULT_BASE,
-            ),
-            admission=immediate_admission(provider_name="agnes"),
-        )
-    try:
-        model_infos = await provider.list_model_infos()
-    finally:
-        await provider.cleanup()
+    model_infos = await list_models_with_responses(provider, response)
 
     assert model_infos == frozenset({ProviderModelInfo("agnes-2.0-flash")})
-    assert len(requests) == 1
-    assert str(requests[0].url) == "https://apihub.agnes-ai.com/v1/models"
-    assert requests[0].headers["authorization"] == "Bearer wire-agnes-key"
+    assert str(response.request.url) == "https://apihub.agnes-ai.com/v1/models"
+    assert response.request.headers["authorization"] == "Bearer wire-agnes-key"

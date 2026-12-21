@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, call, patch
 
@@ -28,7 +28,14 @@ from free_claude_code.messaging.trees import (
 from free_claude_code.messaging.trees.transitions import CancellationEffect
 from free_claude_code.messaging.voice import VoiceCancellationResult
 from free_claude_code.messaging.workflow import MessagingWorkflow
+from tests.assertions import cancel_pending
 from tests.fixture_types import IncomingMessageFactory, MessagingStoreFactory
+from tests.messaging.doubles import (
+    MockCliManager,
+    MockCliSession,
+    MockMessagingStore,
+    MockPlatform,
+)
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat_1")
 _OTHER_SCOPE = MessageScope(platform="telegram", chat_id="other_chat")
@@ -47,9 +54,13 @@ def _startup_notice(chat_id: str = _SCOPE.chat_id) -> MessagingStartupNotice:
     return MessagingStartupNotice(chat_id=chat_id, transport_label="Bot API")
 
 
-async def _event_stream(events: Sequence[JsonObject]):
+async def _event_stream(
+    events: Sequence[JsonObject | Exception],
+) -> AsyncIterator[JsonObject]:
     for event in events:
         await asyncio.sleep(0)
+        if isinstance(event, Exception):
+            raise event
         yield event
 
 
@@ -78,8 +89,8 @@ def _snapshot(root_id: str = "root_1") -> TreeSnapshot:
     return TreeSnapshot(scope=_SCOPE, root_id=root_id, nodes={})
 
 
-def _session(events: Sequence[JsonObject]) -> MagicMock:
-    session = MagicMock()
+def _session(events: Sequence[JsonObject | Exception]) -> MockCliSession:
+    session = MockCliSession()
     session.start_task.return_value = _event_stream(events)
     return session
 
@@ -90,8 +101,10 @@ async def _wait_for_idle(workflow: MessagingWorkflow) -> None:
 
 @pytest.fixture
 def handler(
-    mock_platform: MagicMock, mock_cli_manager: MagicMock, mock_session_store: AsyncMock
-):
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
+) -> MessagingWorkflow:
     default_session = _session([{"type": "exit", "code": 0}])
     mock_cli_manager.get_or_create_session.return_value = (
         default_session,
@@ -109,9 +122,9 @@ def handler(
 
 @pytest.mark.asyncio
 async def test_handle_message_turn_trace_always_includes_full_message_text(
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     text = "user-message-content-visible-in-trace"
@@ -134,7 +147,7 @@ async def test_handle_message_turn_trace_always_includes_full_message_text(
 @pytest.mark.asyncio
 async def test_user_prompt_and_status_are_recorded_for_global_clear(
     handler: MessagingWorkflow,
-    mock_session_store: AsyncMock,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     incoming = incoming_message_factory(text="keep me", message_id="user-prompt")
@@ -162,41 +175,53 @@ async def test_user_prompt_and_status_are_recorded_for_global_clear(
     )
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("target", "expected"),
+    ("kind", "position", "expected"),
     [
-        (None, "Launching"),
-        (
-            ReplyTarget(
-                node_id="parent",
-                reference_id="parent",
-                reference_kind=MessageReferenceKind.PROMPT,
-                queue_position=None,
-            ),
-            "Continuing",
-        ),
-        (
-            ReplyTarget(
-                node_id="parent",
-                reference_id="status-parent",
-                reference_kind=MessageReferenceKind.STATUS,
-                queue_position=3,
-            ),
-            "position 3",
-        ),
+        (None, None, "Launching"),
+        (MessageReferenceKind.PROMPT, None, "Continuing"),
+        (MessageReferenceKind.STATUS, None, "Continuing"),
+        (MessageReferenceKind.PROMPT, 3, "Queued"),
+        (MessageReferenceKind.STATUS, 3, "Queued"),
     ],
 )
-def test_initial_status_uses_immutable_reply_advice(
-    handler: MessagingWorkflow, target: ReplyTarget | None, expected: str
+async def test_initial_status_uses_reply_advice(
+    handler: MessagingWorkflow,
+    mock_platform: MockPlatform,
+    incoming_message_factory: IncomingMessageFactory,
+    kind: MessageReferenceKind | None,
+    position: int | None,
+    expected: str,
 ) -> None:
-    assert expected in handler.turn_intake._get_initial_status(target)
+    target = None
+    if kind is not None:
+        target = ReplyTarget(
+            node_id="parent",
+            reference_id="parent"
+            if kind is MessageReferenceKind.PROMPT
+            else "status-parent",
+            reference_kind=kind,
+            queue_position=position,
+        )
+    incoming = incoming_message_factory(
+        reply_to_message_id=target.reference_id if target is not None else None
+    )
+    mock_platform.queue_send_message.return_value = None
+    with patch.object(handler.tree_queue, "resolve_reply", return_value=target):
+        await handler.handle_message(incoming)
+
+    mock_platform.queue_send_message.assert_awaited_once()
+    assert expected in mock_platform.last_sent_text
+    if position is not None:
+        assert f"position {position}" in mock_platform.last_sent_text
 
 
 @pytest.mark.asyncio
 async def test_global_stop_success_uses_existing_status_without_confirmation(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     incoming = incoming_message_factory(text="/stop")
@@ -221,7 +246,7 @@ async def test_global_stop_success_uses_existing_status_without_confirmation(
 async def test_global_stop_reports_cross_chat_work(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
     status_feedback_scopes: frozenset[MessageScope],
 ) -> None:
@@ -234,17 +259,14 @@ async def test_global_stop_reports_cross_chat_work(
 
     await handler.handle_message(incoming)
 
-    assert (
-        "Cancelled 2 pending or active requests"
-        in mock_platform.queue_send_message.call_args.args[1]
-    )
+    assert "Cancelled 2 pending or active requests" in mock_platform.last_sent_text
 
 
 @pytest.mark.asyncio
 async def test_global_stop_noop_reports_nothing_to_stop(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     incoming = incoming_message_factory(text="/stop")
@@ -268,7 +290,7 @@ async def test_global_stop_noop_reports_nothing_to_stop(
 async def test_global_stop_without_status_target_sends_fallback_confirmation(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     incoming = incoming_message_factory(text="/stop")
@@ -286,17 +308,14 @@ async def test_global_stop_without_status_target_sends_fallback_confirmation(
 
     await handler.handle_message(incoming)
 
-    assert (
-        "Cancelled 1 pending or active request"
-        in mock_platform.queue_send_message.call_args.args[1]
-    )
+    assert "Cancelled 1 pending or active request" in mock_platform.last_sent_text
 
 
 @pytest.mark.asyncio
 async def test_failed_global_stop_never_reports_success(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     incoming = incoming_message_factory(text="/stop")
@@ -316,8 +335,8 @@ async def test_failed_global_stop_never_reports_success(
 async def test_reply_stop_resolves_and_stops_only_target(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_stop_reply = AsyncMock(return_value=_stop_outcome(1))
@@ -342,8 +361,8 @@ async def test_reply_stop_resolves_and_stops_only_target(
 async def test_reply_stop_unknown_does_not_stop_all(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_stop_reply_next = AsyncMock(return_value=_stop_outcome(0, scopes=frozenset()))
@@ -361,16 +380,13 @@ async def test_reply_stop_unknown_does_not_stop_all(
     mock_stop_reply_next.assert_awaited_once_with(incoming.scope, "unknown_msg")
     mock_stop_all_tasks_next_next.assert_not_awaited()
     mock_cli_manager.stop_all.assert_not_awaited()
-    assert (
-        "Nothing to stop for that message"
-        in mock_platform.queue_send_message.call_args.args[1]
-    )
+    assert "Nothing to stop for that message" in mock_platform.last_sent_text
 
 
 @pytest.mark.asyncio
 async def test_reply_stop_cancels_voice_when_no_tree_was_admitted(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_platform.cancel_pending_voice.return_value = VoiceCancellationResult(
@@ -390,13 +406,13 @@ async def test_reply_stop_cancels_voice_when_no_tree_was_admitted(
 
     mock_platform.queue_send_message.assert_not_awaited()
     assert mock_platform.queue_edit_message.call_args.args[1] == "voice_status"
-    assert "Stopped" in mock_platform.queue_edit_message.call_args.args[2]
+    assert "Stopped" in mock_platform.last_edit_text
 
 
 @pytest.mark.asyncio
 async def test_reply_stop_without_voice_status_sends_fallback_confirmation(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_platform.cancel_pending_voice.return_value = VoiceCancellationResult(
@@ -413,14 +429,14 @@ async def test_reply_stop_without_voice_status_sends_fallback_confirmation(
 
     await handler.handle_message(incoming)
 
-    assert "Cancelled 1 request" in mock_platform.queue_send_message.call_args.args[1]
+    assert "Cancelled 1 request" in mock_platform.last_sent_text
     mock_platform.queue_edit_message.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_reply_stop_resolves_tree_after_joining_voice_handoff(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     events: list[str] = []
@@ -434,7 +450,7 @@ async def test_reply_stop_resolves_tree_after_joining_voice_handoff(
             delete_message_ids=frozenset({"voice", "voice_status"}),
         )
 
-    async def resolve_tree(*_args) -> str:
+    async def resolve_tree(*_args: object) -> str:
         events.append("tree")
         return "voice"
 
@@ -484,7 +500,7 @@ async def test_reply_stop_resolves_tree_after_joining_voice_handoff(
 @pytest.mark.asyncio
 async def test_reply_stop_port_failure_prevents_tree_transition(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
 ) -> None:
     mock_platform.cancel_pending_voice.side_effect = RuntimeError("voice port failed")
     with (
@@ -504,7 +520,7 @@ async def test_reply_stop_port_failure_prevents_tree_transition(
 @pytest.mark.asyncio
 async def test_reply_stop_renders_voice_before_resolve_failure(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
 ) -> None:
     mock_platform.cancel_pending_voice.return_value = VoiceCancellationResult(
         scope=_SCOPE,
@@ -530,7 +546,7 @@ async def test_reply_stop_renders_voice_before_resolve_failure(
 @pytest.mark.asyncio
 async def test_cancelled_reply_stop_finishes_after_voice_join_and_lock_wait(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
 ) -> None:
     voice_returned = asyncio.Event()
 
@@ -545,23 +561,18 @@ async def test_cancelled_reply_stop_finishes_after_voice_join_and_lock_wait(
 
     mock_platform.cancel_pending_voice.side_effect = cancel_voice
     resolve = AsyncMock(return_value=None)
-    await handler._state_lock.acquire()
-    try:
-        with patch.object(handler.tree_queue, "resolve_node_id", resolve):
+    with patch.object(handler.tree_queue, "resolve_node_id", resolve):
+        async with handler._state_lock:
             stop_task = asyncio.create_task(handler.stop_reply(_SCOPE, "voice"))
             await voice_returned.wait()
             await asyncio.sleep(0)
-            stop_task.cancel()
-            stop_task.cancel()
+            cancel_pending(stop_task)
+            cancel_pending(stop_task)
             await asyncio.sleep(0)
 
             assert not stop_task.done()
-            handler._state_lock.release()
-            with pytest.raises(asyncio.CancelledError):
-                await stop_task
-    finally:
-        if handler._state_lock.locked():
-            handler._state_lock.release()
+        with pytest.raises(asyncio.CancelledError):
+            await stop_task
     await asyncio.sleep(0)
 
     assert stop_task.cancelling() == 2
@@ -573,7 +584,7 @@ async def test_cancelled_reply_stop_finishes_after_voice_join_and_lock_wait(
 @pytest.mark.asyncio
 async def test_cancelled_reply_stop_preserves_later_operation_failure(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
 ) -> None:
     voice_returned = asyncio.Event()
     failure = RuntimeError("resolve failed after cancellation")
@@ -583,22 +594,17 @@ async def test_cancelled_reply_stop_preserves_later_operation_failure(
 
     mock_platform.cancel_pending_voice.side_effect = cancel_voice
     resolve = AsyncMock(side_effect=failure)
-    await handler._state_lock.acquire()
-    try:
-        with patch.object(handler.tree_queue, "resolve_node_id", resolve):
+    with patch.object(handler.tree_queue, "resolve_node_id", resolve):
+        async with handler._state_lock:
             stop_task = asyncio.create_task(handler.stop_reply(_SCOPE, "voice"))
             await voice_returned.wait()
             await asyncio.sleep(0)
-            stop_task.cancel()
+            cancel_pending(stop_task)
             await asyncio.sleep(0)
 
             assert not stop_task.done()
-            handler._state_lock.release()
-            with pytest.raises(RuntimeError) as raised:
-                await stop_task
-    finally:
-        if handler._state_lock.locked():
-            handler._state_lock.release()
+        with pytest.raises(RuntimeError) as raised:
+            await stop_task
 
     assert raised.value is failure
     assert stop_task.cancelling() == 1
@@ -608,15 +614,15 @@ async def test_cancelled_reply_stop_preserves_later_operation_failure(
 @pytest.mark.asyncio
 async def test_stats_command_reports_cli_and_tree_counts(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_cli_manager.get_stats.return_value = {"active_sessions": 2}
 
     await handler.handle_message(incoming_message_factory(text="/stats"))
 
-    text = mock_platform.queue_send_message.call_args.args[1]
+    text = mock_platform.last_sent_text
     assert "Active CLI: 2" in text
     assert "Message Trees: 0" in text
     assert mock_platform.queue_send_message.call_args.kwargs["fire_and_forget"] is False
@@ -625,7 +631,7 @@ async def test_stats_command_reports_cli_and_tree_counts(
 @pytest.mark.asyncio
 async def test_status_echo_is_filtered(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     await handler.handle_message(incoming_message_factory(text="⏳ Thinking..."))
@@ -636,8 +642,8 @@ async def test_status_echo_is_filtered(
 @pytest.mark.asyncio
 async def test_new_turn_uses_public_admission_and_persists_exact_snapshot(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     incoming = incoming_message_factory(text="hello", message_id="node_1")
@@ -646,7 +652,7 @@ async def test_new_turn_uses_public_admission_and_persists_exact_snapshot(
     await handler.handle_message(incoming)
     await _wait_for_idle(handler)
 
-    assert "Launching" in mock_platform.queue_send_message.call_args.args[1]
+    assert "Launching" in mock_platform.last_sent_text
     view = await handler.tree_queue.get_node(incoming.scope, "node_1")
     assert view is not None
     assert view.state is MessageState.COMPLETED
@@ -655,8 +661,8 @@ async def test_new_turn_uses_public_admission_and_persists_exact_snapshot(
 @pytest.mark.asyncio
 async def test_duplicate_delivery_removes_its_provisional_status(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     incoming = incoming_message_factory(text="hello", message_id="duplicate")
@@ -681,7 +687,7 @@ async def test_duplicate_delivery_removes_its_provisional_status(
 @pytest.mark.asyncio
 async def test_pre_sent_status_is_edited_in_place(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     incoming = incoming_message_factory(
@@ -703,13 +709,15 @@ async def test_pre_sent_status_is_edited_in_place(
 @pytest.mark.asyncio
 async def test_busy_reply_is_rendered_with_atomic_queue_position(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     started = asyncio.Event()
 
-    async def blocking_start(*args: object, **kwargs: object):
+    async def blocking_start(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         started.set()
         await asyncio.sleep(60)
         if False:
@@ -734,7 +742,7 @@ async def test_busy_reply_is_rendered_with_atomic_queue_position(
     )
     await handler.handle_message(child)
 
-    assert "position 1" in mock_platform.queue_send_message.call_args.args[1]
+    assert "position 1" in mock_platform.last_sent_text
     queued_edit = mock_platform.queue_edit_message.call_args_list[-1]
     assert queued_edit.args[1] == "status_child"
     assert "position 1" in queued_edit.args[2]
@@ -744,7 +752,7 @@ async def test_busy_reply_is_rendered_with_atomic_queue_position(
 
 @pytest.mark.asyncio
 async def test_queue_position_callback_consumes_immutable_entries(
-    handler: MessagingWorkflow, mock_platform: MagicMock
+    handler: MessagingWorkflow, mock_platform: MockPlatform
 ) -> None:
     queue = (
         QueueEntry(
@@ -776,25 +784,25 @@ async def test_queue_position_callback_consumes_immutable_entries(
 
 @pytest.mark.asyncio
 async def test_claim_started_callback_renders_processing(
-    handler: MessagingWorkflow, mock_platform: MagicMock
+    handler: MessagingWorkflow, mock_platform: MockPlatform
 ) -> None:
     claim = _claim()
 
     await handler.turn_intake.mark_node_processing(claim)
     await asyncio.sleep(0)
 
-    args, kwargs = mock_platform.queue_edit_message.call_args
-    assert args[0:2] == ("chat_1", "status_1")
-    assert "Processing" in args[2]
-    assert kwargs["parse_mode"] == "MarkdownV2"
+    edit = mock_platform.queue_edit_message.call_args
+    assert edit.args[0:2] == ("chat_1", "status_1")
+    assert "Processing" in mock_platform.last_edit_text
+    assert edit.kwargs["parse_mode"] == "MarkdownV2"
 
 
 @pytest.mark.asyncio
 async def test_stop_all_applies_immutable_ui_ownership_and_snapshots(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     workflow_owned = CancellationEffect(
         node=NodeUiTarget(
@@ -818,7 +826,9 @@ async def test_stop_all_applies_immutable_ui_ownership_and_snapshots(
         snapshots=(snapshot,),
     )
 
-    async def commit_cancel(*, reason: object, on_committed: Callable[[], None]):
+    async def commit_cancel(
+        *, reason: object, on_committed: Callable[[], None]
+    ) -> CancellationResult:
         on_committed()
         return result
 
@@ -842,8 +852,8 @@ async def test_stop_all_applies_immutable_ui_ownership_and_snapshots(
 @pytest.mark.asyncio
 async def test_stop_all_joins_voices_before_tree_transaction_and_deduplicates(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
-    mock_platform: MagicMock,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
 ) -> None:
     events: list[str] = []
     voice = VoiceCancellationResult(
@@ -894,8 +904,8 @@ async def test_stop_all_joins_voices_before_tree_transaction_and_deduplicates(
 @pytest.mark.asyncio
 async def test_stop_all_voice_join_failure_prevents_false_transition(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
-    mock_platform: MagicMock,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
 ) -> None:
     mock_platform.cancel_all_pending_voices.side_effect = RuntimeError(
         "voice handoff cleanup failed"
@@ -916,8 +926,8 @@ async def test_stop_all_voice_join_failure_prevents_false_transition(
 @pytest.mark.asyncio
 async def test_stop_all_persists_committed_transition_before_cli_shutdown(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     shutdown_started = asyncio.Event()
     release_shutdown = asyncio.Event()
@@ -928,7 +938,9 @@ async def test_stop_all_persists_committed_transition_before_cli_shutdown(
         shutdown_started.set()
         await release_shutdown.wait()
 
-    async def commit_cancel(*, reason: object, on_committed: Callable[[], None]):
+    async def commit_cancel(
+        *, reason: object, on_committed: Callable[[], None]
+    ) -> CancellationResult:
         on_committed()
         return result
 
@@ -941,8 +953,8 @@ async def test_stop_all_persists_committed_transition_before_cli_shutdown(
         stop_task = asyncio.create_task(handler.stop_all_tasks())
         await shutdown_started.wait()
 
-        stop_task.cancel()
-        stop_task.cancel()
+        cancel_pending(stop_task)
+        cancel_pending(stop_task)
         await asyncio.sleep(0)
         assert not stop_task.done()
         release_shutdown.set()
@@ -954,9 +966,9 @@ async def test_stop_all_persists_committed_transition_before_cli_shutdown(
 @pytest.mark.asyncio
 async def test_terminal_close_waits_past_interactive_drain_timeout(
     monkeypatch: pytest.MonkeyPatch,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     monkeypatch.setattr(
@@ -1018,9 +1030,9 @@ async def test_terminal_close_waits_past_interactive_drain_timeout(
 @pytest.mark.asyncio
 async def test_node_runner_success_uses_claim_and_semantic_completion(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     claim = _claim(prompt="say hello")
     session = _session(
@@ -1051,7 +1063,7 @@ async def test_node_runner_success_uses_claim_and_semantic_completion(
         await handler.node_runner.process_node(claim)
 
     complete_claim.assert_awaited_once_with(claim, "session_1")
-    rendered = mock_platform.queue_edit_message.call_args_list[-1].args[2]
+    rendered = mock_platform.last_edit_text
     assert "✅ *Complete*" in rendered
     assert "Hello world" in rendered
     mock_cli_manager.get_or_create_session.assert_awaited_once_with(session_id=None)
@@ -1065,7 +1077,7 @@ async def test_node_runner_success_uses_claim_and_semantic_completion(
 
 @pytest.mark.asyncio
 async def test_node_runner_uses_claim_parent_session_for_fork(
-    handler: MessagingWorkflow, mock_cli_manager: MagicMock
+    handler: MessagingWorkflow, mock_cli_manager: MockCliManager
 ) -> None:
     claim = _claim(parent_session_id="parent_session")
     session = _session([{"type": "exit", "code": 0}])
@@ -1111,8 +1123,8 @@ async def test_node_runner_passes_image_path_to_start_task(
 @pytest.mark.asyncio
 async def test_session_info_records_real_session_through_manager(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     claim = _claim()
     session = _session(
@@ -1152,7 +1164,7 @@ async def test_session_info_records_real_session_through_manager(
 @pytest.mark.asyncio
 async def test_session_info_rejects_unregistered_real_session_without_recording_it(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
+    mock_cli_manager: MockCliManager,
 ) -> None:
     from free_claude_code.messaging.node_event_pipeline import (
         handle_session_info_event,
@@ -1182,7 +1194,9 @@ async def test_session_info_rejects_unregistered_real_session_without_recording_
 
 @pytest.mark.asyncio
 async def test_session_limit_failure_uses_non_propagating_claim_failure(
-    handler: MessagingWorkflow, mock_cli_manager: MagicMock, mock_platform: MagicMock
+    handler: MessagingWorkflow,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
 ) -> None:
     claim = _claim()
     mock_cli_manager.get_or_create_session.side_effect = RuntimeError("session limit")
@@ -1199,16 +1213,16 @@ async def test_session_limit_failure_uses_non_propagating_claim_failure(
         await handler.node_runner.process_node(claim)
 
     fail_claim.assert_awaited_once_with(claim, propagate=False)
-    rendered = mock_platform.queue_edit_message.call_args_list[-1].args[2]
+    rendered = mock_platform.last_edit_text
     assert "Session limit reached" in rendered
 
 
 @pytest.mark.asyncio
 async def test_non_exit_error_defers_child_failure_until_stream_ends(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     claim = _claim()
     session = _session([{"type": "error", "error": {"message": "CLI crashed"}}])
@@ -1240,9 +1254,7 @@ async def test_non_exit_error_defers_child_failure_until_stream_ends(
         call(claim, propagate=False),
         call(claim, propagate=True),
     ]
-    rendered = "\n".join(
-        call.args[2] for call in mock_platform.queue_edit_message.call_args_list
-    )
+    rendered = "\n".join(mock_platform.edit_texts)
     assert "❌ *Error*" in rendered
     assert "CLI crashed" in rendered
     assert "Parent task failed" in rendered
@@ -1250,7 +1262,9 @@ async def test_non_exit_error_defers_child_failure_until_stream_ends(
 
 @pytest.mark.asyncio
 async def test_provider_error_exit_does_not_mask_or_complete(
-    handler: MessagingWorkflow, mock_cli_manager: MagicMock, mock_platform: MagicMock
+    handler: MessagingWorkflow,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
 ) -> None:
     claim = _claim()
     provider_error = "API Error: Request rejected (429)\nProvider rate limit reached."
@@ -1289,7 +1303,7 @@ async def test_provider_error_exit_does_not_mask_or_complete(
         call(claim, propagate=True),
     ]
     complete_claim.assert_not_awaited()
-    rendered = mock_platform.queue_edit_message.call_args_list[-1].args[2]
+    rendered = mock_platform.last_edit_text
     assert "API Error: Request rejected" in rendered
     assert "Process exited with code" not in rendered
     assert "✅ *Complete*" not in rendered
@@ -1297,7 +1311,9 @@ async def test_provider_error_exit_does_not_mask_or_complete(
 
 @pytest.mark.asyncio
 async def test_success_exit_still_renders_complete_after_non_exit_error(
-    handler: MessagingWorkflow, mock_cli_manager: MagicMock, mock_platform: MagicMock
+    handler: MessagingWorkflow,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
 ) -> None:
     claim = _claim()
     session = _session(
@@ -1335,24 +1351,18 @@ async def test_success_exit_still_renders_complete_after_non_exit_error(
         propagate=False,
     )
     complete_claim.assert_awaited_once_with(claim, "session_1")
-    assert (
-        "✅ *Complete*" in mock_platform.queue_edit_message.call_args_list[-1].args[2]
-    )
+    assert "✅ *Complete*" in mock_platform.last_edit_text
 
 
 @pytest.mark.asyncio
 async def test_unexpected_runner_exception_uses_detailed_task_failed_ui(
-    handler: MessagingWorkflow, mock_cli_manager: MagicMock, mock_platform: MagicMock
+    handler: MessagingWorkflow,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
 ) -> None:
     claim = _claim()
 
-    async def failing_start(*args: object, **kwargs: object):
-        raise ValueError("runner exploded")
-        if False:
-            yield {}
-
-    session = MagicMock()
-    session.start_task = failing_start
+    session = _session([ValueError("runner exploded")])
     mock_cli_manager.get_or_create_session.return_value = (
         session,
         "session_1",
@@ -1374,19 +1384,21 @@ async def test_unexpected_runner_exception_uses_detailed_task_failed_ui(
         claim,
         propagate=True,
     )
-    rendered = mock_platform.queue_edit_message.call_args_list[-1].args[2]
+    rendered = mock_platform.last_edit_text
     assert "Task Failed" in rendered
     assert "runner exploded" in rendered
 
 
 @pytest.mark.asyncio
 async def test_stop_cancellation_preserves_partial_transcript(
-    handler: MessagingWorkflow, mock_cli_manager: MagicMock, mock_platform: MagicMock
+    handler: MessagingWorkflow,
+    mock_cli_manager: MockCliManager,
+    mock_platform: MockPlatform,
 ) -> None:
     claim = _claim(prompt="work")
     started = asyncio.Event()
 
-    async def start_task(*args: object, **kwargs: object):
+    async def start_task(*args: object, **kwargs: object) -> AsyncIterator[JsonObject]:
         yield {
             "type": "assistant",
             "message": {"content": [{"type": "text", "text": "partial answer"}]},
@@ -1413,14 +1425,14 @@ async def test_stop_cancellation_preserves_partial_transcript(
     ) as fail_claim:
         task = asyncio.create_task(handler.node_runner.process_node(claim))
         await started.wait()
-        task.cancel(CancellationReason.STOP)
+        cancel_pending(task, CancellationReason.STOP)
         await task
 
     fail_claim.assert_awaited_once_with(
         claim,
         propagate=False,
     )
-    rendered = mock_platform.queue_edit_message.call_args_list[-1].args[2]
+    rendered = mock_platform.last_edit_text
     assert "partial answer" in rendered
     assert "⏹ *Stopped\\.*" in rendered
     assert rendered.index("partial answer") < rendered.index("⏹ *Stopped\\.*")
@@ -1430,7 +1442,7 @@ async def test_stop_cancellation_preserves_partial_transcript(
 async def test_global_clear_command_deletes_returned_ids(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_clear_chat = AsyncMock(return_value=frozenset({"100", "101"}))
@@ -1464,8 +1476,8 @@ async def test_global_clear_command_deletes_returned_ids(
 async def test_interrupted_global_clear_records_its_deferred_command_id(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
     failure: BaseException,
 ) -> None:
@@ -1492,8 +1504,8 @@ async def test_interrupted_global_clear_records_its_deferred_command_id(
 @pytest.mark.asyncio
 async def test_startup_notice_is_published_and_recorded_for_clear(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     mock_platform.queue_send_message.return_value = "startup_1"
 
@@ -1518,8 +1530,8 @@ async def test_startup_notice_is_published_and_recorded_for_clear(
 @pytest.mark.asyncio
 async def test_startup_notice_failure_is_nonfatal_and_records_nothing(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     mock_platform.queue_send_message.side_effect = RuntimeError("unavailable")
 
@@ -1532,8 +1544,8 @@ async def test_startup_notice_failure_is_nonfatal_and_records_nothing(
 @pytest.mark.asyncio
 async def test_startup_notice_without_delivery_receipt_records_nothing(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     mock_platform.queue_send_message.return_value = None
 
@@ -1546,8 +1558,8 @@ async def test_startup_notice_without_delivery_receipt_records_nothing(
 @pytest.mark.asyncio
 async def test_startup_notice_record_failure_is_compensated_outside_state_lock(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     mock_platform.queue_send_message.return_value = "startup_1"
     mock_session_store.record_message_id.side_effect = OSError("store unavailable")
@@ -1581,8 +1593,8 @@ async def test_startup_notice_record_failure_is_compensated_outside_state_lock(
 @pytest.mark.asyncio
 async def test_failed_startup_notice_compensation_restores_clear_ownership(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     mock_platform.queue_send_message.return_value = "startup_1"
     mock_session_store.record_message_id.side_effect = (
@@ -1616,8 +1628,8 @@ async def test_failed_startup_notice_compensation_restores_clear_ownership(
 @pytest.mark.asyncio
 async def test_startup_notice_publication_propagates_cancellation(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     send_started = asyncio.Event()
     send_cancelled = asyncio.Event()
@@ -1633,7 +1645,7 @@ async def test_startup_notice_publication_propagates_cancellation(
     task = asyncio.create_task(handler.publish_startup_notice(_startup_notice()))
     await send_started.wait()
 
-    task.cancel()
+    cancel_pending(task)
 
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -1645,8 +1657,8 @@ async def test_startup_notice_publication_propagates_cancellation(
 @pytest.mark.asyncio
 async def test_startup_notice_cancellation_after_receipt_finishes_compensation(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     send_started = asyncio.Event()
     release_send = asyncio.Event()
@@ -1676,13 +1688,10 @@ async def test_startup_notice_cancellation_after_receipt_finishes_compensation(
     ):
         task = asyncio.create_task(handler.publish_startup_notice(_startup_notice()))
         await send_started.wait()
-        await handler._state_lock.acquire()
-        try:
+        async with handler._state_lock:
             release_send.set()
             await finalizer_started.wait()
-        finally:
-            handler._state_lock.release()
-        task.cancel()
+        cancel_pending(task)
 
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -1703,8 +1712,8 @@ async def test_startup_notice_cancellation_after_receipt_finishes_compensation(
 @pytest.mark.asyncio
 async def test_concurrent_global_clear_does_not_wait_for_startup_delivery(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     tmp_path: Path,
 ) -> None:
     store = await messaging_store_factory(storage_path=str(tmp_path / "sessions.json"))
@@ -1752,8 +1761,8 @@ async def test_concurrent_global_clear_does_not_wait_for_startup_delivery(
 @pytest.mark.asyncio
 async def test_global_stop_does_not_wait_for_or_invalidate_startup_delivery(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     send_started = asyncio.Event()
     release_send = asyncio.Event()
@@ -1772,7 +1781,7 @@ async def test_global_stop_does_not_wait_for_or_invalidate_startup_delivery(
     try:
         done, _pending = await asyncio.wait({stop_task}, timeout=1)
         assert stop_task in done
-        stop_task.result()
+        _ = stop_task.result()
     finally:
         release_send.set()
         await asyncio.gather(publish_task, stop_task, return_exceptions=True)
@@ -1790,8 +1799,8 @@ async def test_global_stop_does_not_wait_for_or_invalidate_startup_delivery(
 @pytest.mark.asyncio
 async def test_global_clear_precedes_concurrent_startup_notice_publication(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     tmp_path: Path,
 ) -> None:
     store = await messaging_store_factory(storage_path=str(tmp_path / "sessions.json"))
@@ -1842,8 +1851,8 @@ async def test_global_clear_precedes_concurrent_startup_notice_publication(
 @pytest.mark.asyncio
 async def test_clear_command_cannot_evict_startup_notice_at_managed_message_cap(
     messaging_store_factory: MessagingStoreFactory,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
     tmp_path: Path,
 ) -> None:
@@ -1885,8 +1894,8 @@ async def test_clear_command_cannot_evict_startup_notice_at_managed_message_cap(
 @pytest.mark.asyncio
 async def test_clear_chat_is_fully_scoped_to_the_invoking_chat(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     root_1 = incoming_message_factory(
@@ -1903,8 +1912,6 @@ async def test_clear_chat_is_fully_scoped_to_the_invoking_chat(
     await handler.tree_queue.admit(root_2, "201")
     await _wait_for_idle(handler)
     mock_session_store.get_tracked_message_ids_for_chat.return_value = ["42"]
-    mock_session_store.reset_mock()
-    mock_session_store.get_tracked_message_ids_for_chat.return_value = ["42"]
 
     message_ids = await handler.clear_chat("telegram", "chat_1")
 
@@ -1918,8 +1925,8 @@ async def test_clear_chat_is_fully_scoped_to_the_invoking_chat(
 @pytest.mark.asyncio
 async def test_global_clear_cancels_and_deletes_only_current_chat_voices(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     events: list[str] = []
     current = VoiceCancellationResult(
@@ -1962,7 +1969,7 @@ async def test_global_clear_cancels_and_deletes_only_current_chat_voices(
 
 @pytest.mark.asyncio
 async def test_global_clear_reports_transaction_failure(
-    handler: MessagingWorkflow, mock_session_store: AsyncMock
+    handler: MessagingWorkflow, mock_session_store: MockMessagingStore
 ) -> None:
     mock_session_store.commit_trees.side_effect = OSError("write failed")
     with pytest.raises(OSError, match="write failed"):
@@ -1972,8 +1979,7 @@ async def test_global_clear_reports_transaction_failure(
 @pytest.mark.asyncio
 async def test_cancelled_global_clear_finishes_owned_transaction_before_propagating(
     handler: MessagingWorkflow,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     root = incoming_message_factory(text="work", message_id="100")
@@ -1987,7 +1993,6 @@ async def test_cancelled_global_clear_finishes_owned_transaction_before_propagat
         await release_id_read.wait()
         return {"100", "101"}
 
-    mock_session_store.reset_mock()
     with patch.object(
         handler.tree_queue,
         "get_message_ids_for_chat",
@@ -1995,7 +2000,7 @@ async def test_cancelled_global_clear_finishes_owned_transaction_before_propagat
     ):
         clear_task = asyncio.create_task(handler.clear_chat("telegram", root.chat_id))
         await id_read_started.wait()
-        clear_task.cancel()
+        cancel_pending(clear_task)
         await asyncio.sleep(0)
         assert not clear_task.done()
         release_id_read.set()
@@ -2011,7 +2016,7 @@ async def test_cancelled_global_clear_finishes_owned_transaction_before_propagat
 async def test_clear_with_mention_uses_same_global_command(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_clear_chat_next = AsyncMock(return_value=frozenset())
@@ -2036,7 +2041,7 @@ async def test_clear_with_mention_uses_same_global_command(
 async def test_clear_continues_after_platform_delete_failure(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_clear_chat_next_next = AsyncMock(return_value=frozenset({"41", "42"}))
@@ -2056,8 +2061,8 @@ async def test_clear_continues_after_platform_delete_failure(
 @pytest.mark.asyncio
 async def test_reply_clear_status_preserves_prompt_and_persists_remaining_tree(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     root = incoming_message_factory(text="root", message_id="100")
@@ -2070,12 +2075,13 @@ async def test_reply_clear_status_preserves_prompt_and_persists_remaining_tree(
     await _wait_for_idle(handler)
     await handler.tree_queue.admit(child, "103", parent_reference_id="100")
     await _wait_for_idle(handler)
-    mock_session_store.reset_mock()
+    mock_session_store.record_message_id.reset_mock()
+    mock_session_store.forget_tracked_message_ids.reset_mock()
     deleted_ids: list[str] = []
 
     async def capture_delete(
         chat_id: object, message_ids: list[str], fire_and_forget: object = True
-    ):
+    ) -> None:
         deleted_ids.extend(message_ids)
 
     mock_platform.queue_delete_messages.side_effect = capture_delete
@@ -2113,8 +2119,8 @@ async def test_reply_clear_status_preserves_prompt_and_persists_remaining_tree(
 @pytest.mark.asyncio
 async def test_reply_clear_unknown_reports_nothing_to_clear(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_session_store: MockMessagingStore,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     incoming = incoming_message_factory(
@@ -2125,7 +2131,7 @@ async def test_reply_clear_unknown_reports_nothing_to_clear(
 
     await handler.handle_message(incoming)
 
-    assert "Nothing to clear" in mock_platform.queue_send_message.call_args.args[1]
+    assert "Nothing to clear" in mock_platform.last_sent_text
     mock_session_store.record_message_id.assert_any_call(
         incoming.platform,
         incoming.chat_id,
@@ -2138,19 +2144,17 @@ async def test_reply_clear_unknown_reports_nothing_to_clear(
 @pytest.mark.asyncio
 async def test_reply_clear_root_removes_tree_snapshot(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     root = incoming_message_factory(text="root", message_id="100")
     await handler.tree_queue.admit(root, "101")
     await _wait_for_idle(handler)
-    mock_session_store.reset_mock()
     deleted_ids: list[str] = []
 
     async def capture_delete(
         chat_id: object, message_ids: list[str], fire_and_forget: object = True
-    ):
+    ) -> None:
         deleted_ids.extend(message_ids)
 
     mock_platform.queue_delete_messages.side_effect = capture_delete
@@ -2169,14 +2173,15 @@ async def test_reply_clear_root_removes_tree_snapshot(
 @pytest.mark.asyncio
 async def test_late_cancelled_runner_cannot_save_or_render_after_chat_clear(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     started = asyncio.Event()
 
-    async def blocking_start(*args: object, **kwargs: object):
+    async def blocking_start(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         started.set()
         await asyncio.sleep(60)
         if False:
@@ -2193,7 +2198,6 @@ async def test_late_cancelled_runner_cannot_save_or_render_after_chat_clear(
         incoming_message_factory(text="work", message_id="100")
     )
     await started.wait()
-    mock_session_store.reset_mock()
     mock_platform.queue_edit_message.reset_mock()
 
     await handler.clear_chat("telegram", "chat_1")
@@ -2206,8 +2210,8 @@ async def test_late_cancelled_runner_cannot_save_or_render_after_chat_clear(
 async def test_global_clear_removes_snapshot_saved_during_detach_window(
     messaging_store_factory: MessagingStoreFactory,
     tmp_path: Path,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     runner_started = asyncio.Event()
@@ -2215,7 +2219,9 @@ async def test_global_clear_removes_snapshot_saved_during_detach_window(
     id_read_started = asyncio.Event()
     release_id_read = asyncio.Event()
 
-    async def finish_after_release(*args: object, **kwargs: object):
+    async def finish_after_release(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[JsonObject]:
         runner_started.set()
         await release_runner.wait()
         yield {"type": "exit", "code": 0}
@@ -2284,13 +2290,13 @@ async def test_global_clear_removes_snapshot_saved_during_detach_window(
 @pytest.mark.asyncio
 async def test_global_clear_invalidates_inflight_prompt_without_waiting_for_status(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     status_send_started = asyncio.Event()
     release_status_send = asyncio.Event()
 
-    async def block_status_send(*args: object, **kwargs: object):
+    async def block_status_send(*args: object, **kwargs: object) -> str:
         status_send_started.set()
         await release_status_send.wait()
         return "status-new"
@@ -2317,9 +2323,9 @@ async def test_global_clear_invalidates_inflight_prompt_without_waiting_for_stat
     finally:
         release_status_send.set()
         if not prompt_task.done():
-            prompt_task.cancel()
+            _ = prompt_task.cancel()
         if not clear_task.done():
-            clear_task.cancel()
+            _ = clear_task.cancel()
 
 
 @pytest.mark.asyncio
@@ -2333,7 +2339,7 @@ async def test_global_clear_invalidates_inflight_prompt_without_waiting_for_stat
 async def test_reply_clear_pending_voice_cancels_and_reports(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
     status_message_id: str | None,
     expected_deleted_ids: set[str],
@@ -2352,7 +2358,7 @@ async def test_reply_clear_pending_voice_cancels_and_reports(
 
     async def capture_delete(
         chat_id: object, message_ids: list[str], fire_and_forget: object = True
-    ):
+    ) -> None:
         deleted_ids.extend(message_ids)
 
     mock_platform.queue_delete_messages.side_effect = capture_delete
@@ -2373,7 +2379,7 @@ async def test_reply_clear_pending_voice_cancels_and_reports(
 async def test_reply_clear_deletes_owned_result_ids(
     monkeypatch: pytest.MonkeyPatch,
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
     incoming_message_factory: IncomingMessageFactory,
 ) -> None:
     mock_clear_reply_next = AsyncMock(
@@ -2387,7 +2393,7 @@ async def test_reply_clear_deletes_owned_result_ids(
 
     async def capture_delete(
         _chat_id, message_ids: list[str], fire_and_forget: object = True
-    ):
+    ) -> None:
         deleted_ids.extend(message_ids)
 
     mock_platform.queue_delete_messages.side_effect = capture_delete
@@ -2411,7 +2417,7 @@ async def test_reply_clear_deletes_owned_result_ids(
 @pytest.mark.asyncio
 async def test_reply_clear_joins_voice_then_unions_authoritative_branch_ids(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
 ) -> None:
     events: list[str] = []
 
@@ -2456,7 +2462,7 @@ async def test_reply_clear_joins_voice_then_unions_authoritative_branch_ids(
 @pytest.mark.asyncio
 async def test_cancelled_reply_clear_finishes_voice_only_owner_after_lock_wait(
     handler: MessagingWorkflow,
-    mock_platform: MagicMock,
+    mock_platform: MockPlatform,
 ) -> None:
     voice_returned = asyncio.Event()
 
@@ -2478,26 +2484,21 @@ async def test_cancelled_reply_clear_finishes_voice_only_owner_after_lock_wait(
             tree_matched=False,
         )
     )
-    await handler._state_lock.acquire()
-    try:
-        with patch.object(
-            handler.tree_queue,
-            "remove_message_subtree",
-            remove_subtree,
-        ):
+    with patch.object(
+        handler.tree_queue,
+        "remove_message_subtree",
+        remove_subtree,
+    ):
+        async with handler._state_lock:
             clear_task = asyncio.create_task(handler.clear_reply(_SCOPE, "voice"))
             await voice_returned.wait()
             await asyncio.sleep(0)
-            clear_task.cancel()
+            cancel_pending(clear_task)
             await asyncio.sleep(0)
 
             assert not clear_task.done()
-            handler._state_lock.release()
-            with pytest.raises(asyncio.CancelledError):
-                await clear_task
-    finally:
-        if handler._state_lock.locked():
-            handler._state_lock.release()
+        with pytest.raises(asyncio.CancelledError):
+            await clear_task
     await asyncio.sleep(0)
 
     remove_subtree.assert_awaited_once_with(

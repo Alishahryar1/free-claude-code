@@ -3,10 +3,13 @@
 import json
 from pathlib import Path
 
+from free_claude_code.core.json_types import JsonObject
 from tests.wire_payload import decode_object, object_payload
 
 
-def write_previous_connection(path: Path, state: Path, model: str = "provider/model"):
+def write_previous_connection(
+    path: Path, state: Path, model: str = "provider/model"
+) -> JsonObject:
     original = decode_object(path.read_text()) if path.exists() else {}
     previous = {
         key: object_payload(original)[key]
@@ -25,8 +28,8 @@ def write_previous_connection(path: Path, state: Path, model: str = "provider/mo
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     state.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(document), encoding="utf-8")
-    state.write_text(
+    _ = path.write_text(json.dumps(document), encoding="utf-8")
+    _ = state.write_text(
         json.dumps(
             {
                 "settings_path": str(path.resolve()),

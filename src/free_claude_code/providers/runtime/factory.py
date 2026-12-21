@@ -12,7 +12,7 @@ from free_claude_code.application.errors import (
 from free_claude_code.config.custom_providers import CustomProviderDefinition
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.config.settings import Settings
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.admission_registry import ProviderAdmissionRegistry
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
 from free_claude_code.providers.history_negotiation import HistoryModeCache
@@ -24,7 +24,7 @@ from free_claude_code.providers.openai_chat import (
 from .config import build_provider_config
 
 ProviderFactory = Callable[
-    [ProviderConfig, Settings, ProviderAdmissionController, HistoryModeCache | None],
+    [ProviderConfig, Settings, ProviderAdmission, HistoryModeCache | None],
     BaseProvider,
 ]
 
@@ -101,7 +101,7 @@ def _load(implementation: _Implementation) -> ProviderFactory:
     def construct(
         config: ProviderConfig,
         settings: Settings,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
     ) -> BaseProvider:
         return target(
@@ -118,9 +118,9 @@ _profiled_ids = set(OPENAI_CHAT_PROFILES)
 _implemented_ids = set(_IMPLEMENTATIONS)
 _construction_ids = _profiled_ids | _implemented_ids | _INJECTED_PROVIDER_IDS
 if (
-    _profiled_ids & _implemented_ids
-    or _profiled_ids & _INJECTED_PROVIDER_IDS
-    or _implemented_ids & _INJECTED_PROVIDER_IDS
+    not _profiled_ids.isdisjoint(_implemented_ids)
+    or not _profiled_ids.isdisjoint(_INJECTED_PROVIDER_IDS)
+    or not _implemented_ids.isdisjoint(_INJECTED_PROVIDER_IDS)
     or _construction_ids != set(PROVIDER_CATALOG)
 ):
     raise AssertionError(
@@ -143,7 +143,7 @@ def prepare_provider(
 
     # The SDK lazily imports these on first client resource access. Keep that
     # work in this loader, before constructing clients on their owner loop.
-    importlib.import_module("openai.resources")
+    _ = importlib.import_module("openai.resources")
     if custom_definition is not None:
         from free_claude_code.providers.custom import CustomProvider
 
@@ -157,7 +157,9 @@ def prepare_provider(
             config = build_custom_provider_config(
                 custom_definition, settings, api_key_number=api_key_number
             )
-            admission = admission_registry.get(provider_id, api_key=config.api_key)
+            admission = admission_registry.get(
+                provider_id, api_key=config.api_key
+            ).for_key(api_key_number)
             return CustomProvider(
                 config,
                 definition=custom_definition,
@@ -190,7 +192,9 @@ def prepare_provider(
         config = build_provider_config(
             descriptor, settings, api_key_number=api_key_number
         )
-        admission = admission_registry.get(provider_id, api_key=config.api_key)
+        admission = admission_registry.get(provider_id, api_key=config.api_key).for_key(
+            api_key_number
+        )
         if factory is not None:
             provider = factory(config, settings, admission, history_cache)
             if (

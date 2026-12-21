@@ -174,9 +174,7 @@ class ImageFlow:
                 if self._log_api_error_tracebacks:
                     logger.error("Image handling failed: {}", e)
                 else:
-                    logger.error(
-                        "Image handling failed: exc_type={}", type(e).__name__
-                    )
+                    logger.error("Image handling failed: exc_type={}", type(e).__name__)
                 await request.reply_text(IMAGE_DOWNLOAD_ERROR_MESSAGE)
             return True
 

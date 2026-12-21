@@ -1,6 +1,7 @@
 """Managed Claude Code subprocess session."""
 
 import asyncio
+import contextlib
 import os
 import subprocess
 from collections.abc import AsyncGenerator
@@ -45,7 +46,10 @@ class ManagedClaudeSession:
         self.config = ManagedClaudeConfig(
             workspace_path=os.path.normpath(os.path.abspath(workspace_path)),
             proxy_root_url=proxy_root_url,
-            allowed_dirs=[os.path.normpath(d) for d in (allowed_dirs or [])],
+            allowed_dirs=[
+                os.path.normpath(d)
+                for d in (allowed_dirs if allowed_dirs is not None else [])
+            ],
             claude_bin=claude_bin,
             auth_token=auth_token,
         )
@@ -74,17 +78,17 @@ class ManagedClaudeSession:
         the pipe is read until EOF so a noisy child cannot fill the buffer and
         block forever.
         """
-        if not process.stderr:
+        if process.stderr is None:
             return b""
         parts: list[bytes] = []
         received = 0
         while True:
             chunk = await process.stderr.read(65_536)
-            if not chunk:
+            if chunk == b"":
                 break
             if received < max_bytes:
                 take = min(len(chunk), max_bytes - received)
-                if take:
+                if take != 0:
                     parts.append(chunk[:take])
                     received += take
             # If already at cap, keep reading and discarding until EOF.
@@ -156,16 +160,15 @@ class ManagedClaudeSession:
                         else 0,
                     )
                     self.process = process
-                    if process.pid:
+                    if process.pid != 0:
                         register_pid(process.pid)
 
-                    if image_path is not None and process.stdin:
-                        assert process.stdin
+                    if image_path is not None and process.stdin is not None:
                         process.stdin.write(prompt.encode("utf-8"))
                         await process.stdin.drain()
                         process.stdin.close()
 
-                if not process.stdout:
+                if process.stdout is None:
                     yield {"type": "exit", "code": 1}
                     return
 
@@ -174,7 +177,7 @@ class ManagedClaudeSession:
                 )
                 buffer = bytearray()
                 stderr_task: asyncio.Task[bytes] | None = None
-                if process.stderr:
+                if process.stderr is not None:
                     stderr_task = asyncio.create_task(
                         self._drain_stderr_bounded(process)
                     )
@@ -182,12 +185,12 @@ class ManagedClaudeSession:
                 try:
                     while True:
                         chunk = await process.stdout.read(65536)
-                        if not chunk:
-                            if buffer:
+                        if chunk == b"":
+                            if len(buffer) > 0:
                                 line_str = buffer.decode(
                                     "utf-8", errors="replace"
                                 ).strip()
-                                if line_str:
+                                if line_str != "":
                                     async for event in self._handle_line_gen(
                                         line_str, parse_state
                                     ):
@@ -205,7 +208,7 @@ class ManagedClaudeSession:
                             buffer = buffer[newline_pos + 1 :]
 
                             line_str = line.decode("utf-8", errors="replace").strip()
-                            if line_str:
+                            if line_str != "":
                                 async for event in self._handle_line_gen(
                                     line_str, parse_state
                                 ):
@@ -221,11 +224,11 @@ class ManagedClaudeSession:
                         stderr_bytes = await stderr_task
 
                 stderr_text = None
-                if stderr_bytes:
+                if stderr_bytes != b"":
                     raw_stderr_text = stderr_bytes.decode(
                         "utf-8", errors="replace"
                     ).strip()
-                    if raw_stderr_text:
+                    if raw_stderr_text != "":
                         diagnostics = classify_managed_claude_stderr(raw_stderr_text)
                         if diagnostics.has_benign:
                             logger.info(
@@ -233,7 +236,7 @@ class ManagedClaudeSession:
                                 len(diagnostics.benign_lines),
                             )
                         stderr_text = diagnostics.fatal_text
-                    if stderr_text:
+                    if stderr_text not in (None, ""):
                         if self._log_raw_cli_diagnostics:
                             logger.error("Claude CLI stderr: {}", stderr_text)
                         else:
@@ -250,7 +253,7 @@ class ManagedClaudeSession:
                 logger.info(
                     f"Claude CLI exited with code {return_code}, stderr_present={bool(stderr_text)}"
                 )
-                if return_code != 0 and not stderr_text:
+                if return_code != 0 and stderr_text in (None, ""):
                     logger.warning(
                         f"CLI_SESSION: Process exited with code {return_code} but no stderr captured"
                     )
@@ -262,13 +265,11 @@ class ManagedClaudeSession:
             finally:
                 self._is_busy = False
                 if image_path is not None:
-                    try:
+                    with contextlib.suppress(OSError):
                         image_path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
                 if (
-                    process
-                    and process.pid
+                    process is not None
+                    and process.pid != 0
                     and (termination_confirmed or process.returncode is not None)
                 ):
                     unregister_pid(process.pid)
@@ -278,7 +279,7 @@ class ManagedClaudeSession:
     ) -> AsyncGenerator[JsonObject]:
         """Process a single line and yield events."""
         for event in parse_managed_claude_stdout_line(line_str, parse_state):
-            if isinstance(event, dict) and event.get("type") == "session_info":
+            if event.get("type") == "session_info":
                 session_id = event.get("session_id")
                 if isinstance(session_id, str):
                     self.current_session_id = session_id
@@ -292,7 +293,7 @@ class ManagedClaudeSession:
             if process is None:
                 return True
             if process.returncode is not None:
-                if process.pid:
+                if process.pid != 0:
                     unregister_pid(process.pid)
                 return True
 
@@ -304,7 +305,7 @@ class ManagedClaudeSession:
                 except TimeoutError:
                     process.kill()
                     await process.wait()
-                if process.pid:
+                if process.pid != 0:
                     unregister_pid(process.pid)
                 return True
             except Exception as e:

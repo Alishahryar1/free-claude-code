@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 
 from loguru import logger
 
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import trace_event
 
 from .cli_event_constants import STATUS_MESSAGE_PREFIXES
@@ -66,13 +67,13 @@ class MessagingTurnIntake:
         if await dispatch_command(self._command_context, incoming, cmd_base):
             return
 
-        text = incoming.text or ""
+        text = text_or(incoming.text, "")
         if any(text.startswith(p) for p in STATUS_MESSAGE_PREFIXES):
             return
 
         reply_target: ReplyTarget | None = None
 
-        if incoming.is_reply() and incoming.reply_to_message_id:
+        if incoming.is_reply() and incoming.reply_to_message_id not in (None, ""):
             reply_id = incoming.reply_to_message_id
             reply_target = await self._resolve_reply(incoming.scope, reply_id)
             if reply_target is not None:
@@ -82,7 +83,7 @@ class MessagingTurnIntake:
 
         node_id = incoming.message_id
         status_text = self._get_initial_status(reply_target)
-        if incoming.status_message_id:
+        if incoming.status_message_id not in (None, ""):
             status_msg_id = incoming.status_message_id
             await self.outbound.queue_edit_message(
                 incoming.chat_id,
@@ -135,7 +136,7 @@ class MessagingTurnIntake:
             )
             return
 
-        if decision.position is not None and status_msg_id:
+        if decision.position is not None and status_msg_id != "":
             trace_event(
                 stage="routing",
                 event="turn.queued",

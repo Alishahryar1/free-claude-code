@@ -1,4 +1,5 @@
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
 from free_claude_code.cli.managed.claude import (
@@ -15,29 +16,13 @@ from free_claude_code.cli.managed.diagnostics import classify_managed_claude_std
 from free_claude_code.harnesses.claude import build_claude_proxy_env
 
 
-def _config(**overrides: object) -> ManagedClaudeConfig:
-    workspace_path = overrides.get("workspace_path", os.path.normpath("/tmp/workspace"))
-    proxy_root_url = overrides.get("proxy_root_url", "http://localhost:8082")
-    raw_allowed_dirs = overrides.get("allowed_dirs")
-    allowed_dirs: list[str] = []
-    if raw_allowed_dirs is not None:
-        assert isinstance(raw_allowed_dirs, list)
-        for directory in raw_allowed_dirs:
-            assert isinstance(directory, str)
-            allowed_dirs.append(directory)
-    claude_bin = overrides.get("claude_bin", "claude")
-    auth_token = overrides.get("auth_token", "proxy-token")
-
-    assert isinstance(workspace_path, str)
-    assert isinstance(proxy_root_url, str)
-    assert isinstance(claude_bin, str)
-    assert isinstance(auth_token, str)
+def _config(*, allowed_dirs: Sequence[str] = ()) -> ManagedClaudeConfig:
     return ManagedClaudeConfig(
-        workspace_path=workspace_path,
-        proxy_root_url=proxy_root_url,
-        allowed_dirs=allowed_dirs,
-        claude_bin=claude_bin,
-        auth_token=auth_token,
+        workspace_path=os.path.normpath("/tmp/workspace"),
+        proxy_root_url="http://localhost:8082",
+        allowed_dirs=list(allowed_dirs),
+        claude_bin="claude",
+        auth_token="proxy-token",
     )
 
 

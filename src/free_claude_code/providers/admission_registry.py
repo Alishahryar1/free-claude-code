@@ -30,7 +30,9 @@ class ProviderAdmissionRegistry:
         if provider_id not in self._controllers:
             self._controllers[provider_id] = {}
             self._capacities[provider_id] = ProviderCapacityLimiter(self._limits)
-        credential = sha256(api_key.encode()).digest() if api_key else None
+        credential = (
+            sha256(api_key.encode()).digest() if api_key not in (None, "") else None
+        )
         controllers = self._controllers[provider_id]
         if credential not in controllers:
             # Provider preparation loads SDKs in a worker before reaching here.

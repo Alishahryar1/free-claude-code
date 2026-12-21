@@ -24,7 +24,9 @@ def provider_call(
         response_model=response_model,
         reasoning=reasoning,
         input_tokens=input_tokens,
-        request_headers=request_headers or {},
+        request_headers=request_headers
+        if request_headers is not None and len(request_headers) > 0
+        else {},
         model_info=model_info,
         continuation=continuation,
     )

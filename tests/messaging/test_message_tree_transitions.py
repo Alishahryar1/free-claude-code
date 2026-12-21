@@ -1,11 +1,12 @@
 import asyncio
-from dataclasses import FrozenInstanceError
 
 import pytest
 
 from free_claude_code.messaging.models import MessageScope
+from free_claude_code.messaging.trees import QueueDecision
 from free_claude_code.messaging.trees.node import MessageNode, MessageState
 from free_claude_code.messaging.trees.runtime import MessageTree
+from tests.assertions import assert_frozen_field
 
 _SCOPE = MessageScope(platform="telegram", chat_id="chat")
 
@@ -27,14 +28,14 @@ async def _add(
     status_message_id: str,
     parent_id: str = "root",
     parent_reference_id: str | None = None,
-):
+) -> QueueDecision:
     return await tree.add_and_enqueue(
         node_id,
         _SCOPE,
         f"prompt {node_id}",
         status_message_id,
         parent_id,
-        parent_reference_id or parent_id,
+        parent_reference_id if parent_reference_id not in (None, "") else parent_id,
     )
 
 
@@ -219,7 +220,12 @@ async def test_cancel_all_deletes_queued_node_image(tmp_path) -> None:
     image_file = tmp_path / "queued.png"
     image_file.write_bytes(b"image data")
     queued = await tree.add_and_enqueue(
-        "queued", _SCOPE, "prompt queued", "status-queued", "root", "root",
+        "queued",
+        _SCOPE,
+        "prompt queued",
+        "status-queued",
+        "root",
+        "root",
         image_path=image_file,
     )
     assert queued.claim is None
@@ -244,7 +250,12 @@ async def test_remove_message_subtree_deletes_removed_node_image(tmp_path) -> No
     image_file = tmp_path / "child.png"
     image_file.write_bytes(b"image data")
     await tree.add_and_enqueue(
-        "child", _SCOPE, "prompt child", "status-child", "root", "root",
+        "child",
+        _SCOPE,
+        "prompt child",
+        "status-child",
+        "root",
+        "root",
         image_path=image_file,
     )
 
@@ -262,7 +273,7 @@ async def test_concurrent_duplicate_enqueue_produces_one_claim_only() -> None:
     tree = _tree()
     gate = asyncio.Event()
 
-    async def enqueue():
+    async def enqueue() -> QueueDecision:
         await gate.wait()
         return await tree.enqueue_or_claim("root")
 
@@ -280,8 +291,7 @@ async def test_results_are_frozen_and_do_not_expose_mutable_nodes() -> None:
     decision = await tree.enqueue_or_claim("root")
     assert decision.claim is not None
 
-    with pytest.raises(FrozenInstanceError):
-        decision.claim.__setattr__("claim_id", "replacement")
+    assert_frozen_field(decision.claim, "claim_id", "replacement")
     assert not hasattr(decision.claim, "__dict__")
     assert not isinstance(decision.claim.node, MessageNode)
 
