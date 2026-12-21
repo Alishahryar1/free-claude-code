@@ -1267,6 +1267,14 @@ function Ensure-Cline {
     if ($command) {
         $script:InstallStepOutcome = "Reused"
         Write-Host "Cline already found on PATH; verifying it."
+        try {
+            Confirm-Application -CommandName "cline" -DisplayName "Cline"
+        }
+        catch {
+            $script:InstallStepOutcome = "Failed"
+            Write-Warning "Cline at '$($command.Source)' failed verification: $($_.Exception.Message) Installation will continue; fix or reinstall Cline separately."
+        }
+        return
     }
     else {
         $npm = Get-ApplicationCommand "npm"
