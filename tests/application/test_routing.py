@@ -29,11 +29,17 @@ from free_claude_code.core.reasoning import ReasoningControl, ReasoningEffort
         ("desktop", True),
     ],
 )
-def test_retired_super_direct_ids_route_to_ultra_not_configured_default(
-    encoding: str, off: bool
+@pytest.mark.parametrize(
+    "old",
+    [
+        "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
+        "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    ],
+)
+def test_retired_nvidia_direct_ids_route_to_replacement_not_configured_default(
+    encoding: str, off: bool, old: str
 ) -> None:
-    old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
-    new = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+    new = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     original = (
         desktop_model_id(old, no_thinking=off)
         if encoding == "desktop"
@@ -70,7 +76,7 @@ def test_retired_super_direct_ids_route_to_ultra_not_configured_default(
         router.resolve_responses_request(responses),
         router.resolve_token_count_request(count),
     ):
-        assert routed.request.model == "nvidia/nemotron-3-ultra-550b-a55b"
+        assert routed.request.model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
         assert routed.resolved == route
     assert messages.model == responses.model == count.model == original
 

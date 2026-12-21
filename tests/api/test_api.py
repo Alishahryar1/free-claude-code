@@ -41,7 +41,7 @@ from tests.wire_payload import (
         ("github_models/vendor/opus", DEFAULT_MODEL.split("/", 1)[1]),
         (
             "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
-            "nvidia/nemotron-3-ultra-550b-a55b",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
         ),
     ],
 )
