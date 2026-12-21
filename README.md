@@ -104,7 +104,7 @@ terminal open.
 1. Create an API key at [build.nvidia.com/settings/api-keys](https://build.nvidia.com/settings/api-keys).
 2. Open the Admin UI URL from the server log.
 3. Open NVIDIA NIM in **Providers**, click **Add key**, paste the key, and click **Save**.
-4. Leave `MODEL` on the default `nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b`, or search the model dropdown and select another model.
+4. Leave `MODEL` on the default `nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b`, or search the model dropdown and select another model.
 5. Click **Apply** to save your model selection.
 
 To protect the local proxy with a bearer token, enable **Proxy Authentication**
@@ -213,7 +213,7 @@ For another API endpoint, open **Providers → Custom providers → Add provider
 
 | Provider | Admin UI setting | Example `MODEL` |
 | --- | --- | --- |
-| [NVIDIA NIM](https://build.nvidia.com/settings/api-keys) | `NVIDIA_NIM_API_KEY` | `nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b` |
+| [NVIDIA NIM](https://build.nvidia.com/settings/api-keys) | `NVIDIA_NIM_API_KEY` | `nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b` |
 | [OpenRouter](https://openrouter.ai/keys) | `OPENROUTER_API_KEY` | `open_router/openrouter/free` |
 | [Groq](https://console.groq.com/keys) | `GROQ_API_KEY` | `groq/llama-3.3-70b-versatile` |
 | [ClinePass](https://docs.cline.bot/getting-started/clinepass) | `CLINE_API_KEY` | `cline_pass/cline-pass/kimi-k3` |
@@ -426,7 +426,7 @@ List the available models with `curl "http://127.0.0.1:8082/v1/models?view=messa
 curl http://127.0.0.1:8082/v1/messages \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    "model": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     "max_tokens": 1024,
     "messages": [{"role": "user", "content": "Hello!"}]
   }'
@@ -438,7 +438,7 @@ curl http://127.0.0.1:8082/v1/messages \
 curl http://127.0.0.1:8082/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    "model": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     "messages": [{"role": "user", "content": "Hello!"}]
   }'
 ```
@@ -449,7 +449,7 @@ curl http://127.0.0.1:8082/v1/chat/completions \
 curl http://127.0.0.1:8082/v1/responses \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    "model": "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     "input": "Hello!"
   }'
 ```
@@ -457,7 +457,7 @@ curl http://127.0.0.1:8082/v1/responses \
 [`POST /v1/models/{model}:generateContent`](https://ai.google.dev/api/generate-content):
 
 ```bash
-curl http://127.0.0.1:8082/v1/models/nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b:generateContent \
+curl http://127.0.0.1:8082/v1/models/nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b:generateContent \
   -H "Content-Type: application/json" \
   -d '{"contents": [{"role": "user", "parts": [{"text": "Hello!"}]}]}'
 ```

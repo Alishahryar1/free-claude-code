@@ -23,13 +23,19 @@ from free_claude_code.config.model_refs import ModelFallback, decode_model_fallb
 @pytest.mark.parametrize(
     "schema", ["", "FCC_CONFIG_SCHEMA=1\n", "FCC_CONFIG_SCHEMA=2\n"]
 )
-def test_super_migration_persists_once_preserving_other_settings(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: str
+@pytest.mark.parametrize(
+    "old",
+    [
+        "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
+        "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    ],
+)
+def test_nvidia_migration_persists_once_preserving_other_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: str, old: str
 ) -> None:
     managed, _ = _paths(monkeypatch, tmp_path)
     managed.parent.mkdir(parents=True)
-    old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
-    new = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+    new = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     _ = managed.write_text(
         schema + f"MODEL={old}\nMODEL_OPUS={old}\nMODEL_SONNET=groq/other\n"
         f"MODEL_FALLBACKS={old},groq/backup\nREASONING_OPUS=off\n"
@@ -66,7 +72,7 @@ def test_super_migration_imports_legacy_selection_without_editing_source(
     _ = consolidate_managed_config({})
     assert (
         dotenv_values_from_file(managed)["MODEL"]
-        == "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+        == "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     )
     assert legacy.read_text(encoding="utf-8") == original
 
