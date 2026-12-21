@@ -337,11 +337,6 @@
       "name": "protected-access"
     },
     {
-      "column": 9,
-      "path": "tests/api/test_gemini_sdk_recovery.py",
-      "name": "unannotated-return"
-    },
-    {
       "column": 26,
       "path": "tests/api/test_recovery_lifecycle.py",
       "name": "protected-access"

@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from free_claude_code.core.anthropic.native import NativeMessagesOptions
 from free_claude_code.core.gemini import GeminiConversionError, GeminiRequest
+from free_claude_code.core.gemini.native_request import native_gemini_body
 from free_claude_code.core.gemini.replay import (
     CallReplay,
     ReplayBundle,
@@ -170,6 +171,37 @@ def test_unsupported_generation_fields_are_explicit(
 def test_destination_does_not_silently_drop_sampling_controls(protocol: str) -> None:
     with pytest.raises(GeminiConversionError, match="seed"):
         _ = build(request(generationConfig={"seed": 42}), protocol)
+
+
+@pytest.mark.parametrize(
+    ("field", "native_field", "schema"),
+    [
+        ("response", "response", {"type": "INTEGER"}),
+        ("responseJsonSchema", "responseJsonSchema", {"type": "integer"}),
+        ("response_json_schema", "responseJsonSchema", {"type": "integer"}),
+    ],
+)
+def test_function_result_schema_reaches_only_native_gemini(
+    field: str, native_field: str, schema: JsonObject
+) -> None:
+    plain: JsonObject = {"name": "count"}
+    described = request(tools=[{"functionDeclarations": [{**plain, field: schema}]}])
+    assert native_gemini_body(described)["tools"] == [
+        {"functionDeclarations": [{**plain, native_field: schema}]}
+    ]
+    undescribed = request(tools=[{"functionDeclarations": [plain]}])
+    for protocol in ("chat", "messages", "responses"):
+        assert build(described, protocol).body == build(undescribed, protocol).body
+
+
+def test_function_result_schemas_are_mutually_exclusive() -> None:
+    declaration = {
+        "name": "count",
+        "response": {"type": "INTEGER"},
+        "responseJsonSchema": {"type": "integer"},
+    }
+    with pytest.raises(ValidationError, match="response and responseJsonSchema"):
+        _ = request(tools=[{"functionDeclarations": [declaration]}])
 
 
 def test_duplicate_named_calls_without_result_ids_are_not_guessed() -> None:

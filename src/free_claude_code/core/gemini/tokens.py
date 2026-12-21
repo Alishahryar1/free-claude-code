@@ -27,6 +27,6 @@ def estimate_gemini_input_tokens(request: GeminiRequest) -> int:
                 )
     for tool in request.tools:
         total += estimate_text_tokens(
-            json.dumps(tool.model_dump(mode="json"))[:1_000_000]
+            json.dumps(tool.model_dump(mode="json", exclude_unset=True))[:1_000_000]
         )
     return total
