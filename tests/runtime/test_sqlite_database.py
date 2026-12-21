@@ -578,7 +578,11 @@ def test_retired_nvidia_sessions_move_without_rewriting_finished_runs(
     before = snapshot(target)
     initialize_database(target)
     after = snapshot(target)
-    assert after["code_sessions"] == [{**before["code_sessions"][0], "model": migrated}]
+    expected = before["code_sessions"][0]
+    if migrated != model:
+        # A new revision makes stale clients refresh before editing the session.
+        expected = {**expected, "model": migrated, "revision": 8}
+    assert after["code_sessions"] == [expected]
     assert {
         table: rows for table, rows in after.items() if table != "code_sessions"
     } == {table: rows for table, rows in before.items() if table != "code_sessions"}
