@@ -46,6 +46,13 @@ uv run playwright install chromium
 uv run pytest e2e
 ```
 
+For changes to the macOS app, also build and test it on a Mac with a desktop session:
+
+```bash
+uv run --locked python scripts/build_macos_launcher.py
+uv run --locked pytest --confcutdir=smoke/desktop -n 0 -s -v smoke/desktop
+```
+
 Pyrefly uses the `all` preset. New warnings and errors fail CI. Existing findings are recorded in `pyrefly_baseline.json`. When you fix one, run `uv run pyrefly check --prune-baseline` and commit the smaller baseline with your fix. CI rejects stale entries and checks baseline changes against the base branch.
 
 GitHub CI runs Ruff in check-only mode and also bans `# type: ignore`, `# ty: ignore`, `# pyrefly: ignore`, and legacy annotation workarounds. Fix underlying typing and import-boundary problems instead of suppressing them.
