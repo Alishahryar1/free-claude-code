@@ -367,11 +367,6 @@
       "name": "partially-unknown-type"
     },
     {
-      "column": 5,
-      "path": "tests/api/support.py",
-      "name": "protected-access"
-    },
-    {
       "column": 48,
       "path": "tests/api/test_app_lifespan_and_errors.py",
       "name": "protected-access"
@@ -752,11 +747,6 @@
       "name": "protected-access"
     },
     {
-      "column": 28,
-      "path": "tests/providers/test_model_discovery.py",
-      "name": "protected-access"
-    },
-    {
       "column": 33,
       "path": "tests/providers/test_provider_runtime.py",
       "name": "protected-access"
@@ -794,21 +784,6 @@
     {
       "column": 5,
       "path": "tests/providers/test_streaming_errors.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 19,
-      "path": "tests/runtime/catalog_support.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 39,
-      "path": "tests/runtime/catalog_support.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 20,
-      "path": "tests/runtime/catalog_support.py",
       "name": "protected-access"
     },
     {
@@ -1034,16 +1009,6 @@
     {
       "column": 36,
       "path": "tests/runtime/test_messaging_sqlite.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 28,
-      "path": "tests/runtime/test_provider_manager.py",
-      "name": "protected-access"
-    },
-    {
-      "column": 28,
-      "path": "tests/runtime/test_provider_manager.py",
       "name": "protected-access"
     },
     {

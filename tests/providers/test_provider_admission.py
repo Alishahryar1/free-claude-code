@@ -1,8 +1,10 @@
 """Provider-owned admission and coordinated recovery contracts."""
 
 import asyncio
+import gc
 import ssl
 import time
+import weakref
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -178,6 +180,21 @@ async def test_attempt_outcome_and_close_are_idempotent() -> None:
 
 
 @pytest.mark.asyncio
+async def test_resolved_attempt_does_not_retain_the_execution_driver() -> None:
+    controller = admission_controller(max_concurrency=1)
+    execution = controller.start_execution()
+    driver = weakref.ref(execution)
+    attempt = await open_generation_attempt(execution)
+    await attempt.accept()
+    execution.succeed()
+    del execution
+    _ = gc.collect()
+    assert driver() is None
+    await attempt.aclose()
+    await assert_single_slot_available(controller)
+
+
+@pytest.mark.asyncio
 async def test_deterministic_correction_is_typed_and_final_at_exhaustion() -> None:
     execution = admission_controller(max_attempts=2).start_execution()
     error = http_status_error(400)
@@ -194,6 +211,10 @@ async def test_deterministic_correction_is_typed_and_final_at_exhaustion() -> No
     assert execution.attempts_remaining == 1
 
     final = await open_generation_attempt(execution)
+    await first.aclose()
+    await first.fail(http_status_error(503))
+    assert execution.has_active_attempt
+    assert execution.last_failure is error
     assert await final.correct(error) is ProviderCorrectionAction.FINAL
     await final.aclose()
     assert execution.state is ProviderExecutionState.FAILED
@@ -553,13 +574,16 @@ async def test_pre_response_protocol_failure_opens_coordinated_recovery() -> Non
 @pytest.mark.asyncio
 async def test_provider_override_can_classify_retryable_semantics() -> None:
     controller = admission_controller()
+    execution = controller.start_execution()
+    original = http_status_error(400)
     attempts = 0
 
     async def degraded() -> str:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise http_status_error(400)
+            raise original
+        assert execution.last_failure is original
         return "healthy"
 
     def classify(error: Exception) -> ExecutionFailure | None:
@@ -572,7 +596,7 @@ async def test_provider_override_can_classify_retryable_semantics() -> None:
         )
 
     assert (
-        await controller.start_execution().run_call(
+        await execution.run_call(
             degraded,
             operation_kind=ProviderOperationKind.GENERATION,
             provider_failure_override=classify,

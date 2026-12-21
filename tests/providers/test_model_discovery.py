@@ -37,6 +37,7 @@ from tests.providers.support import (
     profiled_provider,
     provider_client,
 )
+from tests.runtime.catalog_support import finish_discovery
 
 
 def _settings(
@@ -452,7 +453,9 @@ async def test_runtime_warm_reports_query_failures_without_blocking() -> None:
         },
     )
 
-    with patch("free_claude_code.runtime.provider_manager.logger.warning") as warning:
+    with patch(
+        "free_claude_code.runtime.provider_generation.logger.warning"
+    ) as warning:
         result = await runtime.refresh_model_list_cache()
 
     assert result.refreshed_provider_ids == ("nvidia_nim",)
@@ -507,9 +510,7 @@ async def test_startup_discovery_queries_each_successful_provider_once() -> None
 
     await runtime.refresh_model_list_cache()
     runtime.start_model_list_refresh()
-    refresh_task = runtime._current.refresh_task
-    assert refresh_task is not None
-    await refresh_task
+    await finish_discovery(runtime)
 
     assert nim.model_list_calls == 1
     assert router.model_list_calls == 1

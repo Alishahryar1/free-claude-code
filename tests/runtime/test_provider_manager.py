@@ -131,7 +131,7 @@ async def test_discovery_error_follows_attempt_and_generation_without_losing_cac
     provider.listing = httpx2.ProxyError("secret-canary")
     try:
         with patch(
-            "free_claude_code.runtime.provider_manager.logger.warning"
+            "free_claude_code.runtime.provider_generation.logger.warning"
         ) as warning:
             result = await manager.refresh_model_list_cache()
         message = result.failure_messages["nvidia_nim"]
@@ -291,9 +291,7 @@ async def test_catalog_publication_tracks_warm_refresh_and_direct_cache() -> Non
     await manager.refresh_model_list_cache()
     await finish_publication(manager)
     manager.start_model_list_refresh()
-    refresh_task = manager._current.refresh_task
-    assert refresh_task is not None
-    await refresh_task
+    await finish_discovery(manager)
     manager.cache_model_infos(
         "nvidia_nim",
         {ProviderModelInfo("tested-model")},
@@ -337,6 +335,7 @@ async def test_catalog_publication_tracks_connected_account_changes() -> None:
         connected_provider_ids=lambda: tuple(connected),
         model_catalog_publisher=publisher,
     )
+    manager.start_model_list_refresh()
     await finish_discovery(manager)
     await finish_publication(manager)
     publisher.events.clear()
@@ -373,9 +372,7 @@ async def test_catalog_publication_tracks_replacement_and_its_refresh() -> None:
         _settings("nvidia_nim/two"),
         commit=AsyncMock(),
     )
-    refresh_task = manager._current.refresh_task
-    assert refresh_task is not None
-    await refresh_task
+    await finish_discovery(manager)
 
     await finish_publication(manager)
     assert publisher.events == ["publish"]
@@ -453,6 +450,61 @@ async def test_replacement_keeps_leased_generation_open_until_final_release() ->
     assert factory.runtimes[0].cleanup_calls == 1
     await manager.close()
     assert factory.runtimes[1].cleanup_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_releasing_one_lease_twice_cannot_close_another_leases_provider() -> None:
+    factory = RuntimeFactory()
+    manager = ProviderRuntimeManager(
+        _settings("nvidia_nim/one"), runtime_factory=factory
+    )
+    first = await manager.acquire()
+    old = await manager.acquire()
+    original = factory.runtimes[0]
+    original.provider.listing = frozenset({ProviderModelInfo("old")})
+
+    await manager.replace(_settings("nvidia_nim/two"), commit=AsyncMock())
+    current = await manager.acquire()
+    await first.release()
+    await first.release()
+    assert original.cleanup_calls == 0
+    assert await old.resolve_provider("nvidia_nim", 2) is original.provider
+    assert old.model_info("nvidia_nim", "old") == ProviderModelInfo("nvidia_nim/old")
+    await old.release()
+    assert original.cleanup_calls == 1
+    assert await current.resolve_provider("nvidia_nim") is factory.runtimes[1].provider
+    await current.release()
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_targeted_refresh_keeps_its_generation_until_discovery_finishes() -> None:
+    factory = RuntimeFactory()
+    manager = ProviderRuntimeManager(
+        _settings("nvidia_nim/one"), runtime_factory=factory
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def held() -> frozenset[ProviderModelInfo]:
+        entered.set()
+        await release.wait()
+        return frozenset({ProviderModelInfo("retired")})
+
+    original = factory.runtimes[0]
+    original.provider.listing = held
+    refresh = asyncio.create_task(manager.refresh_provider("nvidia_nim"))
+    try:
+        await entered.wait()
+        await manager.replace(_settings("nvidia_nim/two"), commit=AsyncMock())
+        assert original.cleanup_calls == 0
+        release.set()
+        assert (await refresh).refreshed_provider_ids == ("nvidia_nim",)
+        assert original.cleanup_calls == 1
+        assert manager.cached_model_info("nvidia_nim", "retired") is None
+    finally:
+        release.set()
+        await asyncio.gather(refresh, return_exceptions=True)
+        await manager.close()
 
 
 @pytest.mark.asyncio
@@ -534,31 +586,31 @@ async def test_cancelled_replacement_does_not_cancel_owned_generation_cleanup() 
     retiring.cleanup_release.clear()
     refresh_started = asyncio.Event()
 
-    async def refresh(*_args: object, **_kwargs: object) -> None:
+    async def refresh() -> frozenset[ProviderModelInfo]:
         refresh_started.set()
         await asyncio.Event().wait()
+        return frozenset()
 
-    with patch.object(manager, "_discover_provider", side_effect=refresh):
-        replace_task = asyncio.create_task(
-            manager.replace(
-                _settings("nvidia_nim/two"),
-                commit=AsyncMock(),
-            )
-        )
-        await retiring.cleanup_started.wait()
-        await refresh_started.wait()
+    async def commit() -> None:
+        factory.runtimes[1].provider.listing = refresh
 
-        await cancel_and_assert_cancelled(replace_task)
+    replace_task = asyncio.create_task(
+        manager.replace(_settings("nvidia_nim/two"), commit=commit)
+    )
+    await retiring.cleanup_started.wait()
+    await refresh_started.wait()
 
-        assert manager.current_generation_id == 2
-        assert retiring.cleanup_calls == 1
-        assert not retiring.cleaned_up
+    await cancel_and_assert_cancelled(replace_task)
 
-        close_task = asyncio.create_task(manager.close())
-        await asyncio.sleep(0)
-        assert not close_task.done()
-        retiring.cleanup_release.set()
-        await close_task
+    assert manager.current_generation_id == 2
+    assert retiring.cleanup_calls == 1
+    assert not retiring.cleaned_up
+
+    close_task = asyncio.create_task(manager.close())
+    await asyncio.sleep(0)
+    assert not close_task.done()
+    retiring.cleanup_release.set()
+    await close_task
 
     assert factory.runtimes[0].cleanup_calls == 1
     assert factory.runtimes[1].cleanup_calls == 1
@@ -802,6 +854,7 @@ async def test_shutdown_waits_for_active_lease_then_rejects_new_work() -> None:
         runtime_factory=factory,
     )
     lease = await manager.acquire()
+    await lease.resolve_provider("cached")
 
     close_task = asyncio.create_task(manager.close())
     await asyncio.sleep(0)
@@ -809,6 +862,10 @@ async def test_shutdown_waits_for_active_lease_then_rejects_new_work() -> None:
     assert not close_task.done()
     with pytest.raises(ApplicationUnavailableError, match="shutting down"):
         await manager.acquire()
+    with pytest.raises(ApplicationUnavailableError, match="shutting down"):
+        await lease.wait_for_token_estimation()
+    with pytest.raises(ApplicationUnavailableError, match="shutting down"):
+        await lease.resolve_provider("cached")
     await lease.release()
     await close_task
     assert factory.runtimes[0].cleanup_calls == 1

@@ -147,6 +147,7 @@ async def test_cancelled_reader_drains_before_writer_enters(
         await asyncio.sleep(0)
         cancel_pending(reader)
         writer = asyncio.create_task(runtime.integrations.connect_vscode_chat())
+        runtime.provider_manager.start_model_list_refresh()
         await finish_discovery(runtime.provider_manager)
         await asyncio.sleep(0)
         assert not reader.done()

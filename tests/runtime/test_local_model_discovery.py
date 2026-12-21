@@ -22,7 +22,7 @@ from free_claude_code.providers.admission import (
 )
 from free_claude_code.providers.model_listing import ModelListResponseError
 from free_claude_code.providers.runtime import ProviderRuntime
-from free_claude_code.runtime import provider_manager
+from free_claude_code.runtime import provider_generation
 from free_claude_code.runtime.provider_manager import (
     ModelCatalogPublisher,
     ProviderRuntimeManager,
@@ -113,7 +113,7 @@ async def test_cancelled_local_waiter_preserves_probe_and_refresh_recovers_inven
         await asyncio.wait_for(entered.wait(), 1)
         await cancel_and_assert_cancelled(waiter)
         release.set()
-        await finish_discovery(manager)
+        await manager.wait_for_model_catalog("ollama/installed")
         assert local.list_calls == 1
         assert manager.cached_model_ids()["ollama"] == {"installed"}
         local.listing = ConnectionError()
@@ -163,9 +163,7 @@ async def test_shutdown_cancels_owned_local_probes_and_cleans_providers() -> Non
 async def test_local_deadlines_are_parallel_and_do_not_block_other_provider_readiness(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        provider_manager, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05, raising=False
-    )
+    monkeypatch.setattr(provider_generation, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05)
     entered = set()
     cancelled = set()
     all_started = asyncio.Event()
@@ -353,7 +351,7 @@ async def test_local_endpoint_change_discards_old_inventory_on_failed_rediscover
 async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_quiet(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(provider_manager, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(provider_generation, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05)
     controller = ProviderAdmissionController(
         provider_name="ollama",
         rate_limit=1000,
@@ -412,7 +410,7 @@ async def test_optional_timeout_releases_real_admission_and_keeps_recovery_logs_
 async def test_local_deadline_preserves_actual_failure_during_admission_backoff(
     monkeypatch: pytest.MonkeyPatch, failure: Exception
 ) -> None:
-    monkeypatch.setattr(provider_manager, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(provider_generation, "LOCAL_DISCOVERY_TIMEOUT_SECONDS", 0.05)
     controller = ProviderAdmissionController(
         provider_name="ollama",
         rate_limit=1000,

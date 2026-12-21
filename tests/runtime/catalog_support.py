@@ -55,13 +55,15 @@ class CatalogProvider(BaseProvider):
 
 
 async def finish_discovery(manager: ProviderRuntimeManager) -> None:
-    await manager._start_pass(manager._current)
+    async with asyncio.timeout(5):
+        while manager.catalog_status()["catalog"] != "ready":
+            await asyncio.sleep(0)
 
 
 async def finish_publication(manager: ProviderRuntimeManager) -> None:
-    task = manager._publication_task
-    if task is not None:
-        await task
+    async with asyncio.timeout(5):
+        while manager.catalog_status()["catalog_file"] == "starting":
+            await asyncio.sleep(0)
 
 
 def pause_next_write(

@@ -1,8 +1,7 @@
 """Explicit test composition for the API adapter."""
 
-import asyncio
 from collections.abc import Mapping, MutableMapping
-from typing import override
+from typing import ClassVar, override
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -22,10 +21,8 @@ from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime, RestartCallback
 from free_claude_code.runtime.configuration import ConfigurationService
-from free_claude_code.runtime.provider_manager import (
-    ProviderRuntimeManager,
-    _ProviderGeneration,
-)
+from free_claude_code.runtime.provider_generation import ProviderGeneration
+from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.config.credential_support import credential_edit
 from tests.web_tools_support import StubWebToolsClient
 from tests.wire_payload import array_payload, object_payload, response_object
@@ -57,8 +54,20 @@ def post_config(
     return client.post(path, json={**json, "values": values})
 
 
+class _ApiGeneration(ProviderGeneration):
+    """API tests supply metadata directly unless they request a refresh."""
+
+    @override
+    async def _discover_provider(
+        self, provider_id: str, *, refresh: bool
+    ) -> ProviderModelRefreshResult:
+        if refresh:
+            return await super()._discover_provider(provider_id, refresh=True)
+        return ProviderModelRefreshResult()
+
+
 class ApiTestRuntime(ProviderRuntimeManager):
-    """API-only tests supply metadata explicitly; startup/discovery has separate tests."""
+    _generation_type: ClassVar[type[ProviderGeneration]] = _ApiGeneration
 
     def active_leases_by_generation(self) -> dict[int, int]:
         """Include requests still holding a replaced provider generation."""
@@ -67,27 +76,6 @@ class ApiTestRuntime(ProviderRuntimeManager):
             for generation in (self._current, *self._retired.values())
             if generation.active_leases != 0
         }
-
-    @override
-    def catalog_task(
-        self,
-        generation: _ProviderGeneration,
-        provider_id: str,
-        *,
-        refresh: bool = False,
-    ) -> asyncio.Task[ProviderModelRefreshResult]:
-        if refresh:
-            return super().catalog_task(generation, provider_id, refresh=True)
-        task = generation.catalog_tasks.get(provider_id)
-        if task is None:
-
-            async def supplied_catalog() -> ProviderModelRefreshResult:
-                generation.initialized.add(provider_id)
-                return ProviderModelRefreshResult()
-
-            task = asyncio.create_task(supplied_catalog())
-            generation.catalog_tasks[provider_id] = task
-        return task
 
 
 def create_test_app(
