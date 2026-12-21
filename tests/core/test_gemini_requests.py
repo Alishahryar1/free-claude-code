@@ -23,6 +23,7 @@ from free_claude_code.core.gemini.request import (
     build_gemini_responses_request,
 )
 from free_claude_code.core.gemini.schema import json_schema
+from free_claude_code.core.gemini.tokens import estimate_gemini_input_tokens
 from free_claude_code.core.history_replay import (
     ReplayOrigin,
     ReplayRecord,
@@ -192,6 +193,10 @@ def test_function_result_schema_reaches_only_native_gemini(
     undescribed = request(tools=[{"functionDeclarations": [plain]}])
     for protocol in ("chat", "messages", "responses"):
         assert build(described, protocol).body == build(undescribed, protocol).body
+    # Chat falls back to this estimate and never receives the schema.
+    assert estimate_gemini_input_tokens(described) == estimate_gemini_input_tokens(
+        undescribed
+    )
 
 
 def test_function_result_schemas_are_mutually_exclusive() -> None:
