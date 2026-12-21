@@ -23,7 +23,11 @@ class OpenCodeConfig:
 
 
 def build_opencode_config(
-    models: tuple[CatalogModel, ...], *, default_model_id: str, proxy_root_url: str
+    models: tuple[CatalogModel, ...],
+    *,
+    default_model_id: str,
+    proxy_root_url: str,
+    legacy_compaction_buffer: bool = False,
 ) -> OpenCodeConfig:
     """Translate a non-empty FCC model snapshot into OpenCode v2 config."""
 
@@ -45,19 +49,21 @@ def build_opencode_config(
         },
     }
     default_model = f"{OPENCODE_PROVIDER_ID}/{default_model_id}"
-    # OpenCode's buffer is global, so it must also fit the smallest selectable
-    # model. Leave its native 20K default alone when every known window fits it.
-    buffer = min(
-        (
-            model.context_window_tokens // 4
-            for model in models
-            if model.context_window_tokens is not None
-        ),
-        default=20000,
-    )
-    compaction: JsonObject = (
-        {"compaction": {"buffer": buffer}} if buffer < 20000 else {}
-    )
+    # OpenCode 2.2.5+ resolves its buffer per model and accepts percentages, so
+    # an overlay here would override the user's own setting. Older 2.x builds
+    # only have a fixed 20K default, which can exceed a small model's window.
+    compaction: JsonObject = {}
+    if legacy_compaction_buffer:
+        buffer = min(
+            (
+                model.context_window_tokens // 4
+                for model in models
+                if model.context_window_tokens is not None
+            ),
+            default=20000,
+        )
+        if buffer < 20000:
+            compaction = {"compaction": {"buffer": buffer}}
 
     return OpenCodeConfig(
         file={

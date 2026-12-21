@@ -12,13 +12,26 @@ from free_claude_code.harnesses.launch import NativeCheck, PreparedLaunch
 from free_claude_code.harnesses.resources import LaunchResources
 
 from .opencode_config import OPENCODE_API_KEY_ENV, build_opencode_config
-from .runner import HarnessSpec, LaunchContext, launch_harness
+from .runner import HarnessSpec, LaunchContext, launch_harness, version_at_least
 
 _VERSION_PATTERN = re.compile(
     r"(?m)^\s*(?:opencode(?:\s+version)?\s+)?v?"
     r"2\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?\s*$"
 )
+_VERSION_NUMBER_PATTERN = re.compile(
+    r"(?m)^\s*(?:opencode(?:\s+version)?\s+)?v?"
+    r"(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?\s*$"
+)
 _PROCESS_CONFIG_KEYS = ("OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT")
+_COMPATIBILITY_VERSION_OUTPUT = ""
+
+
+def _accept_version(output: str) -> bool:
+    global _COMPATIBILITY_VERSION_OUTPUT
+    if _VERSION_PATTERN.search(output) is None:
+        return False
+    _COMPATIBILITY_VERSION_OUTPUT = output
+    return True
 
 
 def _standalone_args(args: list[str]) -> list[str]:
@@ -42,6 +55,9 @@ def _configure(
         catalog.models,
         default_model_id=catalog.default_model_id,
         proxy_root_url=ctx.proxy_root_url,
+        legacy_compaction_buffer=not version_at_least(
+            _COMPATIBILITY_VERSION_OUTPUT, _VERSION_NUMBER_PATTERN, (2, 1, 1)
+        ),
     )
     path = files.write_json("opencode.json", config.file)
     return PreparedLaunch(
@@ -73,7 +89,7 @@ SPEC = HarnessSpec(
     catalog_view="responses",
     compatibility_check=NativeCheck(
         ("--version",),
-        lambda output: _VERSION_PATTERN.search(output) is not None,
+        _accept_version,
         "FCC requires stable OpenCode 2.",
     ),
 )

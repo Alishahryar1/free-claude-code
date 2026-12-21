@@ -94,7 +94,6 @@ def test_opencode_config_uses_native_responses_and_model_budgets() -> None:
         },
     }
     assert config.overlay == {
-        "compaction": {"buffer": 16384},
         "providers": {
             "free-claude-code": {
                 "name": "Free Claude Code",
@@ -127,6 +126,49 @@ def test_opencode_config_uses_native_responses_and_model_budgets() -> None:
 
 
 @pytest.mark.parametrize(
+    ("context", "output", "expected_limits"),
+    [
+        (32768, None, {"context": 32768, "output": 4096}),
+        (8192, None, {"context": 8192, "output": 2048}),
+        (16384, 1024, {"context": 16384, "output": 1024}),
+        (131072, 65536, {"context": 131072, "output": 65536}),
+        (200000, None, {"context": 200000, "output": 4096}),
+        (None, 4096, {"context": 200000, "output": 4096}),
+        (None, None, {"context": 200000}),
+    ],
+)
+def test_opencode_context_limits_fit_small_models_without_compaction_override(
+    context: int | None,
+    output: int | None,
+    expected_limits: dict[str, int] | None,
+) -> None:
+    config = build_opencode_config(
+        (
+            CatalogModel(
+                wire_slug="test/model",
+                provider_model_ref="test/model",
+                display_name="Test model",
+                supports_reasoning=None,
+                context_window_tokens=context,
+                max_output_tokens=output,
+            ),
+        ),
+        default_model_id="test/model",
+        proxy_root_url="http://127.0.0.1:8182",
+    )
+    provider = config.file["providers"]
+    assert isinstance(provider, dict)
+    fcc = provider["free-claude-code"]
+    assert isinstance(fcc, dict)
+    models = fcc["models"]
+    assert isinstance(models, dict)
+    model = models["test/model"]
+    assert isinstance(model, dict)
+    assert model.get("limit") == expected_limits
+    assert "compaction" not in config.overlay
+
+
+@pytest.mark.parametrize(
     ("context", "output", "expected_limits", "expected_buffer"),
     [
         (32768, None, {"context": 32768, "output": 4096}, 8192),
@@ -138,7 +180,7 @@ def test_opencode_config_uses_native_responses_and_model_budgets() -> None:
         (None, None, {"context": 200000}, None),
     ],
 )
-def test_opencode_context_reserves_fit_small_models(
+def test_opencode_legacy_versions_keep_compaction_buffer_for_small_models(
     context: int | None,
     output: int | None,
     expected_limits: dict[str, int] | None,
@@ -157,6 +199,7 @@ def test_opencode_context_reserves_fit_small_models(
         ),
         default_model_id="test/model",
         proxy_root_url="http://127.0.0.1:8182",
+        legacy_compaction_buffer=True,
     )
     provider = config.file["providers"]
     assert isinstance(provider, dict)
@@ -217,6 +260,45 @@ def test_opencode_child_receives_private_catalog_and_overlay(
 
     launch_capture.on_start = inspect
     launch("opencode", ["models"])
+
+
+@pytest.mark.parametrize(
+    ("version", "expected_buffer"),
+    [
+        ("opencode v2.0.10", 8000),
+        ("opencode v2.1.0", 8000),
+        (
+            "Using Node.js 22.14.0 before OpenCode\nopencode v2.0.10",
+            8000,
+        ),
+        ("opencode v2.1.1", None),
+        (
+            "Using Node.js 20.11.1 before OpenCode\nopencode v2.1.1",
+            None,
+        ),
+        ("opencode version 2.6.6", None),
+    ],
+)
+def test_opencode_launcher_only_sets_compaction_buffer_for_legacy_versions(
+    version: str,
+    expected_buffer: int | None,
+    launch_capture: LaunchCapture,
+) -> None:
+    from tests.cli.test_launcher_workflow import launch
+
+    overlays: list[dict[str, object]] = []
+
+    def inspect(command: object, env: Mapping[str, str]) -> None:
+        overlays.append(decode_object(env["OPENCODE_CONFIG_CONTENT"]))
+
+    launch_capture.versions["opencode"] = version
+    launch_capture.on_start = inspect
+    launch("opencode", ["models"])
+
+    assert len(overlays) == 1
+    assert overlays[0].get("compaction") == (
+        {"buffer": expected_buffer} if expected_buffer is not None else None
+    )
 
 
 @pytest.mark.parametrize("key", ("OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"))
