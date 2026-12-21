@@ -39,12 +39,15 @@ from free_claude_code.providers.runtime.discovery import (
 from free_claude_code.providers.runtime.model_cache import ProviderModelCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 
-from .provider_generation import ProviderGeneration, RuntimeReadiness
+from .provider_generation import (
+    ConnectedProviderIds,
+    ProviderGeneration,
+    RuntimeReadiness,
+)
 
 ProviderRuntimeFactory = Callable[
     [Settings, ProviderAdmissionRegistry, HistoryModeCache], ProviderRuntime
 ]
-ConnectedProviderIds = Callable[[], tuple[str, ...]]
 CommitConfig = Callable[[], Awaitable[None]]
 
 
@@ -213,7 +216,12 @@ class ProviderRuntimeManager:
     ) -> _GenerationRecord:
         return _GenerationRecord(
             self._generation_type(
-                generation_id, runtime, cache, self._readiness, self._inventory_changed
+                generation_id,
+                runtime,
+                cache,
+                self._readiness,
+                self._connected_provider_ids,
+                self._inventory_changed,
             )
         )
 
@@ -241,30 +249,23 @@ class ProviderRuntimeManager:
     def current_settings(self) -> Settings:
         return self._current.generation.settings
 
-    def _synchronize_model_cache_scope(self) -> None:
-        self._current.generation.cache.set_available_providers(
-            model_cache_provider_ids_for_settings(
-                self._current.generation.settings, self._connected_provider_ids()
-            )
-        )
-
     def cached_model_ids(self) -> dict[str, frozenset[str]]:
-        self._synchronize_model_cache_scope()
+        self._current.generation.synchronize_cache_scope()
         return self._current.generation.cache.cached_model_ids()
 
     def cached_model_info(
         self, provider_id: str, model_id: str
     ) -> ProviderModelInfo | None:
-        self._synchronize_model_cache_scope()
+        self._current.generation.synchronize_cache_scope()
         return self._current.generation.cache.cached_model_info(provider_id, model_id)
 
     def cached_prefixed_model_infos(self) -> tuple[ProviderModelInfo, ...]:
-        self._synchronize_model_cache_scope()
+        self._current.generation.synchronize_cache_scope()
         return self._current.generation.cache.cached_prefixed_model_infos()
 
     def catalog_snapshot(self) -> ModelCatalogSnapshot:
         self._readiness.ensure_open()
-        self._synchronize_model_cache_scope()
+        self._current.generation.synchronize_cache_scope()
         return self._current.generation.snapshot()
 
     def cache_model_infos(
@@ -274,7 +275,7 @@ class ProviderRuntimeManager:
 
     def _start_pass(
         self, *, refresh: bool = False
-    ) -> asyncio.Task[tuple[ProviderModelRefreshResult, ...]]:
+    ) -> asyncio.Task[ModelCatalogRefresh]:
         generation = self._current.generation
         if not generation.catalog_started:
             generation.begin_catalog(self._connected_provider_ids())
@@ -297,10 +298,7 @@ class ProviderRuntimeManager:
             async with self._replace_lock:
                 record = self._retain_current()
                 task = self._start_pass(refresh=True)
-            results = await asyncio.shield(task)
-            if record is self._current:
-                self._synchronize_model_cache_scope()
-            return ModelCatalogRefresh(record.generation.snapshot(), results)
+            return await asyncio.shield(task)
         finally:
             if record is not None:
                 await self._release(record)

@@ -7,11 +7,8 @@ from typing import Never, override
 
 import pytest
 
-from free_claude_code.application.model_metadata import (
-    ProviderModelInfo,
-    ProviderModelRefreshResult,
-)
-from free_claude_code.application.ports import ProviderCall
+from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ModelCatalogRefresh, ProviderCall
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.async_rwlock import AsyncReadWriteLock
 from free_claude_code.core.json_types import JsonObject
@@ -60,12 +57,12 @@ class CatalogProvider(BaseProvider):
 class DiscoveryTestRuntime(ProviderRuntimeManager):
     """Observe the actual pass even when the initial catalog is already ready."""
 
-    _pass_task: asyncio.Task[tuple[ProviderModelRefreshResult, ...]] | None = None
+    _pass_task: asyncio.Task[ModelCatalogRefresh] | None = None
 
     @override
     def _start_pass(
         self, *, refresh: bool = False
-    ) -> asyncio.Task[tuple[ProviderModelRefreshResult, ...]]:
+    ) -> asyncio.Task[ModelCatalogRefresh]:
         self._pass_task = super()._start_pass(refresh=refresh)
         return self._pass_task
 

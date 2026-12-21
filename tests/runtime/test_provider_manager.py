@@ -279,6 +279,44 @@ async def test_connected_provider_refresh_and_eviction_are_targeted() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("first_fails", [False, True])
+async def test_catalog_refresh_captures_models_before_a_later_provider_check(
+    first_fails: bool,
+) -> None:
+    factory = RuntimeFactory()
+    manager = ProviderRuntimeManager(
+        _settings("nvidia_nim/one"), runtime_factory=factory
+    )
+    provider = factory.runtimes[0].provider
+    checked = asyncio.Event()
+
+    async def first_listing() -> frozenset[ProviderModelInfo]:
+        checked.set()
+        if first_fails:
+            raise ConnectionError("first check failed")
+        return frozenset({ProviderModelInfo("first")})
+
+    provider.listing = first_listing
+    refresh = asyncio.create_task(manager.refresh_model_list_cache())
+    try:
+        async with asyncio.timeout(2):
+            await checked.wait()
+            provider.listing = frozenset({ProviderModelInfo("second")})
+            later = await manager.refresh_provider("nvidia_nim")
+            original = await refresh
+
+        assert later.model_ids == ("second",)
+        assert manager.cached_model_ids()["nvidia_nim"] == {"second"}
+        assert original.failed_provider_ids == (("nvidia_nim",) if first_fails else ())
+        assert original.catalog.model_infos == (
+            () if first_fails else (ProviderModelInfo("nvidia_nim/first"),)
+        )
+    finally:
+        await asyncio.gather(refresh, return_exceptions=True)
+        await manager.close()
+
+
+@pytest.mark.asyncio
 async def test_catalog_publication_tracks_warm_refresh_and_direct_cache() -> None:
     factory = RuntimeFactory()
     publisher = RecordingModelCatalogPublisher()

@@ -11,7 +11,7 @@ from free_claude_code.application.model_metadata import (
     ProviderModelInfo,
     ProviderModelRefreshResult,
 )
-from free_claude_code.application.ports import ModelCatalogSnapshot
+from free_claude_code.application.ports import ModelCatalogRefresh, ModelCatalogSnapshot
 from free_claude_code.application.readiness import InitializationWait
 from free_claude_code.config.provider_catalog import PROVIDER_CATALOG
 from free_claude_code.core.async_tasks import run_sync_owned
@@ -22,6 +22,7 @@ from free_claude_code.providers.model_listing import model_infos_from_ids
 from free_claude_code.providers.runtime.discovery import (
     is_optional_local_failure,
     is_optional_local_provider,
+    model_cache_provider_ids_for_settings,
     model_list_provider_ids_for_settings,
     provider_query_failure_reason,
     referenced_provider_ids,
@@ -30,6 +31,7 @@ from free_claude_code.providers.runtime.model_cache import ProviderModelCache
 from free_claude_code.providers.runtime.runtime import ProviderRuntime
 
 LOCAL_DISCOVERY_TIMEOUT_SECONDS = 5.0
+type ConnectedProviderIds = Callable[[], tuple[str, ...]]
 
 
 class RuntimeReadiness:
@@ -73,6 +75,7 @@ class ProviderGeneration:
         runtime: ProviderRuntime,
         cache: ProviderModelCache,
         readiness: RuntimeReadiness,
+        connected_provider_ids: ConnectedProviderIds,
         inventory_changed: Callable[[], None],
     ) -> None:
         self.generation_id: Final = generation_id
@@ -80,14 +83,15 @@ class ProviderGeneration:
         self.settings: Final = runtime.settings
         self.cache: Final = cache
         self._readiness = readiness
+        self._connected_provider_ids: ConnectedProviderIds | None = (
+            connected_provider_ids
+        )
         self._inventory_changed: Callable[[], None] | None = inventory_changed
         self._tasks: dict[str, asyncio.Task[ProviderModelRefreshResult]] = {}
         self._initialized: set[str] = set()
         self._initial_ids: tuple[str, ...] | None = None
         self._initial_complete = False
-        self._refresh_task: (
-            asyncio.Task[tuple[ProviderModelRefreshResult, ...]] | None
-        ) = None
+        self._refresh_task: asyncio.Task[ModelCatalogRefresh] | None = None
         for definition in self.settings.custom_providers:
             if len(definition.model_ids) > 0:
                 self.cache.cache_model_infos(
@@ -97,7 +101,16 @@ class ProviderGeneration:
 
     def detach(self) -> None:
         """A retired generation may still finish discovery for existing leases."""
+        self._connected_provider_ids = None
         self._inventory_changed = None
+
+    def synchronize_cache_scope(self) -> None:
+        if self._connected_provider_ids is not None:
+            self.cache.set_available_providers(
+                model_cache_provider_ids_for_settings(
+                    self.settings, self._connected_provider_ids()
+                )
+            )
 
     def snapshot(self) -> ModelCatalogSnapshot:
         return ModelCatalogSnapshot(
@@ -232,9 +245,7 @@ class ProviderGeneration:
     def begin_catalog(self, connected: tuple[str, ...]) -> None:
         self._initial_ids = self.discovery_ids(connected)
 
-    def start_pass(
-        self, *, refresh: bool = False
-    ) -> asyncio.Task[tuple[ProviderModelRefreshResult, ...]]:
+    def start_pass(self, *, refresh: bool = False) -> asyncio.Task[ModelCatalogRefresh]:
         assert self._initial_ids is not None
         if self._refresh_task is not None and not self._refresh_task.done():
             return self._refresh_task
@@ -243,7 +254,7 @@ class ProviderGeneration:
         self._refresh_task = asyncio.create_task(self._finish_pass())
         return self._refresh_task
 
-    async def _finish_pass(self) -> tuple[ProviderModelRefreshResult, ...]:
+    async def _finish_pass(self) -> ModelCatalogRefresh:
         assert self._initial_ids is not None
         while True:
             tasks = tuple(
@@ -257,8 +268,7 @@ class ProviderGeneration:
         for result in results:
             if isinstance(result, asyncio.CancelledError):
                 raise result
-        self._initial_complete = True
-        return tuple(
+        outcomes = tuple(
             result
             for result in results
             if isinstance(result, ProviderModelRefreshResult)
@@ -266,6 +276,12 @@ class ProviderGeneration:
                 self.settings, result.provider_id, result.failure_message
             )
         )
+        # Freeze inventory before a later check can change this pass's models.
+        self.synchronize_cache_scope()
+        refresh = ModelCatalogRefresh(self.snapshot(), outcomes)
+        self._initial_complete = True
+        self._refresh_task = None
+        return refresh
 
     async def connected_provider_changed(
         self, provider_id: str, *, connected: bool
