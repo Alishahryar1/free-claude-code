@@ -24,7 +24,7 @@ from free_claude_code.runtime.sqlite_database import (
     query_rows,
     required_column,
 )
-from tests.assertions import cancel_pending, require_present
+from tests.assertions import background_task, cancel_pending, require_present
 from tests.fixture_types import DatabaseFactory
 
 
@@ -952,6 +952,10 @@ async def test_production_startup_keeps_http_available_and_chat_cleanup_independ
     assert code is not None
     try:
         await asyncio.wait_for(app.runtime.start(), 3)
+        startup = (
+            background_task("fcc-code-startup"),
+            background_task("fcc-retired-chat-cleanup"),
+        )
         assert await asyncio.to_thread(entered.wait, 3)
         assert code.storage_status()["state"] == "starting"
         async with httpx.AsyncClient(
@@ -959,7 +963,7 @@ async def test_production_startup_keeps_http_available_and_chat_cleanup_independ
         ) as client:
             assert (await client.get("/health")).status_code == 200
             release.set()
-            await asyncio.wait_for(asyncio.gather(*app.runtime._startup_tasks), 5)
+            await asyncio.wait_for(asyncio.gather(*startup), 5)
             assert code.storage_status()["state"] == (
                 "failed" if fail_migration else "ready"
             )

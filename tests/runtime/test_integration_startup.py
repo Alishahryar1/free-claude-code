@@ -36,7 +36,7 @@ from free_claude_code.providers.runtime.runtime import ProviderRuntime
 from free_claude_code.runtime.application import ApplicationRuntime
 from free_claude_code.runtime.configuration import ConfigurationService
 from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
-from tests.assertions import cancel_and_assert_cancelled, require_present
+from tests.assertions import background_task, cancel_and_assert_cancelled
 from tests.harnesses.test_integration_refresh import OLD_CLAUDE, OLD_CODEX, TOKEN
 from tests.harnesses.test_jetbrains_acp_integration import install, write
 from tests.web_tools_support import StubWebToolsClient
@@ -236,10 +236,9 @@ async def test_codex_wait_does_not_delay_http_or_claude(
     )
     try:
         await asyncio.wait_for(runtime.start(), 1)
+        claude_update = background_task("fcc-claude-vscode-update")
         await asyncio.wait_for(entered.wait(), 5)
-        await asyncio.wait_for(
-            require_present(runtime.integrations._claude_update.task), 5
-        )
+        await asyncio.wait_for(claude_update, 5)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
         ) as client:
