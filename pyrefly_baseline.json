@@ -147,36 +147,6 @@
       "name": "protected-access"
     },
     {
-      "column": 10,
-      "path": "smoke/product/test_dsh_desktop_live.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 22,
-      "path": "smoke/product/test_dsh_desktop_live.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 31,
-      "path": "smoke/product/test_dsh_desktop_live.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 10,
-      "path": "smoke/product/test_dsh_desktop_live.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 22,
-      "path": "smoke/product/test_dsh_desktop_live.py",
-      "name": "partially-unknown-type"
-    },
-    {
-      "column": 31,
-      "path": "smoke/product/test_dsh_desktop_live.py",
-      "name": "unknown-from-error"
-    },
-    {
       "column": 32,
       "path": "smoke/product/test_messaging_product_live.py",
       "name": "protected-access"
@@ -267,11 +237,6 @@
       "name": "unknown-attribute-access"
     },
     {
-      "column": 20,
-      "path": "src/free_claude_code/core/continuation_request.py",
-      "name": "explicit-any"
-    },
-    {
       "column": 53,
       "path": "src/free_claude_code/harnesses/dsh_files.py",
       "name": "unknown-from-error"
@@ -290,11 +255,6 @@
       "column": 35,
       "path": "src/free_claude_code/messaging/limiter.py",
       "name": "partially-unknown-type"
-    },
-    {
-      "column": 21,
-      "path": "src/free_claude_code/providers/continuation.py",
-      "name": "explicit-any"
     },
     {
       "column": 16,
@@ -565,26 +525,6 @@
       "column": 33,
       "path": "tests/core/test_token_estimation.py",
       "name": "protected-access"
-    },
-    {
-      "column": 20,
-      "path": "tests/harnesses/test_dsh_desktop_integration.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 38,
-      "path": "tests/harnesses/test_dsh_desktop_integration.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 20,
-      "path": "tests/harnesses/test_dsh_desktop_integration.py",
-      "name": "unknown-from-error"
-    },
-    {
-      "column": 36,
-      "path": "tests/harnesses/test_dsh_desktop_integration.py",
-      "name": "unknown-from-error"
     },
     {
       "column": 34,
