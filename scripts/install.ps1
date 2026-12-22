@@ -1503,10 +1503,30 @@ function Ensure-Aider {
     Confirm-Application -CommandName "aider" -DisplayName "Aider"
 }
 
+function Test-MuseManagedByFcc {
+    return [bool] $env:LOCALAPPDATA -and
+        (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "Programs\Muse Code\.fcc-muse-install.json"))
+}
+
 function Ensure-Muse {
     $script:MuseAvailable = $false
-    $existingMuse = if ($DryRun) { $null } else { Find-InstalledCodingAgent "muse" }
-    Invoke-DownloadedPowerShellInstaller -Url $MuseInstallUrl -Name "Muse Code"
+    $externalMuse = if ((-not $DryRun) -and (-not (Test-MuseManagedByFcc))) {
+        Find-InstalledCodingAgent "muse"
+    }
+    try {
+        Invoke-DownloadedPowerShellInstaller -Url $MuseInstallUrl -Name "Muse Code"
+    }
+    catch {
+        if (-not $externalMuse) {
+            throw
+        }
+        # The Muse installer only checks a copy it does not manage, so nothing was changed.
+        Skip-BrokenCodingAgent `
+            -DisplayName "Muse Code" `
+            -Path $externalMuse.Source `
+            -Reason "The Muse Code installer could not verify it; see the error above."
+        return
+    }
     Add-KnownBinDirectories
     $commandName = "muse"
     if (-not $DryRun) {
@@ -1516,7 +1536,7 @@ function Ensure-Muse {
         }
         $commandName = $command.Source
     }
-    if ($existingMuse) {
+    if ($externalMuse) {
         $script:MuseAvailable = Test-ExistingCodingAgent -CommandName $commandName -DisplayName "Muse Code"
         return
     }

@@ -3889,6 +3889,72 @@ def test_install_ps1_delegates_compatible_external_muse_without_adopting_it(
     assert not managed_root.exists()
 
 
+def _use_real_muse_installer(harness: PowerShellHarness) -> None:
+    source = Path(__file__).resolve().parents[2] / "scripts" / "install-muse.ps1"
+    _ = shutil.copyfile(
+        source, Path(harness.env["FAKE_FIXTURES"]) / "muse-installer.ps1"
+    )
+
+
+@pytest.mark.parametrize(
+    "version_command",
+    ["exit /b 9", "echo Muse Code 0.1.0", "echo Other Muse 9.9.9"],
+    ids=["crashes", "too-old", "not-muse-code"],
+)
+def test_install_ps1_skips_external_muse_rejected_by_real_installer(
+    powershell_harness: PowerShellHarness, version_command: str
+) -> None:
+    powershell_harness.add_installed_clients(except_for=("muse",))
+    powershell_harness.add_uv(UV_MINIMUM)
+    _use_real_muse_installer(powershell_harness)
+    path = powershell_harness.bin_dir / "muse.cmd"
+    write_executable(path, f"@echo off\n{version_command}\n")
+    original = path.read_bytes()
+
+    result = powershell_harness.run()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    _assert_skipped_agent_is_reported(result, path, "Muse Code")
+    assert "with: fcc-muse\n" not in result.stdout
+    assert path.read_bytes() == original
+
+
+def test_install_ps1_accepts_external_muse_with_real_installer(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    powershell_harness.add_installed_clients(except_for=("muse",))
+    powershell_harness.add_uv(UV_MINIMUM)
+    _use_real_muse_installer(powershell_harness)
+    write_executable(
+        powershell_harness.bin_dir / "muse.cmd", "@echo off\necho Muse Code 0.2.1\n"
+    )
+
+    result = powershell_harness.run()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "with: fcc-muse\n" in result.stdout
+    assert "Skipped after failed verification" not in result.stdout
+
+
+@pytest.mark.parametrize("failure", ["muse-install", "muse-verify"])
+def test_install_ps1_stops_when_managed_muse_update_fails(
+    powershell_harness: PowerShellHarness, failure: str
+) -> None:
+    powershell_harness.add_installed_clients(except_for=("muse",))
+    powershell_harness.add_uv(UV_MINIMUM)
+    root = Path(powershell_harness.env["LOCALAPPDATA"]) / "Programs" / "Muse Code"
+    write_executable(root / "bin" / "muse.cmd", _batch_client("muse"))
+    _ = (root / ".fcc-muse-install.json").write_text("{}", encoding="utf-8")
+
+    result = powershell_harness.run(fail_step=failure)
+
+    assert result.returncode != 0
+    assert "failed verification and was skipped" not in " ".join(
+        (result.stdout + result.stderr).split()
+    )
+    _assert_uv_ready_without_fcc_install(powershell_harness.calls())
+
+
 @pytest.mark.parametrize("failure", ["muse-download", "muse-install"])
 def test_install_ps1_stops_when_muse_install_fails(
     powershell_harness: PowerShellHarness,
