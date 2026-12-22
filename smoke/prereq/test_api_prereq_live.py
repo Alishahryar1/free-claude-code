@@ -1,8 +1,7 @@
-from typing import Any
-
 import httpx
 import pytest
 
+from free_claude_code.core.json_types import JsonObject
 from smoke.lib.config import SmokeConfig
 from smoke.lib.http import post_json
 from smoke.lib.server import RunningServer
@@ -43,7 +42,7 @@ def test_count_tokens_accepts_thinking_tools_and_results(
     smoke_config: SmokeConfig,
     smoke_headers: dict[str, str],
 ) -> None:
-    payload: dict[str, Any] = {
+    payload: JsonObject = {
         "model": "claude-3-5-sonnet-20241022",
         "messages": [
             {"role": "user", "content": "Use the tool."},

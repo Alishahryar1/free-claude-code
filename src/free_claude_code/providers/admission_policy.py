@@ -26,6 +26,7 @@ class ProviderAdmissionLimits:
     base_delay: float = PROVIDER_RECOVERY_BASE_DELAY_DEFAULT
     max_delay: float = PROVIDER_RECOVERY_MAX_DELAY_DEFAULT
     jitter: float = PROVIDER_RECOVERY_JITTER_DEFAULT
+    nim_session_fair_scheduler: bool = False
 
     def __post_init__(self) -> None:
         for name in ("rate_limit", "max_concurrency", "max_attempts"):
@@ -55,10 +56,12 @@ class ProviderAdmissionLimits:
                 base_delay=PROVIDER_AUTO_RECOVERY_DELAY,
                 max_delay=PROVIDER_AUTO_RECOVERY_MAX_DELAY,
                 jitter=0,
+                nim_session_fair_scheduler=settings.nim_session_fair_scheduler,
             )
         return cls(
             settings.provider_rate_limit,
             settings.provider_rate_window,
             settings.provider_max_concurrency,
             settings.provider_max_attempts,
+            nim_session_fair_scheduler=settings.nim_session_fair_scheduler,
         )

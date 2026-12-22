@@ -30,6 +30,7 @@ from free_claude_code.cli.process_registry import register_pid, unregister_pid
 from free_claude_code.config.model_refs import split_provider_model_ref
 from free_claude_code.config.server_urls import local_proxy_root_url
 from free_claude_code.core.json_types import JsonObject, load_json_value
+from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
 from free_claude_code.harnesses.codex import CODEX_INSTALL_HINT, prepare_codex_launch
 from free_claude_code.harnesses.codex_model_catalog import (
@@ -64,10 +65,10 @@ class CodexAppServer:
         self.thread_id: str | None = None
         self._owned_threads: set[str] = set()
         self._command, self._env, self._cwd, self._sink = command, dict(env), cwd, sink
-        self._model_slugs = dict(model_slugs or {})
-        self._fingerprints = dict(fingerprints or {})
-        self._reasoning = dict(reasoning or {})
-        self._resources = resources or ExitStack()
+        self._model_slugs = dict(model_slugs) if model_slugs is not None else {}
+        self._fingerprints = dict(fingerprints) if fingerprints is not None else {}
+        self._reasoning = dict(reasoning) if reasoning is not None else {}
+        self._resources = resources if resources is not None else ExitStack()
         self._protocol = CodexProtocol(self.generation)
         self._pending: dict[str, tuple[str, asyncio.Future[JsonObject]]] = {}
         self._requests: dict[str | int, NativePrompt] = {}
@@ -167,7 +168,7 @@ class CodexAppServer:
                 "sandbox",
             )
         }
-        _permission_settings("config", defaults)
+        _ = _permission_settings("config", defaults)
         return replace(self._protocol.history(response), permission_defaults=defaults)
 
     async def start_turn(
@@ -178,7 +179,7 @@ class CodexAppServer:
         permission_defaults: JsonObject,
     ) -> str:
         model = self._model_slugs.get(selection.model)
-        if not self.thread_id or model is None:
+        if self.thread_id in (None, "") or model is None:
             raise CodeUnavailableError(
                 "Codex is not prepared for the selected FCC model."
             )
@@ -195,7 +196,7 @@ class CodexAppServer:
             params["effort"] = "none" if off else selection.reasoning_effort
         result = await self.rpc("turn/start", params)
         turn_id = string_value(object_value(result.get("turn")).get("id"))
-        if not turn_id:
+        if turn_id == "":
             raise CodeUnavailableError(
                 "Codex did not return a turn ID; input was not resent."
             )
@@ -217,7 +218,7 @@ class CodexAppServer:
             if not self._alive or request_id not in self._requests:
                 raise CodeConflictError("This native prompt is no longer active.")
             self._write_frame({"id": request_id, "result": response})
-            self._requests.pop(request_id, None)
+            _ = self._requests.pop(request_id, None)
             assert self.process.stdin is not None
             await self.process.stdin.drain()
 
@@ -264,16 +265,16 @@ class CodexAppServer:
         message = "The Codex process ended."
         discarded_output: asyncio.Task[None] | None = None
         try:
-            while chunk := await self.process.stdout.read(65536):
+            while (chunk := await self.process.stdout.read(65536)) != b"":
                 buffer.extend(chunk)
                 while (position := buffer.find(b"\n")) >= 0:
                     frame = bytes(buffer[:position])
                     del buffer[: position + 1]
-                    if frame.strip():
+                    if frame.strip() != b"":
                         await self._packet(
                             object_value(load_json_value(frame.decode("utf-8")))
                         )
-            if buffer.strip():
+            if len(buffer.strip()) > 0:
                 raise ValueError("Incomplete native JSONL frame")
         except Exception as exc:
             message = f"The Codex connection failed ({type(exc).__name__})."
@@ -300,12 +301,12 @@ class CodexAppServer:
         # Keep draining a failed protocol stream until EOF, so a full pipe
         # cannot block native shutdown or retain its subprocess transport.
         assert self.process.stdout is not None
-        while await self.process.stdout.read(65536):
+        while await self.process.stdout.read(65536) != b"":
             pass
 
     async def _packet(self, packet: JsonObject) -> None:
         method = string_value(packet.get("method"))
-        if not method:
+        if method == "":
             request_id = packet.get("id")
             pending = (
                 self._pending.pop(request_id, None)
@@ -319,9 +320,9 @@ class CodexAppServer:
                 return
             if "error" in packet:
                 error = object_value(packet["error"])
-                message = (
-                    self._redact(string_value(error.get("message")))
-                    or "Codex rejected the request."
+                message = text_or(
+                    self._redact(string_value(error.get("message"))),
+                    "Codex rejected the request.",
                 )
                 if operation in {
                     "thread/read",
@@ -349,7 +350,7 @@ class CodexAppServer:
             result = object_value(packet.get("result"))
             if operation in {"thread/start", "thread/resume"}:
                 identity = string_value(object_value(result.get("thread")).get("id"))
-                if identity:
+                if identity != "":
                     self.thread_id = identity
                     self._owned_threads.add(identity)
             future.set_result(result)
@@ -360,14 +361,20 @@ class CodexAppServer:
             source = object_value(object_value(thread.get("source")).get("subAgent"))
             parent = object_value(source.get("thread_spawn")).get("parent_thread_id")
             child = string_value(thread.get("id"))
-            if child and isinstance(parent, str) and parent in self._owned_threads:
+            if (
+                child != ""
+                and isinstance(parent, str)
+                and parent in self._owned_threads
+            ):
                 self._owned_threads.add(child)
             return
         request_id = packet.get("id")
         if isinstance(request_id, str | int) and not isinstance(request_id, bool):
             try:
-                thread_id = string_value(params.get("threadId")) or self.thread_id
-                if thread_id and thread_id not in self._owned_threads:
+                thread_id = text_or(
+                    string_value(params.get("threadId")), self.thread_id
+                )
+                if thread_id not in (None, "") and thread_id not in self._owned_threads:
                     raise CodeValidationError(
                         "Codex requested input for a conversation outside this Code session."
                     )
@@ -407,7 +414,7 @@ class CodexAppServer:
         event = self._protocol.notification(method, params)
         if event is not None:
             if event.kind == "resolved" and event.request_id is not None:
-                self._requests.pop(event.request_id, None)
+                _ = self._requests.pop(event.request_id, None)
                 if event.thread_id in self._owned_threads:
                     event = replace(event, thread_id=self.thread_id)
             if event.kind == "turn_completed":
@@ -416,7 +423,7 @@ class CodexAppServer:
                         prompt.params.get("turnId") == event.turn_id
                         and prompt.params.get("threadId") == event.thread_id
                     ):
-                        self._requests.pop(key, None)
+                        _ = self._requests.pop(key, None)
                         if (
                             event.thread_id != self.thread_id
                             and event.thread_id in self._owned_threads
@@ -437,7 +444,10 @@ class CodexAppServer:
             if (
                 event.thread_id is not None
                 and event.thread_id != self.thread_id
-                and (review or (event.kind == "notice" and event.message))
+                and (
+                    review
+                    or (event.kind == "notice" and event.message not in (None, ""))
+                )
                 and await self._owns_thread(event.thread_id)
             ):
                 if review and event.item is not None:
@@ -489,7 +499,7 @@ class CodexAppServer:
             parent = string_value(
                 object_value(source.get("thread_spawn")).get("parent_thread_id")
             )
-            if not parent:
+            if parent == "":
                 return False
             thread_id = parent
         self._owned_threads.update(ancestors)
@@ -497,13 +507,13 @@ class CodexAppServer:
 
     async def _read_stderr(self) -> None:
         assert self.process.stderr is not None
-        while chunk := await self.process.stderr.read(8192):
+        while (chunk := await self.process.stderr.read(8192)) != b"":
             self._stderr_tail.extend(chunk)
             del self._stderr_tail[:-16384]
 
     def _redact(self, text: str) -> str:
         for key, value in self._env.items():
-            if value and any(
+            if value != "" and any(
                 part in key.upper()
                 for part in ("TOKEN", "API_KEY", "PASSWORD", "SECRET")
             ):
@@ -637,8 +647,13 @@ class CodexHarnessFactory:
     ) -> None:
         self._runtime, self._binary, self._env = runtime, binary, env
 
+    def _resolve_binary(self) -> str | None:
+        if self._binary is None or self._binary == "":
+            return shutil.which("codex")
+        return self._binary
+
     def availability(self) -> tuple[bool, str | None]:
-        if self._binary or shutil.which("codex"):
+        if self._resolve_binary() is not None:
             return True, None
         return False, "Codex is not installed. " + CODEX_INSTALL_HINT
 
@@ -655,7 +670,7 @@ class CodexHarnessFactory:
     async def prepare(
         self, model: str, reasoning_effort: str | None, mode: CodeMode
     ) -> _CodexSelection:
-        binary = self._binary or shutil.which("codex")
+        binary = self._resolve_binary()
         if binary is None:
             raise CodeUnavailableError("Codex is not installed. " + CODEX_INSTALL_HINT)
         snapshot = await self._runtime.wait_for_model_catalog(model)
@@ -682,7 +697,7 @@ class CodexHarnessFactory:
             raise CodeValidationError(
                 "This effort is unavailable. Choose another effort."
             )
-        effort = reasoning_effort or option.default_reasoning_effort
+        effort = text_or(reasoning_effort, option.default_reasoning_effort)
         fingerprints = {
             entry.model.provider_model_ref: _fingerprint(codex_model_entry(entry))
             for entry in projected
@@ -700,7 +715,7 @@ class CodexHarnessFactory:
         )
 
     async def open_history(self, cwd: str, sink: EventSink) -> CodexAppServer:
-        binary = self._binary or shutil.which("codex")
+        binary = self._resolve_binary()
         if binary is None:
             raise CodeUnavailableError(
                 "Codex is needed to remove its native conversation. "
@@ -719,16 +734,16 @@ class CodexHarnessFactory:
 def _model_option(entry: CodexModel) -> CodeModel:
     model = entry.model
     provider_id, model_name = split_provider_model_ref(model.provider_model_ref)
+    efforts = tuple(
+        "off" if effort == "none" else effort for effort in entry.reasoning_levels
+    )
     return CodeModel(
         id=model.provider_model_ref,
         display_name=model.display_name,
         provider_id=provider_id,
         model_name=model_name,
-        reasoning_efforts=tuple(
-            "off" if effort == "none" else effort for effort in entry.reasoning_levels
-        )
-        or ("off",),
-        default_reasoning_effort=entry.default_reasoning_level or "off",
+        reasoning_efforts=efforts if len(efforts) > 0 else ("off",),
+        default_reasoning_effort=text_or(entry.default_reasoning_level, "off"),
         context_window_tokens=model.context_window_tokens,
     )
 
@@ -750,9 +765,9 @@ def _permission_settings(mode: CodeMode, defaults: JsonObject) -> JsonObject:
     sandbox = object_value(defaults.get("sandbox"))
     if (
         not isinstance(policy, (str, dict))
-        or not policy
-        or not reviewer
-        or (not profile and not sandbox.get("type"))
+        or len(policy) == 0
+        or reviewer == ""
+        or (profile == "" and not bool(sandbox.get("type")))
     ):
         raise CodeUnavailableError(
             "Codex did not return complete native permission settings. Your input was not sent."
@@ -760,7 +775,7 @@ def _permission_settings(mode: CodeMode, defaults: JsonObject) -> JsonObject:
     return {
         "approvalPolicy": policy,
         "approvalsReviewer": reviewer,
-        **({"permissions": profile} if profile else {"sandboxPolicy": sandbox}),
+        **({"permissions": profile} if profile != "" else {"sandboxPolicy": sandbox}),
     }
 
 

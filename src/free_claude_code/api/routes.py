@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Mapping
-from typing import Annotated, Any, cast
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -21,6 +21,7 @@ from free_claude_code.core.anthropic import (
     TokenCountRequest,
     get_token_count,
 )
+from free_claude_code.core.anthropic.models import TokenCountResponse
 from free_claude_code.core.anthropic.native import (
     NativeMessagesError,
     validate_messages_json,
@@ -101,19 +102,21 @@ def _without_editor_profile(
 async def create_gemini_response(
     resource: str,
     request: Request,
-    request_data: Annotated[dict[str, Any], Body()],
+    request_data: Annotated[dict[str, object], Body()],
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_gemini_proxy_auth),
-):
+    _auth: None = Depends(require_gemini_proxy_auth),
+) -> Response:
     try:
         json.loads(await request.body(), object_pairs_hook=_unique_json_fields)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     model, separator, action = resource.rpartition(":")
-    if not separator or action not in {"generateContent", "streamGenerateContent"}:
+    if separator == "" or action not in {"generateContent", "streamGenerateContent"}:
         raise HTTPException(status_code=404, detail="Unknown Gemini generation method")
-    if not model.strip() or any(
-        not segment or segment in {".", ".."} or any(char.isspace() for char in segment)
+    if model.strip() == "" or any(
+        segment == ""
+        or segment in {".", ".."}
+        or any(char.isspace() for char in segment)
         for segment in model.split("/")
     ):
         raise HTTPException(status_code=400, detail="Invalid model resource")
@@ -180,8 +183,8 @@ async def create_chat_completion(
     request: Request,
     request_data: ChatRequest,
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> Response:
     lease = await services.requests.acquire()
     try:
         settings, profile_model = _editor_profile(lease.settings, request.headers)
@@ -205,7 +208,7 @@ async def create_chat_completion(
 
 
 @router.api_route("/v1/chat/completions", methods=["HEAD", "OPTIONS"])
-async def probe_chat(_auth=Depends(require_proxy_auth)):
+async def probe_chat(_auth: None = Depends(require_proxy_auth)) -> Response:
     return _probe_response("POST, HEAD, OPTIONS")
 
 
@@ -215,13 +218,13 @@ async def _create_messages_response(
     *,
     request_id: str,
     request_headers: Mapping[str, str] | None = None,
-) -> object:
+) -> Response:
     lease: RequestRuntimeLease | None = None
     try:
         lease = await services.requests.acquire()
         settings, profile_model = _editor_profile(lease.settings, request_headers)
-        router = ModelRouter(settings)
-        raw = (
+        model_router = ModelRouter(settings)
+        raw: JsonObject = (
             request_data.model_dump(mode="json", exclude_unset=True)
             if isinstance(request_data, MessagesRequest)
             else request_data
@@ -230,7 +233,9 @@ async def _create_messages_response(
             raw["model"] = profile_model
         model = raw.get("model")
         resolved = (
-            router.resolve(model) if isinstance(model, str) and model.strip() else None
+            model_router.resolve(model)
+            if isinstance(model, str) and model.strip() != ""
+            else None
         )
         native = resolved is not None and supports_native_messages(
             resolved.primary.provider_id
@@ -267,7 +272,7 @@ async def _create_messages_response(
         if native_request is not None:
             assert resolved is not None
             response = await handler.create_native(
-                router.route_native_messages(native_request, resolved),
+                model_router.route_native_messages(native_request, resolved),
                 request_id=request_id,
             )
         else:
@@ -295,7 +300,7 @@ async def _create_responses_response(
     *,
     request_id: str,
     request_headers: Mapping[str, str] | None = None,
-) -> object:
+) -> Response:
     lease: RequestRuntimeLease | None = None
     try:
         lease = await services.requests.acquire()
@@ -334,10 +339,10 @@ def _probe_response(allow: str) -> Response:
 @router.post("/v1/messages")
 async def create_message(
     request: Request,
-    request_data: Annotated[dict[str, Any], Body()],
+    request_data: Annotated[dict[str, object], Body()],
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_anthropic_proxy_auth),
-):
+    _auth: None = Depends(require_anthropic_proxy_auth),
+) -> Response:
     """Create a message (JSON by default; stream=true returns Anthropic SSE)."""
     return await _create_messages_response(
         services,
@@ -348,7 +353,9 @@ async def create_message(
 
 
 @router.api_route("/v1/messages", methods=["HEAD", "OPTIONS"])
-async def probe_messages(_auth=Depends(require_anthropic_proxy_auth)):
+async def probe_messages(
+    _auth: None = Depends(require_anthropic_proxy_auth),
+) -> Response:
     return _probe_response("POST, HEAD, OPTIONS")
 
 
@@ -357,8 +364,8 @@ async def create_response(
     request: Request,
     request_data: OpenAIResponsesRequest,
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> Response:
     """Create an OpenAI Responses-compatible response through this proxy."""
     return await _create_responses_response(
         services,
@@ -369,17 +376,17 @@ async def create_response(
 
 
 @router.api_route("/v1/responses", methods=["HEAD", "OPTIONS"])
-async def probe_responses(_auth=Depends(require_proxy_auth)):
+async def probe_responses(_auth: None = Depends(require_proxy_auth)) -> Response:
     return _probe_response("POST, HEAD, OPTIONS")
 
 
-@router.post("/v1/messages/count_tokens")
+@router.post("/v1/messages/count_tokens", response_model=None)
 async def count_tokens(
     request: Request,
-    request_data: Annotated[dict[str, Any], Body()],
+    request_data: Annotated[dict[str, object], Body()],
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_anthropic_proxy_auth),
-):
+    _auth: None = Depends(require_anthropic_proxy_auth),
+) -> TokenCountResponse:
     """Count tokens for a request."""
     lease = await services.requests.acquire()
     try:
@@ -388,11 +395,11 @@ async def count_tokens(
         model = request_data.get("model")
         if profile_model is not None:
             model = profile_model
-        if isinstance(model, str) and not model.strip():
+        if isinstance(model, str) and model.strip() == "":
             raise InvalidRequestError("Messages model must not be empty.")
         resolved = (
             model_router.resolve(model)
-            if isinstance(model, str) and model.strip()
+            if isinstance(model, str) and model.strip() != ""
             else None
         )
         try:
@@ -423,15 +430,17 @@ async def count_tokens(
 
 
 @router.api_route("/v1/messages/count_tokens", methods=["HEAD", "OPTIONS"])
-async def probe_count_tokens(_auth=Depends(require_anthropic_proxy_auth)):
+async def probe_count_tokens(
+    _auth: None = Depends(require_anthropic_proxy_auth),
+) -> Response:
     return _probe_response("POST, HEAD, OPTIONS")
 
 
-@router.get("/")
+@router.get("/", response_model=None)
 async def root(
     settings: Settings = Depends(get_settings),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> dict[str, str]:
     return {
         "status": "ok",
         "provider": parse_provider_type(settings.model),
@@ -440,17 +449,17 @@ async def root(
 
 
 @router.api_route("/", methods=["HEAD", "OPTIONS"])
-async def probe_root():
+async def probe_root() -> Response:
     return _probe_response("GET, HEAD, OPTIONS")
 
 
-@router.get("/health")
-async def health():
+@router.get("/health", response_model=None)
+async def health() -> dict[str, str]:
     return {"status": "healthy"}
 
 
 @router.api_route("/health", methods=["HEAD", "OPTIONS"])
-async def probe_health():
+async def probe_health() -> Response:
     return _probe_response("GET, HEAD, OPTIONS")
 
 
@@ -463,15 +472,17 @@ async def list_models(
     view: ModelCatalogView | None = None,
     x_fcc_model_view: ModelCatalogView | None = Header(default=None),
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> ModelsListResponse:
     """List the model ids this proxy advertises to compatible clients."""
     trace_event(stage="ingress", event="free_claude_code.api.models.list", source="api")
     snapshot = services.requests.catalog_snapshot()
+    if view is None:
+        view = x_fcc_model_view
     return build_models_list_response(
         snapshot.settings,
         snapshot,
-        view=view or x_fcc_model_view or ModelCatalogView.CLAUDE,
+        view=view if view is not None else ModelCatalogView.CLAUDE,
     )
 
 
@@ -482,19 +493,19 @@ async def list_models(
 )
 async def list_muse_models(
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> ModelsListResponse:
     """List the direct Responses models expected by Muse Code."""
     trace_event(stage="ingress", event="free_claude_code.api.models.list", source="api")
     snapshot = services.requests.catalog_snapshot()
     return build_muse_models_list_response(snapshot.settings, snapshot)
 
 
-@router.post("/stop")
+@router.post("/stop", response_model=None)
 async def stop_cli(
     services: ApiServices = Depends(get_services),
-    _auth=Depends(require_proxy_auth),
-):
+    _auth: None = Depends(require_proxy_auth),
+) -> JsonObject:
     """Stop all CLI sessions and pending tasks."""
     result = await services.tasks.stop_all()
     if result is None:
@@ -503,7 +514,7 @@ async def stop_cli(
         logger.info("STOP_CLI: source={} cancelled_count=N/A", result.source)
         return {"status": "stopped", "source": result.source}
 
-    count = result.cancelled_count or 0
+    count = result.cancelled_count if result.cancelled_count is not None else 0
     trace_event(
         stage="ingress",
         event="free_claude_code.api.cli.stop_via_messaging_workflow",

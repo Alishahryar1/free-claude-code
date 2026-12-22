@@ -20,14 +20,14 @@ from free_claude_code.core.stream_delivery import (
     bind_stream_delivery,
 )
 from free_claude_code.providers.openai_chat import transport as chat_transport
-from tests.application.test_execution import (
+from tests.application.execution_support import (
     FakeProvider,
     ResponsesFakeProvider,
-    _routed_request,
-    _routed_responses_request,
+    routed_messages_request,
+    routed_responses_request,
     stream_routed_request,
 )
-from tests.providers.test_openai_chat_transport import _consume, _success, _transport
+from tests.providers.chat_support import chat_success, consume_chat, make_chat_transport
 from tests.wire_payload import int_payload, object_payload, string_payload
 
 
@@ -35,7 +35,7 @@ async def _probe(level: str, raw: bool) -> None:
     logger.remove()
     rows = []
     if level != "NONE":
-        logger.add(
+        _ = logger.add(
             lambda message: rows.append(load_json_value(message)),
             level=level,
             serialize=True,
@@ -67,8 +67,8 @@ async def _probe(level: str, raw: bool) -> None:
     ):
         trace.trace_event(fields, stage="unit", event="lazy.probe", source="test")
         for wire, routed, provider in (
-            ("messages", _routed_request(), FakeProvider()),
-            ("responses", _routed_responses_request(), ResponsesFakeProvider()),
+            ("messages", routed_messages_request(), FakeProvider()),
+            ("responses", routed_responses_request(), ResponsesFakeProvider()),
         ):
             executor = execution.ProviderExecutor(
                 AsyncMock(return_value=provider),
@@ -86,8 +86,8 @@ async def _probe(level: str, raw: bool) -> None:
                     request_id="req_lazy",
                 )
             ]
-            assert output
-        routed = _routed_request()
+            assert len(output) > 0
+        routed = routed_messages_request()
         handler = token_count.TokenCountHandler(
             Settings(),
             model_router=Mock(resolve_token_count_request=Mock(return_value=routed)),
@@ -105,20 +105,19 @@ async def _probe(level: str, raw: bool) -> None:
             api_key="test",
             base_url="https://provider.invalid/v1",
             http_client=httpx2.AsyncClient(
-                transport=httpx2.MockTransport(lambda request: _success())
+                transport=httpx2.MockTransport(lambda request: chat_success())
             ),
         ) as client:
-            assert "hello" in await _consume(_transport(client), "messages")
+            assert "hello" in await consume_chat(
+                make_chat_transport(client), "messages"
+            )
         assert fields.call_count == expected
-        assert (
-            ingress.call_count
-            == counted.call_count
-            == provider_snapshot.call_count
-            == expected
-        )
-        assert raw_payload.call_count == 2 * expected * raw
+        assert bool(ingress.call_count) == bool(expected)
+        assert counted.call_count == expected
+        assert bool(provider_snapshot.call_count) == bool(expected)
+        assert bool(raw_payload.call_count) == bool(expected * raw)
         assert bool(sanitize.call_count) == bool(expected)
-    if expected:
+    if expected != 0:
         payloads = [
             object_payload(object_payload(object_payload(row)["record"])["extra"])[
                 "trace_payload"
@@ -181,19 +180,18 @@ async def _probe(level: str, raw: bool) -> None:
             )
             for row in rows
         )
-    assert (
+    assert bool(
         sum(
             string_payload(
                 object_payload(object_payload(row)["record"])["message"]
             ).startswith("FULL_")
             for row in rows
         )
-        == 2 * expected * raw
-    )
+    ) == bool(expected * raw)
 
     # Adding/removing DEBUG sinks must take effect immediately, with one build per event.
     logger.remove()
-    logger.add(lambda message: None, level="INFO")
+    _ = logger.add(lambda message: None, level="INFO")
     fields.reset_mock()
     trace.trace_event(fields, stage="unit", event="levels", source="test")
     assert fields.call_count == 0

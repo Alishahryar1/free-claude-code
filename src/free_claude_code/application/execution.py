@@ -86,7 +86,11 @@ class ProviderExecutor:
         settings: Settings | None = None,
     ) -> None:
         self._provider_resolver = provider_resolver
-        self._model_info_lookup = model_info_lookup or (lambda _provider, _model: None)
+        self._model_info_lookup = (
+            model_info_lookup
+            if model_info_lookup is not None
+            else (lambda _provider, _model: None)
+        )
         self._token_counter = token_counter
         self._responses_token_counter = responses_token_counter
         self._generation_id = generation_id
@@ -131,6 +135,7 @@ class ProviderExecutor:
                     input_tokens=0,
                     request_headers=self._request_headers,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
                 reasoning_override=(
                     None
@@ -471,6 +476,7 @@ class ProviderExecutor:
                     input_tokens=input_tokens,
                     target=target,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
             )
 
@@ -550,6 +556,7 @@ class ProviderExecutor:
                     input_tokens=input_tokens,
                     target=target,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
             )
 
@@ -568,7 +575,7 @@ class ProviderExecutor:
             request_snapshot=lambda: {
                 "model": routed.request.model,
                 "input_item_count": input_item_count,
-                "tool_count": len(routed.request.tools or ()),
+                "tool_count": len(routed.request.listed_tools),
             },
             ingress_count_name="input_item_count",
             ingress_count=input_item_count,
@@ -617,6 +624,7 @@ class ProviderExecutor:
                     input_tokens=input_tokens,
                     target=target,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
             )
 
@@ -676,6 +684,7 @@ class ProviderExecutor:
                     input_tokens=input_tokens,
                     target=target,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
             )
 
@@ -704,6 +713,7 @@ class ProviderExecutor:
         input_tokens: int,
         target: ProviderModelTarget,
         continuation: ContinuationSeed | None,
+        fallback_available: bool,
     ) -> ProviderCall:
         return ProviderCall(
             request_id=request_id,
@@ -715,6 +725,7 @@ class ProviderExecutor:
                 target.provider_id, target.provider_model
             ),
             continuation=continuation,
+            fallback_available=fallback_available,
         )
 
     def _response_stream(

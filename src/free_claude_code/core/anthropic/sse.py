@@ -56,14 +56,18 @@ def _append_event(
     raw_parts: list[str],
     event_names: frozenset[str] | None,
 ) -> None:
-    if not current_event and not data_parts:
+    if current_event == "" and len(data_parts) == 0:
         return
-    if event_names is not None and current_event and current_event not in event_names:
+    if (
+        event_names is not None
+        and current_event != ""
+        and current_event not in event_names
+    ):
         return
     data_text = "\n".join(data_parts)
     data: JsonObject
     try:
-        parsed = load_json_value(data_text) if data_text else {}
+        parsed = load_json_value(data_text) if data_text != "" else {}
         data = parsed if isinstance(parsed, dict) else {"value": parsed}
     except json.JSONDecodeError:
         data = {"raw": data_text}

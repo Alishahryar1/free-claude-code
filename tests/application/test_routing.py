@@ -29,11 +29,17 @@ from free_claude_code.core.reasoning import ReasoningControl, ReasoningEffort
         ("desktop", True),
     ],
 )
-def test_retired_super_direct_ids_route_to_ultra_not_configured_default(
-    encoding: str, off: bool
+@pytest.mark.parametrize(
+    "old",
+    [
+        "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
+        "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    ],
+)
+def test_retired_nvidia_direct_ids_route_to_replacement_not_configured_default(
+    encoding: str, off: bool, old: str
 ) -> None:
-    old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
-    new = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+    new = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     original = (
         desktop_model_id(old, no_thinking=off)
         if encoding == "desktop"
@@ -70,7 +76,7 @@ def test_retired_super_direct_ids_route_to_ultra_not_configured_default(
         router.resolve_responses_request(responses),
         router.resolve_token_count_request(count),
     ):
-        assert routed.request.model == "nvidia/nemotron-3-ultra-550b-a55b"
+        assert routed.request.model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
         assert routed.resolved == route
     assert messages.model == responses.model == count.model == original
 
@@ -140,7 +146,7 @@ def test_retired_direct_ids_route_to_default_before_family_aliases(
 
 
 @pytest.fixture
-def settings():
+def settings() -> Settings:
     settings = Settings(
         model="nvidia_nim/fallback-model",
         model_fable=None,
@@ -535,62 +541,6 @@ def test_tier_fallbacks_only_move_down_the_waterfall(
     ]
 
 
-def test_prompt_assignment_changes_tier_and_effort_but_preserves_client_model() -> None:
-    settings = Settings(
-        MODEL="groq/default",
-        MODEL_FABLE="nvidia_nim/fable",
-        MODEL_OPUS="nvidia_nim/opus",
-        MODEL_SONNET="open_router/sonnet",
-        MODEL_HAIKU="deepseek/haiku",
-        REASONING_POLICY="client",
-        REASONING_FABLE="client",
-        REASONING_OPUS="client",
-        REASONING_SONNET="client",
-        REASONING_HAIKU="client",
-    )
-    request = MessagesRequest(
-        model="claude-fable-5",
-        messages=[Message(role="user", content="Please fix the test.")],
-        output_config={"effort": "low"},
-    )
-
-    routed = ModelRouter(settings).resolve_assigned_messages_request(
-        request, tier="sonnet", effort=ReasoningPreference.MEDIUM
-    )
-
-    assert routed.request.model == "sonnet"
-    assert routed.resolved.original_model == "claude-fable-5"
-    assert routed.resolved.reasoning_preference is ReasoningPreference.MEDIUM
-    assert routed.reasoning.effort is ReasoningEffort.MEDIUM
-    assert [
-        (candidate.target.provider_model, candidate.reasoning_preference)
-        for candidate in routed.resolved.fallbacks
-    ] == [
-        ("haiku", ReasoningPreference.LOW),
-        ("default", ReasoningPreference.CLIENT),
-    ]
-
-    complex_route = ModelRouter(settings).resolve_assigned_messages_request(
-        request, tier="fable", effort=ReasoningPreference.XHIGH
-    )
-    assert [
-        (candidate.tier, candidate.reasoning_preference)
-        for candidate in complex_route.resolved.fallbacks
-    ] == [
-        ("opus", ReasoningPreference.HIGH),
-        ("sonnet", ReasoningPreference.MEDIUM),
-        ("haiku", ReasoningPreference.LOW),
-        ("default", ReasoningPreference.CLIENT),
-    ]
-
-
-def test_tier_detection_does_not_classify_direct_provider_models() -> None:
-    router = ModelRouter(Settings())
-
-    assert router.tier_for_model("claude-opus-4") == "opus"
-    assert router.tier_for_model("nvidia_nim/vendor/opus-model") is None
-
-
 @pytest.mark.parametrize(
     "requested", ["claude-2.1", "nvidia_nim/primary", "claude-opus-4"]
 )
@@ -668,7 +618,7 @@ def test_direct_gateway_route_preserves_original_and_deduplicates_canonical_targ
 
 def test_model_router_logs_mapping(settings: Settings) -> None:
     with patch("free_claude_code.application.routing.logger.debug") as mock_log:
-        ModelRouter(settings).resolve("claude-2.1")
+        _ = ModelRouter(settings).resolve("claude-2.1")
 
     mock_log.assert_called()
     args = mock_log.call_args.args
@@ -683,7 +633,7 @@ def test_model_router_preserves_typed_error_for_unknown_mapped_provider(
     settings = settings.model_copy(update={"model": "unknown/model"})
 
     with pytest.raises(UnknownProviderError) as exc_info:
-        ModelRouter(settings).resolve("claude-2.1")
+        _ = ModelRouter(settings).resolve("claude-2.1")
 
     supported = "', '".join(PROVIDER_CATALOG)
     assert str(exc_info.value) == (

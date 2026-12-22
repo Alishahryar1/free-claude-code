@@ -42,7 +42,7 @@ async def close_provider_stream(
             if (
                 isinstance(active_error, asyncio.CancelledError)
                 or current_task is None
-                or current_task.cancelling()
+                or current_task.cancelling() > 0
             ):
                 raise
         active_error_type = (
@@ -106,10 +106,17 @@ class ProviderAttemptScope:
         error: Exception,
         *,
         provider_failure_override: ProviderFailureOverride | None = None,
+        fallback_client_errors: bool = False,
+        zero_frame_timeout: bool = False,
+        fallback_zero_frame_timeout: bool = False,
     ) -> ProviderFailureDecision:
         """Close a failed attempt before letting its caller retry."""
         decision = await self.attempt.fail(
-            error, provider_failure_override=provider_failure_override
+            error,
+            provider_failure_override=provider_failure_override,
+            fallback_client_errors=fallback_client_errors,
+            zero_frame_timeout=zero_frame_timeout,
+            fallback_zero_frame_timeout=fallback_zero_frame_timeout,
         )
         if not decision.retry_allowed:
             return decision

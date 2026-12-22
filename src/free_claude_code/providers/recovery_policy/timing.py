@@ -35,8 +35,11 @@ def retry_delay(
     ``noise`` is the caller's jitter draw, between 0 and ``timing.jitter``.
     """
     exponent = max(0, attempt - 1)
-    backoff = min(timing.base_delay * (2.0**exponent), timing.max_delay)
-    return max(backoff + noise, retry_after or 0.0)
+    backoff = min(
+        timing.base_delay * (2.0**exponent) + noise,
+        timing.max_delay,
+    )
+    return max(backoff, retry_after or 0.0)
 
 
 def retry_after_seconds(value: object, *, now: datetime) -> float | None:
@@ -44,7 +47,7 @@ def retry_after_seconds(value: object, *, now: datetime) -> float | None:
 
     Accepts delta-seconds or an HTTP date; a date without a zone is UTC.
     """
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or value.strip() == "":
         return None
     stripped = value.strip()
     try:
@@ -54,7 +57,7 @@ def retry_after_seconds(value: object, *, now: datetime) -> float | None:
             retry_at = parsedate_to_datetime(stripped)
         except TypeError, ValueError, OverflowError:
             return None
-        if retry_at.tzinfo is None:
+        if retry_at.utcoffset() is None:
             retry_at = retry_at.replace(tzinfo=UTC)
         seconds = (retry_at - now).total_seconds()
     if not math.isfinite(seconds):

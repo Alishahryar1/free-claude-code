@@ -1,5 +1,6 @@
 """Ingress-owned HTTP request correlation."""
 
+import re
 import uuid
 
 from fastapi import Request, Response
@@ -17,6 +18,7 @@ _REQUEST_ID_STATE_ATTRIBUTE = "fcc_request_id"
 _OPENAI_REQUEST_ID_PATHS = frozenset(
     {"/v1/responses", "/v1/chat/completions", "/v1/models", "/muse-code/models"}
 )
+_FCC_LAUNCH_ID_PATTERN = re.compile(r"[A-Za-z0-9_.:%-]{1,128}")
 
 
 class RequestCorrelationMiddleware:
@@ -42,6 +44,7 @@ class RequestCorrelationMiddleware:
         path: str = scope.get("path", "")
         request_headers = Headers(scope=scope)
         claude_sid = extract_claude_session_id_from_headers(request_headers)
+        launch_id = _extract_fcc_launch_id(request_headers)
 
         async def send_with_correlation(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -56,12 +59,15 @@ class RequestCorrelationMiddleware:
                 message["headers"] = raw_headers
             await send(message)
 
-        with logger.contextualize(
-            http_method=method,
-            http_path=path,
-            claude_session_id=claude_sid,
-            request_id=request_id,
-        ):
+        context: dict[str, object] = {
+            "http_method": method,
+            "http_path": path,
+            "claude_session_id": claude_sid,
+            "request_id": request_id,
+        }
+        if launch_id is not None:
+            context["fcc_launch_id"] = launch_id
+        with logger.contextualize(**context):
             await self._app(scope, receive, send_with_correlation)
 
 
@@ -78,7 +84,7 @@ def set_request_id(request: Request, request_id: str) -> None:
 def get_request_id(request: Request) -> str:
     """Return the ingress correlation identifier, creating a fallback if needed."""
     request_id = getattr(request.state, _REQUEST_ID_STATE_ATTRIBUTE, None)
-    if isinstance(request_id, str) and request_id:
+    if isinstance(request_id, str) and request_id != "":
         return request_id
     request_id = new_request_id()
     set_request_id(request, request_id)
@@ -101,3 +107,10 @@ def _set_request_id_headers(
     headers[REQUEST_ID_HEADER] = request_id
     if path in _OPENAI_REQUEST_ID_PATHS or generation_api(path) == "gemini":
         headers[OPENAI_REQUEST_ID_HEADER] = request_id
+
+
+def _extract_fcc_launch_id(headers: Headers) -> str | None:
+    candidate = headers.get("x-fcc-launch-id", "").strip()
+    if _FCC_LAUNCH_ID_PATTERN.fullmatch(candidate) is None:
+        return None
+    return candidate

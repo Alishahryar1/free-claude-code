@@ -20,7 +20,7 @@ def vertex_service_endpoint(location: str) -> str:
 def vertex_openai_base_url(project_id: str, location: str) -> str:
     """Return the project-scoped Vertex OpenAI-compatible API base URL."""
     project = project_id.strip()
-    if not project:
+    if project == "":
         raise ApplicationUnavailableError(
             "VERTEX_PROJECT_ID is not set. Add it in the Admin UI."
         )
@@ -39,7 +39,7 @@ def vertex_publisher_models_url(location: str) -> str:
 
 def _validated_location(location: str) -> str:
     normalized = location.strip().lower()
-    if not normalized:
+    if normalized == "":
         raise ApplicationUnavailableError(
             "VERTEX_LOCATION is not set. Use global or a Google Cloud region."
         )

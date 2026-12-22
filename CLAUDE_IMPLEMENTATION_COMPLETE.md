@@ -51,7 +51,6 @@ BYPASS GATE: safety_classifier_bypass AND classifier detected?
           │
           ├── _enforce_safety_classifier_policy()
           ├── _route_safety_classifier_request()
-          ├── prompt_weighted_routing (if configured)
           ├── _model_router.resolve_messages_request()
           ├── _web_tools.try_stream_messages()
           ├── _provider_executor.stream_messages()

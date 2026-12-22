@@ -142,27 +142,6 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         description="Select None to use the Default Model for Haiku requests.",
     ),
     ConfigFieldSpec(
-        "PROMPT_WEIGHTED_ROUTING",
-        "Prompt-Weighted Model Routing",
-        "models",
-        "boolean",
-        description=(
-            "Ask the configured Prompt Router Model to classify each new task, "
-            "then select a tier and effort. Provider failures continue through "
-            "the configured lower-tier waterfall."
-        ),
-    ),
-    ConfigFieldSpec(
-        "PROMPT_ROUTER_MODEL",
-        "Prompt Router Model",
-        "models",
-        "model",
-        description=(
-            "Classifier model used for task complexity only. The prompt text is "
-            "sent to this provider before the selected model handles the request."
-        ),
-    ),
-    ConfigFieldSpec(
         "SAFETY_CLASSIFIER_ROUTING",
         "Classifier Routing",
         "classifier_settings",
@@ -484,6 +463,13 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         "number",
     ),
     ConfigFieldSpec(
+        "NIM_SESSION_FAIR_SCHEDULER",
+        "NIM Session Fair Scheduler",
+        "runtime",
+        "boolean",
+        description="Enable bounded, per-session fair admission for NVIDIA NIM.",
+    ),
+    ConfigFieldSpec(
         "PROVIDER_AUTO_RECOVERY",
         "Automatic Provider Recovery",
         "runtime",
@@ -529,6 +515,10 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         "Server Host",
         "runtime",
         restart_required=True,
+        description=(
+            "127.0.0.1 accepts connections only from this computer. Use 0.0.0.0 to "
+            "allow other devices, and require API authentication with your own token."
+        ),
     ),
     ConfigFieldSpec(
         "PORT",

@@ -49,7 +49,7 @@ async def test_voice_transcription_backend_when_explicitly_enabled(
     finally:
         await transcriber.close()
     assert isinstance(text, str)
-    assert text.strip()
+    assert text.strip() != ""
 
 
 def _write_tone_wav(path: Path) -> None:
