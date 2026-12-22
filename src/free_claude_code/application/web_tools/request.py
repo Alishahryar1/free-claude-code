@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.core.anthropic import MessagesRequest, Tool
+from free_claude_code.core.anthropic.content import get_block_attr
 from free_claude_code.core.anthropic.conversion import (
     unrepresentable_client_tool_constraints,
 )
@@ -22,6 +23,7 @@ from free_claude_code.core.anthropic.models import (
 from free_claude_code.core.anthropic.server_tool_types import HIDDEN_WEB_SEARCH_NAME
 from free_claude_code.core.gemini.web_search_replay import signed_gemini_turn
 from free_claude_code.core.history_replay import HistoryReplayError
+from free_claude_code.core.json_types import is_wire_list
 
 WEB_SEARCH_TYPE = "web_search_20250305"
 WEB_FETCH_TYPE = "web_fetch_20250910"
@@ -63,7 +65,7 @@ class AutomaticWebSearchPlan:
 
 def forced_tool_turn_text(request: MessagesRequest) -> str:
     """Text for parsing forced server-tool inputs: latest user turn only."""
-    if not request.messages:
+    if len(request.messages) == 0:
         return ""
 
     for message in reversed(request.messages):
@@ -82,19 +84,11 @@ def forced_server_tool_name(request: MessagesRequest) -> str | None:
         return None
     expected_type = _SERVER_TOOL_TYPES[name]
     if any(
-        tool.name == name and tool.type == expected_type for tool in request.tools or []
+        tool.name == name and tool.type == expected_type
+        for tool in request.listed_tools
     ):
         return name
     return None
-
-
-def has_tool_named(request: MessagesRequest, name: str) -> bool:
-    return any(tool.name == name for tool in request.tools or [])
-
-
-def is_web_server_tool_request(request: MessagesRequest) -> bool:
-    """True only when the client forces one supported Anthropic server tool."""
-    return forced_server_tool_name(request) is not None
 
 
 def is_anthropic_server_tool_definition(tool: Tool) -> bool:
@@ -106,7 +100,7 @@ def is_anthropic_server_tool_definition(tool: Tool) -> bool:
 def has_listed_anthropic_server_tools(request: MessagesRequest) -> bool:
     """True when tools include a typed Anthropic web server-tool definition."""
     return any(
-        is_anthropic_server_tool_definition(tool) for tool in request.tools or []
+        is_anthropic_server_tool_definition(tool) for tool in request.listed_tools
     )
 
 
@@ -120,13 +114,13 @@ def plan_automatic_web_search(
     if choice is not None and (
         choice.get("type") not in ("auto", "any")
         or choice.get("disable_parallel_tool_use", False) is not False
-        or set(choice) - {"type", "disable_parallel_tool_use"}
+        or not {"type", "disable_parallel_tool_use"}.issuperset(choice)
     ):
         return None
 
-    tools = request.tools or []
+    tools = request.listed_tools
     server_tools = [tool for tool in tools if is_anthropic_server_tool_definition(tool)]
-    if not server_tools:
+    if len(server_tools) == 0:
         return None
     if len(server_tools) != 1:
         return None
@@ -139,7 +133,7 @@ def plan_automatic_web_search(
             continue
         if other.type not in (None, "custom") or other.input_schema is None:
             return None
-        if constraints := unrepresentable_client_tool_constraints(other):
+        if len(constraints := unrepresentable_client_tool_constraints(other)) > 0:
             raise InvalidRequestError(
                 f"Automatic web_search cannot enforce {constraints} for tool {other.name!r}."
             )
@@ -160,9 +154,9 @@ def plan_automatic_web_search(
             "Anthropic web_search must not define description or input_schema."
         )
 
-    options = tool.model_extra or {}
+    options = tool.model_extra if tool.model_extra is not None else {}
     unsupported = sorted(set(options) - _WEB_SEARCH_OPTION_FIELDS)
-    if unsupported:
+    if len(unsupported) > 0:
         raise InvalidRequestError(
             "Anthropic web_search contains unsupported option(s): "
             + ", ".join(unsupported)
@@ -175,7 +169,7 @@ def plan_automatic_web_search(
     blocked = _parse_domains(
         options.get("blocked_domains"), field="web_search.blocked_domains"
     )
-    if allowed and blocked:
+    if len(allowed) > 0 and len(blocked) > 0:
         raise InvalidRequestError(
             "web_search may define allowed_domains or blocked_domains, not both."
         )
@@ -215,13 +209,13 @@ def unsupported_server_tool_error(
 ) -> str | None:
     """Return the user-facing error for a server-tool shape FCC does not handle."""
     forced = forced_server_tool_name(request)
-    if forced and not web_tools_enabled:
+    if forced not in (None, "") and not web_tools_enabled:
         return (
             f"tool_choice forces Anthropic server tool {forced!r}, but local web "
             "server tools are disabled (ENABLE_WEB_SERVER_TOOLS=false). Enable "
             "them or remove the forced server tool."
         )
-    if not forced and has_listed_anthropic_server_tools(request):
+    if forced in (None, "") and has_listed_anthropic_server_tools(request):
         return (
             f"FCC supports one {WEB_SEARCH_TYPE} alongside custom tools with "
             "automatic or required tool choice."
@@ -259,7 +253,7 @@ def _normalized_search_history(messages: list[Message]) -> tuple[list[Message], 
         content = message.content
         if message.role == "user" and not (
             isinstance(content, list)
-            and content
+            and len(content) > 0
             and isinstance(content[0], ContentBlockToolResult)
         ):
             used_this_turn = 0
@@ -284,21 +278,21 @@ def _normalized_search_history(messages: list[Message]) -> tuple[list[Message], 
                 value = block.input.get(argument) if argument is not None else None
                 if (
                     argument is None
-                    or not block.id
+                    or block.id == ""
                     or block.id in uses
                     or set(block.input) != {argument}
                     or not isinstance(value, str)
-                    or not value.strip()
+                    or value.strip() == ""
                 ):
                     raise InvalidRequestError(_INCOMPLETE_HISTORY)
                 uses[block.id] = block
             elif isinstance(
                 block, (ContentBlockWebSearchToolResult, ContentBlockWebFetchToolResult)
             ):
-                if not block.tool_use_id or block.tool_use_id in results:
+                if block.tool_use_id == "" or block.tool_use_id in results:
                     raise InvalidRequestError(_INCOMPLETE_HISTORY)
                 results[block.tool_use_id] = (index, block)
-        if not uses or uses.keys() != results.keys():
+        if len(uses) == 0 or uses.keys() != results.keys():
             raise InvalidRequestError(_INCOMPLETE_HISTORY)
 
         signed_turn = any(use.name == "web_search" for use in uses.values()) and (
@@ -428,12 +422,12 @@ def _validate_max_uses(value: object) -> int | None:
 def _parse_domains(value: object, *, field: str) -> tuple[str, ...]:
     if value is None:
         return ()
-    if not isinstance(value, list):
+    if not is_wire_list(value):
         raise InvalidRequestError(f"{field} must be a list of literal hostnames.")
 
     domains: list[str] = []
     for entry in value:
-        if not isinstance(entry, str) or not entry or entry != entry.strip():
+        if not isinstance(entry, str) or entry == "" or entry != entry.strip():
             raise InvalidRequestError(f"{field} entries must be non-empty hostnames.")
         if any(character in entry for character in ":/\\?#@*"):
             raise InvalidRequestError(
@@ -457,27 +451,20 @@ def _parse_domains(value: object, *, field: str) -> tuple[str, ...]:
     return tuple(domains)
 
 
-def content_text(content: object) -> str:
+def content_text(content: str | list[MessageContentBlock]) -> str:
     if isinstance(content, str):
         return content
-    if isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, dict):
-                parts.append(str(item.get("text", "")))
-            else:
-                parts.append(str(getattr(item, "text", "")))
-        return "\n".join(part for part in parts if part)
-    return str(content)
+    parts = (str(get_block_attr(item, "text", "")) for item in content)
+    return "\n".join(part for part in parts if part != "")
 
 
 def extract_query(text: str) -> str:
     match = re.search(r"query:\s*(.+)", text, flags=re.IGNORECASE | re.DOTALL)
-    if match:
+    if match is not None:
         return match.group(1).strip().strip("\"'")
     return text.strip()
 
 
 def extract_url(text: str) -> str:
     match = re.search(r"https?://\S+", text)
-    return match.group(0).rstrip(").,]") if match else text.strip()
+    return match.group(0).rstrip(").,]") if match is not None else text.strip()

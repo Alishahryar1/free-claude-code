@@ -244,17 +244,17 @@ class TestGetTokenCount:
         }
         text = {"type": "text", "text": "Screenshot captured"}
 
-        def user_message(*blocks: object):
+        def user_message(*blocks: object) -> MagicMock:
             msg = MagicMock()
             msg.content = list(blocks)
             return msg
 
-        def tool_result(*parts: object):
+        def tool_result(*parts: object) -> MagicMock:
             return user_message(
                 {"type": "tool_result", "tool_use_id": "t1", "content": list(parts)}
             )
 
-        def image_cost(wrap: Callable[..., NativeTokenCountMessage]):
+        def image_cost(wrap: Callable[..., NativeTokenCountMessage]) -> int:
             return get_token_count([wrap(text, image)]) - get_token_count([wrap(text)])
 
         assert image_cost(tool_result) == image_cost(user_message)

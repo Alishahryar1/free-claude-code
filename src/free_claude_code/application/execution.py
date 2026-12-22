@@ -28,7 +28,7 @@ from free_claude_code.core.trace import (
 )
 
 from .model_fallback import CandidateStreamOpener, WireApi, stream_model_candidates
-from .ports import ModelInfoLookup, ProviderResolver
+from .ports import ModelInfoLookup, ProviderCall, ProviderResolver
 from .reasoning import (
     client_chat_reasoning_policy,
     client_reasoning_policy,
@@ -38,6 +38,7 @@ from .reasoning import (
 )
 from .routing import (
     ProviderModelCandidate,
+    ProviderModelTarget,
     ResolvedModelRoute,
     RoutedChatRequest,
     RoutedGeminiRequest,
@@ -64,12 +65,18 @@ class ProviderExecutor:
         model_info_lookup: ModelInfoLookup | None = None,
     ) -> None:
         self._provider_resolver = provider_resolver
-        self._model_info_lookup = model_info_lookup or (lambda _provider, _model: None)
+        self._model_info_lookup = (
+            model_info_lookup
+            if model_info_lookup is not None
+            else (lambda _provider, _model: None)
+        )
         self._token_counter = token_counter
         self._responses_token_counter = responses_token_counter
         self._generation_id = generation_id
         self._log_raw_payloads = log_raw_payloads
-        self._request_headers = MappingProxyType(dict(request_headers or {}))
+        self._request_headers = MappingProxyType(
+            dict(request_headers) if request_headers is not None else {}
+        )
 
     def stream_native_messages(
         self,
@@ -90,9 +97,15 @@ class ProviderExecutor:
             )
             return provider.stream_native_messages(
                 routed.request.with_model(target.provider_model),
-                request_id=request_id,
-                response_model=routed.resolved.original_model,
-                request_headers=self._request_headers,
+                ProviderCall(
+                    request_id=request_id,
+                    response_model=routed.resolved.original_model,
+                    reasoning=native_reasoning,
+                    # Native forwarding relays the upstream's own usage.
+                    input_tokens=0,
+                    request_headers=self._request_headers,
+                    continuation=continuation,
+                ),
                 reasoning_override=(
                     None
                     if candidate.reasoning_preference
@@ -103,7 +116,6 @@ class ProviderExecutor:
                         client=native_reasoning,
                     )
                 ),
-                continuation=continuation,
             )
 
         messages = routed.request.body["messages"]
@@ -162,19 +174,18 @@ class ProviderExecutor:
             )
             return provider.stream_messages(
                 request,
-                input_tokens=input_tokens,
-                request_id=request_id,
-                response_model=routed.resolved.original_model,
-                reasoning=resolve_fallback_reasoning(
-                    routed.reasoning,
-                    candidate.reasoning_preference,
-                    client=client_reasoning,
+                self._call(
+                    request_id=request_id,
+                    response_model=routed.resolved.original_model,
+                    reasoning=resolve_fallback_reasoning(
+                        routed.reasoning,
+                        candidate.reasoning_preference,
+                        client=client_reasoning,
+                    ),
+                    input_tokens=input_tokens,
+                    target=target,
+                    continuation=continuation,
                 ),
-                model_info=self._model_info_lookup(
-                    target.provider_id, target.provider_model
-                ),
-                request_headers=self._request_headers,
-                continuation=continuation,
             )
 
         return self._response_stream(
@@ -223,18 +234,17 @@ class ProviderExecutor:
             )
             return provider.stream_responses(
                 request,
-                input_tokens=input_tokens,
-                request_id=request_id,
-                response_model=routed.resolved.original_model,
-                reasoning=resolve_fallback_reasoning(
-                    routed.reasoning,
-                    candidate.reasoning_preference,
-                    client=client_reasoning,
-                ),
-                request_headers=self._request_headers,
-                continuation=continuation,
-                model_info=self._model_info_lookup(
-                    target.provider_id, target.provider_model
+                self._call(
+                    request_id=request_id,
+                    response_model=routed.resolved.original_model,
+                    reasoning=resolve_fallback_reasoning(
+                        routed.reasoning,
+                        candidate.reasoning_preference,
+                        client=client_reasoning,
+                    ),
+                    input_tokens=input_tokens,
+                    target=target,
+                    continuation=continuation,
                 ),
             )
 
@@ -253,7 +263,7 @@ class ProviderExecutor:
             request_snapshot=lambda: {
                 "model": routed.request.model,
                 "input_item_count": input_item_count,
-                "tool_count": len(routed.request.tools or ()),
+                "tool_count": len(routed.request.listed_tools),
             },
             ingress_count_name="input_item_count",
             ingress_count=input_item_count,
@@ -291,18 +301,17 @@ class ProviderExecutor:
             )
             return provider.stream_gemini(
                 request,
-                input_tokens=input_tokens,
-                request_id=request_id,
-                response_model=routed.resolved.original_model,
-                reasoning=resolve_fallback_reasoning(
-                    routed.reasoning,
-                    candidate.reasoning_preference,
-                    client=client_reasoning,
-                ),
-                request_headers=self._request_headers,
-                continuation=continuation,
-                model_info=self._model_info_lookup(
-                    target.provider_id, target.provider_model
+                self._call(
+                    request_id=request_id,
+                    response_model=routed.resolved.original_model,
+                    reasoning=resolve_fallback_reasoning(
+                        routed.reasoning,
+                        candidate.reasoning_preference,
+                        client=client_reasoning,
+                    ),
+                    input_tokens=input_tokens,
+                    target=target,
+                    continuation=continuation,
                 ),
             )
 
@@ -351,18 +360,17 @@ class ProviderExecutor:
             )
             return provider.stream_chat(
                 request,
-                input_tokens=input_tokens,
-                request_id=request_id,
-                response_model=routed.resolved.original_model,
-                reasoning=resolve_fallback_reasoning(
-                    routed.reasoning,
-                    candidate.reasoning_preference,
-                    client=client_reasoning,
-                ),
-                request_headers=self._request_headers,
-                continuation=continuation,
-                model_info=self._model_info_lookup(
-                    target.provider_id, target.provider_model
+                self._call(
+                    request_id=request_id,
+                    response_model=routed.resolved.original_model,
+                    reasoning=resolve_fallback_reasoning(
+                        routed.reasoning,
+                        candidate.reasoning_preference,
+                        client=client_reasoning,
+                    ),
+                    input_tokens=input_tokens,
+                    target=target,
+                    continuation=continuation,
                 ),
             )
 
@@ -380,6 +388,28 @@ class ProviderExecutor:
             ingress_count=len(routed.request.messages),
             request_id=request_id,
             open_candidate=open_candidate,
+        )
+
+    def _call(
+        self,
+        *,
+        request_id: str,
+        response_model: str,
+        reasoning: ReasoningPolicy,
+        input_tokens: int,
+        target: ProviderModelTarget,
+        continuation: ContinuationSeed | None,
+    ) -> ProviderCall:
+        return ProviderCall(
+            request_id=request_id,
+            response_model=response_model,
+            reasoning=reasoning,
+            input_tokens=input_tokens,
+            request_headers=self._request_headers,
+            model_info=self._model_info_lookup(
+                target.provider_id, target.provider_model
+            ),
+            continuation=continuation,
         )
 
     def _response_stream(

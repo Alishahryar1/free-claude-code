@@ -56,7 +56,7 @@ async def create_provider(
         partial(
             _load_constructor,
             provider_id,
-            provider_loaders or {},
+            provider_loaders if provider_loaders is not None else {},
             settings,
             api_key_number,
         )
@@ -112,7 +112,9 @@ class ProviderRuntime:
         if self._creations.get(key) is task:
             del self._creations[key]
         if not task.cancelled():
-            task.exception()  # Observe failures even when every caller stopped waiting.
+            _ = (
+                task.exception()
+            )  # Observe failures even when every caller stopped waiting.
 
     async def _construct(self, key: ProviderClientKey) -> BaseProvider:
         provider_id, api_key_number = key
@@ -132,19 +134,17 @@ class ProviderRuntime:
         creations = tuple(self._creations.values())
         for task in creations:
             if not task.done():
-                task.cancel()
+                _ = task.cancel()
         await asyncio.gather(*creations, return_exceptions=True)
         self._creations.clear()
         errors: list[Exception] = []
         for provider_id, provider in list(self._providers.items()):
             try:
                 await provider.cleanup()
-            except asyncio.CancelledError:
-                raise
             except Exception as exc:
                 errors.append(exc)
             else:
-                self._providers.pop(provider_id, None)
+                _ = self._providers.pop(provider_id, None)
         if len(errors) == 1:
             raise errors[0]
         if len(errors) > 1:

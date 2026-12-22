@@ -10,6 +10,7 @@ from pathlib import Path
 from loguru import logger
 
 from free_claude_code.core.diagnostics import format_user_error_preview
+from free_claude_code.core.text import text_or
 
 from ..models import IncomingMessage, MessageScope
 from ..voice import (
@@ -58,8 +59,8 @@ class VoiceNoteRequest:
 
 def is_audio_metadata(filename: str | None, content_type: str | None) -> bool:
     """Return whether attachment metadata describes an audio file."""
-    normalized_content_type = (content_type or "").lower()
-    normalized_filename = (filename or "").lower()
+    normalized_content_type = text_or(content_type, "").lower()
+    normalized_filename = text_or(filename, "").lower()
     return normalized_content_type.startswith("audio/") or any(
         normalized_filename.endswith(extension) for extension in AUDIO_EXTENSIONS
     )
@@ -72,8 +73,8 @@ def audio_suffix_from_metadata(
     default: str = ".ogg",
 ) -> str:
     """Choose a temp-file suffix from platform attachment metadata."""
-    normalized_filename = (filename or "").lower()
-    normalized_content_type = (content_type or "").lower()
+    normalized_filename = text_or(filename, "").lower()
+    normalized_content_type = text_or(content_type, "").lower()
 
     if "m4a" in normalized_content_type:
         return ".m4a"
@@ -335,7 +336,8 @@ class VoiceNoteFlow:
             except asyncio.CancelledError as error:
                 if current is None or current.cancelling() <= cancelling_before:
                     raise
-                cancellation = cancellation or error
+                if cancellation is None:
+                    cancellation = error
 
     async def _clear_failed_pending_voice(
         self,

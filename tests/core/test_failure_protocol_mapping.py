@@ -52,8 +52,13 @@ def test_finalized_status_502_timeout_keeps_existing_api_error_wire_type() -> No
         retryable=True,
     )
 
-    assert anthropic_failure_payload(failure)["error"]["type"] == "api_error"
-    assert openai_failure_payload(failure)["error"]["type"] == "api_error"
+    assert (
+        object_payload(anthropic_failure_payload(failure)["error"])["type"]
+        == "api_error"
+    )
+    assert (
+        object_payload(openai_failure_payload(failure)["error"])["type"] == "api_error"
+    )
 
 
 def test_each_protocol_adds_its_client_compaction_trigger() -> None:

@@ -7,34 +7,36 @@ import sys
 import threading
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass
 from http.client import RemoteDisconnected
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Never
 from unittest.mock import MagicMock
 from urllib.error import URLError
+from urllib.request import Request
 
 import pytest
 
 from free_claude_code.cli.launchers import common
+from free_claude_code.cli.launchers.common import ProxyProbe
 from free_claude_code.config.paths import (
     server_owner_lock_path,
     server_startup_lock_path,
 )
 from free_claude_code.core.interprocess_lock import InterprocessFileLock
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 URL = "http://127.0.0.1:8182"
 
 
-def _status(code: int) -> MagicMock:
-    response = MagicMock()
-    response.__enter__.return_value.status = code
-    return response
+def _status(code: int) -> nullcontext[SimpleNamespace]:
+    return nullcontext(SimpleNamespace(status=code))
 
 
-def _healthy() -> MagicMock:
+def _healthy() -> nullcontext[SimpleNamespace]:
     return _status(200)
 
 
@@ -74,7 +76,7 @@ class Clock:
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
 
-    def sleep(seconds: float):
+    def sleep(seconds: float) -> None:
         clock.now += seconds
 
     monkeypatch.setattr(
@@ -145,7 +147,7 @@ def test_missing_server_is_started_once_and_awaited(
     assert kwargs["stdout"] not in (None, subprocess.DEVNULL)
     assert kwargs["stderr"] is subprocess.STDOUT
     if sys.platform == "win32":
-        assert kwargs["creationflags"]
+        assert kwargs["creationflags"] != ""
     else:
         assert kwargs["start_new_session"] is True
     assert "Starting Free Claude Code" in capsys.readouterr().err
@@ -158,7 +160,7 @@ def test_missing_server_is_started_once_and_awaited(
 def test_server_exit_before_ready_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     _responses(monkeypatch, _refused(), _refused(), _refused())
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return FakeServer(exit_code=3)
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -188,7 +190,7 @@ def test_timed_out_start_preserves_running_desktop(
     child = FakeServer()
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return child
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -206,7 +208,7 @@ def test_unhealthy_started_server_remains_available_for_inspection(
     child = FakeServer()
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return child
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -222,7 +224,7 @@ def test_ready_server_outlives_harness(monkeypatch: pytest.MonkeyPatch) -> None:
     child = FakeServer()
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return child
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -250,7 +252,7 @@ def test_short_lived_duplicate_desktop_yields_to_manual_owner(
     child = FakeServer(exit_code=0)
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return child
 
     monkeypatch.setattr(common.subprocess, "Popen", replace_Popen)
@@ -338,13 +340,13 @@ def test_cancelled_start_stops_only_new_child(monkeypatch: pytest.MonkeyPatch) -
     _responses(monkeypatch, _refused(), _refused())
     child = FakeServer()
 
-    def replace_spawn_server(_env: object):
+    def replace_spawn_server(_env: object) -> tuple[FakeServer, None]:
         return (child, None)
 
     monkeypatch.setattr(common, "_spawn_server", replace_spawn_server)
 
-    def replace_wait_for_server(*_a: object, **_k: object):
-        return (_ for _ in ()).throw(KeyboardInterrupt)
+    def replace_wait_for_server(*_a: object, **_k: object) -> Never:
+        raise KeyboardInterrupt
 
     monkeypatch.setattr(
         common,
@@ -353,7 +355,7 @@ def test_cancelled_start_stops_only_new_child(monkeypatch: pytest.MonkeyPatch) -
     )
 
     with pytest.raises(KeyboardInterrupt):
-        common.ensure_proxy_available(URL, env={})
+        _ = common.ensure_proxy_available(URL, env={})
 
     assert child.terminated
     lock = InterprocessFileLock(server_startup_lock_path())
@@ -367,7 +369,7 @@ def test_cancelled_wait_preserves_existing_owner(
     monkeypatch.setattr(common, "_desktop_owner_running", lambda: True)
     _responses(monkeypatch, _refused(), _refused(), KeyboardInterrupt())
     with pytest.raises(KeyboardInterrupt):
-        common.ensure_proxy_available(URL, env={})
+        _ = common.ensure_proxy_available(URL, env={})
     assert spawned == []
     lock = InterprocessFileLock(server_startup_lock_path())
     assert lock.acquire()
@@ -390,7 +392,7 @@ def test_manual_listener_wins_the_bind_race(monkeypatch: pytest.MonkeyPatch) -> 
             )
             child = FakeServer(exit_code=1)
 
-            def spawn(_env):
+            def spawn(_env: Mapping[str, str]) -> tuple[FakeServer, None]:
                 assert owner.acquire()
                 return child, None
 
@@ -413,7 +415,7 @@ def test_unowned_listener_winning_bind_race_does_not_hide_child_failure(
         )
         child = FakeServer(exit_code=1)
 
-        def replace_spawn_server(_env: object):
+        def replace_spawn_server(_env: object) -> tuple[FakeServer, None]:
             return (child, None)
 
         monkeypatch.setattr(common, "_spawn_server", replace_spawn_server)
@@ -425,12 +427,12 @@ def test_unowned_listener_winning_bind_race_does_not_hide_child_failure(
 def test_probe_caps_both_connections_to_remaining_time(
     monkeypatch: pytest.MonkeyPatch, clock: Clock
 ) -> None:
-    def http(_request, *, timeout: float):
+    def http(_request: Request, *, timeout: float) -> Never:
         assert timeout == 1.0
         clock.now = 0.8
         raise TimeoutError("loading")
 
-    def tcp(_address, *, timeout: float):
+    def tcp(_address: tuple[str, int], *, timeout: float) -> MagicMock:
         assert timeout == pytest.approx(0.2)
         return MagicMock()
 
@@ -446,7 +448,7 @@ def test_expired_probe_does_not_start_any_connection(
     tcp = MagicMock()
     monkeypatch.setattr(common, "open_local_request", http)
     monkeypatch.setattr(common.socket, "create_connection", tcp)
-    common._probe_proxy(URL, deadline=0.0)
+    assert common._probe_proxy(URL, deadline=0.0).state is common.ProxyState.STARTING
     http.assert_not_called()
     tcp.assert_not_called()
 
@@ -454,7 +456,7 @@ def test_expired_probe_does_not_start_any_connection(
 def test_http_timeout_at_deadline_does_not_start_tcp_probe(
     monkeypatch: pytest.MonkeyPatch, clock: Clock
 ) -> None:
-    def http(_request, *, timeout: object):
+    def http(_request: Request, *, timeout: float) -> Never:
         clock.now = 1.0
         raise TimeoutError("loading")
 
@@ -472,7 +474,7 @@ def test_exhausted_recheck_budget_does_not_spawn(
 ) -> None:
     calls = 0
 
-    def request(_request, *, timeout: object):
+    def request(_request: Request, *, timeout: float) -> Never:
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -491,16 +493,19 @@ def test_detached_streams_and_browser_preference_are_independent(
     monkeypatch.setattr(common, "server_command", lambda: ["fcc-test"])
     observed = {}
 
-    def popen(_command, **kwargs: object):
+    def popen(
+        _command: list[str], *, env: Mapping[str, str], **kwargs: object
+    ) -> FakeServer:
+        assert isinstance(env, dict)
+        assert env["FCC_OPEN_BROWSER"] == "0"
         observed.update(kwargs)
         return FakeServer()
 
     monkeypatch.setattr(common.subprocess, "Popen", popen)
-    common._spawn_server({"FCC_OPEN_BROWSER": "0"})
+    server, output = common._spawn_server({"FCC_OPEN_BROWSER": "0"})
+    assert isinstance(server, FakeServer)
+    assert output is not None
 
-    env = observed["env"]
-    assert isinstance(env, dict)
-    assert env["FCC_OPEN_BROWSER"] == "0"
     assert observed["stdin"] is subprocess.DEVNULL
     assert observed["stdout"] not in (None, subprocess.DEVNULL)
     assert observed["stderr"] is subprocess.STDOUT
@@ -542,32 +547,18 @@ def test_startup_log_failure_does_not_block_or_reuse_stale_output(
 ) -> None:
     log_path = common.paths.server_startup_log_path()
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.write_text("Previous attempt: stale startup error", encoding="utf-8")
-    mkdir, open_file = Path.mkdir, Path.open
+    _ = log_path.write_text("Previous attempt: stale startup error", encoding="utf-8")
 
-    def deny_mkdir(
-        path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
-    ):
-        if path == log_path.parent:
-            raise PermissionError("startup log access denied")
-        return mkdir(path, mode=mode, parents=parents, exist_ok=exist_ok)
+    class StartupLogPath(Path):
+        """Limit the simulated permission error to the log and its parent."""
 
-    def deny_open(
-        path: Path,
-        mode: str = "r",
-        buffering: int = -1,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
-    ):
-        if path == log_path and mode == "wb":
-            raise PermissionError("startup log access denied")
-        return open_file(path, mode, buffering, encoding, errors, newline)
-
+    startup_log = StartupLogPath(log_path)
+    monkeypatch.setattr(common.paths, "server_startup_log_path", lambda: startup_log)
+    denied = MagicMock(side_effect=PermissionError("startup log access denied"))
     if failure == "directory":
-        monkeypatch.setattr(Path, "mkdir", deny_mkdir)
+        monkeypatch.setattr(StartupLogPath, "mkdir", denied)
     else:
-        monkeypatch.setattr(Path, "open", deny_open)
+        monkeypatch.setattr(StartupLogPath, "open", denied)
     if outcome == "timeout":
         monkeypatch.setattr(
             common, "open_local_request", MagicMock(side_effect=_refused())
@@ -587,6 +578,10 @@ def test_startup_log_failure_does_not_block_or_reuse_stale_output(
 
     message = common.ensure_proxy_available(URL, env={"FCC_OPEN_BROWSER": "0"})
 
+    if failure == "directory":
+        denied.assert_called_once_with(parents=True, exist_ok=True)
+    else:
+        denied.assert_called_once_with("wb")
     popen.assert_called_once()
     assert popen.call_args.kwargs["stdout"] is subprocess.DEVNULL
     assert popen.call_args.kwargs["stderr"] is subprocess.STDOUT
@@ -695,14 +690,14 @@ def test_two_launchers_share_one_start_attempt(monkeypatch: pytest.MonkeyPatch) 
     starts = []
     child = FakeServer()
 
-    def probe(_url, *, deadline: object):
+    def probe(_url: str, *, deadline: float) -> ProxyProbe:
         if healthy.is_set():
             return common.ProxyProbe(common.ProxyState.HEALTHY)
-        if starts and starts[0] != threading.get_ident():
+        if len(starts) > 0 and starts[0] != threading.get_ident():
             other_probed.set()
         return common.ProxyProbe(common.ProxyState.UNREACHABLE, "refused")
 
-    def spawn(_env):
+    def spawn(_env: Mapping[str, str]) -> tuple[FakeServer, None]:
         starts.append(threading.get_ident())
         spawning.set()
         assert release.wait(5)
@@ -730,16 +725,15 @@ def test_startup_budget_starts_after_the_lock_is_acquired(
     spawned: list[tuple[list[str], dict[str, str]]],
     clock: Clock,
 ) -> None:
-    lock = MagicMock(spec=InterprocessFileLock)
-
-    def acquire(**_kwargs):
+    def acquire(**_kwargs: object) -> bool:
         # Waiting for the previous launcher exceeds our one-second startup budget.
         clock.now += 2.0
         return True
 
-    lock.acquire.side_effect = acquire
+    release = MagicMock()
+    lock = MagicMock(spec=InterprocessFileLock, acquire=acquire, release=release)
 
-    def lock_for_path(path: Path):
+    def lock_for_path(path: Path) -> InterprocessFileLock | MagicMock:
         return (
             lock if path == server_startup_lock_path() else InterprocessFileLock(path)
         )
@@ -748,7 +742,7 @@ def test_startup_budget_starts_after_the_lock_is_acquired(
     _responses(monkeypatch, _refused(), _refused(), _refused(), _healthy())
     assert common.ensure_proxy_available(URL, env={}) is None
     assert clock.now == 2.25
-    lock.release.assert_called_once_with()
+    release.assert_called_once_with()
     assert len(spawned) == 1
 
 
@@ -765,7 +759,7 @@ def test_server_command_selects_platform_owner(
         common, "sys", SimpleNamespace(executable=str(executable), platform=platform)
     )
     sibling = executable.parent / command_name
-    sibling.write_text("")
+    _ = sibling.write_text("")
     if sys.platform != "win32":
         sibling.chmod(0o755)
     assert common.server_command() == [str(sibling), "--auto-started"]
@@ -782,7 +776,7 @@ def test_missing_installed_owner_does_not_fallback_to_python(
         SimpleNamespace(executable=str(executable), platform=sys.platform),
     )
     with pytest.raises(OSError, match="fcc-"):
-        common.server_command()
+        _ = common.server_command()
 
 
 @pytest.mark.parametrize("name", ["claude", "aider"])
@@ -796,13 +790,13 @@ def test_launcher_starts_the_server_then_runs_the_client(
     client_start = subprocess.Popen
     server_command = common.server_command()
 
-    def popen(command: list[str], **kwargs: object) -> object:
+    def popen(
+        command: list[str], *, env: Mapping[str, str], **kwargs: object
+    ) -> object:
         if command == server_command:
             assert kwargs["stdout"] not in (None, subprocess.DEVNULL)
             launch_capture.health_error = None
             return FakeServer()
-        env = kwargs["env"]
-        assert isinstance(env, Mapping)
         return client_start(command, env=env)
 
     monkeypatch.setattr(subprocess, "Popen", popen)
@@ -822,12 +816,12 @@ def test_launcher_keeps_the_manual_hint_when_the_server_cannot_start(
 ) -> None:
     launch_capture.health_error = _refused()
 
-    def replace_Popen(*_a: object, **_k: object):
+    def replace_Popen(*_a: object, **_k: object) -> FakeServer:
         return FakeServer(exit_code=1)
 
     monkeypatch.setattr(subprocess, "Popen", replace_Popen)
     launch("claude", [], exit_code=1)
-    assert not launch_capture.commands
+    assert launch_capture.commands == []
     err = capsys.readouterr().err
     assert "exited with code 1" in err
     assert "Start it manually with:" in err

@@ -14,7 +14,7 @@ from free_claude_code.config.settings import Settings
 ID = "custom_" + "a" * 32
 
 
-def definition(**changes: object):
+def definition(**changes: object) -> CustomProviderDefinition:
     return CustomProviderDefinition.model_validate(
         {
             "provider_id": ID,
@@ -52,30 +52,32 @@ def test_private_storage_round_trip_and_routing() -> None:
 )
 def test_invalid_api_bases_are_rejected(url: str) -> None:
     with pytest.raises(ValidationError):
-        definition(base_url=url)
+        _ = definition(base_url=url)
 
 
 @pytest.mark.parametrize("prefix", ["", "anthropic/", "claude-3-freecc-no-thinking/"])
 def test_unknown_custom_reference_never_falls_back(prefix: str) -> None:
     with pytest.raises(UnknownProviderError):
-        ModelRouter(Settings()).resolve(f"{prefix}{ID}/missing")
+        _ = ModelRouter(Settings()).resolve(f"{prefix}{ID}/missing")
 
 
 def test_duplicate_names_and_missing_route_targets_are_rejected() -> None:
     with pytest.raises(ValidationError):
-        Settings(
+        _ = Settings(
             custom_providers=[
                 definition(),
                 definition(provider_id="custom_" + "b" * 32, display_name="MY GATEWAY"),
             ]
         )
     with pytest.raises(ValidationError):
-        Settings(model=f"{ID}/missing")
+        _ = Settings(model=f"{ID}/missing")
 
 
 def test_format_and_reasoning_must_match() -> None:
     with pytest.raises(ValidationError):
-        definition(api_format="anthropic_messages", reasoning_format="openai_effort")
+        _ = definition(
+            api_format="anthropic_messages", reasoning_format="openai_effort"
+        )
 
 
 @pytest.mark.parametrize("saved", ["disabled", "think_tags"])

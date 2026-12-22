@@ -27,6 +27,11 @@ def load_application_default_credentials() -> Credentials:
     return credentials
 
 
+def _access_token(credentials: Credentials) -> str | None:
+    token: object = credentials.token
+    return token if isinstance(token, str) and token != "" else None
+
+
 class GoogleAccessTokenProvider:
     """Return a valid ADC access token, refreshing it without blocking the event loop."""
 
@@ -43,21 +48,27 @@ class GoogleAccessTokenProvider:
 
     async def __call__(self) -> str:
         credentials = self._credentials
-        if credentials is not None and credentials.valid and credentials.token:
-            return credentials.token
+        if (
+            credentials is not None
+            and credentials.valid
+            and (token := _access_token(credentials)) is not None
+        ):
+            return token
 
         async with self._refresh_lock:
             credentials = self._credentials
-            if credentials is not None and credentials.valid and credentials.token:
-                return credentials.token
             try:
                 if credentials is None:
                     credentials = await asyncio.to_thread(self._credentials_loader)
                     self._credentials = credentials
-                if not credentials.valid or not credentials.token:
-                    await asyncio.to_thread(self._refresh, credentials)
-                token = credentials.token
-                if not isinstance(token, str) or not token:
+                if (
+                    credentials.valid
+                    and (token := _access_token(credentials)) is not None
+                ):
+                    return token
+                await asyncio.to_thread(self._refresh, credentials)
+                token = _access_token(credentials)
+                if token is None:
                     raise RefreshError("Google credentials returned no access token.")
                 return token
             except ExecutionFailure:
@@ -67,7 +78,7 @@ class GoogleAccessTokenProvider:
 
     def _refresh(self, credentials: Credentials) -> None:
         with requests.Session() as session:
-            if self._proxy:
+            if self._proxy not in (None, ""):
                 session.proxies.update({"http": self._proxy, "https": self._proxy})
             credentials.refresh(Request(session=session))
 

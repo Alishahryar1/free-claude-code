@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping
 from copy import deepcopy
+from decimal import Decimal
 from hashlib import sha256
 
 from free_claude_code.core.json_types import load_json_value
@@ -23,11 +24,12 @@ from ..json_types import (
     json_text,
 )
 from ..recovery_limits import RECOVERY_RETENTION_BYTES
-from .errors import gemini_error_payload
 from .replay import CallReplay, ReplayBundle, encode_bundle
 
 
-def gemini_parts[T](payload: Mapping[str, JsonTree[T]]) -> list[dict[str, JsonTree[T]]]:
+def gemini_parts[T: Decimal | None](
+    payload: Mapping[str, JsonTree[T]],
+) -> list[dict[str, JsonTree[T]]]:
     return [
         part
         for candidate in json_objects(payload.get("candidates", []))
@@ -37,7 +39,7 @@ def gemini_parts[T](payload: Mapping[str, JsonTree[T]]) -> list[dict[str, JsonTr
     ]
 
 
-def gemini_finished[T](payload: Mapping[str, JsonTree[T]]) -> bool:
+def gemini_finished[T: Decimal | None](payload: Mapping[str, JsonTree[T]]) -> bool:
     return any(
         candidate.get("finishReason")
         for candidate in json_objects(payload.get("candidates", []))
@@ -57,7 +59,7 @@ def conversion_failure(message: str) -> ExecutionFailure:
 def function_arguments(arguments: str) -> JsonObject:
     try:
         value = load_json_value(arguments)
-        json.dumps(value, allow_nan=False)
+        _ = json.dumps(value, allow_nan=False)
     except (ValueError, TypeError) as error:
         raise conversion_failure(
             "Upstream function arguments are not valid JSON"
@@ -92,7 +94,7 @@ class GeminiOutput:
             )
 
     def capture(self, record: ReplayRecord, *, source: int | None = None) -> None:
-        if source is not None and not readable_reasoning(record.native):
+        if source is not None and len(readable_reasoning(record.native)) == 0:
             self.discard(source)
         if not protected_reasoning(record.native):
             if source is not None:
@@ -157,9 +159,9 @@ class GeminiOutput:
             self._thought_digest.update(text.encode("utf-8"))
             start = self._thought_length
             self._thought_length += len(text)
-            if source is not None and text:
+            if source is not None and text != "":
                 spans = self._ranges.setdefault(source, [])
-                if spans and spans[-1][1] == start:
+                if len(spans) > 0 and spans[-1][1] == start:
                     spans[-1] = (spans[-1][0], self._thought_length)
                 else:
                     self._retain(24)
@@ -172,20 +174,20 @@ class GeminiOutput:
         if self.completed:
             return []
         candidate: JsonObject = {"finishReason": reason}
-        if self.records or self.calls:
+        if len(self.records) > 0 or len(self.calls) > 0:
             candidate["content"] = {
                 "role": "model",
                 "parts": [{"thoughtSignature": self._encoded_bundle()}],
             }
         payload = self.payload(candidate)
-        if usage:
+        if usage is not None and len(usage) > 0:
             payload["usageMetadata"] = usage
         self.completed = True
         return [gemini_frame(payload)]
 
     def handoff(self) -> list[str]:
         """Release completed source metadata before the public owner's tool handoff."""
-        if not (self.records or self.calls) or self.completed:
+        if not (len(self.records) > 0 or len(self.calls) > 0) or self.completed:
             return []
         return self.part({"thoughtSignature": self._encoded_bundle()})
 
@@ -205,16 +207,10 @@ class GeminiOutput:
                 self.response_id,
                 tuple(self.records),
                 tuple(self.calls),
-                self._thought_digest.hexdigest() if spans else None,
+                self._thought_digest.hexdigest() if len(spans) > 0 else None,
                 spans,
             )
         )
-
-    def failure(self, status_code: int, message: str) -> list[str]:
-        if self.completed:
-            return []
-        self.completed = True
-        return [gemini_frame(gemini_error_payload(status_code, message))]
 
 
 class GeminiResponseAccumulator:
@@ -237,7 +233,7 @@ class GeminiResponseAccumulator:
                 message=str(error.get("message", "Generation failed")),
                 retryable=False,
             )
-        if self.finished and payload.get("candidates"):
+        if self.finished and bool(payload.get("candidates")):
             raise conversion_failure("Upstream emitted data after Gemini completion")
         for key, value in payload.items():
             if key != "candidates":
@@ -247,7 +243,7 @@ class GeminiResponseAccumulator:
                 json_object(candidate.get("content", {})).get("parts", [])
             ):
                 if (
-                    self.parts
+                    len(self.parts) > 0
                     and set(part) <= {"text", "thought"}
                     and "text" in part
                     and set(self.parts[-1]) <= {"text", "thought"}
@@ -270,9 +266,9 @@ class GeminiResponseAccumulator:
                     if key != "content"
                 }
             )
-            if candidate.get("finishReason"):
+            if bool(candidate.get("finishReason")):
                 self.finished = True
-        if self.parts:
+        if len(self.parts) > 0:
             candidate = json_object(json_array(self.response["candidates"])[0])
             candidate["content"] = {
                 "role": "model",

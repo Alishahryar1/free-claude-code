@@ -84,17 +84,17 @@ class MessageTreeGraph:
 
     def get_parent(self, node_id: str) -> MessageNode | None:
         node = self._nodes.get(node_id)
-        if not node or not node.parent_id:
+        if node is None or node.parent_id in (None, ""):
             return None
         return self._nodes.get(node.parent_id)
 
     def get_parent_session_id(self, node_id: str) -> str | None:
         parent = self.get_parent(node_id)
-        return parent.session_id if parent else None
+        return parent.session_id if parent is not None else None
 
     def find_node_by_status_message(self, status_msg_id: str) -> MessageNode | None:
         node_id = self._status_to_node.get(status_msg_id)
-        return self._nodes.get(node_id) if node_id else None
+        return self._nodes.get(node_id) if node_id not in (None, "") else None
 
     def resolve_reference(
         self, reference_id: str
@@ -116,11 +116,11 @@ class MessageTreeGraph:
             return []
         result: list[str] = []
         stack = [node_id]
-        while stack:
+        while len(stack) > 0:
             current_id = stack.pop()
             result.append(current_id)
             node = self._nodes.get(current_id)
-            if node:
+            if node is not None:
                 stack.extend(node.children_ids)
         return result
 
@@ -138,7 +138,7 @@ class MessageTreeGraph:
 
         result: list[str] = []
         stack = [reference_id]
-        while stack:
+        while len(stack) > 0:
             current_id = stack.pop()
             result.append(current_id)
             stack.extend(children.get(current_id, ()))
@@ -159,15 +159,15 @@ class MessageTreeGraph:
                         if child_id != node_id
                     ]
             if node.status_message_id is not None:
-                self._status_to_node.pop(node.status_message_id, None)
-            self._nodes.pop(node_id, None)
+                _ = self._status_to_node.pop(node.status_message_id, None)
+            _ = self._nodes.pop(node_id, None)
 
     def clear_status(self, node_id: str) -> None:
         """Remove one status reference while preserving its prompt node."""
         node = self._nodes.get(node_id)
         if node is None or node.status_message_id is None:
             return
-        self._status_to_node.pop(node.status_message_id, None)
+        _ = self._status_to_node.pop(node.status_message_id, None)
         node.clear_status()
 
     def all_reference_ids(self) -> set[str]:
@@ -188,8 +188,6 @@ class MessageTreeGraph:
     @classmethod
     def from_snapshot(cls, snapshot: TreeSnapshot) -> MessageTreeGraph:
         root_data = snapshot.nodes[snapshot.root_id]
-        if not isinstance(root_data, dict):
-            raise ValueError("Tree snapshot contains an invalid root node")
         if node_scope_from_snapshot(root_data) not in (None, snapshot.scope):
             raise ValueError("Tree snapshot contains a cross-scope node")
         root_node = node_from_snapshot(root_data, snapshot.scope)
@@ -202,8 +200,6 @@ class MessageTreeGraph:
         for snapshot_node_id, node_data in snapshot.nodes.items():
             if snapshot_node_id == snapshot.root_id:
                 continue
-            if not isinstance(node_data, dict):
-                raise ValueError("Tree snapshot contains an invalid node")
             if node_scope_from_snapshot(node_data) not in (None, snapshot.scope):
                 raise ValueError("Tree snapshot contains a cross-scope node")
             node = node_from_snapshot(node_data, snapshot.scope)

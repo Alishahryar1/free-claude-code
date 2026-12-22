@@ -1,14 +1,20 @@
 """Provider model-list response parsing helpers."""
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import replace
-from typing import TypeIs
 
 from free_claude_code.application.model_metadata import (
     ProviderModelInfo as _ProviderModelInfo,
 )
+from free_claude_code.core.json_types import (
+    is_list_or_tuple,
+    is_wire_mapping,
+    is_wire_sequence,
+    wire_field,
+)
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningCapability
+from free_claude_code.core.text import text_or
 
 type ModelListScalar = str | bool
 type RequiredPathValues = tuple[
@@ -33,7 +39,7 @@ def model_infos_from_ids(
     return frozenset(
         _ProviderModelInfo(model_id=model_id, supports_thinking=supports_thinking)
         for model_id in model_ids
-        if model_id.strip()
+        if model_id.strip() != ""
     )
 
 
@@ -63,14 +69,14 @@ def extract_openai_model_infos(
 ) -> frozenset[_ProviderModelInfo]:
     """Extract routable IDs from an OpenAI-compatible model-list response."""
     model_infos: dict[str, _ProviderModelInfo] = {}
-    item_location = collection_field or "root-array"
+    item_location = text_or(collection_field, "root-array")
     for item in model_list_items(
         payload,
         provider_name=provider_name,
         collection_field=collection_field,
     ):
-        model_id = _field(item, id_field)
-        if not isinstance(model_id, str) or not model_id.strip():
+        model_id = wire_field(item, id_field)
+        if not isinstance(model_id, str) or model_id.strip() == "":
             raise _malformed(
                 provider_name,
                 f"expected every {item_location} item to include {id_field}",
@@ -83,7 +89,7 @@ def extract_openai_model_infos(
                 for allowed in allowed_values
                 if type(path_value) is type(allowed)
             )
-            if path_value is _MISSING or not matching_types:
+            if path_value is _MISSING or len(matching_types) == 0:
                 expected_types = "/".join(
                     dict.fromkeys(_scalar_type_name(value) for value in allowed_values)
                 )
@@ -102,17 +108,17 @@ def extract_openai_model_infos(
                     f"expected every {item_location} item to include "
                     f"{required_null_field}",
                 )
-            if _field(item, required_null_field) is not None:
+            if wire_field(item, required_null_field) is not None:
                 included = False
 
         missing_sequence_field = False
         for field_name, required_item in required_sequence_items:
-            values = _field(item, field_name)
+            values = wire_field(item, field_name)
             if values is None and exclude_missing_sequence_fields:
                 missing_sequence_field = True
                 continue
-            if not _is_sequence(values) or any(
-                not isinstance(value, str) or not value.strip() for value in values
+            if not is_wire_sequence(values) or any(
+                not isinstance(value, str) or value.strip() == "" for value in values
             ):
                 raise _malformed(
                     provider_name,
@@ -126,12 +132,12 @@ def extract_openai_model_infos(
             continue
 
         for field_name, required_item in optional_sequence_items:
-            values = _field(item, field_name)
+            values = wire_field(item, field_name)
             if values is None:
                 # Absent or null metadata proves nothing: keep the item listed.
                 continue
-            if not _is_sequence(values) or any(
-                not isinstance(value, str) or not value.strip() for value in values
+            if not is_wire_sequence(values) or any(
+                not isinstance(value, str) or value.strip() == "" for value in values
             ):
                 raise _malformed(
                     provider_name,
@@ -144,7 +150,7 @@ def extract_openai_model_infos(
         supports_thinking: bool | None = None
         intrinsic_facts: set[bool] = set()
         if tags_field is not None:
-            tags_value = _field(item, tags_field)
+            tags_value = wire_field(item, tags_field)
             tags = _optional_string_sequence(tags_value)
             if tags is not None:
                 tag_set = frozenset(tags)
@@ -194,27 +200,27 @@ def extract_openai_model_infos(
             context_window_tokens=context_window_tokens,
             max_output_tokens=max_output_tokens,
         )
-        model_infos.setdefault(model_id, model_info)
+        _ = model_infos.setdefault(model_id, model_info)
         if aliases_field is not None:
-            aliases = _field(item, aliases_field)
-            if not _is_sequence(aliases):
+            aliases = wire_field(item, aliases_field)
+            if not is_wire_sequence(aliases):
                 raise _malformed(
                     provider_name,
                     f"expected every {item_location} item to include "
                     f"{aliases_field} array",
                 )
             for alias in aliases:
-                if not isinstance(alias, str) or not alias.strip():
+                if not isinstance(alias, str) or alias.strip() == "":
                     raise _malformed(
                         provider_name,
                         f"expected every {aliases_field} item to be a model id",
                     )
-                model_infos.setdefault(
+                _ = model_infos.setdefault(
                     alias,
                     replace(model_info, model_id=alias),
                 )
 
-    if not model_infos:
+    if len(model_infos) == 0:
         raise _malformed(provider_name, "response did not include any model ids")
     return frozenset(model_infos.values())
 
@@ -227,12 +233,12 @@ def extract_tool_capable_model_infos(
 
     model_infos: set[_ProviderModelInfo] = set()
     for item in data:
-        model_id = _field(item, "id")
-        if not isinstance(model_id, str) or not model_id.strip():
+        model_id = wire_field(item, "id")
+        if not isinstance(model_id, str) or model_id.strip() == "":
             raise _malformed(provider_name, "expected every data item to include id")
 
-        supported_parameters = _field(item, "supported_parameters")
-        if not _is_sequence(supported_parameters):
+        supported_parameters = wire_field(item, "supported_parameters")
+        if not is_wire_sequence(supported_parameters):
             continue
         supported_parameter_names = {
             param for param in supported_parameters if isinstance(param, str)
@@ -244,7 +250,7 @@ def extract_tool_capable_model_infos(
             _ProviderModelInfo(
                 model_id=model_id,
                 reasoning_capability=reasoning_capability_from_options(
-                    _field(item, "reasoning")
+                    wire_field(item, "reasoning")
                 ),
                 supports_thinking=(
                     "reasoning" in capability_parameters
@@ -268,7 +274,7 @@ def extract_tool_capable_model_infos(
 
 def reasoning_capability_from_options(options: object) -> ReasoningCapability:
     """Retain explicit gateway computation facts; missing controls prove nothing."""
-    if not isinstance(options, Mapping):
+    if not is_wire_mapping(options):
         return ReasoningCapability.UNKNOWN
     mandatory = options.get("mandatory")
     efforts = options.get("supported_efforts")
@@ -276,7 +282,7 @@ def reasoning_capability_from_options(options: object) -> ReasoningCapability:
         return ReasoningCapability.UNKNOWN
     if efforts is not None and _optional_string_sequence(efforts) is None:
         return ReasoningCapability.UNKNOWN
-    can_disable = isinstance(efforts, (list, tuple)) and "none" in efforts
+    can_disable = is_list_or_tuple(efforts) and "none" in efforts
     if mandatory is True:
         return (
             ReasoningCapability.UNKNOWN if can_disable else ReasoningCapability.REQUIRED
@@ -291,8 +297,10 @@ def model_list_items(
     collection_field: str | None = "data",
 ) -> tuple[object, ...]:
     """Return a validated OpenAI-shaped model-list data array."""
-    data = payload if collection_field is None else _field(payload, collection_field)
-    if not _is_sequence(data):
+    data = (
+        payload if collection_field is None else wire_field(payload, collection_field)
+    )
+    if not is_wire_sequence(data):
         location = (
             "root array"
             if collection_field is None
@@ -370,14 +378,8 @@ def merge_model_list_pages(
     return {collection_field: items}
 
 
-def _field(item: object, name: str) -> object:
-    if isinstance(item, Mapping):
-        return item.get(name)
-    return getattr(item, name, None)
-
-
 def _has_field(item: object, name: str) -> bool:
-    if isinstance(item, Mapping):
+    if is_wire_mapping(item):
         return name in item
     return hasattr(item, name)
 
@@ -390,22 +392,16 @@ def _path(item: object, path: tuple[str, ...]) -> object:
     for name in path:
         if not _has_field(current, name):
             return _MISSING
-        current = _field(current, name)
+        current = wire_field(current, name)
     return current
 
 
-def _is_sequence(value: object) -> TypeIs[Sequence[object]]:
-    return isinstance(value, Sequence) and not isinstance(
-        value, str | bytes | bytearray
-    )
-
-
 def _optional_string_sequence(value: object) -> tuple[str, ...] | None:
-    if value is _MISSING or value is None or not _is_sequence(value):
+    if value is _MISSING or value is None or not is_wire_sequence(value):
         return None
     strings: list[str] = []
     for item in value:
-        if not isinstance(item, str) or not item.strip():
+        if not isinstance(item, str) or item.strip() == "":
             return None
         strings.append(item)
     return tuple(strings)
@@ -439,7 +435,7 @@ def optional_positive_int(value: object) -> int | None:
 def live_provider_context_window_consensus(item: object) -> int | None:
     """Return the common context limit across every advertised live route."""
     routes = _path(item, ("providers",))
-    if not _is_sequence(routes):
+    if not is_wire_sequence(routes):
         return None
     live_limits: list[int] = []
     for route in routes:
@@ -449,7 +445,7 @@ def live_provider_context_window_consensus(item: object) -> int | None:
         if limit is None:
             return None
         live_limits.append(limit)
-    if not live_limits or len(set(live_limits)) != 1:
+    if len(live_limits) == 0 or len(set(live_limits)) != 1:
         return None
     return live_limits[0]
 
@@ -471,10 +467,10 @@ def _input_modalities(
 ) -> frozenset[ModelInputModality] | None:
     if sequence_path is not None:
         return optional_input_modalities(_path(item, sequence_path))
-    if not boolean_paths:
+    if len(boolean_paths) == 0:
         return fixed
 
-    modalities = set(fixed or ())
+    modalities = set(fixed) if fixed is not None else set()
     for modality, path in boolean_paths:
         enabled = _path(item, path)
         if not isinstance(enabled, bool):

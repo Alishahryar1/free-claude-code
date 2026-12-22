@@ -106,7 +106,7 @@ def test_aider_config_projects_messages_route_and_canonical_catalog() -> None:
 
 def test_aider_config_rejects_empty_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
-        build_aider_config(
+        _ = build_aider_config(
             (),
             messages_url="http://127.0.0.1:9191/v1/messages",
             api_key_env="FCC_AIDER_PROXY_AUTH_A1B2C3",
@@ -149,7 +149,7 @@ def test_aider_config_rejects_invalid_api_key_environment_name(
     api_key_env: str,
 ) -> None:
     with pytest.raises(ValueError, match="environment"):
-        build_aider_config(
+        _ = build_aider_config(
             _models(),
             messages_url="http://127.0.0.1:9191/v1/messages",
             api_key_env=api_key_env,

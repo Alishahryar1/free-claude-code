@@ -1,15 +1,13 @@
 import asyncio
-from collections.abc import AsyncIterator, Mapping
-from types import SimpleNamespace
-from typing import Any
-from unittest.mock import AsyncMock, patch
+from collections.abc import AsyncIterator
+from unittest.mock import patch
 
 import pytest
 
 from free_claude_code.application.model_catalog import read_model_catalog
 from free_claude_code.application.model_metadata import ProviderModelInfo
-from free_claude_code.config.api_keys import normalize_api_keys
-from free_claude_code.config.loader import compose_settings_snapshot
+from free_claude_code.application.ports import ProviderCall
+from free_claude_code.config.loader import compose_settings_snapshot, settings_from_env
 from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.provider_catalog import (
     DEEPSEEK_DEFAULT_BASE,
@@ -18,9 +16,10 @@ from free_claude_code.config.provider_catalog import (
     WAFER_DEFAULT_BASE,
 )
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
+from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.providers.base import BaseProvider
 from free_claude_code.providers.deepseek import DeepSeekProvider
 from free_claude_code.providers.model_listing import ModelListResponseError
@@ -33,8 +32,10 @@ from free_claude_code.runtime.provider_manager import ProviderRuntimeManager
 from tests.mock_calls import positional_arguments
 from tests.providers.support import (
     immediate_admission,
+    list_standard_models,
     make_provider_config,
     profiled_provider,
+    provider_client,
 )
 
 
@@ -46,13 +47,7 @@ def _settings(
     model_sonnet: str | None = None,
     model_haiku: str | None = None,
     model_fallbacks: tuple[ModelFallback, ...] | None = None,
-    nvidia_nim_api_keys: str = "",
-    open_router_api_keys: str = "",
-    deepseek_api_keys: str = "",
-    wafer_api_keys: str = "",
-    opencode_api_keys: str = "",
-    zai_api_keys: str = "",
-    vertex_project_id: str = "",
+    **provider_env: str,
 ) -> Settings:
     return Settings.model_construct(
         model=model,
@@ -61,13 +56,7 @@ def _settings(
         model_sonnet=model_sonnet,
         model_haiku=model_haiku,
         model_fallbacks=model_fallbacks,
-        nvidia_nim_api_keys=normalize_api_keys(nvidia_nim_api_keys),
-        open_router_api_keys=normalize_api_keys(open_router_api_keys),
-        deepseek_api_keys=normalize_api_keys(deepseek_api_keys),
-        wafer_api_keys=normalize_api_keys(wafer_api_keys),
-        opencode_api_keys=normalize_api_keys(opencode_api_keys),
-        zai_api_keys=normalize_api_keys(zai_api_keys),
-        vertex_project_id=vertex_project_id,
+        providers=settings_from_env(provider_env).providers,
         log_api_error_tracebacks=False,
     )
 
@@ -81,7 +70,7 @@ def _manager(
             provider_id: FakeProvider(error=ConnectionError("Local fixture is offline"))
             for provider_id in ("lmstudio", "llamacpp", "ollama")
         },
-        **(providers or {}),
+        **(providers if providers is not None else {}),
     }
     return ProviderRuntimeManager(
         settings,
@@ -111,16 +100,10 @@ def test_provider_catalog_contract_is_metadata_only() -> None:
 @pytest.mark.asyncio
 async def test_nim_lists_openai_compatible_model_infos() -> None:
     config = make_provider_config(api_key="test-key", base_url=NVIDIA_NIM_DEFAULT_BASE)
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = NvidiaNimProvider(config, admission=immediate_admission())
+    provider = NvidiaNimProvider(config, admission=immediate_admission())
 
-    with patch.object(
-        provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=SimpleNamespace(data=[SimpleNamespace(id="nvidia/model")]),
-    ):
-        assert await provider.list_model_infos() == _infos("nvidia/model")
+    payload: JsonObject = {"data": [{"id": "nvidia/model"}]}
+    assert await list_standard_models(provider, payload) == _infos("nvidia/model")
 
 
 @pytest.mark.asyncio
@@ -137,23 +120,23 @@ async def test_nim_exclusions_apply_only_to_hosted_nim_discovery(
     provider_id: str, provider_base_url: str, filtered: bool
 ) -> None:
     config = make_provider_config(api_key="test-key", base_url=provider_base_url)
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = (
-            NvidiaNimProvider(config, admission=immediate_admission())
-            if provider_id == "nvidia_nim"
-            else DeepSeekProvider(config, admission=immediate_admission())
-        )
+    provider = (
+        NvidiaNimProvider(config, admission=immediate_admission())
+        if provider_id == "nvidia_nim"
+        else DeepSeekProvider(config, admission=immediate_admission())
+    )
     excluded = (
         "01-ai/yi-large",  # Observed model-specific 404.
         "meta/muse-glimmer-30b",
         "nvidia/cosmos-reason2-8b",
         "nvidia/nemotron-3-super-120b-a12b",  # Deprecated hosted endpoint.
+        "nvidia/nemotron-3-ultra-550b-a55b",  # Observed model-specific 404.
         "nvidia/ising-calibration-1-35b-a3b",  # Explicit retirement 410.
         "nvidia/llama-nemotron-embed-vl-1b-v2",  # Working embedding service.
         "nvidia/ai-synthetic-video-detector",
     )
     retained = (
-        "nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
         "nvidia/future-chat-model",
         "01-ai/yi-large-successor",  # Exact IDs, not substring matching.
         "deepseek-ai/deepseek-v4.1-flash",  # Timeouts are not exclusions.
@@ -163,34 +146,22 @@ async def test_nim_exclusions_apply_only_to_hosted_nim_discovery(
         "nvidia/llama-3.1-nemoguard-8b-topic-control",  # Upstream 500.
     )
     ids = (*excluded, *retained)
-    with patch.object(
-        provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=SimpleNamespace(data=[SimpleNamespace(id=id_) for id_ in ids]),
-    ) as mock_list:
-        assert await provider.list_model_infos() == _infos(
-            *(retained if filtered else ids)
-        )
-    mock_list.assert_awaited_once_with()
+    payload: JsonObject = {"data": [{"id": id_} for id_ in ids]}
+    assert await list_standard_models(provider, payload) == _infos(
+        *(retained if filtered else ids)
+    )
 
 
 @pytest.mark.asyncio
-async def test_super_migration_and_hosted_discovery_publish_ultra_catalog() -> None:
+async def test_super_migration_and_hosted_discovery_publish_replacement_catalog() -> (
+    None
+):
     old = "nvidia/nemotron-3-super-120b-a12b"
-    new = "nvidia/nemotron-3-ultra-550b-a55b"
+    new = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     config = make_provider_config(api_key="test-key", base_url=NVIDIA_NIM_DEFAULT_BASE)
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = NvidiaNimProvider(config, admission=immediate_admission())
-    with patch.object(
-        provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=SimpleNamespace(
-            data=[SimpleNamespace(id=old), SimpleNamespace(id=new)]
-        ),
-    ):
-        infos = await provider.list_model_infos()
+    provider = NvidiaNimProvider(config, admission=immediate_admission())
+    payload: JsonObject = {"data": [{"id": old}, {"id": new}]}
+    infos = await list_standard_models(provider, payload)
     settings = compose_settings_snapshot({"MODEL": "nvidia_nim/" + old}, {}).settings
     manager = _manager(settings)
     manager.cache_model_infos("nvidia_nim", infos)
@@ -204,20 +175,22 @@ async def test_super_migration_and_hosted_discovery_publish_ultra_catalog() -> N
 @pytest.mark.asyncio
 async def test_nim_exclusions_preserve_retained_metadata() -> None:
     config = make_provider_config(api_key="test-key", base_url=NVIDIA_NIM_DEFAULT_BASE)
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = NvidiaNimProvider(config, admission=immediate_admission())
+    provider = NvidiaNimProvider(config, admission=immediate_admission())
     retained = ProviderModelInfo(
         "nvidia/future-chat-model",
         supports_thinking=True,
         context_window_tokens=131072,
         max_output_tokens=8192,
     )
-    with patch.object(
-        OpenAIChatProvider,
-        "list_model_infos",
-        return_value=frozenset({ProviderModelInfo("01-ai/yi-large"), retained}),
-    ):
-        infos = await provider.list_model_infos()
+    try:
+        with patch.object(
+            OpenAIChatProvider,
+            "list_model_infos",
+            return_value=frozenset({ProviderModelInfo("01-ai/yi-large"), retained}),
+        ):
+            infos = await provider.list_model_infos()
+    finally:
+        await provider.cleanup()
     assert len(infos) == 1
     assert next(iter(infos)) is retained
 
@@ -225,51 +198,27 @@ async def test_nim_exclusions_preserve_retained_metadata() -> None:
 @pytest.mark.asyncio
 async def test_nim_exclusions_preserve_discovery_errors() -> None:
     config = make_provider_config(api_key="test-key", base_url=NVIDIA_NIM_DEFAULT_BASE)
-    with patch("free_claude_code.providers.openai_chat.client.AsyncOpenAI"):
-        provider = NvidiaNimProvider(config, admission=immediate_admission())
-    with (
-        patch.object(
-            provider._client.models,
-            "list",
-            new_callable=AsyncMock,
-            return_value=SimpleNamespace(data=[SimpleNamespace(id=None)]),
-        ) as mock_list,
-        pytest.raises(ModelListResponseError),
-    ):
-        await provider.list_model_infos()
-    mock_list.assert_awaited_once_with()
+    provider = NvidiaNimProvider(config, admission=immediate_admission())
+    payload: JsonObject = {"data": [{"id": None}]}
+    with pytest.raises(ModelListResponseError):
+        await list_standard_models(provider, payload)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "provider",
-    [
-        profiled_provider(
-            "llamacpp",
-            make_provider_config(
-                api_key="llamacpp", base_url="http://localhost:8080/v1"
-            ),
-            admission=immediate_admission(),
-        ),
-        profiled_provider(
-            "ollama",
-            make_provider_config(api_key="ollama", base_url="http://localhost:11434"),
-            admission=immediate_admission(),
-        ),
-    ],
+    ("provider_id", "base_url"),
+    [("llamacpp", "http://localhost:8080/v1"), ("ollama", "http://localhost:11434")],
 )
 async def test_local_openai_chat_providers_list_model_infos(
-    provider: OpenAIChatProvider,
+    provider_id: str, base_url: str
 ) -> None:
-    with patch.object(
-        provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=SimpleNamespace(data=[SimpleNamespace(id="local/model")]),
-    ) as mock_list:
-        assert await provider.list_model_infos() == _infos("local/model")
-
-    mock_list.assert_awaited_once_with()
+    provider = profiled_provider(
+        provider_id,
+        make_provider_config(api_key=provider_id, base_url=base_url),
+        admission=immediate_admission(),
+    )
+    payload: JsonObject = {"data": [{"id": "local/model"}]}
+    assert await list_standard_models(provider, payload) == _infos("local/model")
 
 
 @pytest.mark.asyncio
@@ -278,15 +227,8 @@ async def test_deepseek_lists_models_from_root_endpoint() -> None:
         make_provider_config(api_key="deepseek-key", base_url=DEEPSEEK_DEFAULT_BASE),
         admission=immediate_admission(),
     )
-    with patch.object(
-        provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=SimpleNamespace(data=[SimpleNamespace(id="deepseek-chat")]),
-    ) as mock_list:
-        assert await provider.list_model_infos() == _infos("deepseek-chat")
-
-    mock_list.assert_awaited_once_with()
+    payload: JsonObject = {"data": [{"id": "deepseek-chat"}]}
+    assert await list_standard_models(provider, payload) == _infos("deepseek-chat")
 
 
 @pytest.mark.asyncio
@@ -296,91 +238,55 @@ async def test_wafer_lists_models_from_default_models_endpoint() -> None:
         make_provider_config(api_key="wafer-key", base_url=WAFER_DEFAULT_BASE),
         admission=immediate_admission(),
     )
-    with patch.object(
-        provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=SimpleNamespace(data=[SimpleNamespace(id="DeepSeek-V4-Pro")]),
-    ) as mock_list:
-        assert await provider.list_model_infos() == _infos("DeepSeek-V4-Pro")
+    payload: JsonObject = {"data": [{"id": "DeepSeek-V4-Pro"}]}
+    assert await list_standard_models(provider, payload) == _infos("DeepSeek-V4-Pro")
 
-    mock_list.assert_awaited_once_with()
+
+def _openrouter() -> OpenRouterProvider:
+    return OpenRouterProvider(
+        make_provider_config(
+            api_key="open-router-key", base_url=OPENROUTER_DEFAULT_BASE
+        ),
+        admission=immediate_admission(),
+    )
 
 
 @pytest.mark.asyncio
 async def test_openrouter_lists_only_tool_capable_models() -> None:
-    provider = OpenRouterProvider(
-        make_provider_config(
-            api_key="open-router-key", base_url=OPENROUTER_DEFAULT_BASE
-        ),
-        admission=immediate_admission(),
+    provider = _openrouter()
+    payload: JsonObject = {
+        "data": [
+            {"id": "tool-model", "supported_parameters": ["tools", "max_tokens"]},
+            {"id": "tool-choice-model", "supported_parameters": ["tool_choice"]},
+            {"id": "chat-only", "supported_parameters": ["max_tokens", "temperature"]},
+            {"id": "missing-metadata", "supported_parameters": None},
+        ]
+    }
+    assert await list_standard_models(provider, payload) == frozenset(
+        {
+            ProviderModelInfo("tool-model", supports_thinking=False),
+            ProviderModelInfo("tool-choice-model", supports_thinking=False),
+        }
     )
-    with patch.object(
-        provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=SimpleNamespace(
-            data=[
-                SimpleNamespace(
-                    id="tool-model",
-                    supported_parameters=["tools", "max_tokens"],
-                ),
-                SimpleNamespace(
-                    id="tool-choice-model",
-                    supported_parameters=["tool_choice"],
-                ),
-                SimpleNamespace(
-                    id="chat-only",
-                    supported_parameters=["max_tokens", "temperature"],
-                ),
-                SimpleNamespace(id="missing-metadata", supported_parameters=None),
-            ]
-        ),
-    ) as mock_list:
-        assert await provider.list_model_infos() == frozenset(
-            {
-                ProviderModelInfo("tool-model", supports_thinking=False),
-                ProviderModelInfo("tool-choice-model", supports_thinking=False),
-            }
-        )
-
-    mock_list.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
 async def test_openrouter_lists_tool_metadata_with_thinking_support() -> None:
-    provider = OpenRouterProvider(
-        make_provider_config(
-            api_key="open-router-key", base_url=OPENROUTER_DEFAULT_BASE
-        ),
-        admission=immediate_admission(),
-    )
-    with patch.object(
-        provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=SimpleNamespace(
-            data=[
-                SimpleNamespace(
-                    id="reasoning-tool-model",
-                    supported_parameters=[
-                        "tools",
-                        "reasoning",
-                        "include_reasoning",
-                    ],
-                ),
-                SimpleNamespace(
-                    id="plain-tool-model",
-                    supported_parameters=["tool_choice", "include_reasoning"],
-                ),
-                SimpleNamespace(
-                    id="chat-only",
-                    supported_parameters=["reasoning", "max_tokens"],
-                ),
-            ]
-        ),
-    ):
-        infos = await provider.list_model_infos()
+    provider = _openrouter()
+    payload: JsonObject = {
+        "data": [
+            {
+                "id": "reasoning-tool-model",
+                "supported_parameters": ["tools", "reasoning", "include_reasoning"],
+            },
+            {
+                "id": "plain-tool-model",
+                "supported_parameters": ["tool_choice", "include_reasoning"],
+            },
+            {"id": "chat-only", "supported_parameters": ["reasoning", "max_tokens"]},
+        ]
+    }
+    infos = await list_standard_models(provider, payload)
 
     assert infos == frozenset(
         {
@@ -392,46 +298,22 @@ async def test_openrouter_lists_tool_metadata_with_thinking_support() -> None:
 
 @pytest.mark.asyncio
 async def test_openrouter_lists_empty_set_when_no_tool_capable_models() -> None:
-    provider = OpenRouterProvider(
-        make_provider_config(
-            api_key="open-router-key", base_url=OPENROUTER_DEFAULT_BASE
-        ),
-        admission=immediate_admission(),
-    )
-    with patch.object(
-        provider._client.models,
-        "list",
-        new_callable=AsyncMock,
-        return_value=SimpleNamespace(
-            data=[
-                SimpleNamespace(id="chat-only", supported_parameters=["max_tokens"]),
-                SimpleNamespace(id="missing-metadata", supported_parameters=None),
-            ]
-        ),
-    ):
-        assert await provider.list_model_infos() == frozenset()
+    provider = _openrouter()
+    payload: JsonObject = {
+        "data": [
+            {"id": "chat-only", "supported_parameters": ["max_tokens"]},
+            {"id": "missing-metadata", "supported_parameters": None},
+        ]
+    }
+    assert await list_standard_models(provider, payload) == frozenset()
 
 
 @pytest.mark.asyncio
 async def test_openrouter_model_metadata_rejects_malformed_ids() -> None:
-    provider = OpenRouterProvider(
-        make_provider_config(
-            api_key="open-router-key", base_url=OPENROUTER_DEFAULT_BASE
-        ),
-        admission=immediate_admission(),
-    )
-    with (
-        patch.object(
-            provider._client.models,
-            "list",
-            new_callable=AsyncMock,
-            return_value=SimpleNamespace(
-                data=[SimpleNamespace(supported_parameters=["tools", "reasoning"])]
-            ),
-        ),
-        pytest.raises(ModelListResponseError, match="malformed"),
-    ):
-        await provider.list_model_infos()
+    provider = _openrouter()
+    payload: JsonObject = {"data": [{"supported_parameters": ["tools", "reasoning"]}]}
+    with pytest.raises(ModelListResponseError, match="malformed"):
+        await list_standard_models(provider, payload)
 
 
 @pytest.mark.asyncio
@@ -441,35 +323,26 @@ async def test_model_listing_rejects_malformed_payload() -> None:
         make_provider_config(api_key="llamacpp", base_url="http://localhost:8080/v1"),
         admission=immediate_admission(),
     )
-    with (
-        patch.object(
-            provider._client.models,
-            "list",
-            new_callable=AsyncMock,
-            return_value=SimpleNamespace(data=[SimpleNamespace()]),
-        ),
-        pytest.raises(ModelListResponseError, match="malformed"),
-    ):
-        await provider.list_model_infos()
+    payload: JsonObject = {"data": [{}]}
+    with pytest.raises(ModelListResponseError, match="malformed"):
+        await list_standard_models(provider, payload)
 
 
 @pytest.mark.asyncio
 async def test_model_listing_propagates_upstream_errors() -> None:
-    provider = profiled_provider(
-        "llamacpp",
-        make_provider_config(api_key="llamacpp", base_url="http://localhost:8080/v1"),
-        admission=immediate_admission(),
+    config = make_provider_config(
+        api_key="llamacpp", base_url="http://localhost:8080/v1"
     )
-    with (
-        patch.object(
-            provider._client.models,
-            "list",
-            new_callable=AsyncMock,
-            side_effect=RuntimeError("upstream unavailable"),
-        ),
-        pytest.raises(RuntimeError, match="upstream unavailable"),
-    ):
-        await provider.list_model_infos()
+    async with provider_client(
+        profiled_provider, "llamacpp", config, admission=immediate_admission()
+    ) as (provider, sdk):
+        with (
+            patch.object(
+                sdk.models, "list", side_effect=RuntimeError("upstream unavailable")
+            ),
+            pytest.raises(RuntimeError, match="upstream unavailable"),
+        ):
+            await provider.list_model_infos()
 
 
 class FakeProvider(BaseProvider):
@@ -507,43 +380,23 @@ class FakeProvider(BaseProvider):
         await self._before_model_list()
         return self._model_infos
 
-    async def stream_messages(
-        self,
-        request: Any,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+    def stream_messages(
+        self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        if False:
-            yield StreamOutput(("",))
+        pytest.fail("Model discovery must not start an inference request")
 
-    async def stream_responses(
-        self,
-        request: Any,
-        input_tokens: int = 0,
-        *,
-        request_id: str | None = None,
-        response_model: str | None = None,
-        reasoning: ReasoningPolicy = DEFAULT_REASONING_POLICY,
-        request_headers: Mapping[str, str] | None = None,
-        model_info: ProviderModelInfo | None = None,
-        continuation: ContinuationSeed | None = None,
+    def stream_responses(
+        self, request: OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
-        if False:
-            yield StreamOutput(("",))
+        pytest.fail("Model discovery must not start an inference request")
 
 
 @pytest.mark.asyncio
 async def test_runtime_warm_caches_all_referenced_provider_models() -> None:
     settings = _settings(
         model_fallbacks=(ModelFallback(model="open_router/anthropic/claude-opus"),),
-        nvidia_nim_api_keys="nim-key",
-        open_router_api_keys="open-router-key",
+        NVIDIA_NIM_API_KEY="nim-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     nim = FakeProvider(_infos("nim-model"))
     router = FakeProvider(_infos("anthropic/claude-opus"))
@@ -571,7 +424,7 @@ async def test_runtime_warm_caches_all_referenced_provider_models() -> None:
 async def test_runtime_warm_treats_model_lists_as_discovery_metadata() -> None:
     settings = _settings(
         model_sonnet="nvidia_nim/nim-model",
-        nvidia_nim_api_keys="nim-key",
+        NVIDIA_NIM_API_KEY="nim-key",
     )
     runtime = _manager(
         settings,
@@ -589,8 +442,8 @@ async def test_runtime_warm_treats_model_lists_as_discovery_metadata() -> None:
 async def test_runtime_warm_reports_query_failures_without_blocking() -> None:
     settings = _settings(
         model_opus="open_router/anthropic/claude-opus",
-        nvidia_nim_api_keys="nim-key",
-        open_router_api_keys="open-router-key",
+        NVIDIA_NIM_API_KEY="nim-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     runtime = _manager(
         settings,
@@ -645,8 +498,8 @@ async def test_runtime_warm_queries_referenced_providers_concurrently() -> None:
 @pytest.mark.asyncio
 async def test_startup_discovery_queries_each_successful_provider_once() -> None:
     settings = _settings(
-        nvidia_nim_api_keys="nim-key",
-        open_router_api_keys="open-router-key",
+        NVIDIA_NIM_API_KEY="nim-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     nim = FakeProvider(_infos("nim-model"))
     router = FakeProvider(_infos("anthropic/claude-sonnet"))
@@ -671,7 +524,7 @@ async def test_startup_discovery_queries_each_successful_provider_once() -> None
 
 @pytest.mark.asyncio
 async def test_failed_startup_discovery_remains_eligible_for_explicit_refresh() -> None:
-    settings = _settings(nvidia_nim_api_keys="nim-key")
+    settings = _settings(NVIDIA_NIM_API_KEY="nim-key")
     nim = FakeProvider(error=RuntimeError("upstream unavailable"))
     runtime = _manager(settings, {"nvidia_nim": nim})
 
@@ -689,7 +542,7 @@ async def test_runtime_refresh_model_list_cache_uses_configured_remote_keys_and_
 ):
     settings = _settings(
         model="lmstudio/local-qwen",
-        open_router_api_keys="open-router-key",
+        OPENROUTER_API_KEY="open-router-key",
     )
     runtime = _manager(
         settings,
@@ -717,7 +570,7 @@ async def test_runtime_refresh_model_list_cache_treats_vertex_project_as_configu
 ):
     settings = _settings(
         model="nvidia_nim/nim-model",
-        vertex_project_id="vertex-project",
+        VERTEX_PROJECT_ID="vertex-project",
     )
     runtime = _manager(
         settings,
@@ -737,7 +590,7 @@ async def test_runtime_refresh_model_list_cache_treats_vertex_project_as_configu
 async def test_runtime_refresh_model_list_cache_keeps_prior_cache_on_failure() -> None:
     settings = _settings(
         model="nvidia_nim/cached-model",
-        nvidia_nim_api_keys="nim-key",
+        NVIDIA_NIM_API_KEY="nim-key",
     )
     runtime = _manager(
         settings,

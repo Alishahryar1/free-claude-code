@@ -1,21 +1,31 @@
 """Model fallback continues the public response through real provider transports."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 
 import pytest
 
 from free_claude_code.application.model_fallback import stream_model_candidates
 from free_claude_code.application.response_collection import WireProtocol
 from free_claude_code.application.routing import ProviderModelCandidate
-from free_claude_code.core.anthropic.stream_contracts import parse_sse_text
+from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.reasoning import ReasoningPolicy
-from free_claude_code.core.stream_delivery import current_stream_delivery
+from free_claude_code.core.stream_delivery import (
+    StreamDeliveryState,
+    bind_stream_delivery,
+    current_stream_delivery,
+)
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.core.trace import TraceFields
+from free_claude_code.providers.admission import (
+    ProviderAdmissionController,
+    ProviderExecution,
+)
 from free_claude_code.providers.endpoint_types import EndpointContext
 from free_claude_code.providers.open_router import OpenRouterProvider
-from free_claude_code.providers.recovery_policy import RecoveryTiming
+from free_claude_code.providers.recovery_errors import ProviderRecoveryExhausted
+from tests.api.asgi_support import serve_response
 from tests.api.test_delivered_stream_recovery import (
     after_text,
     assert_completed,
@@ -24,16 +34,15 @@ from tests.api.test_delivered_stream_recovery import (
 )
 from tests.api.test_hidden_stream_retries import partial_tool
 from tests.api.test_recovery_reasoning import followed_by_text, reasoning_events
-from tests.api.test_response_streams import _serve
-from tests.api.test_tool_call_buffer import _response
-from tests.api.test_tool_call_buffer_transports import _tools
-from tests.application.test_execution import _routed_request, _target
+from tests.api.tool_streams import read_tools, stream_response
+from tests.application.execution_support import model_target, routed_messages_request
+from tests.providers.admission_support import open_generation_attempt
+from tests.providers.history_support import HistorySend, events_for, history_harness
 from tests.providers.support import (
     assistant_history_text,
     make_provider_config,
     without_empty_reasoning,
 )
-from tests.providers.test_history_transports import _events_for, _harness, _Send
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
@@ -44,12 +53,12 @@ from tests.wire_payload import (
 
 
 async def delivered_candidates(
-    senders: Sequence[_Send],
+    senders: Sequence[HistorySend],
     wire: WireProtocol,
     *,
     tools: list[JsonObject] | None = None,
     history: Sequence[Mapping[str, JsonValue]] | None = None,
-):
+) -> str:
     if history is None:
         history = [{"role": "user", "content": "greet"}]
 
@@ -57,7 +66,7 @@ async def delivered_candidates(
         index: int,
         candidate: ProviderModelCandidate,
         continuation: ContinuationSeed | None = None,
-    ):
+    ) -> AsyncIterator[StreamOutput]:
         return senders[index](
             wire,
             history,
@@ -66,9 +75,9 @@ async def delivered_candidates(
             continuation=continuation,
         )
 
-    routed = _routed_request(
+    routed = routed_messages_request(
         *(
-            _target(f"fallback-{index}", f"model-{index}")
+            model_target(f"fallback-{index}", f"model-{index}")
             for index in range(1, len(senders))
         )
     )
@@ -79,8 +88,8 @@ async def delivered_candidates(
         request_id="midstream-fallback",
         open_candidate=open_candidate,
     )
-    response = await _response(wire, body)
-    messages = await _serve(response)
+    response = await stream_response(wire, body)
+    messages = await serve_response(response)
     return b"".join(message.get("body", b"") for message in messages).decode()
 
 
@@ -114,12 +123,12 @@ async def test_messages_fallback_accepts_partial_output_slots(
             first.extend(tail)
     first = [{**event, "sequence_number": index} for index, event in enumerate(first)]
     async with (
-        _harness("responses", lambda _: (200, first), max_attempts=1) as (
+        history_harness("responses", lambda _: (200, first), max_attempts=1) as (
             primary,
             _,
             _,
         ),
-        _harness(
+        history_harness(
             "messages",
             lambda _: (200, text_events("messages", "Recovered.")),
             max_attempts=1,
@@ -148,7 +157,7 @@ async def test_exhausted_model_continues_on_next_candidate(
     source: str, target: str, wire: WireProtocol
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             source,
             lambda bodies: (
                 200,
@@ -158,11 +167,11 @@ async def test_exhausted_model_continues_on_next_candidate(
             ),
             max_attempts=2,
         ) as (first, first_bodies, _),
-        _harness(
+        history_harness(
             target, lambda _: (200, text_events(target, "Hello there. Done."))
         ) as (second, second_bodies, _),
     ):
-        raw = await delivered_candidates([first, second], wire, tools=_tools(wire))
+        raw = await delivered_candidates([first, second], wire, tools=read_tools(wire))
 
     assert len(first_bodies) == 2
     assert len(second_bodies) == 1
@@ -176,7 +185,7 @@ async def test_exhausted_model_continues_on_next_candidate(
     assert history[0]["role"] == "user" and "greet" in str(history[0]["content"])
     assert assistant_history_text(history) == "Hello there. "
     assert sum(row.get("role") == "user" for row in history) == 2
-    assert body["tools"]
+    assert len(array_payload(body["tools"])) > 0
     if wire == "responses":
         assert (
             "".join(
@@ -198,12 +207,12 @@ async def test_fallback_preserves_readable_reasoning_without_a_heading(
 ) -> None:
     interrupted = followed_by_text(reasoning_events(closed=False), "Hello ")
     async with (
-        _harness("responses", lambda _: (200, interrupted), max_attempts=1) as (
+        history_harness("responses", lambda _: (200, interrupted), max_attempts=1) as (
             first,
             _,
             _,
         ),
-        _harness(target, lambda _: (200, text_events(target, "world."))) as (
+        history_harness(target, lambda _: (200, text_events(target, "world."))) as (
             second,
             bodies,
             _,
@@ -233,12 +242,12 @@ async def test_normal_completion_never_opens_another_candidate(
     protocol: str, wire: WireProtocol
 ) -> None:
     async with (
-        _harness(protocol, lambda _: (200, text_events(protocol, "Done."))) as (
+        history_harness(protocol, lambda _: (200, text_events(protocol, "Done."))) as (
             first,
             first_bodies,
             _,
         ),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             second,
             second_bodies,
             _,
@@ -247,7 +256,7 @@ async def test_normal_completion_never_opens_another_candidate(
         raw = await delivered_candidates([first, second], wire)
 
     assert len(first_bodies) == 1
-    assert not second_bodies
+    assert second_bodies == []
     events = parse_sse_text(raw)
     assert_completed(events, wire)
     assert public_text(events, wire) == "Done."
@@ -259,12 +268,12 @@ async def test_each_model_receives_the_latest_prefix_and_its_own_budget(
     wire: WireProtocol,
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda _: (200, text_events("chat", "One ", complete=False)),
             max_attempts=1,
         ) as (first, first_bodies, _),
-        _harness(
+        history_harness(
             "messages",
             lambda bodies: (
                 200,
@@ -274,7 +283,7 @@ async def test_each_model_receives_the_latest_prefix_and_its_own_budget(
             ),
             max_attempts=2,
         ) as (second, second_bodies, _),
-        _harness(
+        history_harness(
             "responses",
             lambda _: (200, text_events("responses", "One two three four.")),
             max_attempts=1,
@@ -317,17 +326,17 @@ async def test_permanent_rejection_advances_without_erasing_incoming_prefix(
     wire: WireProtocol, status: int, error: JsonObject
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda _: (200, text_events("chat", "Hello ", complete=False)),
             max_attempts=1,
         ) as (first, first_bodies, _),
-        _harness("responses", lambda _: (status, error), max_attempts=5) as (
+        history_harness("responses", lambda _: (status, error), max_attempts=5) as (
             second,
             second_bodies,
             _,
         ),
-        _harness(
+        history_harness(
             "messages",
             lambda _: (200, text_events("messages", "world.")),
             max_attempts=1,
@@ -355,18 +364,18 @@ async def test_abandoned_calls_never_cross_model_boundary(
     if visible:
         failed_events = after_text(protocol, failed_events)
     async with (
-        _harness(protocol, lambda _: (200, failed_events), max_attempts=1) as (
+        history_harness(protocol, lambda _: (200, failed_events), max_attempts=1) as (
             first,
             first_bodies,
             _,
         ),
-        _harness(
+        history_harness(
             "messages",
             lambda _: (200, tool_events("messages", '{"path":"winning"}')),
             max_attempts=1,
         ) as (second, second_bodies, _),
     ):
-        raw = await delivered_candidates([first, second], wire, tools=_tools(wire))
+        raw = await delivered_candidates([first, second], wire, tools=read_tools(wire))
     assert len(first_bodies) == len(second_bodies) == 1
     assert "call_abandoned" not in raw and "abandoned" not in str(second_bodies[0])
     assert len(object_array(second_bodies[0]["messages"])) == (3 if visible else 1)
@@ -404,24 +413,26 @@ async def test_first_fallback_call_rejects_native_state_without_trying_next_mode
     protocol: str, wire: WireProtocol
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda _: (200, text_events("chat", "Hello ", complete=False)),
             max_attempts=1,
         ) as (first, _, _),
-        _harness(protocol, lambda _: (200, _events_for(protocol)), max_attempts=3) as (
+        history_harness(
+            protocol, lambda _: (200, events_for(protocol)), max_attempts=3
+        ) as (
             second,
             second_bodies,
             _,
         ),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             third,
             third_bodies,
             _,
         ),
     ):
         raw = await delivered_candidates([first, second, third], wire)
-    assert len(second_bodies) == 1 and not third_bodies
+    assert len(second_bodies) == 1 and third_bodies == []
     events = parse_sse_text(raw)
     assert events[-1].event == ("error" if wire == "messages" else "response.failed")
     assert public_text(events, wire) == "Hello "
@@ -436,22 +447,22 @@ async def test_first_fallback_call_cannot_complete_without_new_output(
     protocol: str, wire: WireProtocol, text: str
 ) -> None:
     async with (
-        _harness(
+        history_harness(
             "chat",
             lambda _: (200, text_events("chat", "Hello ", complete=False)),
             max_attempts=1,
         ) as (first, _, _),
-        _harness(
+        history_harness(
             protocol, lambda _: (200, text_events(protocol, text)), max_attempts=3
         ) as (second, second_bodies, _),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             third,
             third_bodies,
             _,
         ),
     ):
         raw = await delivered_candidates([first, second, third], wire)
-    assert len(second_bodies) == 1 and not third_bodies
+    assert len(second_bodies) == 1 and third_bodies == []
     events = parse_sse_text(raw)
     assert events[-1].event == ("error" if wire == "messages" else "response.failed")
     assert public_text(events, wire) == "Hello "
@@ -486,25 +497,25 @@ async def test_released_calls_handoff_only_for_retryable_failure(
             }
         )
     async with (
-        _harness(protocol, lambda _: (200, failed_events), max_attempts=1) as (
+        history_harness(protocol, lambda _: (200, failed_events), max_attempts=1) as (
             first,
             first_bodies,
             _,
         ),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             second,
             second_bodies,
             _,
         ),
     ):
-        raw = await delivered_candidates([first, second], wire, tools=_tools(wire))
+        raw = await delivered_candidates([first, second], wire, tools=read_tools(wire))
     assert len(first_bodies) == 1
     # Messages block stop alone has no complete call to hand off.
     if protocol == "messages":
         assert len(second_bodies) == 1
         assert "call_probe" not in raw
     else:
-        assert not second_bodies
+        assert second_bodies == []
     events = parse_sse_text(raw)
     if permanent and protocol != "messages":
         assert events[-1].event == (
@@ -521,17 +532,17 @@ async def test_source_native_state_prevents_model_fallback(
     protocol: str, wire: WireProtocol
 ) -> None:
     async with (
-        _harness(
-            protocol, lambda _: (200, _events_for(protocol)[:-1]), max_attempts=1
+        history_harness(
+            protocol, lambda _: (200, events_for(protocol)[:-1]), max_attempts=1
         ) as (first, first_bodies, _),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             second,
             second_bodies,
             _,
         ),
     ):
         raw = await delivered_candidates([first, second], wire)
-    assert len(first_bodies) == 1 and not second_bodies
+    assert len(first_bodies) == 1 and second_bodies == []
     assert parse_sse_text(raw)[-1].event == (
         "error" if wire == "messages" else "response.failed"
     )
@@ -557,7 +568,7 @@ async def test_hidden_hosted_activity_remains_a_model_boundary_after_local_retry
         },
     ]
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 200, hidden
         if later_failure:
@@ -568,16 +579,16 @@ async def test_hidden_hosted_activity_remains_a_model_boundary_after_local_retry
         return 200, text_events("responses", "Done.")
 
     async with (
-        _harness("responses", reply, max_attempts=2) as (first, first_bodies, _),
-        _harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
+        history_harness("responses", reply, max_attempts=2) as (first, first_bodies, _),
+        history_harness("chat", lambda _: (200, text_events("chat", "Unexpected"))) as (
             second,
             second_bodies,
             _,
         ),
     ):
-        raw = await delivered_candidates([first, second], wire, tools=_tools(wire))
+        raw = await delivered_candidates([first, second], wire, tools=read_tools(wire))
     assert len(first_bodies) == (1 if wire == "responses" else 2)
-    assert not second_bodies
+    assert second_bodies == []
     events = parse_sse_text(raw)
     if later_failure or wire == "responses":
         assert events[-1].event == (
@@ -594,24 +605,31 @@ async def test_hidden_hosted_activity_remains_a_model_boundary_after_local_retry
 async def test_exhausted_model_allows_another_model_on_same_client(
     protocol: str, wire: WireProtocol, partial: bool
 ) -> None:
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if bodies[-1]["model"] == "model-1":
             return 200, text_events(protocol, "world.")
         if partial and len(bodies) == 1:
             return 200, text_events(protocol, "Hello ", complete=False)
         return 503, {"type": "server_error", "message": "Unavailable"}
 
-    async with _harness(protocol, reply, max_attempts=2 if partial else 1) as (
+    controller = ProviderAdmissionController(
+        provider_name="shared",
+        max_attempts=2 if partial else 1,
+        base_delay=60,
+        max_delay=60,
+        jitter=0,
+    )
+    async with history_harness(protocol, reply, admission=controller) as (
         send,
         bodies,
-        provider,
+        _,
     ):
-        provider._admission._timing = RecoveryTiming(
-            base_delay=60, max_delay=60, jitter=0
-        )
         raw = await delivered_candidates([send, send], wire)
-        blocked = provider._admission._episodes["provider-model"]
-        assert blocked.terminal_until is not None
+        with bind_stream_delivery(StreamDeliveryState()):
+            blocked = controller.start_execution(model="provider-model")
+        with pytest.raises(ProviderRecoveryExhausted):
+            await open_generation_attempt(blocked)
+        assert blocked.attempts_started == 0
     expected_models = ["provider-model"] * (2 if partial else 1) + ["model-1"]
     assert [body["model"] for body in bodies] == expected_models
     events = parse_sse_text(raw)
@@ -622,7 +640,7 @@ async def test_exhausted_model_allows_another_model_on_same_client(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["messages", "responses"])
 async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
-    monkeypatch: pytest.MonkeyPatch, wire: WireProtocol
+    monkeypatch: pytest.MonkeyPatch, wire: WireProtocol, traces: list[TraceFields]
 ) -> None:
     shared = ProviderAdmissionController(
         provider_name="shared",
@@ -632,23 +650,30 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
         max_delay=60,
         jitter=0,
     )
-    executions = []
+    executions: list[ProviderExecution] = []
     start = shared.start_execution
 
-    def capture(*, request_id: str | None = None, model: str | None = None):
-        execution = start(request_id=request_id, model=model)
+    def capture(
+        *,
+        request_id: str | None = None,
+        model: str | None = None,
+        api_key_number: int = 1,
+    ) -> ProviderExecution:
+        execution = start(
+            request_id=request_id, model=model, api_key_number=api_key_number
+        )
         executions.append(execution)
         return execution
 
     monkeypatch.setattr(shared, "start_execution", capture)
 
-    def reply(bodies: list[JsonObject]):
+    def reply(bodies: list[JsonObject]) -> tuple[int, JsonValue]:
         if len(bodies) == 1:
             return 200, text_events("chat", "Hello ", complete=False)
         return 503, {"type": "server_error", "message": "Unavailable"}
 
     async with (
-        _harness(
+        history_harness(
             "chat",
             reply,
             chat_provider_factory=lambda: OpenRouterProvider(
@@ -656,7 +681,9 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
                 admission=shared,
             ),
         ) as (first, shared_bodies, _),
-        _harness("messages", lambda _: (200, text_events("messages", "world."))) as (
+        history_harness(
+            "messages", lambda _: (200, text_events("messages", "world."))
+        ) as (
             third,
             third_bodies,
             _,
@@ -672,7 +699,7 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
             continuation: ContinuationSeed | None = None,
             reasoning: ReasoningPolicy | None = None,
             endpoint_context: EndpointContext | None = None,
-        ):
+        ) -> AsyncIterator[StreamOutput]:
             return first(
                 wire,
                 history,
@@ -683,6 +710,11 @@ async def test_shared_cooldown_skips_candidate_with_zero_calls_and_keeps_seed(
 
         raw = await delivered_candidates([first, same_model, third], wire)
     assert [execution.attempts_started for execution in executions] == [2, 0]
+    assert all(
+        row["execution_id"] != executions[1].execution_id
+        for row in traces
+        if row["event"] in ("provider.attempt.started", "provider.attempt.resolved")
+    )
     assert len(shared_bodies) == 2 and len(third_bodies) == 1
     assert "Hello " in str(array_payload(third_bodies[0]["messages"])[-2])
     assert_completed(parse_sse_text(raw), wire)

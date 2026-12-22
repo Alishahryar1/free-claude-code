@@ -32,7 +32,7 @@ class DshProvider:
             "Create a concise title for an AI coding-assistant session"
         ):
             return "title"
-        if isinstance(messages, list) and messages:
+        if isinstance(messages, list) and len(messages) > 0:
             if "You are now acting as a compaction engine" in str(messages[-1]):
                 return "compaction"
             first = messages[0]
@@ -142,7 +142,10 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                         }
                     )
                     self.chunk({}, "stop")
-                elif (scenario.read_path or scenario.tool_call) and not any(
+                elif (
+                    scenario.read_path not in (None, "")
+                    or scenario.tool_call is not None
+                ) and not any(
                     object_payload(message).get("role") == "tool"
                     for message in array_payload(body["messages"])
                 ):
@@ -161,11 +164,11 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                                     "type": "function",
                                     "function": {
                                         "name": scenario.tool_call[0]
-                                        if scenario.tool_call
+                                        if scenario.tool_call is not None
                                         else "read",
                                         "arguments": json.dumps(
                                             scenario.tool_call[1]
-                                            if scenario.tool_call
+                                            if scenario.tool_call is not None
                                             else {"file_path": scenario.read_path}
                                         ),
                                     },
@@ -178,9 +181,9 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                     self.chunk({"role": "assistant", "content": scenario.marker})
                     if scenario.hold_release is not None:
                         scenario.hold_started.set()
-                        scenario.hold_release.wait(30)
+                        _ = scenario.hold_release.wait(30)
                     self.chunk({}, "stop")
-                self.wfile.write(b"data: [DONE]\n\n")
+                _ = self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
             except BrokenPipeError, ConnectionResetError, ConnectionAbortedError:
                 # DSH can cancel title work while closing a one-shot runtime.
@@ -191,14 +194,15 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                 self.close_connection = True
 
         def responses_stream(self, text: str) -> None:
-            message = {
+            part: JsonObject = {"type": "output_text", "text": text, "annotations": []}
+            message: JsonObject = {
                 "id": "msg_fixture",
                 "type": "message",
                 "role": "assistant",
                 "status": "completed",
-                "content": [{"type": "output_text", "text": text, "annotations": []}],
+                "content": [part],
             }
-            response = {
+            response: JsonObject = {
                 "id": "resp_fixture",
                 "object": "response",
                 "created_at": 0,
@@ -207,7 +211,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                 "output": [message],
                 "usage": {"input_tokens": 10, "output_tokens": 3, "total_tokens": 13},
             }
-            events = [
+            events: list[JsonObject] = [
                 {
                     "type": "response.created",
                     "response": {
@@ -255,7 +259,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                     "item_id": "msg_fixture",
                     "output_index": 0,
                     "content_index": 0,
-                    "part": message["content"][0],
+                    "part": part,
                 },
                 {
                     "type": "response.output_item.done",
@@ -265,7 +269,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                 {"type": "response.completed", "response": response},
             ]
             for sequence, event in enumerate(events):
-                self.wfile.write(
+                _ = self.wfile.write(
                     f"event: {event['type']}\ndata: {json.dumps(event | {'sequence_number': sequence})}\n\n".encode()
                 )
                 self.wfile.flush()
@@ -278,7 +282,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
                 "model": scenario.model,
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
             }
-            self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
+            _ = self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
             self.wfile.flush()
 
         def json_response(self, status: int, value: object) -> None:
@@ -288,7 +292,7 @@ def dsh_provider(scenario: DshProvider) -> Generator[str]:
             self.send_header("content-length", str(len(body)))
             self.send_header("connection", "close")
             self.end_headers()
-            self.wfile.write(body)
+            _ = self.wfile.write(body)
             self.close_connection = True
 
         @override

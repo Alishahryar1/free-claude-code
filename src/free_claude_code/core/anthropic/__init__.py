@@ -41,7 +41,6 @@ from .sse_aggregation import aggregate_anthropic_sse_to_message
 from .streaming import (
     AnthropicStreamLedger,
     StreamBlockLedger,
-    ToolBlockState,
     format_sse_event,
     map_stop_reason,
 )
@@ -77,7 +76,6 @@ __all__ = [
     "TokenCountRequest",
     "TokenCountResponse",
     "Tool",
-    "ToolBlockState",
     "Usage",
     "aggregate_anthropic_sse_to_message",
     "anthropic_error_payload",

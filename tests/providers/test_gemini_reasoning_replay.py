@@ -9,9 +9,17 @@ from openai import AsyncOpenAI
 from free_claude_code.core.gemini.replay import decode_bundle
 from free_claude_code.core.history_replay import readable_reasoning
 from free_claude_code.core.reasoning import ReasoningPolicy
-from free_claude_code.providers.deepseek.client import _PROFILE, DeepSeekChatBehavior
-from tests.providers.test_gemini_review_regressions import transport
-from tests.providers.test_gemini_transport import chat_response, collect, gemini_request
+from free_claude_code.providers.deepseek.client import DeepSeekChatBehavior
+from tests.provider_calls import provider_call
+from tests.providers.gemini_support import (
+    chat_response,
+    collect,
+    gemini_parts,
+    gemini_request,
+    gemini_thought_text,
+    transport,
+)
+from tests.wire_payload import string_payload
 
 
 @pytest.mark.asyncio
@@ -31,14 +39,14 @@ async def test_native_fallback_field_and_computation_policy(
     visible: bool, structured: bool, policy: ReasoningPolicy
 ) -> None:
     profile = replace(
-        _PROFILE,
+        DeepSeekChatBehavior().profile,
         reasoning_delta_field="reasoning",
         reasoning_delta_fallback_field="reasoning_content",
         structured_reasoning_details=structured,
     )
     details = [{"type": "reasoning.encrypted", "data": "signed", "index": 0}]
 
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response(
             [
                 {
@@ -60,16 +68,18 @@ async def test_native_fallback_field_and_computation_policy(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}}
                 ),
-                reasoning=policy,
+                provider_call("model", reasoning=policy),
             )
         )
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     bundles = [
-        decode_bundle(part["thoughtSignature"])
+        decode_bundle(string_payload(part["thoughtSignature"]))
         for part in parts
         if "thoughtSignature" in part
     ]
-    records = [record for bundle in bundles if bundle for record in bundle.records]
+    records = [
+        record for bundle in bundles if bundle is not None for record in bundle.records
+    ]
     assert bool(records) == structured
     if policy.output_enabled and structured:
         assert records[0].native["reasoning_content"] == "native thought"
@@ -86,9 +96,9 @@ async def test_native_fallback_field_and_computation_policy(
 async def test_mixed_native_and_structured_reasoning_retains_distinct_text(
     native: str,
 ) -> None:
-    profile = replace(_PROFILE, structured_reasoning_details=True)
+    profile = replace(DeepSeekChatBehavior().profile, structured_reasoning_details=True)
 
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response(
             [
                 {"reasoning_content": native},
@@ -123,12 +133,10 @@ async def test_mixed_native_and_structured_reasoning_retains_distinct_text(
     ) as client:
         value, _ = await collect(
             transport(client, DeepSeekChatBehavior(profile)).stream_gemini(
-                gemini_request()
+                gemini_request(), provider_call("model")
             )
         )
-    bundle = decode_bundle(
-        value["candidates"][0]["content"]["parts"][-1]["thoughtSignature"]
-    )
+    bundle = decode_bundle(string_payload(gemini_parts(value)[-1]["thoughtSignature"]))
     assert bundle is not None
     assert bundle.records[0].native["reasoning_content"] == native
     readable = readable_reasoning(bundle.records[0].native)
@@ -141,9 +149,11 @@ async def test_mixed_native_and_structured_reasoning_retains_distinct_text(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("structured", [False, True])
 async def test_equal_independent_groups_are_not_deduplicated(structured: bool) -> None:
-    profile = replace(_PROFILE, structured_reasoning_details=structured)
+    profile = replace(
+        DeepSeekChatBehavior().profile, structured_reasoning_details=structured
+    )
 
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response(
             [
                 {"reasoning_content": "same thought"},
@@ -163,20 +173,18 @@ async def test_equal_independent_groups_are_not_deduplicated(structured: bool) -
             transport(client, DeepSeekChatBehavior(profile)).stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}}
-                )
+                ),
+                provider_call("model"),
             )
         )
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert all("thoughtSignature" not in part for part in parts)
-    assert (
-        "".join(part.get("text", "") for part in parts if part.get("thought"))
-        == "same thoughtsame thought"
-    )
+    assert gemini_thought_text(parts) == "same thoughtsame thought"
 
 
 @pytest.mark.asyncio
 async def test_parsed_think_tags_do_not_become_native_reasoning_fields() -> None:
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         return chat_response([{"content": "<think>parsed thought</think>answer"}])
 
     async with AsyncOpenAI(
@@ -186,13 +194,14 @@ async def test_parsed_think_tags_do_not_become_native_reasoning_fields() -> None
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         value, _ = await collect(
-            transport(client, DeepSeekChatBehavior(_PROFILE)).stream_gemini(
+            transport(client, DeepSeekChatBehavior()).stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": True}}
-                )
+                ),
+                provider_call("model"),
             )
         )
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert any(part.get("text") == "parsed thought" for part in parts)
     assert not any("thoughtSignature" in part for part in parts)
 
@@ -204,7 +213,7 @@ async def test_abandoned_invisible_attempt_does_not_publish_its_reasoning(
 ) -> None:
     calls = 0
 
-    def reply(request: object):
+    def reply(request: object) -> httpx2.Response:
         nonlocal calls
         calls += 1
         prefix = "discarded" if calls == 1 else "winning"
@@ -223,16 +232,15 @@ async def test_abandoned_invisible_attempt_does_not_publish_its_reasoning(
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)),
     ) as client:
         value, chunks = await collect(
-            transport(client, DeepSeekChatBehavior(_PROFILE)).stream_gemini(
+            transport(client, DeepSeekChatBehavior()).stream_gemini(
                 gemini_request(
                     generationConfig={"thinkingConfig": {"includeThoughts": visible}}
-                )
+                ),
+                provider_call("model"),
             )
         )
     assert calls == 2
     assert "discarded" not in "".join(chunks)
-    parts = value["candidates"][0]["content"]["parts"]
+    parts = gemini_parts(value)
     assert all("thoughtSignature" not in part for part in parts)
-    assert "".join(part.get("text", "") for part in parts if part.get("thought")) == (
-        "winning thought" if visible else ""
-    )
+    assert gemini_thought_text(parts) == ("winning thought" if visible else "")

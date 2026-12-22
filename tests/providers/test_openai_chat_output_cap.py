@@ -5,33 +5,31 @@ Covers the pure parse/clamp helpers and the provider behavior that clamps
 and learns the cap so later requests clamp proactively.
 """
 
-from unittest.mock import AsyncMock, patch
+from collections.abc import AsyncIterator
+from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 
 from free_claude_code.config.provider_catalog import GROQ_DEFAULT_BASE
 from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.groq import GroqProvider
 from free_claude_code.providers.openai_chat.output_cap import (
     clamp_output_tokens,
     parse_output_token_cap,
 )
-from tests.providers.request_factory import make_messages_request
+from tests.providers.groq_support import (
+    BadRequest,
+    send_chat,
+    sent_output_caps,
+    successful_stream,
+)
 from tests.providers.support import (
-    completed_chat_stream,
     immediate_admission,
     make_provider_config,
+    scripted_chat,
 )
-
-
-class _BadRequest(Exception):
-    """Stand-in for openai.BadRequestError (status_code + optional JSON body)."""
-
-    def __init__(self, message: str, body: object | None = None):
-        super().__init__(message)
-        self.status_code = 400
-        self.body = body
-
 
 # --------------------------------------------------------------------------- #
 # Pure helpers
@@ -39,7 +37,7 @@ class _BadRequest(Exception):
 
 
 def test_parse_cap_from_groq_message() -> None:
-    error = _BadRequest(
+    error = BadRequest(
         "`max_completion_tokens` must be less than or equal to `16384`, the maximum "
         "value for `max_completion_tokens` is less than the `context_window` for this "
         "model"
@@ -58,11 +56,11 @@ def test_parse_cap_from_groq_message() -> None:
     ],
 )
 def test_parse_cap_various_phrasings(message: str, expected: int) -> None:
-    assert parse_output_token_cap(_BadRequest(message)) == expected
+    assert parse_output_token_cap(BadRequest(message)) == expected
 
 
 def test_parse_cap_reads_json_body() -> None:
-    error = _BadRequest(
+    error = BadRequest(
         "invalid request",
         body={"error": {"param": "max_completion_tokens", "message": "<= 12000"}},
     )
@@ -77,7 +75,7 @@ def test_parse_cap_reads_json_body() -> None:
     ],
 )
 def test_parse_cap_from_inclusive_range(message: str, expected: int) -> None:
-    assert parse_output_token_cap(_BadRequest(message)) == expected
+    assert parse_output_token_cap(BadRequest(message)) == expected
 
 
 @pytest.mark.parametrize(
@@ -90,17 +88,17 @@ def test_parse_cap_from_inclusive_range(message: str, expected: int) -> None:
     ],
 )
 def test_parse_cap_ignores_unrecognized_ranges(message: str) -> None:
-    assert parse_output_token_cap(_BadRequest(message)) is None
+    assert parse_output_token_cap(BadRequest(message)) is None
 
 
 def test_parse_cap_ignores_non_400() -> None:
-    error = _BadRequest("max_tokens must be less than or equal to 40960")
+    error = BadRequest("max_tokens must be less than or equal to 40960")
     error.status_code = 500
     assert parse_output_token_cap(error) is None
 
 
 def test_parse_cap_ignores_unrelated_400() -> None:
-    assert parse_output_token_cap(_BadRequest("temperature must be <= 2")) is None
+    assert parse_output_token_cap(BadRequest("temperature must be <= 2")) is None
 
 
 @pytest.mark.parametrize(
@@ -114,11 +112,11 @@ def test_parse_cap_ignores_unrelated_400() -> None:
 def test_parse_cap_does_not_bind_unrelated_comparator_to_output_field(
     message: str,
 ) -> None:
-    assert parse_output_token_cap(_BadRequest(message)) is None
+    assert parse_output_token_cap(BadRequest(message)) is None
 
 
 def test_parse_cap_uses_only_the_structured_output_parameter_message() -> None:
-    error = _BadRequest(
+    error = BadRequest(
         "max_tokens is invalid",
         body={
             "errors": [
@@ -136,7 +134,7 @@ def test_parse_cap_respects_structured_non_output_parameter() -> None:
         "param": "temperature",
         "message": "max_tokens must not exceed 2",
     }
-    error = _BadRequest(
+    error = BadRequest(
         f"Error code: 400 - {body}",
         body=body,
     )
@@ -145,7 +143,7 @@ def test_parse_cap_respects_structured_non_output_parameter() -> None:
 
 
 def test_parse_cap_does_not_escape_structured_parameter_scope() -> None:
-    error = _BadRequest(
+    error = BadRequest(
         "invalid request",
         body={
             "param": "temperature",
@@ -157,7 +155,7 @@ def test_parse_cap_does_not_escape_structured_parameter_scope() -> None:
 
 
 def test_parse_cap_ignores_text_outside_structured_error_schema() -> None:
-    error = _BadRequest(
+    error = BadRequest(
         "invalid request",
         body={"request": {"message": "max_tokens must not exceed 2"}},
     )
@@ -166,7 +164,7 @@ def test_parse_cap_ignores_text_outside_structured_error_schema() -> None:
 
 
 def test_parse_cap_reads_unscoped_structured_message() -> None:
-    error = _BadRequest(
+    error = BadRequest(
         "invalid request",
         body={"message": "max_tokens must not exceed 8192"},
     )
@@ -175,7 +173,7 @@ def test_parse_cap_reads_unscoped_structured_message() -> None:
 
 
 def test_parse_cap_selects_matching_parameter_from_structured_error_list() -> None:
-    error = _BadRequest(
+    error = BadRequest(
         "invalid request",
         body={
             "errors": [
@@ -193,7 +191,7 @@ def test_parse_cap_selects_matching_parameter_from_structured_error_list() -> No
 
 def test_parse_cap_returns_none_without_number() -> None:
     assert (
-        parse_output_token_cap(_BadRequest("max_tokens is larger than allowed")) is None
+        parse_output_token_cap(BadRequest("max_tokens is larger than allowed")) is None
     )
 
 
@@ -212,7 +210,7 @@ def test_clamp_noop_when_within_cap_returns_none() -> None:
 
 
 def test_clamp_does_not_mutate_input() -> None:
-    body = {"max_tokens": 99999, "model": "m"}
+    body: JsonObject = {"max_tokens": 99999, "model": "m"}
     clamped = clamp_output_tokens(body, 8192)
     assert body["max_tokens"] == 99999
     assert clamped is not None
@@ -228,8 +226,7 @@ def test_clamp_ignores_bool_values() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.fixture
-def groq_provider():
+def _groq_provider() -> GroqProvider:
     return GroqProvider(
         make_provider_config(
             api_key="test_groq_key",
@@ -239,33 +236,18 @@ def groq_provider():
     )
 
 
-async def _send(provider: GroqProvider, max_tokens: int = 64000) -> None:
-    _ = [
-        frame
-        async for event in provider.stream_messages(
-            make_messages_request(
-                "llama-3.3-70b-versatile",
-                max_tokens=max_tokens,
-                thinking={"enabled": False},
-            )
-        )
-        for frame in event.frames
-    ]
-
-
-def _sent_caps(create: AsyncMock) -> list[int]:
-    return [call.kwargs["max_completion_tokens"] for call in create.await_args_list]
-
-
-def _ok():
-    return completed_chat_stream()
+@pytest_asyncio.fixture
+async def groq_chat() -> AsyncIterator[tuple[GroqProvider, AsyncMock]]:
+    async with scripted_chat(_groq_provider) as chat:
+        yield chat
 
 
 @pytest.mark.asyncio
 async def test_cap_rejection_clamps_and_learns_for_the_next_request(
-    groq_provider: GroqProvider,
+    groq_chat: tuple[GroqProvider, AsyncMock],
 ) -> None:
-    error = _BadRequest(
+    groq_provider, create = groq_chat
+    error = BadRequest(
         "invalid request",
         body={
             "message": (
@@ -277,69 +259,61 @@ async def test_cap_rejection_clamps_and_learns_for_the_next_request(
             "param": "max_completion_tokens",
         },
     )
-    create = AsyncMock(side_effect=[error, _ok(), _ok()])
+    create.side_effect = [error, successful_stream(), successful_stream()]
 
-    with patch.object(groq_provider._client.chat.completions, "create", create):
-        await _send(groq_provider)
-        await _send(groq_provider)
+    await send_chat(groq_provider)
+    await send_chat(groq_provider)
 
-    assert _sent_caps(create) == [64000, 16384, 16384]
+    assert sent_output_caps(create) == [64000, 16384, 16384]
 
 
 @pytest.mark.asyncio
 async def test_learned_cap_clamps_a_later_request_without_a_rejection(
-    groq_provider: GroqProvider,
+    groq_chat: tuple[GroqProvider, AsyncMock],
 ) -> None:
-    error = _BadRequest("max_completion_tokens must be less than or equal to 40960")
-    create = AsyncMock(side_effect=[error, _ok(), _ok()])
+    groq_provider, create = groq_chat
+    error = BadRequest("max_completion_tokens must be less than or equal to 40960")
+    create.side_effect = [error, successful_stream(), successful_stream()]
 
-    with patch.object(groq_provider._client.chat.completions, "create", create):
-        await _send(groq_provider)
-        await _send(groq_provider, max_tokens=50000)
+    await send_chat(groq_provider)
+    await send_chat(groq_provider, max_tokens=50000)
 
-    assert _sent_caps(create) == [64000, 40960, 40960]
+    assert sent_output_caps(create) == [64000, 40960, 40960]
 
 
 @pytest.mark.asyncio
 async def test_unrelated_400_is_not_clamped_and_propagates(
-    groq_provider: GroqProvider,
+    groq_chat: tuple[GroqProvider, AsyncMock],
 ) -> None:
-    create = AsyncMock(
-        side_effect=[_BadRequest("messages: invalid role 'wizard'"), _ok()]
-    )
+    groq_provider, create = groq_chat
+    create.side_effect = [
+        BadRequest("messages: invalid role 'wizard'"),
+        successful_stream(),
+    ]
 
-    with (
-        patch.object(groq_provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
-        await _send(groq_provider)
-    with patch.object(groq_provider._client.chat.completions, "create", create):
-        await _send(groq_provider)
+    with pytest.raises(ExecutionFailure):
+        await send_chat(groq_provider)
+    await send_chat(groq_provider)
 
-    assert _sent_caps(create) == [64000, 64000]
+    assert sent_output_caps(create) == [64000, 64000]
 
 
 @pytest.mark.asyncio
 async def test_mixed_field_400_does_not_retry_or_poison_learned_cap(
-    groq_provider: GroqProvider,
+    groq_chat: tuple[GroqProvider, AsyncMock],
 ) -> None:
+    groq_provider, create = groq_chat
     error_body = {
         "param": "temperature",
         "message": "max_completion_tokens must not exceed 2",
     }
-    create = AsyncMock(
-        side_effect=[
-            _BadRequest(f"Error code: 400 - {error_body}", body=error_body),
-            _ok(),
-        ]
-    )
+    create.side_effect = [
+        BadRequest(f"Error code: 400 - {error_body}", body=error_body),
+        successful_stream(),
+    ]
 
-    with (
-        patch.object(groq_provider._client.chat.completions, "create", create),
-        pytest.raises(ExecutionFailure),
-    ):
-        await _send(groq_provider)
-    with patch.object(groq_provider._client.chat.completions, "create", create):
-        await _send(groq_provider)
+    with pytest.raises(ExecutionFailure):
+        await send_chat(groq_provider)
+    await send_chat(groq_provider)
 
-    assert _sent_caps(create) == [64000, 64000]
+    assert sent_output_caps(create) == [64000, 64000]

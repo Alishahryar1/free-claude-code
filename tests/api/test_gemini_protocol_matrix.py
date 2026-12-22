@@ -2,6 +2,7 @@
 
 import base64
 import json
+from typing import Never
 
 import httpx
 import httpx2
@@ -17,9 +18,9 @@ from free_claude_code.providers.custom import CustomProvider
 from free_claude_code.providers.runtime.config import build_custom_provider_config
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_delivered_stream_recovery import text_events
+from tests.providers.gemini_support import chat_response
 from tests.providers.support import immediate_admission
 from tests.providers.test_custom_provider import completion, definition, provider
-from tests.providers.test_gemini_transport import chat_response
 from tests.wire_payload import (
     decode_object,
     object_array,
@@ -37,7 +38,7 @@ def test_caller_native_signature_is_rejected_before_inference(
 ) -> None:
     sent = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(request: httpx.Request | httpx2.Request) -> Never:
         sent.append(request)
         raise AssertionError("Unsupported history must be rejected before inference")
 
@@ -71,10 +72,88 @@ def test_caller_native_signature_is_rejected_before_inference(
                 ]
             },
         )
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert response.status_code == 400, response.text
     assert "Caller-native Gemini signatures" in response.json()["error"]["message"]
-    assert not sent
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    "wire", ["openai_chat", "openai_responses", "anthropic_messages"]
+)
+def test_skip_validator_signature_on_a_tool_call_reaches_inference(wire: str) -> None:
+    # Antigravity CLI 1.5.20 signs calls FCC left unsigned with Google's placeholder.
+    placeholder = base64.b64encode(b"skip_thought_signature_validator").decode()
+    sent = []
+
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
+        sent.append(request.content.decode())
+        response = httpx.Response if wire == "anthropic_messages" else httpx2.Response
+        return response(
+            200, text=completion(wire), headers={"content-type": "text/event-stream"}
+        )
+
+    configured = definition(api_format=wire)
+    instance = provider(configured, openai_handler=reply, messages_handler=reply)
+    app = create_test_app(
+        Settings(
+            MODEL=f"{configured.provider_id}/model", custom_providers=(configured,)
+        ),
+        providers={configured.provider_id: instance},
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1beta/models/public:generateContent",
+            json={
+                "contents": [
+                    {"role": "user", "parts": [{"text": "run echo"}]},
+                    {
+                        "role": "model",
+                        "parts": [
+                            {
+                                "functionCall": {
+                                    "id": "call-1",
+                                    "name": "run_command",
+                                    "args": {"CommandLine": "echo hi"},
+                                },
+                                "thoughtSignature": placeholder,
+                            }
+                        ],
+                    },
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "functionResponse": {
+                                    "id": "call-1",
+                                    "name": "run_command",
+                                    "response": {"output": "hi"},
+                                }
+                            }
+                        ],
+                    },
+                ],
+                "tools": [
+                    {
+                        "functionDeclarations": [
+                            {
+                                "name": "run_command",
+                                "parametersJsonSchema": {
+                                    "type": "object",
+                                    "properties": {"CommandLine": {"type": "string"}},
+                                },
+                            }
+                        ]
+                    }
+                ],
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert len(sent) == 1
+    assert "call-1" in sent[0]
+    assert placeholder not in sent[0]
 
 
 @pytest.mark.parametrize(
@@ -86,7 +165,9 @@ def test_full_http_to_upstream_matrix_keeps_route_controls_and_credentials(
 ) -> None:
     sent = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         sent.append((decode_object(request.content), dict(request.headers)))
         response = httpx.Response if wire == "anthropic_messages" else httpx2.Response
         return response(
@@ -136,7 +217,7 @@ def test_full_http_to_upstream_matrix_keeps_route_controls_and_credentials(
             assert object_payload(object_array(value["candidates"])[0]["content"])[
                 "parts"
             ] == [{"text": "Hello"}]
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
         # An auxiliary/unknown model uses the same configured default route.
         assert (
             client.post(
@@ -242,7 +323,7 @@ def test_gemini_http_fallback_keeps_one_response_across_egresses(
     suffix = "streamGenerateContent?alt=sse" if streaming else "generateContent"
     with TestClient(app) as client:
         response = client.post(f"/v1beta/models/public:{suffix}", json=payload)
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     if structured and streaming:
         assert [body["model"] for body in sent] == ["first"]
         if streaming:
@@ -270,7 +351,7 @@ def test_gemini_http_fallback_keeps_one_response_across_egresses(
 def test_public_fallback_omits_hidden_unsigned_history(streaming: bool) -> None:
     sent = []
 
-    def reply(request: httpx2.Request):
+    def reply(request: httpx2.Request) -> httpx2.Response:
         body = decode_object(request.content)
         sent.append(body)
         if body["model"] == "first":
@@ -336,4 +417,4 @@ def test_public_fallback_omits_hidden_unsigned_history(streaming: bool) -> None:
         )
         if "thoughtSignature" in part
     ]
-    assert not signatures
+    assert signatures == []

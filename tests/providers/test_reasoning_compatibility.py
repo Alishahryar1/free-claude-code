@@ -97,7 +97,7 @@ def test_normal_allowance_preserves_larger_limits_or_omission(
 def test_correction_requires_rejection_of_the_sent_control(
     message: str, param: str | None, correct: bool
 ) -> None:
-    body = {
+    body: JsonObject = {
         "model": "route",
         "messages": [{"role": "user", "content": "classify"}],
         "reasoning_effort": "none",
@@ -151,7 +151,7 @@ def test_correction_removes_both_template_controls_preserving_other_options() ->
         ),
         body={"message": "Thinking cannot be disabled"},
     )
-    body = {
+    body: JsonObject = {
         "extra_body": {
             "chat_template_kwargs": {
                 "thinking": False,

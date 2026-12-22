@@ -78,7 +78,7 @@ def set_request_id(request: Request, request_id: str) -> None:
 def get_request_id(request: Request) -> str:
     """Return the ingress correlation identifier, creating a fallback if needed."""
     request_id = getattr(request.state, _REQUEST_ID_STATE_ATTRIBUTE, None)
-    if isinstance(request_id, str) and request_id:
+    if isinstance(request_id, str) and request_id != "":
         return request_id
     request_id = new_request_id()
     set_request_id(request, request_id)

@@ -30,6 +30,8 @@ dependencies = [
     "json5>=0.17.3",
     "tomlkit>=0.15.2",
     "google-auth[requests]>=2.56.3",
+    # cryptography 49+ ships no Intel macOS wheels, so uv would build it from source.
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "requests[socks]>=2.34.2",
     "pystray>=0.19.5; sys_platform == 'win32' or sys_platform == 'darwin'",
     "Pillow>=13.0.0; sys_platform == 'win32' or sys_platform == 'darwin'",
@@ -100,7 +102,10 @@ dev = [
     "pytest>=9.1.1,<9.2",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
-    "pyrefly==1.5.0",
+    "pyrefly==1.6.0.dev5",
+    # Type-check the desktop adapter on Linux with the same dependencies.
+    "pystray>=0.19.5; sys_platform == 'linux'",
+    "Pillow>=13.0.0; sys_platform == 'linux'",
     "ruff>=0.17.5",
     "pytest-xdist>=3.8.0",
     "pytest-playwright>=0.10.0",
@@ -111,6 +116,7 @@ dev = [
     "types-pyperclip>=1.11.0.20260508",
     "types-pyyaml>=6.0.12.20261113",
     "types-simplejson>=4.3.0.20261112",
+    "prek>=0.6.1",
 ]
 
 [tool.ruff]
@@ -170,7 +176,10 @@ markers = [
 ]
 
 [tool.pyrefly]
-preset = "strict"
+preset = "all"
+baseline = "pyrefly_baseline.json"
+baseline-matching-mode = "column-ordered"
+baseline-format = "minimal"
 min-severity = "warn"
 enabled-ignores = []
 python-version = "3.14"
@@ -183,11 +192,4 @@ ignore-missing-imports = [
     "transformers.**",
     "librosa",
     "librosa.**",
-    "pystray",
-    "pystray.**",
-    "PIL",
-    "PIL.**",
 ]
-
-[tool.pyrefly.errors]
-explicit-any-use = "error"

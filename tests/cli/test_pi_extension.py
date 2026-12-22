@@ -14,6 +14,7 @@ from free_claude_code.cli.launchers.pi import pi_extension_path
 from free_claude_code.core.anthropic.models import MessagesRequest
 from free_claude_code.core.json_types import load_json_value
 from free_claude_code.providers.github_copilot.types import CopilotEgress
+from tests.provider_calls import provider_call
 from tests.providers.test_github_copilot_provider import Harness, collect
 from tests.wire_payload import decode_object, object_array, object_payload
 
@@ -124,7 +125,8 @@ console.log(JSON.stringify(results));
         timeout=10,
     )
     assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    outcomes: list[dict[str, object]] = json.loads(result.stdout)
+    return outcomes
 
 
 def test_pi_sends_selected_effort_without_an_exact_budget_or_native_thinking_mode() -> (
@@ -251,7 +253,10 @@ async def test_pi_named_effort_reaches_each_copilot_transport(
         )
         await collect(
             harness.provider.stream_messages(
-                request, reasoning=client_reasoning_policy(request)
+                request,
+                provider_call(
+                    request.model, reasoning=client_reasoning_policy(request)
+                ),
             )
         )
         body = decode_object(harness.seen[0].content)
