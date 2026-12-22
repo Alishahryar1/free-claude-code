@@ -90,7 +90,7 @@ def test_current_keeps_current_history_and_prefix_but_not_old_thinking(
     request = ContinuationRequest(protocol)
     first = request.build({"model": "model", field: []}, native_seed("messages"))
     # A real user message after this old assistant separates the current turn.
-    first[field][-1] = {"role": "user", "content": "New question"}
+    object_array(first[field])[-1] = {"role": "user", "content": "New question"}
     source = ContinuationRequest(protocol).build(first, native_seed("messages"))
     origin = ReplayOrigin("provider", protocol, "https://test.invalid", "key", "model")
     cache = HistoryModeCache()
@@ -117,9 +117,9 @@ def test_native_suffix_preserves_response_summary_meaning_and_input() -> None:
     seed = ContinuationSeed(wire_api="responses", items=(item,))
     object_array(item["summary"])[0]["text"] = "Changed externally"
     source = ContinuationRequest("responses").build({"input": []}, seed)
-    assert source["input"][0]["summary"][0]["text"] == "Summary"
-    assert source["input"][0]["content"][0]["text"] == "Full"
-    source_items: list[JsonObject] = source["input"]
+    source_items = object_array(source["input"])
+    assert object_array(source_items[0]["summary"])[0]["text"] == "Summary"
+    assert object_array(source_items[0]["content"])[0]["text"] == "Full"
     assert "Summary" not in str(source_items[-1])
 
 
@@ -138,7 +138,8 @@ def test_response_continuation_preserves_delivered_part_text() -> None:
         {"model": "model", "messages": [{"role": "user", "content": "Code"}]},
         seed,
     )
-    assert sent["messages"][-2]["content"] == seed.readable_text("text") == "print("
+    assistant = object_array(sent["messages"])[-2]
+    assert assistant["content"] == seed.readable_text("text") == "print("
     assert item == before
 
 

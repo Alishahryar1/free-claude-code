@@ -10,7 +10,7 @@ import openai
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.provider_catalog import NVIDIA_NIM_DEFAULT_BASE
 from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import DEFAULT_REASONING_POLICY, ReasoningPolicy
 from free_claude_code.providers.admission import ProviderAdmission
@@ -44,6 +44,13 @@ from .tool_schema import (
 )
 
 _DEGRADED_FUNCTION_STATE = "degraded function cannot be invoked"
+_DEGRADED_FUNCTION_MESSAGE = (
+    "NVIDIA cannot run this model right now. Choose another model if this continues."
+)
+_MISSING_FUNCTION_STATE = "not found for account "
+_MISSING_FUNCTION_MESSAGE = (
+    "NVIDIA does not offer this model to your account. Choose another model."
+)
 _NEGATIVE_MAX_TOKENS_PATTERN = re.compile(
     r"\bmax_tokens must be at least 1,\s*got\s+-[1-9]\d*\b",
     re.IGNORECASE,
@@ -126,7 +133,13 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
 
     @override
     def failure_override(self, error: Exception) -> ExecutionFailure | None:
-        """Classify NVIDIA-specific 400/500 responses by their actual semantics."""
+        """Classify NVIDIA-specific responses by their actual semantics."""
+        if isinstance(error, openai.NotFoundError):
+            if any(_is_missing_function(body) for body in error_mappings(error.body)):
+                return ExecutionFailure(
+                    FailureKind.UPSTREAM, 404, _MISSING_FUNCTION_MESSAGE, False
+                )
+            return None
         if not isinstance(error, openai.BadRequestError | openai.InternalServerError):
             return None
         if error.status_code not in (400, 500):
@@ -137,7 +150,7 @@ class NvidiaNimChatBehavior(OpenAIChatBehavior):
         if isinstance(error, openai.BadRequestError) and any(
             _is_degraded_function(body) for body in bodies
         ):
-            return overloaded_provider_failure()
+            return overloaded_provider_failure(_DEGRADED_FUNCTION_MESSAGE)
         return None
 
 
@@ -189,4 +202,14 @@ def _is_degraded_function(body: Mapping[object, object]) -> bool:
         and function_ref.startswith("function id ")
         and function_id != ""
         and state.strip() == _DEGRADED_FUNCTION_STATE
+    )
+
+
+def _is_missing_function(body: Mapping[object, object]) -> bool:
+    detail = body.get("detail")
+    if not isinstance(detail, str):
+        return False
+    function_ref, _, state = detail.lower().partition(": ")
+    return function_ref.startswith("function ") and state.startswith(
+        _MISSING_FUNCTION_STATE
     )

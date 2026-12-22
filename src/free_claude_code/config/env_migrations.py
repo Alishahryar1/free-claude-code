@@ -29,7 +29,7 @@ from .paths import legacy_env_paths, managed_env_path
 from .provider_catalog import PROVIDER_CATALOG
 from .settings import ENV_KEY_BY_SETTING, Settings, settings_env_keys
 
-CONFIG_SCHEMA_VERSION = "2"
+CONFIG_SCHEMA_VERSION = "3"
 LEGACY_HUGGINGFACE_TOKEN_ENV = "HF_TOKEN"
 HUGGINGFACE_API_KEY_ENV = "HUGGINGFACE_API_KEY"
 LEGACY_OPENCODE_PROXY_ENV = "OPENCODE_PROXY"
@@ -200,11 +200,16 @@ def consolidate_managed_config(
             _ = atomic_write_managed_config(normalized, path=managed)
             _log_model_repairs(base_values, normalized)
             return ConfigMigrationResult(changed=True)
-        if schema == "1":
+        if schema in {"1", "2"}:
             repaired = normalize_retired_model_settings(
                 base_values, preserve_empty_overrides=False
             )
-            normalized = _normalize_credential_lists(repaired, process)
+            normalized = (
+                _normalize_credential_lists(repaired, process)
+                if schema == "1"
+                else dict(repaired)
+            )
+            _remove_saved_all_interfaces_default(normalized)
             normalized[FCC_CONFIG_SCHEMA_ENV] = CONFIG_SCHEMA_VERSION
             _ = atomic_write_managed_config(normalized, path=managed)
             _log_model_repairs(base_values, repaired)
@@ -241,6 +246,7 @@ def consolidate_managed_config(
     for key in tuple(values):
         if key in known and key != FCC_CONFIG_SCHEMA_ENV and values[key].strip() == "":
             del values[key]
+    _remove_saved_all_interfaces_default(values)
     values[FCC_CONFIG_SCHEMA_ENV] = CONFIG_SCHEMA_VERSION
     normalized = _normalize_credential_lists(
         normalize_retired_model_settings(values, preserve_empty_overrides=False),
@@ -249,6 +255,17 @@ def consolidate_managed_config(
     _ = atomic_write_managed_config(normalized, path=managed)
     _log_model_repairs(values, normalized)
     return ConfigMigrationResult(changed=True, imported_from=tuple(imported))
+
+
+def _remove_saved_all_interfaces_default(values: dict[str, str]) -> None:
+    """Drop the old default host, which earlier Admin versions saved unasked."""
+    if values.get("HOST", "").strip() != "0.0.0.0":
+        return
+    del values["HOST"]
+    logger.warning(
+        "FCC now accepts connections only from this computer. To allow other devices, "
+        "set Server Host to 0.0.0.0 in Admin and require API authentication."
+    )
 
 
 def _normalize_credential_lists(
