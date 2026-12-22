@@ -142,7 +142,7 @@ def test_schema_one_upgrade_preserves_custom_order_and_unknown_values() -> None:
     )
     store.initialize({})
     values = dotenv_values_from_file(store.path)
-    assert values["FCC_CONFIG_SCHEMA"] == "2"
+    assert values["FCC_CONFIG_SCHEMA"] == "3"
     assert json.loads(values["OPENAI_API_KEY"]) == ["old-secret"]
     assert json.loads(values["FCC_CUSTOM_PROVIDERS"])[0]["api_keys"] == [
         "custom-secret"
@@ -196,7 +196,7 @@ def test_upgrade_preserves_shadowed_invalid_credential_list(
     assert snapshot.managed["OPENAI_API_KEY"] == stored
     assert json.loads(snapshot.managed["GROQ_API_KEY"]) == ["managed-good"]
     assert snapshot.managed["UNKNOWN_PRIVATE"] == "preserved"
-    assert snapshot.managed["FCC_CONFIG_SCHEMA"] == "2"
+    assert snapshot.managed["FCC_CONFIG_SCHEMA"] == "3"
     before = store.path.read_bytes(), store.path.stat().st_mtime_ns
     store.initialize(process)
     assert (store.path.read_bytes(), store.path.stat().st_mtime_ns) == before
@@ -224,7 +224,7 @@ def test_upgrade_converts_custom_credentials_before_effective_definition_validat
     assert snapshot.settings.custom_providers == ()
     assert snapshot.sources["FCC_CUSTOM_PROVIDERS"] is ConfigSource.PROCESS
     assert json.loads(snapshot.managed["FCC_CUSTOM_PROVIDERS"]) == converted
-    assert snapshot.managed["FCC_CONFIG_SCHEMA"] == "2"
+    assert snapshot.managed["FCC_CONFIG_SCHEMA"] == "3"
     with pytest.raises(InvalidConfigurationError):
         _ = store.read({})
 
