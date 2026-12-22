@@ -221,7 +221,8 @@ async def test_free_corrections_do_not_lengthen_the_first_backoff(
     await failed.aclose()
 
     [scheduled] = trace_events(traces, "provider.retry.scheduled")
-    assert (scheduled["attempt"], scheduled["delay_s"]) == (1, 2)
+    # The third call is the first try, so it waits the first backoff step.
+    assert (scheduled["attempt"], scheduled["delay_s"]) == (3, 2)
 
 
 @pytest.mark.asyncio

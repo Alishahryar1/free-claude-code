@@ -343,7 +343,7 @@ async def test_corrected_requests_leave_every_try_for_real_failures(
 
     assert isinstance(raised, ExecutionFailure) and raised.status_code == 503
     assert record.outcomes == ["corrected"] * 2 + ["retryable_failure"] * 3
-    assert record.attempts_at_prepare == [0, 0, 0, 1, 2]
+    assert record.attempts_at_prepare == [0, 1, 2, 3, 4]
 
 
 @pytest.mark.asyncio
@@ -367,22 +367,27 @@ async def test_a_single_try_still_sends_a_corrected_request(
 
 
 @pytest.mark.asyncio
-async def test_corrections_are_bounded_and_the_last_rejection_still_teaches(
-    record: Record,
+@pytest.mark.parametrize("max_attempts", [1, 3])
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_corrections_use_tries_after_five_free_ones(
+    record: Record, max_attempts: int, accepted: bool
 ) -> None:
     lesson = _Taught()
+    calls = max_attempts + 5
 
     _, raised = await _run(
         record,
-        *[Step(error=_failure(400))] * 6,
+        *[Step(frames=("a",) if accepted else (), error=_failure(400))] * calls,
         correction=_teaching([], lesson, once=False),
-        max_attempts=1,
+        max_attempts=max_attempts,
+        delivery=StreamDeliveryState(),
     )
 
     assert isinstance(raised, ExecutionFailure) and raised.status_code == 400
-    assert record.outcomes == ["corrected"] * 5 + ["rejected"]
-    assert len(record.events("provider.request.corrected")) == 5
-    assert lesson.applied == 6
+    assert len(record.bodies) == calls
+    assert len(record.events("provider.request.corrected")) == calls - 1
+    # The last rejection still teaches, although nothing may be resent.
+    assert lesson.applied == calls
 
 
 @pytest.mark.asyncio

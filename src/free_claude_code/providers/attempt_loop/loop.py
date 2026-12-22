@@ -481,7 +481,7 @@ async def _authorize(
 ) -> bool:
     """Admission's permission to repeat this attempt with a repaired request.
 
-    A corrected body is free; repeating the same body uses a try.
+    A corrected body can be free; repeating the same body uses a try.
     """
     if attempt.accepted:
         return execution.allow_correction() if corrected else execution.can_attempt

@@ -6,7 +6,7 @@ DEFAULT_MODEL = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
 DEFAULT_MODEL_CONTEXT_TOKENS = 200_000
 
 # Total upstream tries per model for one request, including the first.
-# A rejected request that FCC corrects does not count.
+# The first five rejected requests that FCC corrects do not count.
 PROVIDER_MAX_ATTEMPTS_DEFAULT = 5
 
 # HTTP client connect timeout (seconds).

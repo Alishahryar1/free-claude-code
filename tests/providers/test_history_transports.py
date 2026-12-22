@@ -558,7 +558,7 @@ async def test_history_corrections_are_bounded() -> None:
             "summary": [],
             "encrypted_content": f"opaque{index}",
         }
-        for index in range(7)
+        for index in range(11)
     ]
     history += [{"role": "user", "content": "continue"}]
     original = deepcopy(history)
@@ -573,13 +573,9 @@ async def test_history_corrections_are_bounded() -> None:
     async with history_harness("responses", responder) as (send, bodies, _):
         with pytest.raises(ExecutionFailure):
             await saved_reply(send("responses", history), "responses")
+        # Five free corrections, then the five tries.
         assert [len(object_array(body["input"])) for body in bodies] == [
-            8,
-            7,
-            6,
-            5,
-            4,
-            3,
+            *range(12, 2, -1)
         ]
         assert history == original
 

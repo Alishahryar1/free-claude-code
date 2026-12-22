@@ -67,8 +67,8 @@ def _log_recovery(message: str, *args: object) -> None:
     log(message, *args)
 
 
-# Bounds the resends that do not use one of the request's tries.
-_MAX_CORRECTIONS = 5
+# Corrected requests past this many use the request's tries.
+_MAX_FREE_CORRECTIONS = 5
 
 
 class ProviderOperationKind(StrEnum):
@@ -153,7 +153,7 @@ class ProviderExecution:
         self._model = model
         self._api_key_number = api_key_number
         self._attempts_started = 0
-        self._corrections = 0
+        self._free_corrections = 0
         self._active_claim: _AttemptClaim | None = None
         self._failure: Exception | None = None
         self._state = ProviderExecutionState.ACTIVE
@@ -185,21 +185,26 @@ class ProviderExecution:
 
     @property
     def attempts_started(self) -> int:
-        """Tries used, which leaves out rejected requests that were corrected."""
+        """Physical calls opened, which numbers each one in traces."""
         return self._attempts_started
+
+    @property
+    def tries_used(self) -> int:
+        """Calls that count toward the limit and the backoff."""
+        return self._attempts_started - self._free_corrections
 
     @property
     def can_attempt(self) -> bool:
         return (
             self._state is ProviderExecutionState.ACTIVE
-            and self._attempts_started < self._max_attempts
+            and self.tries_used < self._max_attempts
         )
 
     @property
     def attempts_remaining(self) -> int:
         if self._state is not ProviderExecutionState.ACTIVE:
             return 0
-        return max(0, self._max_attempts - self._attempts_started)
+        return max(0, self._max_attempts - self.tries_used)
 
     @property
     def state(self) -> ProviderExecutionState:
@@ -352,15 +357,10 @@ class ProviderExecution:
                 self._gate.detach(self)
 
     def allow_correction(self) -> bool:
-        """Give the active attempt's try back so a corrected request can use it."""
-        if (
-            self._state is not ProviderExecutionState.ACTIVE
-            or self._corrections >= _MAX_CORRECTIONS
-        ):
-            return False
-        self._corrections += 1
-        self._attempts_started -= 1
-        return True
+        """Count a rejected request as free while any remain, then ask for a try."""
+        if self._free_corrections < _MAX_FREE_CORRECTIONS:
+            self._free_corrections += 1
+        return self.can_attempt
 
     def record_failure(self, error: Exception) -> None:
         """Remember the latest attempt failure while the operation is active."""
@@ -439,7 +439,7 @@ class ProviderAttempt:
     ) -> ProviderCorrectionAction:
         """Resolve one deterministic repair without provider backoff.
 
-        A ``free`` repair does not use one of the request's tries.
+        A ``free`` repair uses a try only after the free corrections run out.
         """
         if self._resolved or self._closed:
             return ProviderCorrectionAction.FINAL
@@ -849,7 +849,7 @@ class _RecoveryGate:
         now = time.monotonic()
         transition = on_failure(
             FailedAttempt(
-                attempt=execution.attempts_started,
+                attempt=execution.tries_used,
                 can_retry=execution.can_attempt,
                 retry_after=retry_after_seconds(
                     _retry_after_header(error), now=datetime.now(UTC)
@@ -980,7 +980,7 @@ class _RecoveryGate:
         _log_recovery(
             "{}, attempt {}/{} failed; one provider recovery probe in {:.1f}s",
             label,
-            execution.attempts_started,
+            execution.tries_used,
             execution.max_attempts,
             delay,
         )
