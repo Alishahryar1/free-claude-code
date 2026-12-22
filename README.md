@@ -422,8 +422,14 @@ that computer:
 1. Turn on **Require API Authentication** and set your own **API/CLI Auth Token**.
 2. Set **Server Host** to `0.0.0.0`, then click **Apply**.
 
-Without a browser on that computer, set the `HOST`, `PROXY_AUTH_ENABLED`, and
-`ANTHROPIC_AUTH_TOKEN` environment variables before starting `fcc-server`.
+Without a browser on that computer, start `fcc-server` once and stop it. Add these lines
+to `~/.fcc/.env`, replacing any that are already there, then start `fcc-server` again:
+
+```dotenv
+HOST=0.0.0.0
+PROXY_AUTH_ENABLED=true
+ANTHROPIC_AUTH_TOKEN=<your own token>
+```
 
 Anyone who can reach the port and has the token can use your provider keys. The
 Admin UI stays available only on the computer running FCC.
