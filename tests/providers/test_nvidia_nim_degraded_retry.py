@@ -11,6 +11,7 @@ from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
@@ -21,6 +22,7 @@ from free_claude_code.providers.failure_classification import classify
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.provider_calls import provider_call
+from tests.providers.http_support import mock_provider_http
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -61,6 +63,17 @@ def _bad_request(
     if body_extra is not None:
         body.update(body_extra)
     return openai.BadRequestError("Bad Request", response=response, body=body)
+
+
+def _bad_request_payload(body_extra: dict[str, str] | None = None) -> JsonObject:
+    body: JsonObject = {
+        "status": 400,
+        "title": "Bad Request",
+        "detail": _DEGRADED_DETAIL,
+    }
+    if body_extra is not None:
+        body.update(body_extra)
+    return body
 
 
 def _context_window_error(
@@ -106,7 +119,9 @@ def _successful_stream(text: str = "Recovered") -> SDKStreamDouble[ChatCompletio
     return SDKStreamDouble(stream())
 
 
-def _admission(*, max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT):
+def _admission(
+    *, max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT
+) -> ProviderAdmissionController:
     return ProviderAdmissionController(
         provider_name="nvidia_nim",
         rate_limit=1_000_000,
@@ -434,19 +449,19 @@ async def test_admission_override_preserves_raw_exception_after_exhaustion() -> 
 
 
 @pytest.mark.asyncio
-async def test_degraded_function_http_400_does_not_retry_same_model() -> None:
+async def test_degraded_function_http_400_does_not_retry_same_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     admission = _admission()
-    provider = _nim(admission)
+    requests: list[object] = []
 
-    with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=_bad_request(),
-        ) as create,
-        pytest.raises(ExecutionFailure),
-    ):
+    def reject(_request: object) -> tuple[int, JsonObject]:
+        requests.append(None)
+        return 400, _bad_request_payload()
+
+    mock_provider_http(monkeypatch, reject)
+    provider = _nim(admission)
+    with pytest.raises(ExecutionFailure):
         [
             frame
             async for event in provider.stream_messages(
@@ -456,27 +471,29 @@ async def test_degraded_function_http_400_does_not_retry_same_model() -> None:
             for frame in event.frames
         ]
 
-    assert create.await_count == 1
+    assert len(requests) == 1
 
 
 @pytest.mark.asyncio
-async def test_degraded_function_http_400_keeps_detailed_redacted_overload() -> None:
+async def test_degraded_function_http_400_keeps_detailed_redacted_overload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     admission = _admission()
+    requests: list[object] = []
+
+    def reject(_request: object) -> tuple[int, JsonObject]:
+        requests.append(None)
+        return 400, _bad_request_payload(
+            body_extra={
+                "authorization": "Bearer NIM_AUTH_SECRET",
+                "api_key": "NIM_API_SECRET",
+            }
+        )
+
+    mock_provider_http(monkeypatch, reject)
     provider = _nim(admission)
-    error = _bad_request(
-        body_extra={
-            "authorization": "Bearer NIM_AUTH_SECRET",
-            "api_key": "NIM_API_SECRET",
-        }
-    )
 
     with (
-        patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=error,
-        ) as create,
         patch("free_claude_code.providers.attempt_loop.loop.trace_event") as trace,
         pytest.raises(ExecutionFailure) as exc_info,
     ):
@@ -489,7 +506,7 @@ async def test_degraded_function_http_400_keeps_detailed_redacted_overload() -> 
             for frame in event.frames
         ]
 
-    assert create.await_count == 1
+    assert len(requests) == 1
 
     failure = exc_info.value
     assert failure.kind is FailureKind.OVERLOADED

@@ -476,7 +476,9 @@ async def test_reasoning_rejection_does_not_retry_same_model() -> None:
     request.max_tokens = 64
     original = deepcopy(request.model_dump())
 
-    def responder(bodies: list[JsonObject]):
+    def responder(
+        bodies: list[JsonObject],
+    ) -> tuple[int, JsonObject | list[JsonObject]]:
         if len(bodies) == 1:
             return 400, {"message": "Reasoning is mandatory and cannot be disabled."}
         return 200, _alias_events()

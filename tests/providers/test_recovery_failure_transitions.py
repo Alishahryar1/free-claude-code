@@ -232,10 +232,13 @@ async def test_last_attempt_outside_the_probe_leaves_the_episode_alone(
     assert [row["event"] for row in rows] == ["provider.retry.exhausted"]
     assert rows[0]["episode_exhausted"] is False
     assert leader.last_failure is leader_error
+    retry = next(row for row in opened if row["event"] == "provider.retry.scheduled")
+    delay = retry["delay_s"]
+    assert isinstance(delay, int | float)
     await _recover_at(
         leader,
         recovery_clock,
-        controller._episodes["m"].ready_at,
+        recovery_clock.now + float(delay) + 0.01,
         opened[0]["generation"],
     )
 

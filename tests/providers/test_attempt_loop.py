@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack, override
 
 import httpx
 import pytest
@@ -197,6 +197,15 @@ def record(traces: list[TraceFields]) -> Iterator[Record]:
 _REPORTING = FailureReporting(raise_unfinalized=(_Unfinalized,))
 
 
+class _FailureReportingOverrides(TypedDict, total=False):
+    first_frame_timeout_s: float | None
+    fallback_client_errors: bool
+    fallback_zero_frame_timeouts: bool
+    upstream_evidence: bool
+    trace_error_message: bool
+    report_terminal_error: Callable[[Exception], None] | None
+
+
 async def _run(
     record: Record,
     *steps: Step,
@@ -207,7 +216,7 @@ async def _run(
     session_id: str | None = None,
     fallback_available: bool = False,
     reporting: FailureReporting = _REPORTING,
-    **reporting_fields: Any,
+    **reporting_fields: Unpack[_FailureReportingOverrides],
 ) -> tuple[list[str], BaseException | None]:
     admission = admission or _RecordingAdmission(max_attempts=max_attempts)
     script = iter(steps)
@@ -290,7 +299,7 @@ def _plan(
     reporting: FailureReporting = _REPORTING,
     session_id: str | None = None,
     fallback_available: bool = False,
-    **reporting_fields: Any,
+    **reporting_fields: Unpack[_FailureReportingOverrides],
 ) -> AttemptPlan:
     return AttemptPlan(
         body=BODY,

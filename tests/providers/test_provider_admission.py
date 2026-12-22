@@ -1066,7 +1066,7 @@ async def test_probe_exhaustion_fails_waiters_and_opens_after_cooldown(
     await follower.aclose()
 
     follower_wait = asyncio.create_task(open_generation_attempt(follower_execution))
-    recovery_clock.now = controller._episodes[None].ready_at
+    recovery_clock.now += 0.02
     probe = await open_generation_attempt(leader_execution)
     assert not (await probe.fail(error)).retry_allowed
     await probe.aclose()
@@ -1078,9 +1078,7 @@ async def test_probe_exhaustion_fails_waiters_and_opens_after_cooldown(
     with pytest.raises(ProviderRecoveryExhausted):
         await open_generation_attempt(controller.start_execution())
 
-    deadline = controller._episodes[None].terminal_until
-    assert deadline is not None
-    recovery_clock.now = deadline
+    recovery_clock.now += 0.03
     recovery = await open_generation_attempt(controller.start_execution())
     await recovery.accept()
     await recovery.aclose()
@@ -1119,7 +1117,9 @@ async def test_exhausted_waiter_cannot_join_a_later_recovery_generation() -> Non
 
 
 @pytest.mark.asyncio
-async def test_late_in_flight_failure_keeps_exhausted_generation_outcome() -> None:
+async def test_late_in_flight_failure_keeps_exhausted_generation_outcome(
+    recovery_clock: RecoveryClock,
+) -> None:
     controller = admission_controller(
         max_attempts=2,
         base_delay=0.01,
@@ -1133,6 +1133,7 @@ async def test_late_in_flight_failure_keeps_exhausted_generation_outcome() -> No
 
     assert (await leader.fail(error)).retry_allowed
     await leader.aclose()
+    recovery_clock.now += 0.01
     probe = await open_generation_attempt(leader_execution)
     assert not (await probe.fail(error)).retry_allowed
     await probe.aclose()
@@ -1388,7 +1389,7 @@ async def test_terminal_episode_selects_late_attempt_failure(
     try:
         await first.fail(http_status_error(503))
         await first.aclose()
-        recovery_clock.now = controller._episodes["primary"].ready_at
+        recovery_clock.now += 60
         probe = await open_generation_attempt(leader)
         ordinary = http_status_error(503, retry_after="2")
         cooldown = http_status_error(429, retry_after="3600")

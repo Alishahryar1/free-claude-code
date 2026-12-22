@@ -8,7 +8,7 @@ import threading
 from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
-from typing import Never, Protocol, override
+from typing import Never, Protocol, cast, override
 
 import httpx
 import pytest
@@ -566,10 +566,16 @@ def test_upstream_version_six_database_receives_fork_migrations(
 
     with closing(sqlite3.connect(target)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (7,)
-        schema = connection.execute(
-            "SELECT sql FROM sqlite_schema WHERE type='table' AND name='code_sessions'"
-        ).fetchone()
-        assert schema is not None and "'claude_code'" in schema[0]
+        schema = cast(
+            tuple[object, ...] | None,
+            connection.execute(
+                "SELECT sql FROM sqlite_schema WHERE type='table' AND name='code_sessions'"
+            ).fetchone(),
+        )
+        schema_sql = ""
+        if schema is not None and len(schema) > 0 and isinstance(schema[0], str):
+            schema_sql = schema[0]
+        assert "'claude_code'" in schema_sql
         assert connection.execute(
             "SELECT model FROM code_sessions WHERE id='s'"
         ).fetchone() == ("nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",)

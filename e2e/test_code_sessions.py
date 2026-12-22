@@ -2369,7 +2369,7 @@ def test_sessions_group_filter_and_search_by_editor(
         session("codex:two", "codex", "Codex", "Review release notes"),
     ]
     mock_sessions(page, entries)
-    page.goto(f"{admin_base_url}/admin/editor-history")
+    _ = page.goto(f"{admin_base_url}/admin/editor-history")
 
     expect(
         page.get_by_role("heading", name="Editor History", exact=True)
@@ -2432,7 +2432,7 @@ def test_history_and_plan_open_in_read_only_dialog(
             },
         ),
     )
-    page.goto(f"{admin_base_url}/admin/editor-history")
+    _ = page.goto(f"{admin_base_url}/admin/editor-history")
     page.get_by_role("button", name="View history: Plan a migration").click()
 
     dialog = page.locator(".code-session-dialog")
@@ -2475,7 +2475,7 @@ def test_project_scan_and_refresh_recover_from_errors(
         re.compile(r".*/admin/api/environment/sessions(?:\?.*)?$"),
         scan,
     )
-    page.goto(f"{admin_base_url}/admin/editor-history")
+    _ = page.goto(f"{admin_base_url}/admin/editor-history")
     expect(page.locator(".code-session-status")).to_contain_text(
         "Temporary history scan failure"
     )
@@ -2495,7 +2495,7 @@ def test_sessions_layout_aligns_at_desktop_and_mobile_widths(
         [session("codex:layout", "codex", "Codex", "Responsive history")],
     )
     page.set_viewport_size({"width": 1440, "height": 900})
-    page.goto(f"{admin_base_url}/admin/editor-history")
+    _ = page.goto(f"{admin_base_url}/admin/editor-history")
     expect(page.locator(".code-session-card")).to_be_visible()
 
     for width in (1440, 900, 390):
@@ -2535,7 +2535,7 @@ def test_deep_links_return_to_read_only_library_without_legacy_code_api(
         ),
     )
     mock_sessions(page, [])
-    page.goto(f"{admin_base_url}/admin/editor-history/legacy-session-id")
+    _ = page.goto(f"{admin_base_url}/admin/editor-history/legacy-session-id")
     expect(page).to_have_url(re.compile(r".*/admin/editor-history$"))
     expect(page.locator(".code-session-page")).to_be_visible()
     expect(page.locator(".code-session-empty")).to_contain_text(
