@@ -19,6 +19,10 @@ RTK_VERSION="0.44.2"
 HEADROOM_PACKAGE="headroom-ai[mcp]==0.40.0"
 RTK_RELEASE_BASE_URL="https://github.com/rtk-ai/rtk/releases/download/v$RTK_VERSION"
 UV_INSTALL_URL="https://astral.sh/uv/install.sh"
+# Main Free Claude Code materials come from the hsxtheemperor fork.
+FCC_FORK_GIT_URL="https://github.com/hsxtheemperor/free-claude-code"
+# Resolve toolchain metadata from the same fork ref used for the FCC package.
+FCC_FORK_RAW_BASE_URL="https://raw.githubusercontent.com/hsxtheemperor/free-claude-code"
 # Include retired entry points so updates reject older FCC processes before replacement.
 FCC_COMMANDS="fcc-desktop fcc-server fcc-claude fcc-codex fcc-pi fcc-opencode fcc-cline fcc-hermes fcc-dsh fcc-grok fcc-muse fcc-aider fcc-agy fcc-doctor fcc-update fcc-init free-claude-code"
 
@@ -37,13 +41,13 @@ install_grok=1
 install_muse=1
 install_aider=1
 install_agy=1
+broken_agents=""
 enable_rtk_headroom=0
 torch_backend=""
 temporary_file=""
 temporary_binary=""
 tool_bin=""
 pi_available=0
-broken_agents=""
 rtk_path=""
 headroom_path=""
 install_log=""
@@ -635,7 +639,7 @@ skip_broken_agent() {
 }
 
 existing_agent_works() {
-    # An agent that was already broken must not block installing or updating FCC.
+    # A broken pre-existing agent must not block the FCC installation.
     if [ "$dry_run" -eq 1 ]; then
         print_command "$1" --version
         return 0
@@ -1713,13 +1717,16 @@ package_spec() {
 install_free_claude_code() {
     assert_no_fcc_processes_running
 
-    # Install FCC from your fork (hsxtheemperor/free-claude-code) instead of the
-    # vanilla PyPI package, so your modded setup is what gets installed.
+    # Resolve the package and toolchain metadata from the same fork ref.
+    package_requirement=$(package_spec)
+    case "$package_requirement" in
+        *==*) package_requirement=${package_requirement%%==*} ;;
+    esac
+    install_ref=main
     if [ -n "$fcc_install_version" ]; then
-        set -- uv tool install --git "https://github.com/hsxtheemperor/free-claude-code" --rev "v$fcc_install_version"
-    else
-        set -- uv tool install --git "https://github.com/hsxtheemperor/free-claude-code"
+        install_ref="v$fcc_install_version"
     fi
+    set -- uv tool install "$package_requirement @ git+$FCC_FORK_GIT_URL@$install_ref"
     if [ "$(uname -s)" = "Darwin" ]; then
         # Keep interpreter discovery outside the caller's project. uv can select
         # an installed +gil build but needs the plain version to download it.
@@ -1914,15 +1921,18 @@ parse_toolchain_requirements() {
 }
 
 load_toolchain() {
-    metadata_ref="${fcc_install_version:-main}"
-    metadata_url="https://raw.githubusercontent.com/hsxtheemperor/free-claude-code/$metadata_ref/pyproject.toml"
-    if ! toolchain_text=$(curl -fsSL --max-time 10 --max-redirs 5 "$metadata_url"); then
+    metadata_ref=main
+    if [ -n "$fcc_install_version" ]; then
+        metadata_ref="v$fcc_install_version"
+    fi
+    metadata_url="$FCC_FORK_RAW_BASE_URL/$metadata_ref/pyproject.toml"
+    if ! toolchain_text=$(curl -fsSL --max-time 15 --max-redirs 5 "$metadata_url"); then
         print_installer_retry >&2
-        fail "Could not fetch toolchain requirements for FCC $fcc_install_version."
+        fail "Could not fetch toolchain requirements from $metadata_url."
     fi
     if ! toolchain_versions=$(printf '%s\n' "$toolchain_text" | parse_toolchain_requirements); then
         print_installer_retry >&2
-        fail "Invalid Python or uv requirement in FCC $fcc_install_version pyproject.toml."
+        fail "Invalid Python or uv requirement in $metadata_url."
     fi
     PYTHON_VERSION=${toolchain_versions%% *}
     MIN_UV_VERSION=${toolchain_versions#* }
