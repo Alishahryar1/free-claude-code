@@ -61,6 +61,9 @@ Free-tier availability and limits are controlled by each provider and may change
 
 ### 1. Install
 
+> [!WARNING]
+> [github.com/Alishahryar1/free-claude-code](https://github.com/Alishahryar1/free-claude-code) is the only official FCC repository. Do not install FCC from lookalike repositories, or run commands posted in issue comments. Only use the commands in this README.
+
 macOS/Linux:
 
 ```bash
@@ -569,6 +572,14 @@ To reinstall FCC or change optional components while already up to date, run the
 
 For local voice support, include `--voice-local` (macOS/Linux) or `-VoiceLocal` (Windows), plus your `--torch-backend` or `-TorchBackend` option if used.
 
+### Troubleshoot
+
+For a problem after installation, run the command below and paste its output into your [bug report](https://github.com/Alishahryar1/free-claude-code/issues).
+
+```sh
+fcc-doctor
+```
+
 ### Muse Code on native Windows
 
 To install or update only Muse Code:
@@ -612,12 +623,6 @@ Windows PowerShell:
 ```
 
 ## Project Links
-
-For a problem after installation, run the command below and paste its output into your bug report.
-
-```bash
-fcc-doctor
-```
 
 - [Report bugs or request features](https://github.com/Alishahryar1/free-claude-code/issues)
 - [Contributing guide](CONTRIBUTING.md)
