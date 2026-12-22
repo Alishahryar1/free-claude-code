@@ -38,11 +38,18 @@ async def test_cli_session_resume_fork_e2e(tmp_path: Path) -> None:
     session = ManagedClaudeSession(
         str(tmp_path), "http://127.0.0.1:8082", auth_token="freecc"
     )
-    process = AsyncMock()
-    process.stdout.read.side_effect = [b""]
-    process.stderr.read.return_value = b""
-    process.wait.return_value = 0
-    process.returncode = 0
+    stdout = asyncio.StreamReader()
+    stderr = asyncio.StreamReader()
+    stdout.feed_eof()
+    stderr.feed_eof()
+    process = MagicMock(
+        spec=asyncio.subprocess.Process,
+        pid=0,
+        stdout=stdout,
+        stderr=stderr,
+        wait=AsyncMock(return_value=0),
+        returncode=0,
+    )
 
     with patch("asyncio.create_subprocess_exec", new_callable=AsyncMock) as spawn:
         spawn.return_value = process
@@ -89,10 +96,15 @@ async def test_cli_session_stop_kills_child_e2e(tmp_path: Path) -> None:
     session = ManagedClaudeSession(
         str(tmp_path), "http://127.0.0.1:8082", auth_token="freecc"
     )
-    process = MagicMock()
-    process.pid = 123456
-    process.returncode = None
-    process.wait = AsyncMock(side_effect=[asyncio.TimeoutError, 0])
+    pid = 123456
+    kill = MagicMock()
+    process = MagicMock(
+        spec=asyncio.subprocess.Process,
+        pid=pid,
+        returncode=None,
+        wait=AsyncMock(side_effect=[asyncio.TimeoutError, 0]),
+        kill=kill,
+    )
     session.process = process
 
     with patch(
@@ -101,5 +113,5 @@ async def test_cli_session_stop_kills_child_e2e(tmp_path: Path) -> None:
         stopped = await session.stop()
 
     assert stopped is True
-    kill_tree.assert_called_once_with(process.pid)
-    process.kill.assert_called_once()
+    kill_tree.assert_called_once_with(pid)
+    kill.assert_called_once()

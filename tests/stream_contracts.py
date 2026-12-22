@@ -7,6 +7,7 @@ from free_claude_code.core.anthropic.server_tool_types import (
 )
 from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming import AnthropicStreamLedger
+from tests.wire_payload import array_payload, string_payload
 
 # Content blocks that only use content_block_start/stop (no deltas), including
 # Anthropic server tools and eager text emitted in a single start event.
@@ -42,7 +43,7 @@ def assert_anthropic_stream_contract(
     content blocks). Successful streams end in ``message_stop``; when explicitly
     allowed, failed streams may instead end in a protocol-native ``error``.
     """
-    assert events, "stream produced no SSE events"
+    assert len(events) > 0, "stream produced no SSE events"
     event_names = [event.event for event in events]
     assert "message_start" in event_names, event_names
     allowed_terminal_events = (
@@ -64,7 +65,7 @@ def assert_anthropic_stream_contract(
             assert block_type in _ALLOWED_BLOCK_START_TYPES, event.data
             assert index not in open_blocks, f"block {index} started twice"
             assert index not in seen_blocks, f"block {index} reused after stop"
-            if block_type == "text" and str(block.get("text", "")).strip():
+            if block_type == "text" and str(block.get("text", "")).strip() != "":
                 storage = "text_eager"
             else:
                 storage = block_type
@@ -98,10 +99,10 @@ def assert_anthropic_stream_contract(
         if event.event == "content_block_stop":
             index = event_index(event)
             assert index in open_blocks, f"stop for unopened block {index}"
-            open_blocks.pop(index)
+            del open_blocks[index]
 
-    assert not open_blocks, f"unclosed blocks: {open_blocks}"
-    assert seen_blocks, "stream did not emit any content blocks"
+    assert open_blocks == {}, f"unclosed blocks: {open_blocks}"
+    assert len(seen_blocks) > 0, "stream did not emit any content blocks"
 
 
 def event_names(events: list[SSEEvent]) -> list[str]:
@@ -115,7 +116,7 @@ def text_content(events: list[SSEEvent]) -> str:
             block = event.data.get("content_block", {})
             if isinstance(block, dict) and block.get("type") == "text":
                 eager = str(block.get("text", ""))
-                if eager:
+                if eager != "":
                     parts.append(eager)
         delta = event.data.get("delta", {})
         if isinstance(delta, dict) and delta.get("type") == "text_delta":
@@ -180,3 +181,19 @@ class ScriptedLedger(AnthropicStreamLedger):
             return []
         index, self._open_thinking = self._open_thinking, None
         return [self.content_block_stop(index)]
+
+
+def event_tool_names(event: SSEEvent) -> list[str]:
+    data = event.data
+    block = data.get("content_block")
+    if isinstance(block, dict) and block.get("type") == "tool_use":
+        return [string_payload(block["name"])]
+    items = [data.get("item")]
+    response = data.get("response")
+    if isinstance(response, dict):
+        items += array_payload(response.get("output", []))
+    return [
+        string_payload(item["name"])
+        for item in items
+        if isinstance(item, dict) and item.get("type") == "function_call"
+    ]

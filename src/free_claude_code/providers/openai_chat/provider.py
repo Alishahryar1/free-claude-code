@@ -1,6 +1,6 @@
 """Provider identity, HTTP resource ownership, and model discovery."""
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import replace
 from typing import override
 
@@ -17,7 +17,7 @@ from free_claude_code.core.openai_responses import (
 )
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
-    ProviderAdmissionController,
+    ProviderAdmission,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import BaseProvider, ProviderConfig
@@ -44,7 +44,7 @@ class OpenAIChatProvider(BaseProvider):
         *,
         profile: OpenAIChatProfile | None = None,
         behavior: OpenAIChatBehavior | None = None,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         default_headers: Mapping[str, str] | None = None,
         api_key_provider: OpenAIAsyncCredentialProvider | None = None,
@@ -53,6 +53,8 @@ class OpenAIChatProvider(BaseProvider):
         first_frame_timeout_s: float | None = None,
         validate_prepared_body: PreparedBodyValidator | None = None,
         track_connections: bool = False,
+        create_body_validator: Callable[[AsyncOpenAI], PreparedBodyValidator]
+        | None = None,
     ) -> None:
         super().__init__(config, history_cache=history_cache)
         if behavior is None:
@@ -62,19 +64,21 @@ class OpenAIChatProvider(BaseProvider):
         elif profile is not None:
             raise ValueError("Pass a Chat profile or behavior, not both")
         self._behavior = behavior
-        self._profile = behavior.profile
-        self._provider_name = self._profile.provider_name
         self._api_key = config.api_key
-        self._base_url = self._profile.base_url(config.base_url).rstrip("/")
+        self._base_url = config.base_url.rstrip("/")
         self._admission = admission
         self._owns_client = client is None
-        self._client = client or create_chat_client(
-            config,
-            base_url=self._base_url,
-            provider_name=self._provider_name,
-            default_headers=default_headers,
-            api_key_provider=api_key_provider,
-            track_connections=track_connections,
+        self._client = (
+            client
+            if client is not None
+            else create_chat_client(
+                config,
+                base_url=self._base_url,
+                provider_name=self.profile.provider_name,
+                default_headers=default_headers,
+                api_key_provider=api_key_provider,
+                track_connections=track_connections,
+            )
         )
         self._chat = OpenAIChatTransport(
             client=self._client,
@@ -87,8 +91,17 @@ class OpenAIChatProvider(BaseProvider):
             log_api_error_tracebacks=config.log_api_error_tracebacks,
             endpoint_transport=endpoint_transport,
             api_key_provider=api_key_provider,
-            validate_prepared_body=validate_prepared_body,
+            validate_prepared_body=(
+                create_body_validator(self._client)
+                if create_body_validator is not None
+                else validate_prepared_body
+            ),
         )
+
+    @property
+    def profile(self) -> OpenAIChatProfile:
+        """Immutable policy shared by discovery and chat requests."""
+        return self._behavior.profile
 
     async def cleanup(self) -> None:
         """Release HTTP client resources."""
@@ -99,12 +112,12 @@ class OpenAIChatProvider(BaseProvider):
     async def list_model_infos(self) -> frozenset[ProviderModelInfo]:
         """Return model metadata from the OpenAI-compatible models endpoint."""
         payload = await self._list_models_payload()
-        if not self._profile.model_ids_are_routable:
+        if not self.profile.model_ids_are_routable:
             return frozenset()
-        listing = self._profile.model_listing
+        listing = self.profile.model_listing
         live_model_infos = extract_openai_model_infos(
             payload,
-            provider_name=self._provider_name,
+            provider_name=self.profile.provider_name,
             collection_field=listing.collection_field,
             id_field=listing.id_field,
             aliases_field=listing.aliases_field,
@@ -146,7 +159,7 @@ class OpenAIChatProvider(BaseProvider):
 
     async def _fetch_models_payload(self) -> object:
         """Fetch the complete profile-selected model-list payload."""
-        listing = self._profile.model_listing
+        listing = self.profile.model_listing
         if listing.path is not None and listing.pagination is not None:
             return await self._fetch_paginated_models_payload(listing.path)
         execution = self._admission.start_execution(model=None)
@@ -158,11 +171,11 @@ class OpenAIChatProvider(BaseProvider):
 
     async def _fetch_models_payload_once(self) -> object:
         """Fetch the profile-selected model-list endpoint once."""
-        listing = self._profile.model_listing
+        listing = self.profile.model_listing
         path = listing.path
         if path is None:
             return await self._client.models.list()
-        if listing.query_params:
+        if len(listing.query_params) > 0:
             return await self._client.get(
                 path,
                 cast_to=object,
@@ -172,7 +185,7 @@ class OpenAIChatProvider(BaseProvider):
 
     async def _fetch_paginated_models_payload(self, path: str) -> object:
         """Fetch a bounded model catalog with one execution per physical page."""
-        listing = self._profile.model_listing
+        listing = self.profile.model_listing
         pagination = listing.pagination
         if pagination is None:
             raise RuntimeError("paginated model fetch requires a pagination policy")
@@ -195,7 +208,7 @@ class OpenAIChatProvider(BaseProvider):
             )
             total_pages = validate_model_list_page(
                 payload,
-                provider_name=self._provider_name,
+                provider_name=self.profile.provider_name,
                 expected_page=page,
                 current_page_path=pagination.current_page_path,
                 total_pages_path=pagination.total_pages_path,
@@ -207,7 +220,7 @@ class OpenAIChatProvider(BaseProvider):
 
         return merge_model_list_pages(
             payloads,
-            provider_name=self._provider_name,
+            provider_name=self.profile.provider_name,
             collection_field=listing.collection_field,
         )
 

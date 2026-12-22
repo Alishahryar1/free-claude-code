@@ -3,6 +3,7 @@ import mimetypes
 import os
 from dataclasses import replace
 from pathlib import Path
+from typing import Never, Self
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -48,7 +49,7 @@ from tests.wire_payload import (
 )
 
 
-def _local_client(app: FastAPI):
+def _local_client(app: FastAPI) -> TestClient:
     return TestClient(
         app,
         base_url="http://127.0.0.1",
@@ -108,7 +109,7 @@ def test_admin_retirement_preview_apply_and_runtime_agree(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=1\nMODEL=groq/default\nMODEL_OPUS=groq/managed\n"
         "GITHUB_MODELS_TOKEN=preserve-secret\nGITHUB_MODELS_PROXY=http://user:secret@proxy.test\nPRIVATE=hidden\n",
         encoding="utf-8",
@@ -129,7 +130,7 @@ def test_admin_retirement_preview_apply_and_runtime_agree(
             },
         )
     )
-    assert body["applied"]
+    assert body["applied"] is True
     text = env_file.read_text(encoding="utf-8")
     assert "MODEL=groq/default" in text
     assert "MODEL_SONNET" not in text
@@ -156,10 +157,10 @@ def test_admin_super_migration_preview_apply_and_runtime_agree(
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     old = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
-    new = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+    new = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=2\nMODEL=groq/default\nMODEL_OPUS=groq/managed\nPRIVATE=hidden\n",
         encoding="utf-8",
     )
@@ -178,7 +179,7 @@ def test_admin_super_migration_preview_apply_and_runtime_agree(
     response = post_config(client, "/admin/api/config/apply", json=submission)
     assert response.status_code == 200
     body = response_object(response)
-    assert body["applied"]
+    assert body["applied"] is True
     assert old not in string_payload(body["env_preview"])
     assert "PRIVATE=********" in string_payload(body["env_preview"])
     values = dotenv_values_from_file(env_file)
@@ -196,7 +197,7 @@ def test_admin_super_migration_preview_apply_and_runtime_agree(
 
 
 @pytest.fixture(autouse=True)
-def _offline_credential_checks(monkeypatch: pytest.MonkeyPatch):
+def _offline_credential_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests exercise config persistence; probe HTTP has its own suite."""
     monkeypatch.setattr(
         "free_claude_code.runtime.application.check_credentials",
@@ -214,14 +215,12 @@ def _clear_process_config(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in (
         "MODEL",
         "MODEL_FALLBACKS",
-        "BEDROCK_BASE_URL",
         "BEDROCK_PROXY",
         "ANTHROPIC_AUTH_TOKEN",
         "PROXY_AUTH_ENABLED",
         "PROVIDER_AUTO_RECOVERY",
         "TELEGRAM_PROXY_URL",
         "FCC_ENV_FILE",
-        "CLOUDFLARE_ACCOUNT_ID",
         "GITHUB_MODELS_TOKEN",
         "HOST",
         "PORT",
@@ -235,10 +234,14 @@ def _clear_process_config(monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         monkeypatch.delenv(key, raising=False)
     for descriptor in PROVIDER_CATALOG.values():
-        if descriptor.credential_env is not None:
-            monkeypatch.delenv(descriptor.credential_env, raising=False)
-        if descriptor.proxy_env is not None:
-            monkeypatch.delenv(descriptor.proxy_env, raising=False)
+        for key in (
+            descriptor.credential_env,
+            descriptor.base_url_env,
+            descriptor.proxy_env,
+            *(option.env for option in descriptor.options),
+        ):
+            if key is not None:
+                monkeypatch.delenv(key, raising=False)
 
 
 def _catalog_proxy_env_keys() -> tuple[str, ...]:
@@ -1177,7 +1180,7 @@ def test_admin_config_preserves_managed_env_source_contract(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text("MODEL=open_router/managed-model\n", encoding="utf-8")
+    _ = env_file.write_text("MODEL=open_router/managed-model\n", encoding="utf-8")
     app = create_test_app()
 
     response = _local_client(app).get("/admin/api/config")
@@ -1268,7 +1271,7 @@ def test_admin_apply_null_removes_model_fallbacks(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=1\nMODEL_FALLBACKS=open_router/vendor/model-a\n",
         encoding="utf-8",
     )
@@ -1343,7 +1346,7 @@ def test_admin_apply_null_removes_optional_secret(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=1\nTELEGRAM_PROXY_URL=https://secret.invalid\n",
         encoding="utf-8",
     )
@@ -1370,7 +1373,7 @@ def test_admin_apply_masked_or_blank_secret_is_unchanged(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "FCC_CONFIG_SCHEMA=1\nOPENROUTER_API_KEY=original-secret\n",
         encoding="utf-8",
     )
@@ -1536,14 +1539,14 @@ def test_admin_apply_rejects_invalid_provider_proxy_without_side_effects(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text("MODEL=open_router/test-model\n", encoding="utf-8")
+    _ = env_file.write_text("MODEL=open_router/test-model\n", encoding="utf-8")
     callbacks: list[str] = []
 
     def restart_callback() -> None:
         callbacks.append("restart")
 
     app = create_test_app(restart_callback=restart_callback)
-    _local_client(app).get("/admin/api/config")
+    assert _local_client(app).get("/admin/api/config").status_code == 200
     baseline = env_file.read_bytes()
     invalid_proxy = "invalid://user:leaked-secret@proxy.example:8080"
 
@@ -1574,9 +1577,9 @@ def test_admin_apply_validates_retained_proxy_and_allows_removal(
     env_file.parent.mkdir(parents=True)
     invalid_proxy = "invalid://proxy.example:8080"
     original = f"GROQ_PROXY={invalid_proxy}\n"
-    env_file.write_text(original, encoding="utf-8")
+    _ = env_file.write_text(original, encoding="utf-8")
     app = create_test_app()
-    _local_client(app).get("/admin/api/config")
+    assert _local_client(app).get("/admin/api/config").status_code == 200
     baseline = env_file.read_bytes()
 
     rejected = post_config(
@@ -1610,7 +1613,7 @@ def test_admin_apply_preserves_valid_stored_proxy_secret(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "OPENAI_PROXY=http://user:password@127.0.0.1:8080\n",
         encoding="utf-8",
     )
@@ -1928,7 +1931,7 @@ def test_admin_key_change_requires_restart_for_active_voice_backend(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "\n".join(
             [
                 "VOICE_NOTE_ENABLED=true",
@@ -1983,7 +1986,7 @@ def test_admin_constructor_captured_setting_requires_restart(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(f"{key}={initial}\n", encoding="utf-8")
+    _ = env_file.write_text(f"{key}={initial}\n", encoding="utf-8")
     app = create_test_app()
 
     response = post_config(
@@ -2069,7 +2072,7 @@ def test_admin_apply_preserves_hidden_diagnostics_and_smoke_values(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "\n".join(
             [
                 "MODEL=nvidia_nim/old-model",
@@ -2104,7 +2107,7 @@ def test_admin_apply_preserves_unrecognized_managed_zai_base_url(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "\n".join(
             [
                 "MODEL=zai/glm-5.2",
@@ -2138,7 +2141,7 @@ def test_admin_apply_preserves_unrecognized_managed_assignments(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "\n".join(
             [
                 "MODEL=open_router/test-model",
@@ -2184,7 +2187,7 @@ def test_admin_ignores_retired_request_settings_and_preserves_saved_values(
         saved.update(retired)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "\n".join(f"{key}={value}" for key, value in saved.items()) + "\n",
         encoding="utf-8",
     )
@@ -2195,7 +2198,7 @@ def test_admin_ignores_retired_request_settings_and_preserves_saved_values(
             object_payload(field)["key"]
             for field in array_payload(response_object(response)["fields"])
         }
-        assert not fields.intersection(retired)
+        assert fields.isdisjoint(retired)
 
         response = post_config(
             client,
@@ -2208,7 +2211,7 @@ def test_admin_ignores_retired_request_settings_and_preserves_saved_values(
     values = dotenv_values_from_text(env_file.read_text(encoding="utf-8"))
     assert values["LOG_LEVEL"] == "DEBUG"
     if not already_saved:
-        assert not values.keys() & retired.keys()
+        assert values.keys().isdisjoint(retired)
     for key, value in saved.items():
         assert values[key] == value
         assert f"{key}=********" in string_payload(
@@ -2262,7 +2265,7 @@ def test_admin_restart_status_can_be_read_from_another_local_address(
     assert response.headers["Vary"] == "Origin"
     initial = response_object(response)
     assert initial["status"] == "running"
-    assert isinstance(initial["instance_id"], str) and initial["instance_id"]
+    assert isinstance(initial["instance_id"], str) and initial["instance_id"] != ""
     runtime_for_app(app).begin_shutdown()
     stopping = response_object(_local_client(app).get("/admin/api/status"))
     assert stopping["status"] == "stopping"
@@ -2362,13 +2365,12 @@ def test_pending_restart_survives_later_apply(
     )
     app = create_test_app(settings, restart_callback=callback)
     client = _local_client(app)
-    assert object_payload(
-        response_object(
-            post_config(
-                client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
-            )
-        )["restart"]
-    )["required"]
+    initial = response_object(
+        post_config(
+            client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
+        )
+    )
+    assert object_payload(initial["restart"])["required"] is True
     result = response_object(
         post_config(client, "/admin/api/config/apply", json={"values": followup})
     )
@@ -2399,7 +2401,12 @@ def test_reverting_pending_restart_restores_hot_apply(
     callback = MagicMock(side_effect=RuntimeError("restart failed"))
     app = create_test_app(settings, restart_callback=callback)
     client = _local_client(app)
-    post_config(client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}})
+    assert (
+        post_config(
+            client, "/admin/api/config/apply", json={"values": {"PORT": "9090"}}
+        ).status_code
+        == 200
+    )
     with patch.object(provider_manager_for_app(app), "_start_pass", MagicMock()):
         result = response_object(
             post_config(
@@ -2481,7 +2488,7 @@ def test_admin_never_reads_arbitrary_current_directory_env(
     _set_home(monkeypatch, tmp_path)
     _clear_process_config(monkeypatch)
     monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text(
+    _ = (tmp_path / ".env").write_text(
         "MODEL=deepseek/deepseek-chat\nDEEPSEEK_API_KEY=deepseek-secret\n",
         encoding="utf-8",
     )
@@ -2495,7 +2502,7 @@ def test_admin_never_reads_arbitrary_current_directory_env(
     )
     assert (
         object_payload(model_field)["value"]
-        == "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+        == "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     )
     assert object_payload(model_field)["source"] == "default"
 
@@ -2518,7 +2525,7 @@ def test_admin_migration_removes_blank_required_managed_values(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "MESSAGING_PLATFORM=\nWHISPER_DEVICE=\n",
         encoding="utf-8",
     )
@@ -2547,7 +2554,7 @@ def test_admin_migrates_empty_auth_token_to_explicit_disabled_state(
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(
+    _ = env_file.write_text(
         "ANTHROPIC_AUTH_TOKEN=\nPROVIDER_RATE_LIMIT=1\n",
         encoding="utf-8",
     )
@@ -2586,9 +2593,9 @@ def test_admin_apply_rejects_missing_required_value_without_writing(
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
     original = "ANTHROPIC_AUTH_TOKEN=\nMESSAGING_PLATFORM=none\n"
-    env_file.write_text(original, encoding="utf-8")
+    _ = env_file.write_text(original, encoding="utf-8")
     app = create_test_app()
-    _local_client(app).get("/admin/api/config")
+    assert _local_client(app).get("/admin/api/config").status_code == 200
     baseline = env_file.read_bytes()
 
     response = post_config(
@@ -2621,10 +2628,11 @@ def test_admin_apply_clears_catalog_value_back_to_its_default(
     submitted: str | None,
 ) -> None:
     _set_home(monkeypatch, tmp_path)
+    monkeypatch.setenv(key, "from-shell")
     _clear_process_config(monkeypatch)
     env_file = tmp_path / ".fcc" / ".env"
     env_file.parent.mkdir(parents=True)
-    env_file.write_text(f"ANTHROPIC_AUTH_TOKEN=\n{key}={saved}\n", encoding="utf-8")
+    _ = env_file.write_text(f"ANTHROPIC_AUTH_TOKEN=\n{key}={saved}\n", encoding="utf-8")
     app = create_test_app()
 
     response = post_config(
@@ -2674,13 +2682,13 @@ def test_admin_local_provider_status_reports_reachable(
         def __init__(self, *args: object, **kwargs: object):
             pass
 
-        async def __aenter__(self):
+        async def __aenter__(self) -> Self:
             return self
 
-        async def __aexit__(self, *args: object):
+        async def __aexit__(self, *args: object) -> None:
             return None
 
-        async def get(self, url: str):
+        async def get(self, url: str) -> httpx.Response:
             return httpx.Response(200, json={"data": []})
 
     with patch("free_claude_code.api.admin_routes.httpx.AsyncClient", FakeAsyncClient):
@@ -2705,13 +2713,13 @@ def test_admin_local_provider_status_checks_only_requested_provider(
         def __init__(self, *args: object, **kwargs: object):
             pass
 
-        async def __aenter__(self):
+        async def __aenter__(self) -> Self:
             return self
 
-        async def __aexit__(self, *args: object):
+        async def __aexit__(self, *args: object) -> None:
             return None
 
-        async def get(self, url: str):
+        async def get(self, url: str) -> httpx.Response:
             nonlocal calls
             calls += 1
             return httpx.Response(200, json={"data": []})
@@ -2759,13 +2767,13 @@ def test_admin_local_provider_failure_does_not_return_exception_text(
     app = create_test_app()
 
     class FailingAsyncClient:
-        async def __aenter__(self):
+        async def __aenter__(self) -> Self:
             return self
 
-        async def __aexit__(self, *args: object):
+        async def __aexit__(self, *args: object) -> None:
             return None
 
-        async def get(self, url: str):
+        async def get(self, url: str) -> Never:
             raise RuntimeError(
                 "Provider rejected credential CREDENTIAL[unrecognized-format-987654321]"
             )

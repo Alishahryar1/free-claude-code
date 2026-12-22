@@ -5,14 +5,14 @@ import random
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable, Generator, Mapping
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import partial
-from typing import TypeVar
+from typing import Protocol, TypeVar
 
 from loguru import logger
 
@@ -27,6 +27,7 @@ from free_claude_code.core.diagnostics import (
     response_http_status,
 )
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import is_wire_mapping
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     current_stream_delivery,
@@ -118,6 +119,43 @@ class _AttemptClaim:
     operation_kind: ProviderOperationKind
 
 
+class ProviderAdmission(Protocol):
+    """The operations a provider client can start on its selected key."""
+
+    def start_execution(
+        self,
+        *,
+        request_id: str | None = None,
+        model: str | None = None,
+        session_id: str | None = None,
+        fallback_available: bool = False,
+    ) -> ProviderExecution: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _ClientAdmission:
+    """Bind the selected key number to executions from a credential controller."""
+
+    _controller: ProviderAdmissionController
+    _api_key_number: int
+
+    def start_execution(
+        self,
+        *,
+        request_id: str | None = None,
+        model: str | None = None,
+        session_id: str | None = None,
+        fallback_available: bool = False,
+    ) -> ProviderExecution:
+        return self._controller.start_execution(
+            request_id=request_id,
+            model=model,
+            session_id=session_id,
+            fallback_available=fallback_available,
+            api_key_number=self._api_key_number,
+        )
+
+
 class ProviderExecution:
     """Own one logical provider operation and its physical-attempt budget."""
 
@@ -128,6 +166,7 @@ class ProviderExecution:
         max_attempts: int,
         request_id: str | None,
         model: str | None,
+        api_key_number: int,
         session_id: str | None = None,
         fallback_available: bool = False,
     ) -> None:
@@ -140,6 +179,7 @@ class ProviderExecution:
         )
         self._queue_ticket_id = request_id or self._execution_id
         self._model = model
+        self._api_key_number = api_key_number
         self._fallback_available = fallback_available
         self._attempts_started = 0
         self._zero_frame_retry_attempt: int | None = None
@@ -175,6 +215,10 @@ class ProviderExecution:
     @property
     def model(self) -> str | None:
         return self._model
+
+    @property
+    def api_key_number(self) -> int:
+        return self._api_key_number
 
     @property
     def fallback_available(self) -> bool:
@@ -549,6 +593,7 @@ class ProviderAttempt:
             source="provider",
             provider=self._controller._provider_name,
             request_id=self._execution.request_id,
+            api_key_number=self._execution.api_key_number,
             model=self._execution.model,
             execution_id=self._execution.execution_id,
             operation_kind=self._claim.operation_kind.value,
@@ -625,6 +670,7 @@ class ProviderAdmissionController:
         model: str | None = None,
         session_id: str | None = None,
         fallback_available: bool = False,
+        api_key_number: int = 1,
     ) -> ProviderExecution:
         """Own one operation, with None reserved for model discovery recovery."""
         return ProviderExecution(
@@ -632,9 +678,18 @@ class ProviderAdmissionController:
             max_attempts=self._max_attempts,
             request_id=request_id,
             model=model,
+            api_key_number=api_key_number,
             session_id=session_id,
             fallback_available=fallback_available,
         )
+
+    @property
+    def provider_name(self) -> str:
+        return self._provider_name
+
+    def for_key(self, api_key_number: int) -> ProviderAdmission:
+        """Bind client telemetry to the key while keeping its controller isolated."""
+        return _ClientAdmission(self, api_key_number)
 
     def _record_model_client_error(
         self, execution: ProviderExecution, error: Exception
@@ -774,6 +829,7 @@ class ProviderAdmissionController:
                     source="provider",
                     provider=self._provider_name,
                     request_id=execution.request_id,
+                    api_key_number=execution.api_key_number,
                     model=execution.model,
                     execution_id=execution.execution_id,
                     operation_kind=operation_kind.value,
@@ -1402,4 +1458,4 @@ class ProviderAdmissionController:
 def _retry_after_header(error: Exception) -> object:
     response = getattr(error, "response", None)
     headers: object = getattr(response, "headers", None)
-    return headers.get("retry-after") if isinstance(headers, Mapping) else None
+    return headers.get("retry-after") if is_wire_mapping(headers) else None

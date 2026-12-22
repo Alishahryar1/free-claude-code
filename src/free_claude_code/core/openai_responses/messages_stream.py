@@ -92,7 +92,7 @@ class _NativeUsage:
             "output_tokens": output_tokens,
             "total_tokens": input_tokens + output_tokens,
         }
-        if details:
+        if len(details) > 0:
             usage["input_tokens_details"] = details
         if self._thinking_tokens is not None and self._thinking_tokens <= output_tokens:
             usage["output_tokens_details"] = {"reasoning_tokens": self._thinking_tokens}
@@ -141,8 +141,8 @@ class AnthropicToResponsesStream:
             "status": status,
             "model": self._public_model,
             "output": cast(JsonValue, self._ledger.output()),
-            "tools": self._request.tools or [],
-            "tool_choice": self._request.tool_choice or "auto",
+            "tools": self._request.tools if self._request.tools is not None else [],
+            "tool_choice": self._request.effective_tool_choice,
             "parallel_tool_calls": self._request.parallel_tool_calls
             if self._request.parallel_tool_calls is not None
             else True,
@@ -227,9 +227,9 @@ class AnthropicToResponsesStream:
         slot = self._ledger.reserve_output_slot()
         kind = block.get("type")
         if kind == "text":
-            if any(
-                key not in {"type", "text", "citations"} for key in block
-            ) or block.get("citations"):
+            if any(key not in {"type", "text", "citations"} for key in block) or bool(
+                block.get("citations")
+            ):
                 raise NativeMessagesError(
                     "Responses cannot represent native text extensions."
                 )
@@ -244,7 +244,7 @@ class AnthropicToResponsesStream:
                 ),
                 self._events.content_part_added(state.item_id, slot),
             ]
-            if text:
+            if text != "":
                 state.text_parts.append(text)
                 events.append(self._events.output_text_delta(state.item_id, slot, text))
             return events
@@ -259,7 +259,7 @@ class AnthropicToResponsesStream:
                     slot, reasoning_item(state.item_id, "", "in_progress")
                 )
             ]
-            if text:
+            if text != "":
                 state.text_parts.append(text)
                 events.append(
                     self._events.reasoning_text_delta(state.item_id, slot, text)
@@ -338,9 +338,9 @@ class AnthropicToResponsesStream:
         if isinstance(state, ReasoningBlockState):
             field = "signature" if completed.body.get("type") == "thinking" else "data"
             value = completed.body.get(field)
-            if isinstance(value, str) and value:
+            if isinstance(value, str) and value != "":
                 state.encrypted_content = value
-            if completed.body.get("type") == "thinking" and not state.text_parts:
+            if completed.body.get("type") == "thinking" and len(state.text_parts) == 0:
                 state.text_parts.append("")
         elif isinstance(state, ToolBlockState):
             arguments = completed.tool_arguments
@@ -363,7 +363,7 @@ class AnthropicToResponsesStream:
                     )
             state.arguments = arguments
         events = self._completer.complete_block(state)
-        self._ledger.pop_active_block(index)
+        self._ledger.discard_active_block(index)
         return events
 
     def failure_payload(self, failure: ExecutionFailure) -> JsonObject:

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from typing import override
 from unittest.mock import Mock
@@ -16,6 +17,7 @@ from free_claude_code.core.gemini.replay import decode_bundle
 from free_claude_code.core.history_replay import (
     responses_reasoning_blocks,
 )
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.anthropic_messages.transport import (
@@ -26,14 +28,20 @@ from free_claude_code.providers.openai_responses.transport import (
     OpenAIResponsesTransport,
 )
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import Endpoint
-from tests.providers.test_gemini_transport import collect, gemini_request
-from tests.providers.test_history_transports import (
-    _chat_reasoning_events,
-    _events_for,
-    _harness,
-    _saved_reply,
+from tests.providers.gemini_support import (
+    collect,
+    gemini_content,
+    gemini_parts,
+    gemini_request,
+    gemini_thought_text,
 )
+from tests.providers.history_support import (
+    chat_reasoning_events,
+    events_for,
+    history_harness,
+    saved_reply,
+)
+from tests.providers.messages_support import Endpoint
 from tests.wire_payload import (
     array_payload,
     object_array,
@@ -42,8 +50,8 @@ from tests.wire_payload import (
 )
 
 
-def unsigned_events(protocol: str):
-    events = deepcopy(_events_for(protocol))
+def unsigned_events(protocol: str) -> list[JsonObject]:
+    events = deepcopy(events_for(protocol))
     if protocol == "chat":
         object_array(events[0]["choices"])[0]["delta"] = {
             "reasoning_content": "Find 17.",
@@ -52,7 +60,7 @@ def unsigned_events(protocol: str):
             ],
         }
     elif protocol == "messages":
-        object_payload(events[1]["content_block"]).pop("signature")
+        del object_payload(events[1]["content_block"])["signature"]
     else:
         for event in events:
             items = [object_payload(event["item"])] if "item" in event else []
@@ -60,7 +68,7 @@ def unsigned_events(protocol: str):
                 object_payload(event.get("response", {})).get("output", [])
             )
             for item in items:
-                item.pop("encrypted_content", None)
+                _ = item.pop("encrypted_content", None)
     return events
 
 
@@ -70,7 +78,9 @@ def unsigned_events(protocol: str):
 async def test_unsigned_thinking_has_only_client_native_history(
     protocol: str, wire: WireProtocol
 ) -> None:
-    async with _harness(protocol, lambda _: (200, unsigned_events(protocol))) as (
+    async with history_harness(
+        protocol, lambda _: (200, unsigned_events(protocol))
+    ) as (
         send,
         _,
         provider,
@@ -103,11 +113,8 @@ async def test_unsigned_thinking_has_only_client_native_history(
                     provider_call(request.model, reasoning=ReasoningPolicy.on()),
                 )
             value, chunks = await collect(stream)
-            parts = value["candidates"][0]["content"]["parts"]
-            assert (
-                "".join(p.get("text", "") for p in parts if p.get("thought"))
-                == "Find 17."
-            )
+            parts = gemini_parts(value)
+            assert gemini_thought_text(parts) == "Find 17."
             assert all("thoughtSignature" not in part for part in parts)
         else:
             chunks: list[str] = [
@@ -116,11 +123,11 @@ async def test_unsigned_thinking_has_only_client_native_history(
                 for frame in chunk.frames
             ]
 
-            async def replay():
+            async def replay() -> AsyncIterator[StreamOutput]:
                 for chunk in chunks:
                     yield StreamOutput((chunk,))
 
-            saved = await _saved_reply(replay(), wire)
+            saved = await saved_reply(replay(), wire)
             if wire == "messages":
                 blocks = object_array(saved[0]["content"])
                 assert (
@@ -128,12 +135,12 @@ async def test_unsigned_thinking_has_only_client_native_history(
                     == "Find 17."
                 )
                 assert all(
-                    not b.get("signature")
+                    not bool(b.get("signature"))
                     and object_payload(b)["type"] != "redacted_thinking"
                     for b in blocks
                 )
             else:
-                assert all(not item.get("encrypted_content") for item in saved)
+                assert all(not bool(item.get("encrypted_content")) for item in saved)
         assert all(
             event.data.get("type") != "error"
             for event in parse_sse_text("".join(chunks))
@@ -154,7 +161,7 @@ def test_standalone_google_signature_uses_protected_recovery_rule() -> None:
         ]
     }
     source.observe("chat", payload)
-    assert source.unsafe_reason
+    assert source.unsafe_reason not in (None, "")
     assert source.can_handoff
     with pytest.raises(ExecutionFailure, match="native state"):
         SourceRecoveryState(Mock()).observe("chat", payload, continuing=True)
@@ -228,9 +235,13 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
     deltas.insert(0 if parsed_first else 1, parsed_delta)
     if scalar_first:
         deltas.append(typed)
-    events = _chat_reasoning_events(deltas)
+    events = chat_reasoning_events(deltas)
 
-    async with _harness("chat", lambda _: (200, events)) as (send, bodies, provider):
+    async with history_harness("chat", lambda _: (200, events)) as (
+        send,
+        bodies,
+        provider,
+    ):
         if wire == "gemini":
             value, _ = await collect(
                 provider.stream_gemini(
@@ -240,10 +251,8 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
                     provider_call("model", reasoning=ReasoningPolicy.on()),
                 )
             )
-            content = value["candidates"][0]["content"]
-            visible = "".join(
-                part.get("text", "") for part in content["parts"] if part.get("thought")
-            )
+            content = gemini_content(value)
+            visible = gemini_thought_text(object_array(content["parts"]))
             assert visible == (parsed + native if parsed_first else native + parsed)
             await collect(
                 provider.stream_gemini(
@@ -257,10 +266,10 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
                 )
             )
         else:
-            saved = await _saved_reply(
+            saved = await saved_reply(
                 send(wire, [{"role": "user", "content": "hello"}]), wire
             )
-            await _saved_reply(
+            await saved_reply(
                 send(wire, [*saved, {"role": "user", "content": "next"}]), wire
             )
     assert len(bodies) == 2
@@ -288,13 +297,13 @@ async def test_parsed_thinking_is_not_owned_by_native_signature(
 async def test_owned_thinking_and_answer_stream_before_late_signature(
     wire: str,
 ) -> None:
-    prefix = _chat_reasoning_events(
+    prefix = chat_reasoning_events(
         [
             {"reasoning_content": "Native thought."},
             {"content": "<think>Parsed thought.</think>Answer."},
         ]
     )[:-1]
-    suffix = _chat_reasoning_events(
+    suffix = chat_reasoning_events(
         [
             {
                 "reasoning_details": [
@@ -313,7 +322,7 @@ async def test_owned_thinking_and_answer_stream_before_late_signature(
 
     class Gated(httpx2.AsyncByteStream):
         @override
-        async def __aiter__(self):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
             for event in prefix:
                 yield f"data: {json.dumps(event)}\n\n".encode()
             await asyncio.wait_for(delivered.wait(), 2)
@@ -326,7 +335,7 @@ async def test_owned_thinking_and_answer_stream_before_late_signature(
             for event in suffix:
                 yield f"data: {json.dumps(event)}\n\n".encode()
 
-    async with _harness("chat", lambda _: (200, Gated())) as (send, _, provider):
+    async with history_harness("chat", lambda _: (200, Gated())) as (send, _, provider):
         stream = (
             provider.stream_gemini(
                 gemini_request(
@@ -366,7 +375,7 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
         "signature": "second",
         "index": 0,
     }
-    events = _chat_reasoning_events(
+    events = chat_reasoning_events(
         [
             {"reasoning_content": "Unsigned."},
             {"content": "start"},
@@ -379,8 +388,12 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
         ]
     )
     # Leave the parser in thinking mode so its final flush also has no owner.
-    events[-1]["choices"][0]["delta"] = {}
-    async with _harness("chat", lambda _: (200, events)) as (_, bodies, provider):
+    object_array(events[-1]["choices"])[0]["delta"] = {}
+    async with history_harness("chat", lambda _: (200, events)) as (
+        _,
+        bodies,
+        provider,
+    ):
         value, chunks = await collect(
             provider.stream_gemini(
                 gemini_request(
@@ -389,7 +402,7 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
                 provider_call("model", reasoning=ReasoningPolicy.on()),
             )
         )
-        content = value["candidates"][0]["content"]
+        content = gemini_content(value)
         if echo == "streamed":
             content["parts"] = [
                 part
@@ -404,13 +417,15 @@ async def test_gemini_protected_owners_survive_reused_indices_and_client_echo(
         elif echo == "cli":
             # Gemini CLI 0.29.5 processStreamResponse drops all thought Parts.
             content["parts"] = [
-                part for part in content["parts"] if not part.get("thought")
+                part
+                for part in object_array(content["parts"])
+                if part.get("thought") is not True
             ]
         bundle = decode_bundle(
             next(
-                p["thoughtSignature"]
-                for p in content["parts"]
-                if p.get("thoughtSignature")
+                string_payload(p["thoughtSignature"])
+                for p in object_array(content["parts"])
+                if bool(p.get("thoughtSignature"))
             )
         )
         assert bundle is not None

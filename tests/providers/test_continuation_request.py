@@ -7,6 +7,10 @@ from dataclasses import replace
 import pytest
 
 from free_claude_code.application.response_collection import WireProtocol
+from free_claude_code.core.continuation_request import (
+    ContinuationRequest,
+    gemini_continuation,
+)
 from free_claude_code.core.history_replay import (
     HistoryMode,
     ReplayOrigin,
@@ -16,7 +20,6 @@ from free_claude_code.core.history_replay import (
 )
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_recovery import ContinuationSeed
-from free_claude_code.providers.continuation import ContinuationRequest
 from tests.providers.support import assistant_history_text, continuation_seed
 from tests.wire_payload import array_payload, object_array, object_payload
 
@@ -65,9 +68,8 @@ def test_next_continuation_preserves_corrected_history_and_options(
     assert "First answer." in str(array_payload(second[field])[-2])
     assert "First thought. Second thought." in str(array_payload(second[field])[:-1])
     assert "First thought." not in str(array_payload(second[field])[-1])
-    assert request.build(second, continuation_seed("First answer. More."))[field][
-        :-2
-    ] == [user_turn]
+    third = request.build(second, continuation_seed("First answer. More."))
+    assert array_payload(third[field])[:-2] == [user_turn]
 
 
 @pytest.mark.parametrize("protocol", ["chat", "messages", "responses"])
@@ -130,7 +132,7 @@ def test_messages_suffix_accepts_summary_only_and_incomplete_text(
         for message in object_array(first["messages"])
         if message["role"] == "assistant"
     ]
-    expected = [text for text in parts or [] if text]
+    expected = [text for text in (parts if parts is not None else []) if text != ""]
     assert assistant == [
         {
             "role": "assistant",
@@ -198,9 +200,7 @@ def test_gemini_history_resolves_empty_streamed_tool_arguments_to_start_input() 
             },
         ),
     )
-    history: list[JsonObject] = ContinuationRequest("gemini").history(
-        seed, {"model": "model"}, allow_pending_calls=True
-    )
+    history = gemini_continuation(seed, "model", allow_pending_calls=True)
     calls = [
         object_payload(part["functionCall"])
         for content in history

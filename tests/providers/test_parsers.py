@@ -165,7 +165,7 @@ def test_think_tag_parser_flush_buffered_text() -> None:
     """Flush with buffered text returns TEXT chunk."""
     parser = ThinkTagParser()
     # Feed partial tag that stays buffered
-    list(parser.feed("Hello <thi"))
+    _ = list(parser.feed("Hello <thi"))
     result = parser.flush()
     assert result is not None
     assert result.type == ContentType.TEXT

@@ -14,7 +14,7 @@ def check(directory: Path) -> None:
     source = next(directory.glob("*.tar.gz"))
     original = next(directory.glob("*.whl"))
     with tempfile.TemporaryDirectory(prefix="fcc-sdist-rebuild-") as temporary:
-        subprocess.run(
+        _ = subprocess.run(
             ["uv", "build", "--wheel", str(source), "--out-dir", temporary],
             check=True,
         )
@@ -23,7 +23,9 @@ def check(directory: Path) -> None:
         with zipfile.ZipFile(original) as before, zipfile.ZipFile(rebuilt) as after:
             for architecture in ("arm64", "x86_64"):
                 name = f"free_claude_code/assets/macos/fcc-desktop-{architecture}"
-                assert before.read(name) and before.read(name) == after.read(name)
+                assert before.read(name) != b"" and before.read(name) == after.read(
+                    name
+                )
                 print(f"Preserved {name}: {len(after.read(name))} bytes")
             entrypoints = next(
                 name for name in before.namelist() if name.endswith("/entry_points.txt")
@@ -37,7 +39,6 @@ class _BuildArgs(argparse.Namespace):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    arguments = _BuildArgs()
-    parser.parse_args(namespace=arguments)
+    _ = parser.add_argument("directory", type=Path)
+    arguments = parser.parse_args(namespace=_BuildArgs())
     check(arguments.directory)

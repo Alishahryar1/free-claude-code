@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from fastapi import Response
 from fastapi.responses import JSONResponse
 
 from free_claude_code.api.request_errors import (
@@ -47,26 +48,33 @@ class ResponsesHandler:
         model_info_lookup: ModelInfoLookup | None = None,
     ) -> None:
         self._settings = settings
-        self._model_router = model_router or ModelRouter(settings)
-        self._provider_executor = provider_executor or ProviderExecutor(
-            provider_resolver,
-            generation_id=generation_id,
-            log_raw_payloads=settings.log_raw_api_payloads,
-            request_headers=request_headers,
-            model_info_lookup=model_info_lookup,
-            settings=settings,
+        self._model_router = (
+            model_router if model_router is not None else ModelRouter(settings)
+        )
+        self._provider_executor = (
+            provider_executor
+            if provider_executor is not None
+            else ProviderExecutor(
+                provider_resolver,
+                generation_id=generation_id,
+                log_raw_payloads=settings.log_raw_api_payloads,
+                request_headers=request_headers,
+                model_info_lookup=model_info_lookup,
+                settings=settings,
+            )
         )
 
     async def create(
         self, request_data: OpenAIResponsesRequest, *, request_id: str | None = None
-    ) -> object:
+    ) -> Response:
         """Create a streaming OpenAI Responses-compatible response."""
-        request_id = request_id or new_request_id()
+        if request_id in (None, ""):
+            request_id = new_request_id()
         if request_data.stream is False:
             raise InvalidRequestError(
                 "FCC /v1/responses supports streaming only; omit stream or set stream=true."
             )
-        if not request_data.model.strip():
+        if request_data.model.strip() == "":
             raise InvalidRequestError("Responses request model must not be empty.")
         if (
             request_data.input is None

@@ -13,7 +13,7 @@ def test_pyproject_first_party_packages_match_packaged_roots() -> None:
     configured = {
         item.strip().strip('"')
         for item in match.group("items").split(",")
-        if item.strip()
+        if item.strip() != ""
     }
     expected = {"free_claude_code", "smoke"}
     assert configured == expected

@@ -5,6 +5,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from free_claude_code.core.text import text_or
 from free_claude_code.harnesses.environment import client_environment
 from free_claude_code.harnesses.launch import NativeCheck, PreparedLaunch
 from free_claude_code.harnesses.resources import LaunchResources
@@ -19,7 +20,7 @@ def pi_extension_path() -> Path:
 
 
 def pi_install_hint(platform: str | None = None) -> str:
-    if (platform or sys.platform) == "win32":
+    if text_or(platform, sys.platform) == "win32":
         return 'Install Pi with: powershell -c "irm https://pi.dev/install.ps1 | iex"'
     return "Install Pi with: curl -fsSL https://pi.dev/install.sh | sh"
 

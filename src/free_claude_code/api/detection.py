@@ -8,7 +8,7 @@ from free_claude_code.core.anthropic import (
 
 def _request_system_text(request_data: MessagesRequest) -> str:
     """Return the top-level system text for request-shape detection."""
-    if not request_data.system:
+    if request_data.system is None or len(request_data.system) == 0:
         return ""
     return extract_text_from_content(request_data.system)
 
@@ -17,7 +17,7 @@ def detect_safety_classifier_stop_sequence(
     request_data: MessagesRequest,
 ) -> str | None:
     """Return the stop hint owned by a known Claude auto-mode classifier."""
-    if request_data.tools:
+    if len(request_data.listed_tools) > 0:
         return None
 
     messages_text = "\n".join(

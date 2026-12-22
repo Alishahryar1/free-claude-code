@@ -20,7 +20,7 @@ from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.stream_output import StreamOutput
-from free_claude_code.providers.admission import ProviderAdmissionController
+from free_claude_code.providers.admission import ProviderAdmission
 from free_claude_code.providers.anthropic_messages.transport import (
     AnthropicMessagesTransport,
 )
@@ -80,7 +80,7 @@ class GitHubCopilotProvider(BaseProvider):
         config: ProviderConfig,
         *,
         auth: CopilotAuthManager,
-        admission: ProviderAdmissionController,
+        admission: ProviderAdmission,
         history_cache: HistoryModeCache | None = None,
         messages_transport: httpx.AsyncBaseTransport | None = None,
         openai_transport: httpx2.AsyncBaseTransport | None = None,
@@ -88,11 +88,15 @@ class GitHubCopilotProvider(BaseProvider):
         super().__init__(config, history_cache=history_cache)
         self._auth = auth
         self._admission = admission
-        self._messages_pool = messages_transport or httpx.AsyncHTTPTransport(
-            proxy=config.proxy
+        self._messages_pool = (
+            messages_transport
+            if messages_transport is not None
+            else httpx.AsyncHTTPTransport(proxy=config.proxy)
         )
-        self._openai_pool = openai_transport or httpx2.AsyncHTTPTransport(
-            proxy=config.proxy
+        self._openai_pool = (
+            openai_transport
+            if openai_transport is not None
+            else httpx2.AsyncHTTPTransport(proxy=config.proxy)
         )
         self._client = AsyncOpenAI(
             api_key=_endpoint_required,
@@ -126,7 +130,7 @@ class GitHubCopilotProvider(BaseProvider):
             raise ExecutionFailure(
                 FailureKind.UNAVAILABLE, 503, "Copilot provider is closing.", False
             )
-        if not model.strip() or model.strip().casefold() == "auto":
+        if model.strip() == "" or model.strip().casefold() == "auto":
             raise InvalidRequestError(
                 "Choose a concrete model from the connected Copilot account."
             )
@@ -280,7 +284,7 @@ class GitHubCopilotProvider(BaseProvider):
                                     resolved_call,
                                     endpoint_context=lease,
                                     can_disable_reasoning="none"
-                                    in (lease.model.supported_efforts or ()),
+                                    in lease.model.advertised_efforts,
                                 )
                             else:
                                 selected = self._chat(lease.model).stream_messages(
@@ -334,7 +338,7 @@ class GitHubCopilotProvider(BaseProvider):
             return_exceptions=True,
         )
         failures = [result for result in results if isinstance(result, Exception)]
-        if failures:
+        if len(failures) > 0:
             raise ExceptionGroup("Copilot HTTP cleanup failed", failures)
         self._chats.clear()
         self._closed = True
@@ -380,7 +384,7 @@ async def _next_event(stream: AsyncIterator[StreamOutput]) -> StreamOutput:
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        task.cancel()
+        _ = task.cancel()
         with suppress(Exception, asyncio.CancelledError):
             await drain_owned(task)
         raise

@@ -15,6 +15,7 @@ from . import (
     v0004_messaging_schema,
     v0005_active_code_prompts,
     v0006_code_harnesses,
+    v0007_merge_reconcile,
 )
 
 MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
@@ -24,4 +25,5 @@ MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
     (4, v0004_messaging_schema.upgrade),
     (5, v0005_active_code_prompts.upgrade),
     (6, v0006_code_harnesses.upgrade),
+    (7, v0007_merge_reconcile.upgrade),
 )
