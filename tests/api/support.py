@@ -7,6 +7,7 @@ from typing import override
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
+from starlette.types import ASGIApp
 
 from free_claude_code.api.app import create_app
 from free_claude_code.api.dependencies import app_services
@@ -152,6 +153,11 @@ def create_test_app(
             web_tools=StubWebToolsClient(),
         )
     )
+
+
+def local_admin_client(app: ASGIApp) -> TestClient:
+    """Return a client the loopback-only Admin API accepts."""
+    return TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
 
 
 def runtime_for_app(app: FastAPI) -> ApplicationRuntime:

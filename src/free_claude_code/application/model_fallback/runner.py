@@ -5,7 +5,10 @@ import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 
 from free_claude_code.core.failures import ExecutionFailure
-from free_claude_code.core.request_outcomes import record_request_route
+from free_claude_code.core.request_outcomes import (
+    record_request_fallback,
+    record_request_route,
+)
 from free_claude_code.core.stream_delivery import StreamDeliveryState
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
@@ -43,6 +46,7 @@ async def stream_model_candidates(
         record_request_route(target.provider_id, target.provider_model)
         provider_stream: AsyncIterator[StreamOutput] | None = None
         candidate_committed = False
+        answer_recorded = index == 0
         candidate_failure: ExecutionFailure | None = None
         try:
             try:
@@ -75,6 +79,10 @@ async def stream_model_candidates(
                             candidate_count=len(candidates),
                         )
                 yield chunk
+                # Start frames are held back, so only released content is an answer.
+                if not answer_recorded and delivery.attempt_content_released:
+                    answer_recorded = True
+                    _record_fallback(candidates, index, request_id)
         finally:
             if provider_stream is not None:
                 active_error = sys.exception()
@@ -89,6 +97,9 @@ async def stream_model_candidates(
                 )
 
         if candidate_failure is None:
+            # A privately collected response never releases content.
+            if candidate_committed and not answer_recorded:
+                _record_fallback(candidates, index, request_id)
             return
         step = next_step(
             CandidateFailure(
@@ -129,3 +140,16 @@ async def stream_model_candidates(
                     recovery_action=action.value,
                     recovery_reason=reason,
                 )
+
+
+def _record_fallback(
+    candidates: tuple[ProviderModelCandidate, ...], index: int, request_id: str
+) -> None:
+    failed, selected = candidates[index - 1].target, candidates[index].target
+    record_request_fallback(
+        request_id=request_id,
+        from_model=failed.provider_model_ref,
+        from_key_number=failed.api_key_number,
+        to_model=selected.provider_model_ref,
+        to_key_number=selected.api_key_number,
+    )

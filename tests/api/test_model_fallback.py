@@ -1,12 +1,23 @@
 """Public model-fallback contracts across both wire APIs."""
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import override
+from unittest.mock import patch
+
+import httpx
 import pytest
 
 from free_claude_code.application.errors import InvalidRequestError
+from free_claude_code.application.ports import ProviderCall
+from free_claude_code.config.model_refs import ModelFallback
+from free_claude_code.config.settings import Settings
+from free_claude_code.core.anthropic import MessagesRequest
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.stream_output import StreamOutput
 from tests.api.model_fallback_support import (
     ControlledFallbackProvider,
     execution_failure,
@@ -16,7 +27,8 @@ from tests.api.model_fallback_support import (
     responses_payload,
     text_stream,
 )
-from tests.wire_payload import object_payload
+from tests.api.support import create_test_app, local_admin_client
+from tests.wire_payload import object_payload, response_object
 
 
 def test_messages_fallback_emits_one_lifecycle_with_original_model() -> None:
@@ -226,3 +238,119 @@ def test_nonstreaming_partial_failure_discards_draft_before_fallback() -> None:
     assert response.status_code == 200
     assert partial_text not in response.text
     assert fallback.stream_models == ["fallback-model"]
+
+
+class _HeldFallback(ControlledFallbackProvider):
+    """Keep the first response open after its first text."""
+
+    def __init__(self) -> None:
+        super().__init__(text="fallback worked")
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    @override
+    async def stream_messages(
+        self, request: MessagesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        held = not self.started.is_set()
+        async for chunk in super().stream_messages(request, call):
+            yield chunk
+            if held and "text_delta" in chunk.frames[0]:
+                self.started.set()
+                await self.release.wait()
+
+
+@pytest.mark.asyncio
+async def test_admin_status_shows_a_newer_fallback_while_an_older_one_streams() -> None:
+    primary = ControlledFallbackProvider(failure=execution_failure("overloaded"))
+    fallback = _HeldFallback()
+    app = create_test_app(
+        Settings(
+            model="nvidia_nim/primary-model",
+            model_fallbacks=(ModelFallback(model="groq/fallback-model"),),
+        )
+    )
+
+    async def resolve(
+        provider_id: str, _api_key_number: int, *, lease: object
+    ) -> ControlledFallbackProvider:
+        return {"nvidia_nim": primary, "groq": fallback}[provider_id]
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+        base_url="http://127.0.0.1",
+    ) as client:
+
+        async def last_fallback() -> JsonValue:
+            status = response_object(await client.get("/admin/api/status"))
+            return status["last_fallback"]
+
+        async def send() -> str:
+            response = await client.post(
+                "/v1/messages", json=messages_payload(stream=True)
+            )
+            assert response.status_code == 200
+            return response.headers["request-id"]
+
+        with patch("free_claude_code.api.routes.resolve_provider", resolve):
+            assert await last_fallback() is None
+            older = asyncio.create_task(send())
+            try:
+                async with asyncio.timeout(30):
+                    await fallback.started.wait()
+                    first = object_payload(await last_fallback())
+                    newer_id = await send()
+                    second = object_payload(await last_fallback())
+            finally:
+                fallback.release.set()
+                older_id = await older
+        assert first["request_id"] == older_id
+        assert second["request_id"] == newer_id
+        assert object_payload(await last_fallback()) == second
+
+
+@pytest.mark.parametrize(
+    ("stream", "frames_before_failure", "answered"),
+    [
+        (True, 0, False),
+        (True, 1, False),
+        (True, 3, True),
+        (True, None, True),
+        (False, 1, False),
+        (False, 3, False),
+        (False, None, True),
+    ],
+    ids=[
+        "stream-silent",
+        "stream-start-only",
+        "stream-cut-after-text",
+        "stream-complete",
+        "collected-start-only",
+        "collected-cut-after-text",
+        "collected-complete",
+    ],
+)
+def test_admin_status_records_only_a_fallback_that_answered(
+    stream: bool, frames_before_failure: int | None, answered: bool
+) -> None:
+    primary = ControlledFallbackProvider(failure=execution_failure("overloaded"))
+    frames = text_stream("partial", model="nvidia_nim/primary-model")
+    fallback = (
+        ControlledFallbackProvider(text="fallback worked")
+        if frames_before_failure is None
+        else ControlledFallbackProvider(
+            chunks_before_failure=tuple(frames[:frames_before_failure]),
+            failure=execution_failure("overloaded"),
+        )
+    )
+    with fallback_client(primary, fallback) as client:
+        response = client.post("/v1/messages", json=messages_payload(stream=stream))
+        status = response_object(
+            local_admin_client(client.app).get("/admin/api/status")
+        )
+    assert fallback.stream_models == ["fallback-model"]
+    last = status["last_fallback"]
+    if answered:
+        assert object_payload(last)["request_id"] == response.headers["request-id"]
+    else:
+        assert last is None

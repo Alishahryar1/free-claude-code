@@ -2,8 +2,17 @@
 
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from .failures import find_execution_failure
+from .json_types import JsonObject
+
+
+@dataclass(slots=True)
+class LastFallback:
+    """The newest model fallback that answered, kept only in memory for Admin."""
+
+    snapshot: JsonObject | None = None
 
 
 @dataclass
@@ -13,6 +22,7 @@ class RequestOutcome:
     provider_id: str | None = None
     model: str | None = None
     failure_reason: str | None = None
+    last_fallback: LastFallback | None = None
 
 
 current_request_outcome: ContextVar[RequestOutcome | None] = ContextVar(
@@ -25,6 +35,25 @@ def record_request_route(provider_id: str, model: str) -> None:
     if outcome is not None:
         outcome.provider_id = provider_id
         outcome.model = model
+
+
+def record_request_fallback(
+    *,
+    request_id: str,
+    from_model: str,
+    from_key_number: int,
+    to_model: str,
+    to_key_number: int,
+) -> None:
+    """Publish an answering fallback; keys are named by position, never value."""
+    outcome = current_request_outcome.get()
+    if outcome is not None and outcome.last_fallback is not None:
+        outcome.last_fallback.snapshot = {
+            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            "from": {"model": from_model, "api_key_number": from_key_number},
+            "to": {"model": to_model, "api_key_number": to_key_number},
+            "request_id": request_id,
+        }
 
 
 def record_request_failure(reason: str) -> None:

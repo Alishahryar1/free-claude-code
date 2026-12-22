@@ -367,6 +367,8 @@ Choose a model, effort, and API key number in the bottom row, then click **+**. 
 
 **Inherit** keeps the original request's resolved reasoning setting. **From client** uses the effort or token budget sent by your coding agent, bypassing the global or tier setting. You can select the same model with another key number.
 
+Reopen **Model Config** to see the **Last fallback** that answered a request since FCC started: time, both models, and request ID. For earlier switches, search `~/.fcc/logs/server.log` for `Model fallback`; FCC logs that line when it starts a switch, so the next model may also have failed. The request ID matches the `request-id` response header.
+
 </details>
 
 <details>

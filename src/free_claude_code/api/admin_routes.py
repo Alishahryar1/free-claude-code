@@ -158,7 +158,10 @@ async def admin_status(
     if (origin := request.headers.get("origin")) not in (None, ""):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
-    return await services.admin.admin_status()
+    return {
+        **await services.admin.admin_status(),
+        "last_fallback": services.last_fallback.snapshot,
+    }
 
 
 @router.get("/admin/api/providers/{provider_id}/local-status", response_model=None)

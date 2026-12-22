@@ -11,6 +11,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from free_claude_code.core.anthropic.sse import SSEEvent
 from free_claude_code.core.anthropic.streaming.decoder import AnthropicSSEDecoder
 from free_claude_code.core.request_outcomes import (
+    LastFallback,
     RequestOutcome,
     current_request_outcome,
     record_request_exception,
@@ -42,8 +43,9 @@ def _observe_event(event: SSEEvent) -> None:
 class RequestOutcomeMiddleware:
     """Observe inference delivery without changing its body or control flow."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, last_fallback: LastFallback | None = None) -> None:
         self._app = app
+        self._last_fallback = last_fallback
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path: str = scope.get("path", "")
@@ -56,7 +58,7 @@ class RequestOutcomeMiddleware:
             return
 
         started = monotonic()
-        outcome = RequestOutcome()
+        outcome = RequestOutcome(last_fallback=self._last_fallback)
         status_code: int | None = None
         completed = disconnected = cancelled = False
         decoder: AnthropicSSEDecoder | None = None

@@ -1,7 +1,7 @@
 """Runtime capabilities consumed by the HTTP API adapter."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from free_claude_code.application.code_sessions import CodeApplicationPort
@@ -15,6 +15,7 @@ from free_claude_code.application.web_tools.ports import WebToolsPort
 from free_claude_code.config.admin.custom_providers import CustomProviderMutation
 from free_claude_code.config.admin.state import ConfigInputValue, ValueState
 from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.request_outcomes import LastFallback
 
 
 class AdminIntegrationsPort(Protocol):
@@ -125,3 +126,4 @@ class ApiServices:
     web_tools: WebToolsPort
     integrations: AdminIntegrationsPort
     code: CodeApplicationPort | None = None
+    last_fallback: LastFallback = field(default_factory=LastFallback)
