@@ -82,7 +82,7 @@ async def stream_model_candidates(
                 # Start frames are held back, so only released content is an answer.
                 if not answer_recorded and delivery.attempt_content_released:
                     answer_recorded = True
-                    _record_fallback(candidates, index, request_id)
+                    _record_fallback(candidates, index, request_id, answered=True)
         finally:
             if provider_stream is not None:
                 active_error = sys.exception()
@@ -97,9 +97,9 @@ async def stream_model_candidates(
                 )
 
         if candidate_failure is None:
-            # A privately collected response never releases content.
+            # A privately collected response can still be rejected by its consumer.
             if candidate_committed and not answer_recorded:
-                _record_fallback(candidates, index, request_id)
+                _record_fallback(candidates, index, request_id, answered=False)
             return
         step = next_step(
             CandidateFailure(
@@ -143,7 +143,11 @@ async def stream_model_candidates(
 
 
 def _record_fallback(
-    candidates: tuple[ProviderModelCandidate, ...], index: int, request_id: str
+    candidates: tuple[ProviderModelCandidate, ...],
+    index: int,
+    request_id: str,
+    *,
+    answered: bool,
 ) -> None:
     failed, selected = candidates[index - 1].target, candidates[index].target
     record_request_fallback(
@@ -152,4 +156,5 @@ def _record_fallback(
         from_key_number=failed.api_key_number,
         to_model=selected.provider_model_ref,
         to_key_number=selected.api_key_number,
+        answered=answered,
     )

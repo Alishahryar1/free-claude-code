@@ -14,6 +14,7 @@ from free_claude_code.core.request_outcomes import (
     LastFallback,
     RequestOutcome,
     current_request_outcome,
+    publish_pending_fallback,
     record_request_exception,
     record_request_failure,
 )
@@ -127,6 +128,7 @@ class RequestOutcomeMiddleware:
                 result, reason = "failure", "incomplete_response"
             else:
                 result = "success"
+                publish_pending_fallback(outcome)
             logger.bind(
                 event="request.completed",
                 wire_api=generation_api(path),

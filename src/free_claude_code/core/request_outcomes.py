@@ -23,6 +23,7 @@ class RequestOutcome:
     model: str | None = None
     failure_reason: str | None = None
     last_fallback: LastFallback | None = None
+    pending_fallback: JsonObject | None = None
 
 
 current_request_outcome: ContextVar[RequestOutcome | None] = ContextVar(
@@ -44,16 +45,31 @@ def record_request_fallback(
     from_key_number: int,
     to_model: str,
     to_key_number: int,
+    answered: bool,
 ) -> None:
-    """Publish an answering fallback; keys are named by position, never value."""
+    """Record a fallback; keys are named by position, never value.
+
+    Until it has ``answered`` the client, it waits for the request to succeed.
+    """
     outcome = current_request_outcome.get()
-    if outcome is not None and outcome.last_fallback is not None:
-        outcome.last_fallback.snapshot = {
-            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+    if outcome is not None:
+        outcome.pending_fallback = {
             "from": {"model": from_model, "api_key_number": from_key_number},
             "to": {"model": to_model, "api_key_number": to_key_number},
             "request_id": request_id,
         }
+        if answered:
+            publish_pending_fallback(outcome)
+
+
+def publish_pending_fallback(outcome: RequestOutcome) -> None:
+    if outcome.last_fallback is not None and outcome.pending_fallback is not None:
+        # Stamped here, so a late publication never shows an earlier time.
+        outcome.last_fallback.snapshot = {
+            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            **outcome.pending_fallback,
+        }
+        outcome.pending_fallback = None
 
 
 def record_request_failure(reason: str) -> None:

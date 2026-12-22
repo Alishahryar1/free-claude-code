@@ -126,8 +126,12 @@ function renderLastFallback() {
   line.hidden = !last;
   if (!last) return;
   const { from, to } = last;
-  const label = ({ model, api_key_number: number }) =>
-    (state.modelLabels.get(model) || model) + (from.model === to.model ? ` (Key ${number})` : "");
+  const name = ({ model }) => state.modelLabels.get(model) || model;
+  const label = (side) => {
+    if (from.model === to.model) return `${name(side)} (Key ${side.api_key_number})`;
+    // Different providers can share a display name; only the model refs tell them apart.
+    return name(from) === name(to) ? side.model : name(side);
+  };
   line.textContent = `Last fallback: ${new Date(last.time).toLocaleString()} · ${label(from)} → ${label(to)} · request ${last.request_id}`;
 }
 

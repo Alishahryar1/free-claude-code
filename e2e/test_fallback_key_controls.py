@@ -257,6 +257,11 @@ def test_last_fallback_line_follows_status(page: Page, admin_base_url: str) -> N
     expect(line).to_contain_text("Gateway/model → groq/<b>other</b>")
     expect(line).to_contain_text("2026")
 
+    # A custom provider can have the same display name as a built-in one.
+    last = last | {"to": {"model": "Gateway/model", "api_key_number": 1}}
+    reopen()
+    expect(line).to_contain_text(f"{custom} → Gateway/model · request")
+
     last = last | {"to": {"model": custom, "api_key_number": 2}}
     reopen()
     expect(line).to_contain_text("Gateway/model (Key 1) → Gateway/model (Key 2)")

@@ -3,6 +3,8 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -17,12 +19,17 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.request_outcomes import (
+    LastFallback,
+    RequestOutcome,
     current_request_outcome,
+    publish_pending_fallback,
+    record_request_fallback,
     record_request_route,
 )
 from free_claude_code.core.stream_output import StreamOutput
 from tests.api.asgi_support import http_scope
 from tests.api.support import create_test_app
+from tests.wire_payload import object_payload, string_payload
 
 if TYPE_CHECKING:
     from loguru import Record
@@ -484,3 +491,38 @@ async def test_overlapping_requests_keep_separate_outcomes(
     }
     assert len({row["extra"]["request_id"] for row in outcomes}) == 2
     assert current_request_outcome.get() is None
+
+
+def test_late_pending_fallback_never_shows_an_earlier_time() -> None:
+    slot = LastFallback()
+    pending = RequestOutcome(last_fallback=slot)
+    newer = RequestOutcome(last_fallback=slot)
+    times = iter(datetime(2026, 1, 2, 3, minute, tzinfo=UTC) for minute in range(3))
+
+    def now(_zone: object) -> datetime:
+        return next(times)
+
+    clock = SimpleNamespace(now=now)
+
+    def shown() -> tuple[str, str]:
+        last = object_payload(slot.snapshot)
+        return string_payload(last["time"]), string_payload(last["request_id"])
+
+    with patch("free_claude_code.core.request_outcomes.datetime", clock):
+        for outcome, answered in ((pending, False), (newer, True)):
+            token = current_request_outcome.set(outcome)
+            record_request_fallback(
+                request_id="req_newer" if answered else "req_pending",
+                from_model="a/one",
+                from_key_number=1,
+                to_model="b/two",
+                to_key_number=1,
+                answered=answered,
+            )
+            current_request_outcome.reset(token)
+        newer_time, request_id = shown()
+        assert request_id == "req_newer"
+        publish_pending_fallback(pending)
+    late_time, request_id = shown()
+    assert request_id == "req_pending"
+    assert late_time > newer_time

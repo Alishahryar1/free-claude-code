@@ -10,6 +10,7 @@ import httpx
 import pytest
 from aiohttp.abc import AbstractResolver
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.testclient import TestClient
 
 import free_claude_code.runtime.web_tools.constants as web_tool_constants
 from free_claude_code.api.handlers import MessagesHandler
@@ -25,6 +26,7 @@ from free_claude_code.application.web_tools.request import (
     unsupported_server_tool_error,
 )
 from free_claude_code.application.web_tools.service import WebToolService
+from free_claude_code.config.model_refs import ModelFallback
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.conversion import AnthropicToOpenAIConverter
 from free_claude_code.core.anthropic.models import (
@@ -74,6 +76,7 @@ from tests.api.search_support import (
     automatic_search_service,
     provider_text_events,
 )
+from tests.api.support import create_test_app, local_admin_client
 from tests.assertions import cancel_and_assert_cancelled, cancel_pending
 from tests.mock_calls import positional_arguments
 from tests.stream_contracts import assert_anthropic_stream_contract, text_content
@@ -82,6 +85,7 @@ from tests.wire_payload import (
     array_payload,
     object_array,
     object_payload,
+    response_object,
     string_payload,
 )
 
@@ -2660,3 +2664,44 @@ def test_forced_tools_keep_permissive_matching(tool_name: str) -> None:
     assert forced_server_tool_name(request) is not None
     assert plan_automatic_web_search(request, web_tools_enabled=True) is None
     assert unsupported_server_tool_error(request, web_tools_enabled=True) is None
+
+
+@pytest.mark.parametrize(
+    ("query", "answered"), [("", False), ("selected", True)], ids=["rejected", "used"]
+)
+def test_admin_status_counts_a_web_search_fallback_only_when_its_call_is_usable(
+    monkeypatch: pytest.MonkeyPatch, query: str, answered: bool
+) -> None:
+    monkeypatch.setattr(
+        "tests.web_tools_support.StubWebToolsClient.search", AsyncMock(return_value=[])
+    )
+    primary = ScriptedSelectionProvider(
+        [], failure=ExecutionFailure(FailureKind.OVERLOADED, 529, "overloaded", True)
+    )
+    fallback = ScriptedSelectionProvider(
+        _provider_tool_events(arguments={"query": query})
+    )
+    app = create_test_app(
+        Settings(
+            model="nvidia_nim/primary-model",
+            model_fallbacks=(ModelFallback(model="groq/fallback-model"),),
+        )
+    )
+
+    def resolve(
+        provider_id: str, _api_key_number: int, *, lease: object
+    ) -> ScriptedSelectionProvider:
+        return {"nvidia_nim": primary, "groq": fallback}[provider_id]
+
+    with (
+        patch("free_claude_code.api.routes.resolve_provider", side_effect=resolve),
+        TestClient(app) as client,
+    ):
+        response = client.post(
+            "/v1/messages",
+            json=automatic_search_request().model_dump(mode="json", exclude_none=True),
+        )
+        status = response_object(local_admin_client(app).get("/admin/api/status"))
+    assert len(fallback.requests) == 1
+    assert response.status_code == (200 if answered else 500)
+    assert (status["last_fallback"] is not None) is answered
