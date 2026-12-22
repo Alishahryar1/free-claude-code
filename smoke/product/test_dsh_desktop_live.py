@@ -1,6 +1,5 @@
 """Real installed DSH Desktop, isolated profiles, and scripted local inference."""
 
-import copy
 import json
 import os
 import queue
@@ -63,13 +62,9 @@ def test_dsh_desktop_native_composition_e2e(
         encoding="utf-8",
     )
     path = profile / "cordis.patch.yml"
-    _ = path.write_text(
-        "- id: llm-pi-ai\n  config:\n    providers:\n      native-user-provider:\n        api: openai-responses\n        baseURL: http://127.0.0.1:9999/v1\n        models: [{id: native-model}]\n",
-        encoding="utf-8",
-    )
-    rows = dsh_files.read_yaml(path, CommentedSeq)
-    rows.append(copy.deepcopy(rows[0]) if copied_config else {"id": "llm-pi-ai"})
-    assert dsh_files.write_yaml(path, rows) is True
+    native_row = "- id: llm-pi-ai\n  config:\n    providers:\n      native-user-provider:\n        api: openai-responses\n        baseURL: http://127.0.0.1:9999/v1\n        models: [{id: native-model}]\n"
+    second_row = native_row if copied_config else "- id: llm-pi-ai\n"
+    _ = path.write_text(native_row + second_row, encoding="utf-8")
     script = (
         "import { loadProfileDirectory, composeEntries } from "
         + json.dumps(app_boot.as_uri())
@@ -118,7 +113,9 @@ def test_dsh_desktop_native_composition_e2e(
         "model": "fixture/model",
     }
     rows = dsh_files.read_yaml(path, CommentedSeq)
-    rows.append(copy.deepcopy(rows[-1]))
+    last_row = dsh_files.read_yaml(path, CommentedSeq)
+    del last_row[:-1]
+    rows.extend(last_row)
     assert dsh_files.write_yaml(path, rows) is True
     assert desktop.disconnect(tmp_path / "home")["connected"] is False
     assert composed()["providers"] == ["native-user-provider"]

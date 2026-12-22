@@ -154,7 +154,8 @@ class ChatRequest(BaseModel):
         return self
 
     def body(self) -> JsonObject:
-        return self.model_dump(mode="json", exclude_unset=True)
+        body: JsonObject = self.model_dump(mode="json", exclude_unset=True)
+        return body
 
     @property
     def output_token_limit(self) -> int | None:

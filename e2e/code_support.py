@@ -41,20 +41,23 @@ class CodeControl:
         return self.harness.connections[-1]
 
     @contextmanager
-    def hold_send(self) -> Generator[None]:
+    def hold_send(self) -> Generator[asyncio.Event]:
+        """Hold sends at admission. The yielded event is set once one arrives."""
         assert self.loop is not None
+        arrived = asyncio.Event()
         admission = asyncio.Event()
         original = self.store.admit_run
 
         async def admit(
             session: CodeSession, run: CodeRun, item: CodeItem, expected_revision: int
         ) -> tuple[CodeSession, CodeRun]:
+            arrived.set()
             await admission.wait()
             return await original(session, run, item, expected_revision)
 
         with patch.object(self.store, "admit_run", admit):
             try:
-                yield
+                yield arrived
             finally:
                 _ = self.loop.call_soon_threadsafe(admission.set)
 

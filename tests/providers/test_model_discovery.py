@@ -130,12 +130,13 @@ async def test_nim_exclusions_apply_only_to_hosted_nim_discovery(
         "meta/muse-glimmer-30b",
         "nvidia/cosmos-reason2-8b",
         "nvidia/nemotron-3-super-120b-a12b",  # Deprecated hosted endpoint.
+        "nvidia/nemotron-3-ultra-550b-a55b",  # Observed model-specific 404.
         "nvidia/ising-calibration-1-35b-a3b",  # Explicit retirement 410.
         "nvidia/llama-nemotron-embed-vl-1b-v2",  # Working embedding service.
         "nvidia/ai-synthetic-video-detector",
     )
     retained = (
-        "nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
         "nvidia/future-chat-model",
         "01-ai/yi-large-successor",  # Exact IDs, not substring matching.
         "deepseek-ai/deepseek-v4.1-flash",  # Timeouts are not exclusions.
@@ -152,9 +153,11 @@ async def test_nim_exclusions_apply_only_to_hosted_nim_discovery(
 
 
 @pytest.mark.asyncio
-async def test_super_migration_and_hosted_discovery_publish_ultra_catalog() -> None:
+async def test_super_migration_and_hosted_discovery_publish_replacement_catalog() -> (
+    None
+):
     old = "nvidia/nemotron-3-super-120b-a12b"
-    new = "nvidia/nemotron-3-ultra-550b-a55b"
+    new = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     config = make_provider_config(api_key="test-key", base_url=NVIDIA_NIM_DEFAULT_BASE)
     provider = NvidiaNimProvider(config, admission=immediate_admission())
     payload: JsonObject = {"data": [{"id": old}, {"id": new}]}

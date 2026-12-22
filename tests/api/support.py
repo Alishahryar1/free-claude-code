@@ -69,7 +69,7 @@ class ApiTestRuntime(ProviderRuntimeManager):
         }
 
     @override
-    def _catalog_task(
+    def catalog_task(
         self,
         generation: _ProviderGeneration,
         provider_id: str,
@@ -77,7 +77,7 @@ class ApiTestRuntime(ProviderRuntimeManager):
         refresh: bool = False,
     ) -> asyncio.Task[ProviderModelRefreshResult]:
         if refresh:
-            return super()._catalog_task(generation, provider_id, refresh=True)
+            return super().catalog_task(generation, provider_id, refresh=True)
         task = generation.catalog_tasks.get(provider_id)
         if task is None:
 

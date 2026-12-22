@@ -1006,7 +1006,7 @@ def test_provider_smoke_model_override_accepts_owner_model_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(
-        "FCC_SMOKE_MODEL_NVIDIA_NIM", "nvidia/nemotron-3-super-120b-a12b"
+        "FCC_SMOKE_MODEL_NVIDIA_NIM", "nvidia/nemotron-3.5-super-vl-120b-a12b"
     )
     config = _smoke_config(
         settings=_settings(
@@ -1019,7 +1019,7 @@ def test_provider_smoke_model_override_accepts_owner_model_name(
 
     models = config.provider_smoke_models()
 
-    assert models[0].full_model == "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
+    assert models[0].full_model == "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     assert models[0].source == "FCC_SMOKE_MODEL_NVIDIA_NIM"
 
 
@@ -1154,7 +1154,7 @@ def test_nvidia_nim_cli_default_models_are_normalized() -> None:
         "nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
         "nvidia_nim/moonshotai/kimi-k3",
         "nvidia_nim/minimaxai/minimax-m3.1-flash",
-        "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
     )
     assert set(refs.values()) == {"nvidia_nim_cli_default"}
 
@@ -1174,6 +1174,19 @@ def test_nvidia_nim_cli_models_override_and_append() -> None:
     )
     assert refs["nvidia_nim/z-ai/glm-5.2"] == "FCC_SMOKE_NIM_MODELS"
     assert refs["nvidia_nim/moonshotai/kimi-k3"] == "FCC_SMOKE_NIM_EXTRA_MODELS"
+
+
+def test_nvidia_nim_cli_models_label_retired_ids_with_the_model_that_runs() -> None:
+    refs = nvidia_nim_cli_model_refs(
+        {
+            "FCC_SMOKE_NIM_MODELS": "nvidia/nemotron-3-ultra-550b-a55b",
+            "FCC_SMOKE_NIM_EXTRA_MODELS": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        }
+    )
+
+    assert refs == {
+        "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b": "FCC_SMOKE_NIM_MODELS",
+    }
 
 
 def test_nvidia_nim_cli_models_reject_empty_override() -> None:

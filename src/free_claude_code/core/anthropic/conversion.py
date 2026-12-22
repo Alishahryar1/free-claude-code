@@ -64,6 +64,9 @@ class _ToolInput(Protocol):
     @property
     def description(self) -> str | None: ...
 
+    @property
+    def input_schema(self) -> JsonObject | None: ...
+
 
 class ReasoningReplayMode(StrEnum):
     """How assistant reasoning history is replayed to OpenAI-compatible providers."""
@@ -128,10 +131,9 @@ def _openai_reject_native_only_top_level_fields(
     )
 
 
-def _tool_input_schema(tool: object) -> JsonObject:
-    schema: object = getattr(tool, "input_schema", None)
-    if isinstance(schema, dict):
-        return schema
+def _tool_input_schema(tool: _ToolInput) -> JsonObject:
+    if tool.input_schema is not None:
+        return tool.input_schema
     return {"type": "object", "properties": {}}
 
 
@@ -155,7 +157,8 @@ def _tool_call_from_tool_use(block: object) -> JsonObject:
     }
     extra_content = get_block_attr(block, "extra_content", None)
     if isinstance(extra_content, dict) and extra_content != {}:
-        tool_call["extra_content"] = deepcopy(extra_content)
+        extra: JsonObject = extra_content
+        tool_call["extra_content"] = deepcopy(extra)
     return tool_call
 
 
