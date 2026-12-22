@@ -407,7 +407,7 @@ async def test_hidden_normal_stop_prevents_request_corrections(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["chat", "responses", "messages"])
 @pytest.mark.parametrize("exhausted", [False, True])
-async def test_mixed_recovery_keeps_one_budget_and_correction_history(
+async def test_mixed_recovery_counts_only_uncorrected_requests(
     protocol: str, exhausted: bool
 ) -> None:
     def respond(ordinal: int) -> tuple[int, JsonValue]:
@@ -444,10 +444,12 @@ async def test_mixed_recovery_keeps_one_budget_and_correction_history(
             for call in trace.call_args_list
             if call.kwargs.get("event") == "provider.attempt.started"
         ]
-        assert len(starts) == 5
+        # Five tries, plus the two corrected requests that do not use one.
+        requests = 7 if exhausted else 5
+        assert len(starts) == requests
         assert len({start["execution_id"] for start in starts}) == 1
-        assert endpoint.calls == [False, True, False, False, False]
-        assert len(bodies) == 5 and bodies[0] == bodies[1]
+        assert endpoint.calls == [False, True, *[False] * (requests - 2)]
+        assert len(bodies) == requests and bodies[0] == bodies[1]
         assert "opaque-original" in json.dumps(bodies[1])
         assert all("opaque-original" not in json.dumps(body) for body in bodies[2:])
         field = {

@@ -106,12 +106,12 @@ async def test_fallback_restarts_modes_from_original_history_and_delivered_prefi
     original = history()
     before = deepcopy(original)
     async with (
-        history_harness("responses", first_reply, max_attempts=4) as (
+        history_harness("responses", first_reply, max_attempts=2) as (
             first,
             first_bodies,
             _,
         ),
-        history_harness(target, second_reply, max_attempts=3) as (
+        history_harness(target, second_reply, max_attempts=1) as (
             second,
             second_bodies,
             _,
