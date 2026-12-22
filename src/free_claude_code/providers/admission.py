@@ -1011,7 +1011,7 @@ class _RecoveryGate:
         _log_recovery(
             "{} retry exhausted (attempts={})",
             label,
-            execution.attempts_started,
+            execution.tries_used,
         )
         trace_event(
             stage="provider",

@@ -226,6 +226,24 @@ async def test_free_corrections_do_not_lengthen_the_first_backoff(
 
 
 @pytest.mark.asyncio
+async def test_retry_logs_count_tries_and_not_corrections(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    execution = admission_controller(max_attempts=2).start_execution()
+    corrected = await open_generation_attempt(execution)
+    _ = await corrected.correct(http_status_error(400), free=True)
+    await corrected.aclose()
+
+    for _ in range(2):
+        failed = await open_generation_attempt(execution)
+        _ = await failed.fail(http_status_error(503))
+        await failed.aclose()
+
+    assert "attempt 1/2 failed" in caplog.text
+    assert "retry exhausted (attempts=2)" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_successful_run_call_is_terminal() -> None:
     execution = admission_controller().start_execution()
 
