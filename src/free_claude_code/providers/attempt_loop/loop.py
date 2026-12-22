@@ -14,7 +14,7 @@ import sys
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TypeGuard
 
@@ -30,7 +30,7 @@ from free_claude_code.core.diagnostics import (
     reported_http_status,
     response_http_status,
 )
-from free_claude_code.core.failures import ExecutionFailure
+from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
@@ -123,6 +123,7 @@ class AttemptPlan:
     # Trace fields and payload, read from the body before any attempt prepares it.
     sent_fields: Callable[[JsonObject], Mapping[str, object]] | None = None
     sent_payload: Callable[[JsonObject], Mapping[str, object]] | None = None
+    diagnostic_probe: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +158,15 @@ _PROMPT_FIELDS = (
     "instructions",
     "contents",
     "system_instruction",
+)
+_LARGE_REQUEST_DIAGNOSTIC_THRESHOLD_BYTES = 256 * 1024
+_DIAGNOSTIC_PROBE_COUNT = 2
+_DIAGNOSTIC_PROBE_DEADLINE_SECONDS = 10.0
+_DIAGNOSTIC_PROBE_TEXT = "Reply with OK."
+_COMPACTION_DIAGNOSTIC_MESSAGE = (
+    "FCC's short checks on this same provider and model succeeded after the large "
+    "request repeatedly failed. FCC suspects the conversation payload is too large "
+    "for this route. Compact this conversation with /compact, then retry."
 )
 
 
@@ -368,11 +378,185 @@ async def run_attempts(plan: AttemptPlan) -> AsyncGenerator[StreamOutput]:
                 yield output
     except Exception as error:
         execution.fail(error)
-        raise
+        diagnosed = await _request_compaction_if_payload_mismatch(
+            plan,
+            execution,
+            error,
+        )
+        if diagnosed is error:
+            raise
+        raise diagnosed from error
     else:
         execution.succeed()
     finally:
         execution.abandon()
+
+
+def build_diagnostic_probe_body(
+    body: JsonObject,
+    transport: UpstreamProtocol,
+) -> JsonObject | None:
+    """Build a tiny tool-free request in the same transport's wire shape."""
+    model = body.get("model")
+    if transport != "gemini" and not isinstance(model, str):
+        return None
+
+    content = [{"role": "user", "content": _DIAGNOSTIC_PROBE_TEXT}]
+    if transport == "messages":
+        return {
+            "model": model,
+            "max_tokens": 8,
+            "stream": True,
+            "messages": content,
+        }
+    if transport == "chat":
+        token_field = (
+            "max_completion_tokens" if "max_completion_tokens" in body else "max_tokens"
+        )
+        return {
+            "model": model,
+            token_field: 8,
+            "stream": True,
+            "messages": content,
+        }
+    if transport == "responses":
+        return {
+            "model": model,
+            "max_output_tokens": 8,
+            "stream": True,
+            "input": _DIAGNOSTIC_PROBE_TEXT,
+        }
+    if transport == "gemini":
+        return {
+            "contents": [{"role": "user", "parts": [{"text": _DIAGNOSTIC_PROBE_TEXT}]}],
+            "generationConfig": {"maxOutputTokens": 8},
+        }
+    return None
+
+
+def _request_body_size_bytes(body: JsonObject) -> int:
+    return len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def _is_payload_related_failure(error: Exception) -> bool:
+    return (
+        isinstance(error, ExecutionFailure)
+        and error.retryable
+        and error.status_code >= 500
+        and error.kind
+        in {
+            FailureKind.TIMEOUT,
+            FailureKind.UPSTREAM,
+            FailureKind.OVERLOADED,
+            FailureKind.UNAVAILABLE,
+        }
+    )
+
+
+async def _diagnostic_probe_succeeds(plan: AttemptPlan, index: int) -> bool:
+    probe_body = build_diagnostic_probe_body(plan.body, plan.transport)
+    if probe_body is None:
+        return False
+
+    def probe_fields(_body: JsonObject) -> Mapping[str, object]:
+        return {"diagnostic_probe": True, "diagnostic_probe_index": index}
+
+    probe_plan = replace(
+        plan,
+        body=probe_body,
+        continuation=None,
+        fallback_available=False,
+        diagnostic_probe=True,
+        read_timeout_s=min(plan.read_timeout_s, _DIAGNOSTIC_PROBE_DEADLINE_SECONDS),
+        reporting=replace(
+            plan.reporting,
+            first_frame_timeout_s=min(
+                _DIAGNOSTIC_PROBE_DEADLINE_SECONDS
+                if plan.reporting.first_frame_timeout_s is None
+                else plan.reporting.first_frame_timeout_s,
+                _DIAGNOSTIC_PROBE_DEADLINE_SECONDS,
+            ),
+            report_terminal_error=None,
+            trace_error_message=False,
+            upstream_evidence=False,
+        ),
+        sent_fields=probe_fields,
+        sent_payload=None,
+    )
+    saw_output = False
+    async with asyncio.timeout(_DIAGNOSTIC_PROBE_DEADLINE_SECONDS):
+        async with aclosing(run_attempts(probe_plan)) as outputs:
+            async for output in outputs:
+                saw_output = saw_output or any(frame.strip() for frame in output.frames)
+    return saw_output
+
+
+async def _request_compaction_if_payload_mismatch(
+    plan: AttemptPlan,
+    execution: ProviderExecution,
+    error: Exception,
+) -> Exception:
+    if (
+        plan.diagnostic_probe
+        or not _is_payload_related_failure(error)
+        or execution.attempts_started < 2
+        or _request_body_size_bytes(plan.body)
+        < _LARGE_REQUEST_DIAGNOSTIC_THRESHOLD_BYTES
+        or (execution.delivery is not None and execution.delivery.content_released)
+    ):
+        return error
+
+    logger.bind(
+        event="provider.diagnostic_probe.started",
+        provider=plan.provider_name,
+        request_id=execution.request_id,
+        model=plan.gateway_model,
+        transport=plan.transport,
+        request_size_bytes=_request_body_size_bytes(plan.body),
+        probe_count=_DIAGNOSTIC_PROBE_COUNT,
+    ).warning("Large request repeatedly failed; checking the selected route")
+    for index in range(1, _DIAGNOSTIC_PROBE_COUNT + 1):
+        try:
+            succeeded = await _diagnostic_probe_succeeds(plan, index)
+        except Exception as probe_error:
+            logger.bind(
+                event="provider.diagnostic_probe.failed",
+                provider=plan.provider_name,
+                request_id=execution.request_id,
+                model=plan.gateway_model,
+                transport=plan.transport,
+                probe_index=index,
+                exc_type=type(probe_error).__name__,
+            ).info("Small provider diagnostic did not complete")
+            return error
+        if not succeeded:
+            logger.bind(
+                event="provider.diagnostic_probe.failed",
+                provider=plan.provider_name,
+                request_id=execution.request_id,
+                model=plan.gateway_model,
+                transport=plan.transport,
+                probe_index=index,
+                outcome="no_output",
+            ).info("Small provider diagnostic returned no output")
+            return error
+
+    logger.bind(
+        event="provider.diagnostic_probe.succeeded",
+        provider=plan.provider_name,
+        request_id=execution.request_id,
+        model=plan.gateway_model,
+        transport=plan.transport,
+        probe_count=_DIAGNOSTIC_PROBE_COUNT,
+    ).warning(
+        "Small provider diagnostics succeeded; requesting conversation compaction"
+    )
+    return ExecutionFailure(
+        kind=FailureKind.CONTEXT_WINDOW_EXCEEDED,
+        status_code=400,
+        message=_COMPACTION_DIAGNOSTIC_MESSAGE,
+        retryable=False,
+    )
 
 
 async def _attempts(
@@ -662,6 +846,20 @@ class _Shell:
         error = attempt.resolution_error(raw_error)
         stage = Stage.BEFORE_ATTEMPT if scope is None else Stage.OPEN
         normal_stop_seen = attempt.normal_stop_seen
+
+        if plan.diagnostic_probe:
+            if scope is not None and not scope.attempt.accepted:
+                decision = await scope.fail(
+                    error,
+                    provider_failure_override=plan.reporting.failure_override,
+                    fallback_client_errors=plan.reporting.fallback_client_errors,
+                    zero_frame_timeout=isinstance(raw_error, FirstFrameTimeout),
+                    fallback_zero_frame_timeout=(
+                        plan.reporting.fallback_zero_frame_timeouts
+                    ),
+                )
+                error = decision.error
+            return _Fail(self._terminal(error, raw_error, attempt, source))
 
         if scope is not None:
             found = repairs(

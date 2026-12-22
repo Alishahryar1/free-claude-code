@@ -1,10 +1,11 @@
 """The attempt loop every streaming provider transport shares."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, TypedDict, Unpack, override
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack, override
 
 import httpx
 import pytest
@@ -211,6 +212,7 @@ async def _run(
     *steps: Step,
     correction: CorrectionStep | None = None,
     max_attempts: int = 3,
+    body: JsonObject = BODY,
     delivery: StreamDeliveryState | None = None,
     admission: _RecordingAdmission | None = None,
     session_id: str | None = None,
@@ -282,6 +284,7 @@ async def _run(
             reporting=reporting,
             session_id=session_id,
             fallback_available=fallback_available,
+            body=body,
             **reporting_fields,
         )
         with bind_stream_delivery(delivery) if delivery else nullcontext():
@@ -299,10 +302,11 @@ def _plan(
     reporting: FailureReporting = _REPORTING,
     session_id: str | None = None,
     fallback_available: bool = False,
+    body: JsonObject = BODY,
     **reporting_fields: Unpack[_FailureReportingOverrides],
 ) -> AttemptPlan:
     return AttemptPlan(
-        body=BODY,
+        body=body,
         admission=admission,
         request_id="loop",
         corrector=lambda: RequestCorrector(
@@ -318,6 +322,129 @@ def _plan(
         session_id=session_id,
         fallback_available=fallback_available,
     )
+
+
+@pytest.mark.parametrize(
+    ("transport", "body", "expected_input_field"),
+    [
+        ("messages", {"model": "m", "tools": [{"name": "tool"}]}, "messages"),
+        ("chat", {"model": "m", "tools": [{"name": "tool"}]}, "messages"),
+        ("responses", {"model": "m", "tools": [{"name": "tool"}]}, "input"),
+        ("gemini", {"contents": [], "tools": [{"name": "tool"}]}, "contents"),
+    ],
+)
+def test_diagnostic_probe_body_is_small_and_tool_free(
+    transport: Literal["messages", "chat", "responses", "gemini"],
+    body: JsonObject,
+    expected_input_field: str,
+) -> None:
+    probe = loop_module.build_diagnostic_probe_body(body, transport)
+
+    assert probe is not None
+    assert expected_input_field in probe
+    assert "tools" not in probe
+    assert _request_size_bytes(probe) < 1_000
+
+
+def _request_size_bytes(body: JsonObject) -> int:
+    return len(json.dumps(body, separators=(",", ":")).encode())
+
+
+@pytest.mark.asyncio
+async def test_large_repeated_failure_with_two_successful_probes_requests_compaction(
+    record: Record,
+) -> None:
+    large_body: JsonObject = {
+        "model": "m",
+        "messages": [{"role": "user", "content": "x" * (300 * 1024)}],
+        "tools": [{"name": "example", "description": "tool"}],
+    }
+
+    _, raised = await _run(
+        record,
+        Step(error=_http_error(503)),
+        Step(error=_http_error(503)),
+        Step(error=_http_error(503)),
+        Step(frames=("OK",)),
+        Step(frames=("OK",)),
+        body=large_body,
+    )
+
+    assert isinstance(raised, ExecutionFailure)
+    assert raised.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
+    assert raised.status_code == 400
+    assert "/compact" in raised.message
+    assert len(record.bodies) == 5
+    assert record.bodies[3]["messages"] == [
+        {"role": "user", "content": "Reply with OK."}
+    ]
+    assert "tools" not in record.bodies[3]
+    assert "tools" not in record.bodies[4]
+
+
+@pytest.mark.asyncio
+async def test_failed_small_probe_preserves_large_request_failure(
+    record: Record,
+) -> None:
+    large_body: JsonObject = {
+        "model": "m",
+        "messages": [{"role": "user", "content": "x" * (300 * 1024)}],
+    }
+
+    _, raised = await _run(
+        record,
+        Step(error=_http_error(503)),
+        Step(error=_http_error(503)),
+        Step(error=_http_error(503)),
+        Step(error=_http_error(503)),
+        body=large_body,
+    )
+
+    assert isinstance(raised, ExecutionFailure)
+    assert raised.kind is FailureKind.OVERLOADED
+    assert raised.status_code == 529
+    assert len(record.bodies) == 4
+
+
+@pytest.mark.asyncio
+async def test_compaction_requires_both_small_probes_to_succeed(
+    record: Record,
+) -> None:
+    large_body: JsonObject = {
+        "model": "m",
+        "messages": [{"role": "user", "content": "x" * (300 * 1024)}],
+    }
+
+    _, raised = await _run(
+        record,
+        Step(error=_http_error(503)),
+        Step(error=_http_error(503)),
+        Step(error=_http_error(503)),
+        Step(frames=("OK",)),
+        Step(error=_http_error(503)),
+        body=large_body,
+    )
+
+    assert isinstance(raised, ExecutionFailure)
+    assert raised.kind is FailureKind.OVERLOADED
+    assert len(record.bodies) == 5
+
+
+@pytest.mark.asyncio
+async def test_small_request_failure_does_not_run_diagnostic_probes(
+    record: Record,
+) -> None:
+    _, raised = await _run(
+        record,
+        Step(error=_http_error(503)),
+        Step(error=_http_error(503)),
+        Step(error=_http_error(503)),
+        body={"model": "m", "messages": [{"role": "user", "content": "hello"}]},
+    )
+
+    assert isinstance(raised, ExecutionFailure)
+    assert raised.kind is FailureKind.OVERLOADED
+    assert len(record.bodies) == 3
 
 
 @pytest.mark.asyncio
