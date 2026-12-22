@@ -211,7 +211,8 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         "number",
         description=(
             "Total tries per model for one request, including the first. Retries, "
-            "mid-stream continuations, and model discovery all count against it."
+            "mid-stream continuations, and model discovery all count against it. "
+            "The first 5 requests that FCC corrects after a rejection do not."
         ),
     ),
     ConfigFieldSpec(

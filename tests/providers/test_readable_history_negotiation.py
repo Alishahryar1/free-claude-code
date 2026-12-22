@@ -357,7 +357,7 @@ def test_credential_refresh_at_same_destination_keeps_negotiation_progress() -> 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("new_status", [200, 400])
-async def test_auth_refresh_uses_new_endpoint_mode_with_same_attempt_budget(
+async def test_auth_refresh_uses_new_endpoint_mode(
     new_status: int,
 ) -> None:
     class Endpoint:
@@ -423,7 +423,9 @@ async def test_auth_refresh_uses_new_endpoint_mode_with_same_attempt_budget(
                 ).mode
                 is HistoryMode.ALL
             )
-    assert [host for host, _ in bodies] == ["old.test", "new.test"]
+    # The refresh uses the second try; the new endpoint's other modes are free.
+    new_requests = 1 if new_status == 200 else 3
+    assert [host for host, _ in bodies] == ["old.test"] + ["new.test"] * new_requests
     assert "Old" not in json.dumps(bodies[0][1]) and "New" not in json.dumps(
         bodies[0][1]
     )
