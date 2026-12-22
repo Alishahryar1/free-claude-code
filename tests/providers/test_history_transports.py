@@ -192,8 +192,8 @@ async def test_responses_messages_roundtrip_preserves_bound_reasoning(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("max_attempts", [2, 5])
-async def test_old_raw_thinking_recovers_named_rejections_within_budget(
+@pytest.mark.parametrize("max_attempts", [1, 5])
+async def test_old_raw_thinking_recovers_named_rejections_without_using_attempts(
     max_attempts: int,
 ) -> None:
     history = [
@@ -243,12 +243,8 @@ async def test_old_raw_thinking_recovers_named_rejections_within_budget(
         bodies,
         _,
     ):
-        if max_attempts == 2:
-            with pytest.raises(ExecutionFailure):
-                await saved_reply(send("messages", history), "messages")
-        else:
-            await saved_reply(send("messages", history), "messages")
-        assert len(bodies) == min(max_attempts, 3)
+        await saved_reply(send("messages", history), "messages")
+        assert len(bodies) == 3
         assert [
             object_payload(x)["encrypted_content"]
             for x in object_array(bodies[1]["input"])
@@ -554,7 +550,7 @@ async def test_successful_fallback_preserves_raw_state_and_gets_unmodified_input
 
 
 @pytest.mark.asyncio
-async def test_history_corrections_exhaust_the_shared_attempt_budget() -> None:
+async def test_history_corrections_are_bounded() -> None:
     history: list[JsonObject] = [
         {
             "type": "reasoning",
@@ -577,8 +573,14 @@ async def test_history_corrections_exhaust_the_shared_attempt_budget() -> None:
     async with history_harness("responses", responder) as (send, bodies, _):
         with pytest.raises(ExecutionFailure):
             await saved_reply(send("responses", history), "responses")
-        assert len(bodies) == 5
-        assert [len(object_array(body["input"])) for body in bodies] == [8, 7, 6, 5, 4]
+        assert [len(object_array(body["input"])) for body in bodies] == [
+            8,
+            7,
+            6,
+            5,
+            4,
+            3,
+        ]
         assert history == original
 
 

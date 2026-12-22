@@ -203,6 +203,28 @@ async def test_deterministic_correction_is_typed_and_final_at_exhaustion() -> No
 
 
 @pytest.mark.asyncio
+async def test_free_corrections_do_not_lengthen_the_first_backoff(
+    recovery_clock: RecoveryClock, traces: list[TraceFields]
+) -> None:
+    del recovery_clock
+    execution = admission_controller(base_delay=2, max_delay=60).start_execution()
+
+    for _ in range(2):
+        attempt = await open_generation_attempt(execution)
+        correction = await attempt.correct(http_status_error(400), free=True)
+        assert correction is ProviderCorrectionAction.RETRY
+        await attempt.aclose()
+    assert execution.attempts_remaining == PROVIDER_MAX_ATTEMPTS_DEFAULT
+
+    failed = await open_generation_attempt(execution)
+    assert (await failed.fail(http_status_error(503))).retry_allowed
+    await failed.aclose()
+
+    [scheduled] = trace_events(traces, "provider.retry.scheduled")
+    assert (scheduled["attempt"], scheduled["delay_s"]) == (1, 2)
+
+
+@pytest.mark.asyncio
 async def test_successful_run_call_is_terminal() -> None:
     execution = admission_controller().start_execution()
 

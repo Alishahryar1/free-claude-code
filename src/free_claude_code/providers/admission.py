@@ -67,6 +67,10 @@ def _log_recovery(message: str, *args: object) -> None:
     log(message, *args)
 
 
+# Bounds the resends that do not use one of the request's tries.
+_MAX_CORRECTIONS = 5
+
+
 class ProviderOperationKind(StrEnum):
     """Safe trace category for one physical provider call."""
 
@@ -149,6 +153,7 @@ class ProviderExecution:
         self._model = model
         self._api_key_number = api_key_number
         self._attempts_started = 0
+        self._corrections = 0
         self._active_claim: _AttemptClaim | None = None
         self._failure: Exception | None = None
         self._state = ProviderExecutionState.ACTIVE
@@ -180,6 +185,7 @@ class ProviderExecution:
 
     @property
     def attempts_started(self) -> int:
+        """Tries used, which leaves out rejected requests that were corrected."""
         return self._attempts_started
 
     @property
@@ -345,6 +351,17 @@ class ProviderExecution:
             if self._state is not ProviderExecutionState.ACTIVE:
                 self._gate.detach(self)
 
+    def allow_correction(self) -> bool:
+        """Give the active attempt's try back so a corrected request can use it."""
+        if (
+            self._state is not ProviderExecutionState.ACTIVE
+            or self._corrections >= _MAX_CORRECTIONS
+        ):
+            return False
+        self._corrections += 1
+        self._attempts_started -= 1
+        return True
+
     def record_failure(self, error: Exception) -> None:
         """Remember the latest attempt failure while the operation is active."""
         if self._state is ProviderExecutionState.ACTIVE:
@@ -417,13 +434,18 @@ class ProviderAttempt:
         self._gate.finish_probe(self._execution, self._permit, outcome="success")
         self._resolve("accepted", accepted=True)
 
-    async def correct(self, error: Exception) -> ProviderCorrectionAction:
-        """Resolve one deterministic request correction without provider backoff."""
+    async def correct(
+        self, error: Exception, *, free: bool = False
+    ) -> ProviderCorrectionAction:
+        """Resolve one deterministic repair without provider backoff.
+
+        A ``free`` repair does not use one of the request's tries.
+        """
         if self._resolved or self._closed:
             return ProviderCorrectionAction.FINAL
         self._execution.record_failure(error)
         status = reported_http_status(error)
-        if self._execution.can_attempt:
+        if self._execution.allow_correction() if free else self._execution.can_attempt:
             self._gate.correct_probe(self._execution, self._permit)
             self._resolve("corrected", status=status, error=error)
             return ProviderCorrectionAction.RETRY
