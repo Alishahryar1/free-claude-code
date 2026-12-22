@@ -79,9 +79,27 @@ def test_admin_retains_code_without_chat_markup() -> None:
     response = client.get("/admin")
     assert response.status_code == 200
     assert 'id="view-code"' in response.text
+    assert 'id="view-environment"' in response.text
     assert 'id="view-chat"' not in response.text
     assert "chat_sessions" not in response.text
     assert client.get("/admin/code").status_code == 200
+    assert client.get("/admin/environment").status_code == 200
+    assert (
+        client.get(f"/admin/assets/{package_version()}/environment.js").status_code
+        == 200
+    )
+    assert (
+        client.get(f"/admin/assets/{package_version()}/environment.css").status_code
+        == 200
+    )
+    fields = array_payload(response_object(client.get("/admin/api/config"))["fields"])
+    profile_field = next(
+        field
+        for field in fields
+        if object_payload(field)["key"] == "EDITOR_MODEL_PROFILES"
+    )
+    assert object_payload(profile_field)["type"] == "textarea"
+    assert object_payload(profile_field)["value"] == "{}"
 
 
 def test_admin_retirement_preview_apply_and_runtime_agree(
@@ -200,6 +218,7 @@ def _clear_process_config(monkeypatch: pytest.MonkeyPatch) -> None:
         "BEDROCK_PROXY",
         "ANTHROPIC_AUTH_TOKEN",
         "PROXY_AUTH_ENABLED",
+        "PROVIDER_AUTO_RECOVERY",
         "TELEGRAM_PROXY_URL",
         "FCC_ENV_FILE",
         "GITHUB_MODELS_TOKEN",
@@ -234,7 +253,15 @@ def _catalog_proxy_env_keys() -> tuple[str, ...]:
 
 
 @pytest.mark.parametrize(
-    "path", ["/admin", "/admin/model_config", "/admin/messaging", "/admin/integrations"]
+    "path",
+    [
+        "/admin",
+        "/admin/model_config",
+        "/admin/classifier_settings",
+        "/admin/messaging",
+        "/admin/integrations",
+        "/admin/logs",
+    ],
 )
 def test_admin_page_is_loopback_only(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
@@ -245,6 +272,63 @@ def test_admin_page_is_loopback_only(
     assert _local_client(app).get(path).status_code == 200
     remote_client = TestClient(app, client=("203.0.113.10", 50000))
     assert remote_client.get(path).status_code == 403
+
+
+def test_admin_logs_reads_a_bounded_redacted_tail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    log_path = tmp_path / "server.log"
+    records: list[JsonObject] = [
+        {
+            "text": f"entry {index}",
+            "record": {
+                "time": {"repr": f"2026-12-11 20:00:{index:02d}"},
+                "level": {"name": "INFO"},
+                "name": "fcc",
+                "function": "startup",
+                "message": f"started {index}",
+                "exception": None,
+            },
+        }
+        for index in range(30)
+    ]
+    records[-1] = {
+        "text": "failure\nTraceback line\nAuthorization: Bearer private-token",
+        "record": {
+            "time": {"repr": "2026-12-11 20:01:00"},
+            "level": {"name": "ERROR"},
+            "name": "fcc",
+            "function": "call_provider",
+            "message": "Provider error api_key=private-key",
+            "exception": {
+                "type": "RuntimeError",
+                "value": "failed token=private-token",
+                "traceback": True,
+            },
+        },
+    }
+    log_path.write_text(
+        "\n".join(json.dumps(record) for record in records) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LOG_FILE", str(log_path))
+
+    response = _local_client(create_test_app()).get("/admin/api/logs?limit=25")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    entries = response_object(response)["entries"]
+    assert isinstance(entries, list)
+    assert len(entries) == 25
+    first_entry = object_payload(entries[0])
+    assert first_entry["timestamp"] == "2026-12-11 20:00:05"
+    assert "private-key" not in response.text
+    assert "private-token" not in response.text
+    error = object_payload(entries[-1])
+    assert error["level"] == "ERROR"
+    assert error["error_type"] == "RuntimeError"
+    assert "[REDACTED]" in string_payload(error["message"])
 
 
 def test_admin_page_uses_installed_version(
@@ -266,6 +350,8 @@ def test_admin_page_uses_installed_version(
     assert 'aria-label="Open Free Claude Code on GitHub"' in response.text
     assert 'src="/admin/assets/9.8.7/app-icon.svg"' in response.text
     assert 'href="/admin/assets/9.8.7/admin.css"' in response.text
+    assert 'src="/admin/assets/9.8.7/appearance.js"' in response.text
+    assert 'href="/admin/assets/9.8.7/appearance.css"' in response.text
     assert 'href="/admin/assets/9.8.7/code_sessions.css"' in response.text
     assert 'src="/admin/assets/9.8.7/model_combobox.js"' in response.text
     assert 'src="/admin/assets/9.8.7/form_controls.js"' in response.text
@@ -282,10 +368,11 @@ def test_admin_page_uses_installed_version(
     (
         ("admin.css", "text/css"),
         ("admin.js", "text/javascript"),
+        ("appearance.css", "text/css"),
+        ("appearance.js", "text/javascript"),
         ("form_controls.js", "text/javascript"),
         ("code_sessions.css", "text/css"),
         ("code_sessions.js", "text/javascript"),
-        ("session_ui.js", "text/javascript"),
         ("model_combobox.js", "text/javascript"),
         ("providers/openrouter.svg", "image/svg+xml"),
         ("providers/lightning.png", "image/png"),
@@ -344,6 +431,8 @@ def test_admin_versioned_logo_reuses_packaged_app_icon(
         f"/admin/assets/{package_version()}/app-icon.svg",
         f"/admin/assets/{package_version()}/admin.css",
         f"/admin/assets/{package_version()}/admin.js",
+        f"/admin/assets/{package_version()}/appearance.css",
+        f"/admin/assets/{package_version()}/appearance.js",
         f"/admin/assets/{package_version()}/code_sessions.css",
         f"/admin/assets/{package_version()}/code_sessions.js",
         f"/admin/assets/{package_version()}/model_combobox.js",
@@ -800,6 +889,11 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
     assert "REASONING_FABLE" in keys
     assert "ANTHROPIC_AUTH_TOKEN" in keys
     assert "PROXY_AUTH_ENABLED" in keys
+    assert "PROVIDER_AUTO_RECOVERY" in keys
+    assert "PROMPT_WEIGHTED_ROUTING" not in keys
+    assert "PROMPT_ROUTER_MODEL" not in keys
+    assert "SAFETY_CLASSIFIER_ROUTING" in keys
+    assert "SAFETY_CLASSIFIER_MODEL" in keys
     assert "LOG_LEVEL" in keys
     assert "OPENROUTER_API_KEY" in keys
     assert "AWS_BEARER_TOKEN_BEDROCK" in keys
@@ -857,6 +951,33 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
     assert object_payload(open_browser_field)["type"] == "boolean"
     assert object_payload(open_browser_field)["value"] == "true"
     assert object_payload(open_browser_field)["restart_required"] is False
+    auto_recovery_field = next(
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "PROVIDER_AUTO_RECOVERY"
+    )
+    assert object_payload(auto_recovery_field)["type"] == "boolean"
+    assert object_payload(auto_recovery_field)["value"] == "false"
+    assert object_payload(auto_recovery_field)["restart_required"] is False
+    classifier_routing_field = next(
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "SAFETY_CLASSIFIER_ROUTING"
+    )
+    assert object_payload(classifier_routing_field)["section"] == "classifier_settings"
+    assert object_payload(classifier_routing_field)["type"] == "boolean"
+    assert object_payload(classifier_routing_field)["value"] == "false"
+    classifier_model_field = next(
+        field
+        for field in array_payload(body["fields"])
+        if object_payload(field)["key"] == "SAFETY_CLASSIFIER_MODEL"
+    )
+    assert object_payload(classifier_model_field)["section"] == "classifier_settings"
+    assert object_payload(classifier_model_field)["type"] == "optional_model"
+    assert object_payload(classifier_model_field)["value"] is None
+    assert "classifier_settings" in {
+        object_payload(section)["id"] for section in array_payload(body["sections"])
+    }
     assert "PROVIDER_PROGRESS_TIMEOUT" not in {
         object_payload(field)["key"] for field in array_payload(body["fields"])
     }

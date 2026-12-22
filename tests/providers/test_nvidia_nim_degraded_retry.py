@@ -11,7 +11,9 @@ from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.admission import (
+    ProviderAdmissionController,
     ProviderOperationKind,
 )
 from free_claude_code.providers.base import ProviderConfig
@@ -20,6 +22,7 @@ from free_claude_code.providers.failure_classification import classify
 from free_claude_code.providers.nvidia_nim import NvidiaNimProvider
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.provider_calls import provider_call
+from tests.providers.http_support import mock_provider_http
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
     SDKStreamDouble,
@@ -60,6 +63,17 @@ def _bad_request(
     if body_extra is not None:
         body.update(body_extra)
     return openai.BadRequestError("Bad Request", response=response, body=body)
+
+
+def _bad_request_payload(body_extra: dict[str, str] | None = None) -> JsonObject:
+    body: JsonObject = {
+        "status": 400,
+        "title": "Bad Request",
+        "detail": _DEGRADED_DETAIL,
+    }
+    if body_extra is not None:
+        body.update(body_extra)
+    return body
 
 
 def _context_window_error(
@@ -105,6 +119,28 @@ def _successful_stream(text: str = "Recovered") -> SDKStreamDouble[ChatCompletio
     return SDKStreamDouble(stream())
 
 
+def _admission(
+    *, max_attempts: int = PROVIDER_MAX_ATTEMPTS_DEFAULT
+) -> ProviderAdmissionController:
+    return ProviderAdmissionController(
+        provider_name="nvidia_nim",
+        rate_limit=1_000_000,
+        rate_window=1.0,
+        max_concurrency=1_000,
+        max_attempts=max_attempts,
+        base_delay=0.0,
+        max_delay=0.0,
+        jitter=0.0,
+    )
+
+
+def _nim(admission: ProviderAdmissionController) -> NvidiaNimProvider:
+    return NvidiaNimProvider(
+        _config("https://integrate.api.nvidia.com/v1"),
+        admission=admission,
+    )
+
+
 @pytest_asyncio.fixture
 async def degraded_chat() -> AsyncIterator[tuple[NvidiaNimProvider, AsyncMock]]:
     config = _config("https://integrate.api.nvidia.com/v1")
@@ -117,31 +153,27 @@ async def degraded_chat() -> AsyncIterator[tuple[NvidiaNimProvider, AsyncMock]]:
 
 
 @pytest.mark.asyncio
-async def test_degraded_function_retries_unchanged_request_then_succeeds(
+async def test_degraded_function_does_not_retry_same_model(
     degraded_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
     provider, create = degraded_chat
 
-    create.side_effect = [_bad_request(), _successful_stream()]
-    events = [
-        frame
-        async for event in provider.stream_messages(
-            make_messages_request(),
-            provider_call("test-model", request_id="req_recovered"),
-        )
-        for frame in event.frames
-    ]
+    create.side_effect = _bad_request()
+    with pytest.raises(ExecutionFailure):
+        [
+            frame
+            async for event in provider.stream_messages(
+                make_messages_request(),
+                provider_call("test-model", request_id="req_recovered"),
+            )
+            for frame in event.frames
+        ]
 
-    assert create.await_count == 2
-    assert create.call_args_list[0].kwargs == create.call_args_list[1].kwargs
-    event_text = "".join(events)
-    assert "Recovered" in event_text
-    assert "event: message_stop" in event_text
-    assert "event: error" not in event_text
+    assert create.await_count == 1
 
 
 @pytest.mark.asyncio
-async def test_degraded_function_exhaustion_is_detailed_redacted_overload(
+async def test_degraded_function_failure_is_detailed_redacted_overload(
     degraded_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
     provider, create = degraded_chat
@@ -166,7 +198,7 @@ async def test_degraded_function_exhaustion_is_detailed_redacted_overload(
             for frame in event.frames
         ]
 
-    assert create.await_count == PROVIDER_MAX_ATTEMPTS_DEFAULT
+    assert create.await_count == 1
 
     failure = exc_info.value
     assert failure.kind is FailureKind.OVERLOADED
@@ -414,3 +446,85 @@ async def test_admission_override_preserves_raw_exception_after_exhaustion() -> 
     assert attempts == 2
     assert override.call_count == 2
     assert exc_info.value is errors[-1]
+
+
+@pytest.mark.asyncio
+async def test_degraded_function_http_400_does_not_retry_same_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admission = _admission()
+    requests: list[object] = []
+
+    def reject(_request: object) -> tuple[int, JsonObject]:
+        requests.append(None)
+        return 400, _bad_request_payload()
+
+    mock_provider_http(monkeypatch, reject)
+    provider = _nim(admission)
+    with pytest.raises(ExecutionFailure):
+        [
+            frame
+            async for event in provider.stream_messages(
+                make_messages_request(),
+                provider_call("test-model", request_id="req_recovered"),
+            )
+            for frame in event.frames
+        ]
+
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_degraded_function_http_400_keeps_detailed_redacted_overload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admission = _admission()
+    requests: list[object] = []
+
+    def reject(_request: object) -> tuple[int, JsonObject]:
+        requests.append(None)
+        return 400, _bad_request_payload(
+            body_extra={
+                "authorization": "Bearer NIM_AUTH_SECRET",
+                "api_key": "NIM_API_SECRET",
+            }
+        )
+
+    mock_provider_http(monkeypatch, reject)
+    provider = _nim(admission)
+
+    with (
+        patch("free_claude_code.providers.attempt_loop.loop.trace_event") as trace,
+        pytest.raises(ExecutionFailure) as exc_info,
+    ):
+        [
+            frame
+            async for event in provider.stream_messages(
+                make_messages_request(),
+                provider_call("test-model", request_id="req_degraded"),
+            )
+            for frame in event.frames
+        ]
+
+    assert len(requests) == 1
+
+    failure = exc_info.value
+    assert failure.kind is FailureKind.OVERLOADED
+    assert failure.status_code == 529
+    assert failure.retryable is True
+    assert "Upstream provider NIM returned HTTP 400." in failure.message
+    assert _DEGRADED_DETAIL in failure.message
+    assert "Request ID: req_degraded" in failure.message
+    assert "NIM_AUTH_SECRET" not in failure.message
+    assert "NIM_API_SECRET" not in failure.message
+
+    error_traces = [
+        call.kwargs
+        for call in trace.call_args_list
+        if call.kwargs.get("event") == "provider.response.error"
+    ]
+    assert error_traces[-1]["exc_type"] == "BadRequestError"
+    assert error_traces[-1]["failure_kind"] == "overloaded"
+    assert error_traces[-1]["status_code"] == 529
+    assert error_traces[-1]["provider_retryable"] is True
+    assert "error_message" not in error_traces[-1]

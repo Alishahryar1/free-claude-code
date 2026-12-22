@@ -528,6 +528,49 @@ async def test_messages_handler_normalizes_safety_classifier_policy(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("system", "verdict"),
+    [
+        (_CURRENT_CLASSIFIER_SYSTEM, "<severity>0</severity>"),
+        (_LEGACY_CLASSIFIER_SYSTEM, "<block>no</block>"),
+    ],
+)
+@pytest.mark.parametrize("stream", [True, False])
+async def test_messages_handler_bypasses_classifier_without_upstream_call(
+    system: str,
+    verdict: str,
+    stream: bool,
+) -> None:
+    provider_resolver = AsyncMock()
+    handler = MessagesHandler(
+        Settings(
+            safety_classifier_bypass=True,
+            safety_classifier_policy="deny",
+        ),
+        provider_resolver=provider_resolver,
+        web_tools=StubWebToolsClient(),
+    )
+    request = MessagesRequest(
+        model="nvidia_nim/test-model",
+        max_tokens=100,
+        stream=stream,
+        system=system,
+        messages=[Message(role="user", content=_CLASSIFIER_USER)],
+    )
+
+    response = await handler.create(request)
+
+    if isinstance(response, StreamingResponse):
+        body = await _streaming_body_text(response)
+        assert verdict in body
+    else:
+        body = json.loads(response.body.decode("utf-8"))
+        assert body["content"][0]["text"] == verdict
+    assert response.status_code == 200
+    provider_resolver.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_messages_handler_preserves_thinking_for_non_classifier() -> None:
     provider = FakeProvider()
 
@@ -682,6 +725,93 @@ async def test_messages_handler_preserves_unowned_classifier_stop_sequences() ->
     ]
     assert provider.requests[0].stop_sequences == ["custom", "custom", "tail"]
     assert request.stop_sequences == original_stops
+
+
+@pytest.mark.asyncio
+async def test_messages_handler_routes_classifier_to_dedicated_model() -> None:
+    provider = FakeProvider()
+
+    def resolve_provider(_: str, _api_key_number: int):
+        return provider
+
+    handler = MessagesHandler(
+        Settings(
+            safety_classifier_routing=True,
+            safety_classifier_model="nvidia_nim/pplx-decider-v1.3",
+        ),
+        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        web_tools=StubWebToolsClient(),
+    )
+    request = MessagesRequest(
+        model="nvidia_nim/test-model",
+        max_tokens=100,
+        stream=True,
+        system=_CURRENT_CLASSIFIER_SYSTEM,
+        messages=[Message(role="user", content=_CLASSIFIER_USER)],
+    )
+
+    with patch("free_claude_code.api.handlers.messages.trace_event") as trace_mock:
+        response = await handler.create(request)
+        assert isinstance(response, StreamingResponse)
+        await _streaming_body_text(response)
+
+    assert provider.requests[0].model == "pplx-decider-v1.3"
+    assert request.model == "nvidia_nim/test-model"
+    assert _trace_events(
+        trace_mock,
+        "free_claude_code.api.route.safety_classifier_model_override",
+    ) == [
+        {
+            "stage": "routing",
+            "event": "free_claude_code.api.route.safety_classifier_model_override",
+            "source": "api",
+            "original_model": "nvidia_nim/test-model",
+            "classifier_model": "nvidia_nim/pplx-decider-v1.3",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_messages_handler_keeps_normal_model_for_non_classifier_request() -> None:
+    provider = FakeProvider()
+
+    def resolve_provider(_: str, _api_key_number: int):
+        return provider
+
+    handler = MessagesHandler(
+        Settings(
+            safety_classifier_routing=True,
+            safety_classifier_model="nvidia_nim/pplx-decider-v1.3",
+        ),
+        provider_resolver=AsyncMock(side_effect=resolve_provider),
+        web_tools=StubWebToolsClient(),
+    )
+    request = MessagesRequest(
+        model="nvidia_nim/test-model",
+        max_tokens=100,
+        stream=True,
+        system="Explain XML formats.",
+        messages=[
+            Message(
+                role="user",
+                content="Explain <transcript>...</transcript> without a verdict.",
+            )
+        ],
+    )
+
+    with patch("free_claude_code.api.handlers.messages.trace_event") as trace_mock:
+        response = await handler.create(request)
+        assert isinstance(response, StreamingResponse)
+        await _streaming_body_text(response)
+
+    assert provider.requests[0].model == "test-model"
+    assert (
+        _trace_events(
+            trace_mock,
+            "free_claude_code.api.route.safety_classifier_model_override",
+        )
+        == []
+    )
 
 
 @pytest.mark.asyncio

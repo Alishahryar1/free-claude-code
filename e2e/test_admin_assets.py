@@ -41,6 +41,11 @@ def test_admin_page_spacing_matches_visible_action_bar(
           const style = getComputedStyle(main);
           const bar = document.querySelector('.action-bar');
           const last = document.querySelector('.admin-view:not([hidden]) .form-sections > :last-child');
+          const view = last?.closest('.admin-views');
+          const viewStyle = view ? getComputedStyle(view) : null;
+          const viewBottomInset = viewStyle
+            ? parseFloat(viewStyle.paddingBottom) + parseFloat(viewStyle.borderBottomWidth)
+            : 0;
           const heading = document.querySelector('#pageTitle');
           const range = document.createRange();
           range.selectNodeContents(heading);
@@ -54,7 +59,9 @@ def test_admin_page_spacing_matches_visible_action_bar(
             top: parseFloat(style.paddingTop),
             bottom: parseFloat(style.paddingBottom),
             bar: bar.getBoundingClientRect().height,
-            endGap: last ? main.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom : null,
+            endGap: last
+              ? main.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom - viewBottomInset
+              : null,
             headingGap: inkTop - main.getBoundingClientRect().top,
           };
         }""")
@@ -113,6 +120,61 @@ def test_settings_text_fields_opt_out_of_autofill(
     expect(page.locator("#saveProvider")).to_be_enabled()
 
 
+def test_appearance_preferences_persist_and_remain_usable_on_mobile(
+    page: Page, admin_base_url: str
+):
+    page.goto(f"{admin_base_url}/admin")
+    root = page.locator("html")
+    expect(root).to_have_attribute("data-theme", "bluebird")
+    expect(root).to_have_attribute("data-density", "comfortable")
+    bluebird_background = root.evaluate(
+        "node => getComputedStyle(node).getPropertyValue('--bg').trim()"
+    )
+    assert "ui-monospace" in page.locator("body").evaluate(
+        "node => getComputedStyle(node).fontFamily"
+    )
+
+    page.locator("#appearancePanel > summary").click()
+    page.get_by_label("Theme").select_option("terminal")
+    accent = page.get_by_label("Accent color")
+    accent.evaluate("""input => {
+      input.value = "#ff38a8";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }""")
+    page.get_by_label("Layout density").select_option("compact")
+
+    expect(root).to_have_attribute("data-theme", "terminal")
+    expect(root).to_have_attribute("data-density", "compact")
+    assert (
+        root.evaluate("node => getComputedStyle(node).getPropertyValue('--bg').trim()")
+        != bluebird_background
+    )
+    assert (
+        root.evaluate("node => node.style.getPropertyValue('--user-accent').trim()")
+        == "#ff38a8"
+    )
+
+    page.reload()
+    expect(root).to_have_attribute("data-theme", "terminal")
+    expect(root).to_have_attribute("data-density", "compact")
+    assert (
+        root.evaluate("node => node.style.getPropertyValue('--user-accent').trim()")
+        == "#ff38a8"
+    )
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#appearancePanel > summary").click()
+    expect(page.get_by_label("Theme")).to_be_visible()
+    expect(page.get_by_label("Accent color")).to_be_visible()
+    page.get_by_role("button", name="Reset appearance").click()
+    expect(root).to_have_attribute("data-theme", "bluebird")
+    expect(root).to_have_attribute("data-density", "comfortable")
+    assert (
+        root.evaluate("node => node.style.getPropertyValue('--user-accent').trim()")
+        == ""
+    )
+
+
 def test_selected_admin_tab_survives_refresh_and_browser_navigation(
     page: Page, admin_base_url: str
 ) -> None:
@@ -134,6 +196,57 @@ def test_selected_admin_tab_survives_refresh_and_browser_navigation(
     expect(page.locator("#pageTitle")).to_have_text("Integrations")
     _ = page.go_forward()
     expect(page.locator("#pageTitle")).to_have_text("Providers")
+
+
+def test_logs_view_filters_entries_and_toggles_refresh(page: Page, admin_base_url: str):
+    page.route(
+        "**/admin/api/logs*",
+        lambda route: route.fulfill(
+            status=200,
+            json={
+                "entries": [
+                    {
+                        "timestamp": "2026-12-11 20:00:00",
+                        "level": "INFO",
+                        "source": "fcc.startup",
+                        "message": "server ready",
+                    },
+                    {
+                        "timestamp": "2026-12-11 20:01:00",
+                        "level": "ERROR",
+                        "source": "fcc.provider",
+                        "message": "upstream returned 429",
+                        "error_type": "RateLimitError",
+                        "error": "quota exhausted",
+                    },
+                ]
+            },
+        ),
+    )
+    page.goto(f"{admin_base_url}/admin/logs")
+
+    expect(page.locator("#pageTitle")).to_have_text("Logs")
+    expect(page.locator("#logsEntries .log-entry")).to_have_count(2)
+    page.locator("#logsLevel").select_option("ERROR")
+    expect(page.locator("#logsEntries .log-entry")).to_have_count(1)
+    expect(page.locator("#logCount429")).to_have_text("1")
+    page.locator("#logsSearch").fill("quota")
+    expect(page.locator("#logsEntries .log-entry")).to_have_count(1)
+    page.locator("#logsSearch").fill("not present")
+    expect(page.locator("#logsEntries .log-entry")).to_have_count(0)
+    expect(page.locator(".logs-empty")).to_have_text("No entries match these filters.")
+    page.locator("#autoRefreshLogs").click()
+    expect(page.locator("#autoRefreshLogs")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#autoRefreshLogs")).to_have_text("Auto refresh: on")
+
+
+def test_provider_search_reduces_the_visible_list(page: Page, admin_base_url: str):
+    page.goto(f"{admin_base_url}/admin")
+    expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
+    page.locator("#providerSearch").fill("nvidia_nim")
+    expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
+    expect(page.locator('[data-provider="groq"]')).to_be_hidden()
+    expect(page.locator("#providerSearchCount")).to_have_text("1 match")
 
 
 def test_admin_removes_chat_drafts_and_preserves_other_storage(
@@ -164,9 +277,8 @@ def test_admin_removes_chat_drafts_and_preserves_other_storage(
     )
     page.get_by_role("button", name="Code sessions", exact=True).click()
     expect(page).to_have_url(f"{admin_base_url}/admin/code")
-    expect(
-        page.get_by_role("button", name="New code session", exact=True)
-    ).to_be_enabled()
+    expect(page.get_by_role("button", name="Refresh histories")).to_be_enabled()
+    expect(page.get_by_role("button", name="New code session")).to_have_count(0)
 
 
 def test_admin_storage_denial_keeps_admin_usable(
@@ -187,9 +299,8 @@ def test_admin_storage_denial_keeps_admin_usable(
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
     page.get_by_role("button", name="Code sessions", exact=True).click()
-    expect(
-        page.get_by_role("button", name="New code session", exact=True)
-    ).to_be_enabled()
+    expect(page.get_by_role("button", name="Refresh histories")).to_be_enabled()
+    expect(page.get_by_role("button", name="New code session")).to_have_count(0)
     assert errors == []
     assert any("Chat draft cleanup deferred" in message for message in warnings)
 
@@ -225,6 +336,8 @@ def test_admin_loads_current_release_assets_before_rendering_dynamic_content(
     versioned_root = f"/admin/assets/{package_version()}"
     assert f"{versioned_root}/app-icon.svg" in requested_paths
     assert f"{versioned_root}/admin.css" in requested_paths
+    assert f"{versioned_root}/appearance.css" in requested_paths
+    assert f"{versioned_root}/appearance.js" in requested_paths
     assert f"{versioned_root}/code_sessions.css" in requested_paths
     assert f"{versioned_root}/model_combobox.js" in requested_paths
     assert f"{versioned_root}/form_controls.js" in requested_paths

@@ -7,6 +7,7 @@ from typing import Annotated, override
 
 from pydantic import (
     AfterValidator,
+    AliasChoices,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -22,11 +23,18 @@ from free_claude_code.core.text import text_or
 
 from .api_keys import ApiKeyList
 from .constants import (
+    DEFAULT_AUTO_PROMPTER_MODEL,
+    DEFAULT_AUTO_PROMPTER_PLAN_DISCOVERY_MODE,
+    DEFAULT_AUTO_PROMPTER_PLAN_MAX_ITERATIONS,
+    DEFAULT_AUTO_RESTARTER_MAX_CONSECUTIVE_5XX,
+    DEFAULT_AUTO_RESTARTER_MODEL,
+    DEFAULT_AUTO_RESTARTER_RESTART_SERVER,
     DEFAULT_MODEL,
     HTTP_CONNECT_TIMEOUT_DEFAULT,
     PROVIDER_MAX_ATTEMPTS_DEFAULT,
 )
 from .custom_providers import CustomProviderDefinition, decode_custom_providers
+from .editor_profiles import encode_editor_model_profiles
 from .model_refs import ModelFallback, ModelFallbacks
 from .provider_catalog import (
     PROVIDER_CATALOG,
@@ -218,6 +226,7 @@ class Settings(BaseModel):
             "model_sonnet",
             "model_haiku",
             "model_fallbacks",
+            "safety_classifier_model",
         ):
             value: str | tuple[ModelFallback, ...] | None = getattr(self, field)
             refs = (
@@ -275,6 +284,10 @@ class Settings(BaseModel):
         default=DEFAULT_MODEL,
         validation_alias="MODEL",
     )
+    editor_model_profiles: str = Field(
+        default="{}",
+        validation_alias="EDITOR_MODEL_PROFILES",
+    )
 
     # Per-model overrides (optional, use MODEL when unset)
     # Each can use a different provider
@@ -294,6 +307,105 @@ class Settings(BaseModel):
         default=None,
         validation_alias="MODEL_FALLBACKS",
     )
+    # ==================== Safety Classifier ====================
+    # Claude Code's auto-mode safety classifier is a separate /v1/messages call.
+    # It can be pinned to a dedicated provider/model so a slow main model does
+    # not block tool approvals.
+    safety_classifier_enabled: bool = Field(
+        default=True,
+        validation_alias="SAFETY_CLASSIFIER_ENABLED",
+    )
+    safety_classifier_policy: str = Field(
+        default="allow",
+        validation_alias="SAFETY_CLASSIFIER_POLICY",
+    )
+    safety_classifier_allow_list: OptionalNonEmptyString = Field(
+        default=None,
+        validation_alias="SAFETY_CLASSIFIER_ALLOW_LIST",
+    )
+    safety_classifier_routing: bool = Field(
+        default=False,
+        validation_alias="SAFETY_CLASSIFIER_ROUTING",
+    )
+    safety_classifier_model: OptionalNonEmptyString = Field(
+        default=None,
+        validation_alias="SAFETY_CLASSIFIER_MODEL",
+    )
+    safety_classifier_disable_all_checks: bool = Field(
+        default=False,
+        validation_alias="SAFETY_CLASSIFIER_DISABLE_ALL_CHECKS",
+    )
+    safety_classifier_bypass: bool = Field(
+        default=False,
+        validation_alias="SAFETY_CLASSIFIER_BYPASS",
+    )
+
+    # ==================== Auto-Restarter ====================
+    auto_restarter_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("AUTO_RESTARTER", "AUTO_PROMPTER"),
+    )
+    auto_restarter_model: NonEmptyString = Field(
+        default=DEFAULT_AUTO_RESTARTER_MODEL,
+        validation_alias="AUTO_RESTARTER_MODEL",
+    )
+    auto_restarter_base_delay_seconds: float = Field(
+        default=180.0,
+        gt=0,
+        validation_alias=AliasChoices(
+            "AUTO_RESTARTER_BASE_DELAY_SECONDS", "AUTO_PROMPTER_BASE_DELAY_SECONDS"
+        ),
+    )
+    auto_restarter_max_delay_seconds: float = Field(
+        default=360.0,
+        gt=0,
+        validation_alias=AliasChoices(
+            "AUTO_RESTARTER_MAX_DELAY_SECONDS", "AUTO_PROMPTER_MAX_DELAY_SECONDS"
+        ),
+    )
+    auto_restarter_max_consecutive_5xx: int = Field(
+        default=DEFAULT_AUTO_RESTARTER_MAX_CONSECUTIVE_5XX,
+        ge=0,
+        validation_alias="AUTO_RESTARTER_MAX_CONSECUTIVE_5XX",
+    )
+    auto_restarter_restart_server: bool = Field(
+        default=DEFAULT_AUTO_RESTARTER_RESTART_SERVER,
+        validation_alias="AUTO_RESTARTER_RESTART_SERVER",
+    )
+
+    # ==================== Auto-Prompter Plan Evaluator ====================
+    auto_prompter_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("AUTO_PLAN_EVALUATOR", "AUTO_PROMPTER_PLAN"),
+    )
+    auto_prompter_model: NonEmptyString = Field(
+        default=DEFAULT_AUTO_PROMPTER_MODEL,
+        validation_alias="AUTO_PROMPTER_MODEL",
+    )
+    auto_prompter_base_delay_seconds: float = Field(
+        default=180.0,
+        gt=0,
+        validation_alias="AUTO_PROMPTER_BASE_DELAY_SECONDS",
+    )
+    auto_prompter_max_delay_seconds: float = Field(
+        default=360.0,
+        gt=0,
+        validation_alias="AUTO_PROMPTER_MAX_DELAY_SECONDS",
+    )
+
+    # ==================== Auto-Prompter Plan Supervision ====================
+    auto_prompter_plan_enabled: bool = Field(
+        default=False, validation_alias="AUTO_PROMPTER_PLAN"
+    )
+    auto_prompter_plan_discovery_mode: str = Field(
+        default=DEFAULT_AUTO_PROMPTER_PLAN_DISCOVERY_MODE,
+        validation_alias="AUTO_PROMPTER_PLAN_DISCOVERY_MODE",
+    )
+    auto_prompter_plan_max_iterations: int = Field(
+        default=DEFAULT_AUTO_PROMPTER_PLAN_MAX_ITERATIONS,
+        ge=0,
+        validation_alias="AUTO_PROMPTER_PLAN_MAX_ITERATIONS",
+    )
 
     # ==================== Provider Rate Limiting ====================
     provider_rate_limit: int = Field(
@@ -304,6 +416,12 @@ class Settings(BaseModel):
     )
     provider_max_concurrency: int = Field(
         default=2, gt=0, validation_alias="PROVIDER_MAX_CONCURRENCY"
+    )
+    nim_session_fair_scheduler: bool = Field(
+        default=False, validation_alias="NIM_SESSION_FAIR_SCHEDULER"
+    )
+    provider_auto_recovery: bool = Field(
+        default=False, validation_alias="PROVIDER_AUTO_RECOVERY"
     )
     provider_max_attempts: int = Field(
         default=PROVIDER_MAX_ATTEMPTS_DEFAULT,
@@ -425,8 +543,7 @@ class Settings(BaseModel):
         default=None, validation_alias="ALLOWED_DISCORD_CHANNELS"
     )
     allowed_dir: OptionalNonEmptyString = Field(
-        default=None,
-        validation_alias="ALLOWED_DIR",
+        default=None, validation_alias="ALLOWED_DIR"
     )
     max_message_log_entries_per_chat: int | None = Field(
         default=None, validation_alias="MAX_MESSAGE_LOG_ENTRIES_PER_CHAT"
@@ -488,6 +605,17 @@ class Settings(BaseModel):
             )
         return v
 
+    @field_validator("auto_prompter_plan_discovery_mode")
+    @classmethod
+    def validate_auto_prompter_plan_discovery_mode(cls, v: str) -> str:
+        if v not in {"ask_model", "read_items", "ask_user"}:
+            raise ValueError(
+                "AUTO_PROMPTER_PLAN_DISCOVERY_MODE must be one of "
+                "'ask_model', 'read_items', or 'ask_user', "
+                f"got {v!r}"
+            )
+        return v
+
     @field_validator("messaging_rate_limit")
     @classmethod
     def validate_messaging_rate_limit(cls, v: int) -> int:
@@ -501,6 +629,29 @@ class Settings(BaseModel):
         if v <= 0:
             raise ValueError("messaging_rate_window must be > 0")
         return float(v)
+
+    @field_validator("safety_classifier_policy")
+    @classmethod
+    def validate_safety_classifier_policy(cls, v: str) -> str:
+        valid = {"allow", "ask", "deny"}
+        lower = v.strip().lower()
+        if lower not in valid:
+            raise ValueError(
+                f"SAFETY_CLASSIFIER_POLICY must be one of {sorted(valid)}, got {v!r}"
+            )
+        return lower
+
+    @field_validator("safety_classifier_allow_list")
+    @classmethod
+    def validate_safety_classifier_allow_list(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        patterns = [p.strip() for p in v.split(",") if p.strip()]
+        if not patterns:
+            raise ValueError(
+                "SAFETY_CLASSIFIER_ALLOW_LIST must list at least one pattern"
+            )
+        return ",".join(patterns)
 
     @field_validator("web_fetch_allowed_schemes")
     @classmethod
@@ -516,7 +667,12 @@ class Settings(BaseModel):
         return ",".join(schemes)
 
     @field_validator(
-        "model", "model_fable", "model_opus", "model_sonnet", "model_haiku"
+        "model",
+        "model_fable",
+        "model_opus",
+        "model_sonnet",
+        "model_haiku",
+        "safety_classifier_model",
     )
     @classmethod
     def validate_model_format(cls, v: str | None) -> str | None:
@@ -538,6 +694,11 @@ class Settings(BaseModel):
             )
         return value
 
+    @field_validator("editor_model_profiles")
+    @classmethod
+    def validate_editor_model_profiles(cls, value: str) -> str:
+        return encode_editor_model_profiles(value)
+
     @model_validator(mode="after")
     def check_nvidia_nim_api_key(self) -> Settings:
         if (
@@ -558,15 +719,40 @@ def _env_key_by_setting() -> Mapping[str, str]:
         if name == "providers":
             continue
         alias = field.validation_alias
-        if not isinstance(alias, str):
-            raise AssertionError(f"Settings field {name!r} needs one string alias")
-        keys[name] = alias
+        if isinstance(alias, AliasChoices):
+            # canonical = first choice; all choices also registered as env keys later
+            keys[name] = str(alias.choices[0]) if alias.choices else ""
+        elif isinstance(alias, str):
+            keys[name] = alias
+        else:
+            raise AssertionError(
+                f"Settings field {name!r} needs one string alias or AliasChoices"
+            )
     return MappingProxyType(keys)
 
 
 ENV_KEY_BY_SETTING = _env_key_by_setting()
 """The environment key that sets each Settings field."""
 _SETTING_BY_ENV_KEY = {key: name for name, key in ENV_KEY_BY_SETTING.items()}
+
+
+def _alias_env_keys() -> Mapping[str, str]:
+    """Map every accepted alias choice to the field it sets."""
+    keys: dict[str, str] = {}
+    for name, field in Settings.model_fields.items():
+        if name == "providers":
+            continue
+        alias = field.validation_alias
+        if not isinstance(alias, AliasChoices):
+            continue
+        for choice in alias.choices:
+            if isinstance(choice, str):
+                keys[choice] = name
+    return MappingProxyType(keys)
+
+
+# Legacy aliases stay recognized so older managed configs keep working.
+_SETTING_BY_ENV_KEY.update(_alias_env_keys())
 _PROVIDER_ENV_KEYS = frozenset(
     key
     for descriptor in PROVIDER_CATALOG.values()
@@ -581,9 +767,15 @@ _PROVIDER_ENV_KEYS = frozenset(
 
 
 @cache
+def setting_env_keys() -> frozenset[str]:
+    """Return environment keys that map directly to Settings fields."""
+    return frozenset(_SETTING_BY_ENV_KEY)
+
+
+@cache
 def settings_env_keys() -> frozenset[str]:
-    """Return every environment key that sets a Settings value."""
-    return frozenset(ENV_KEY_BY_SETTING.values()) | _PROVIDER_ENV_KEYS
+    """Return every environment key that sets a Settings or provider value."""
+    return setting_env_keys() | _PROVIDER_ENV_KEYS
 
 
 def env_setting(settings: Settings, key: str) -> object:

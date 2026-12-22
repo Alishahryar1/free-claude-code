@@ -7,17 +7,28 @@ body), then admission's verdict, then a clean restart, then public recovery of
 delivered content, and finally the terminal failure.
 """
 
+import asyncio
+import json
+import re
 import sys
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
+from typing import TypeGuard
 
 from loguru import logger
 
 from free_claude_code.core.continuation_request import (
     ContinuationRequest,
     UpstreamProtocol,
+)
+from free_claude_code.core.diagnostics import (
+    extract_upstream_error_detail,
+    redact_sensitive_error_text,
+    reported_http_status,
+    response_http_status,
 )
 from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
@@ -33,7 +44,12 @@ from free_claude_code.providers.admission import (
     ProviderFailureDecision,
     ProviderOperationKind,
 )
+from free_claude_code.providers.admission_capacity import hash_session_id
 from free_claude_code.providers.canonical_failures import ProviderFailureOverride
+from free_claude_code.providers.connection_telemetry import (
+    AttemptConnectionTelemetry,
+    bind_attempt_connection_telemetry,
+)
 from free_claude_code.providers.continuation import (
     SourceRecoveryState,
     public_recovery,
@@ -70,6 +86,10 @@ from .attempt import AttemptContext, TransportAttempt
 class FailureReporting:
     """How one transport reports the failures it cannot recover."""
 
+    read_timeout_s: float | None = None
+    first_frame_timeout_s: float | None = None
+    fallback_client_errors: bool = False
+    fallback_zero_frame_timeouts: bool = False
     failure_override: ProviderFailureOverride | None = None
     # Request errors that must reach the caller exactly as raised.
     raise_unfinalized: tuple[type[Exception], ...] = ()
@@ -94,6 +114,8 @@ class AttemptPlan:
     provider_name: str
     transport: UpstreamProtocol
     gateway_model: str
+    session_id: str | None = None
+    fallback_available: bool = False
     # Delivered output a previous execution left for this one to continue.
     continuation: ContinuationSeed | None = None
     # The credential owner a rejected attempt may refresh, once per request.
@@ -126,6 +148,193 @@ class _Fail:
 type _Resolution = _Retry | _Continue | _Handoff | _Fail
 
 
+_STREAM_PROGRESS_INTERVAL_SECONDS = 30.0
+_PROMPT_FIELDS = (
+    "messages",
+    "input",
+    "prompt",
+    "system",
+    "instructions",
+    "contents",
+    "system_instruction",
+)
+
+
+class FirstFrameTimeout(TimeoutError):
+    """The provider attempt produced no output frame before its deadline."""
+
+
+@dataclass
+class _StreamMetrics:
+    phase: str = "awaiting_provider_output"
+    phase_started: float = 0.0
+    upstream_model: str = ""
+    prompt_size_bytes: int = 0
+    first_frame_ms: float | None = None
+    exception_type: str | None = None
+    exception_phase: str | None = None
+    provider_output_wait_ms: float = 0.0
+    provider_output_wait_max_ms: float = 0.0
+    downstream_pause_ms: float = 0.0
+    output_frame_count: int = 0
+    output_bytes: int = 0
+
+
+def _prompt_size_bytes(body: JsonObject) -> int:
+    prompt = {field: body[field] for field in _PROMPT_FIELDS if field in body}
+    if not prompt:
+        return 0
+    encoded = json.dumps(prompt, ensure_ascii=False, separators=(",", ":"))
+    return len(encoded.encode("utf-8"))
+
+
+def _is_string_container(
+    value: object,
+) -> TypeGuard[list[object] | tuple[object, ...]]:
+    return type(value) is list or type(value) is tuple
+
+
+def _strings(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,) if value else ()
+    if isinstance(value, Mapping):
+        return tuple(text for child in value.values() for text in _strings(child))
+    if _is_string_container(value):
+        return tuple(text for child in value for text in _strings(child))
+    return ()
+
+
+def _prompt_strings(sent_body: Mapping[str, object]) -> tuple[str, ...]:
+    messages = sent_body.get("messages")
+    if not _is_string_container(messages):
+        return ()
+    return tuple(
+        text
+        for message in messages
+        if isinstance(message, Mapping)
+        for text in _strings(message.get("content"))
+    )
+
+
+def _safe_provider_error_message(
+    error: Exception, sent_body: Mapping[str, object]
+) -> str | None:
+    detail = extract_upstream_error_detail(error)
+    body_text = detail.body_text
+    message: str | None = None
+    if body_text is not None:
+        try:
+            body: object = json.loads(body_text)
+        except ValueError:
+            message = body_text
+        else:
+            if isinstance(body, Mapping):
+                nested = body.get("error")
+                if isinstance(nested, Mapping):
+                    candidate = nested.get("message")
+                    if isinstance(candidate, str):
+                        message = candidate
+                if message is None and isinstance(body.get("message"), str):
+                    message = body["message"]
+            elif isinstance(body, str):
+                message = body
+    if message is None:
+        message = detail.exception_text
+    if message is None:
+        return None
+    sanitized = redact_sensitive_error_text(message)
+    prompt_values = set(_prompt_strings(sent_body))
+    for prompt_value in sorted(prompt_values, key=len, reverse=True):
+        if len(prompt_value) < 8:
+            sanitized = re.sub(
+                rf"(?<!\w){re.escape(prompt_value)}(?!\w)",
+                "[prompt redacted]",
+                sanitized,
+            )
+        else:
+            sanitized = sanitized.replace(prompt_value, "[prompt redacted]")
+    return sanitized[:200]
+
+
+def _log_failed_attempt(
+    plan: AttemptPlan,
+    execution: ProviderExecution,
+    attempt: TransportAttempt,
+    error: Exception,
+) -> None:
+    sent_model = attempt.sent_body.get("model")
+    model = sent_model if isinstance(sent_model, str) else plan.gateway_model
+    logger.bind(
+        event="provider.attempt.failed",
+        provider=plan.provider_name,
+        request_id=execution.request_id,
+        model=model,
+        attempt=execution.attempts_started,
+        status_code=reported_http_status(error),
+        exception_type=type(error).__name__,
+        outcome="failed",
+        error_message=_safe_provider_error_message(
+            error, attempt.sent_body or attempt.body
+        ),
+    ).warning("Provider attempt failed")
+
+
+async def _next_before_first_frame_deadline(
+    stream: AsyncIterator[StreamOutput], deadline: float
+) -> StreamOutput:
+    timeout = asyncio.timeout_at(deadline)
+    try:
+        async with timeout:
+            return await anext(stream)
+    except TimeoutError as error:
+        if not timeout.expired():
+            raise
+        raise FirstFrameTimeout(
+            "Provider produced no output frame before the first-frame deadline"
+        ) from error
+
+
+async def _report_stream_progress(
+    metrics: _StreamMetrics,
+    *,
+    stream_started: float,
+    request_id: str | None,
+    execution_id: str,
+    provider: str,
+    model: str,
+    attempt: int,
+) -> None:
+    while True:
+        await asyncio.sleep(_STREAM_PROGRESS_INTERVAL_SECONDS)
+        now = time.monotonic()
+        logger.bind(
+            event="provider.timing.stream_progress",
+            request_id=request_id,
+            execution_id=execution_id,
+            provider=provider,
+            model=model,
+            attempt=attempt,
+            stream_elapsed_ms=round((now - stream_started) * 1000, 2),
+            phase=metrics.phase,
+            phase_elapsed_ms=round((now - metrics.phase_started) * 1000, 2),
+            provider_output_wait_ms=round(metrics.provider_output_wait_ms, 2),
+            provider_output_wait_max_ms=round(metrics.provider_output_wait_max_ms, 2),
+            downstream_pause_ms=round(metrics.downstream_pause_ms, 2),
+            output_frame_count=metrics.output_frame_count,
+            output_bytes=metrics.output_bytes,
+        ).info("Provider stream still active")
+
+
+def _stop_stream_progress_reporter(task: asyncio.Task[None]) -> None:
+    if not task.done():
+        task.cancel()
+        return
+    if not task.cancelled():
+        error = task.exception()
+        if error is not None:
+            raise error
+
+
 async def run_attempts(plan: AttemptPlan) -> AsyncGenerator[StreamOutput]:
     """Stream the first attempt that succeeds, or raise the terminal failure.
 
@@ -138,9 +347,19 @@ async def run_attempts(plan: AttemptPlan) -> AsyncGenerator[StreamOutput]:
     if plan.continuation is not None:
         body = request.build(body, plan.continuation)
         operation_kind = ProviderOperationKind.CONTINUATION
-    execution = plan.admission.start_execution(
-        request_id=plan.request_id, model=str(plan.body["model"])
-    )
+    if plan.session_id is None:
+        execution = plan.admission.start_execution(
+            request_id=plan.request_id,
+            model=str(plan.body["model"]),
+            fallback_available=plan.fallback_available,
+        )
+    else:
+        execution = plan.admission.start_execution(
+            request_id=plan.request_id,
+            model=str(plan.body["model"]),
+            session_id=plan.session_id,
+            fallback_available=plan.fallback_available,
+        )
     try:
         async with aclosing(
             _attempts(plan, execution, request, body, operation_kind)
@@ -164,6 +383,9 @@ async def _attempts(
     operation_kind: ProviderOperationKind,
 ) -> AsyncGenerator[StreamOutput]:
     shell = _Shell(plan, execution, request)
+    session_hash = hash_session_id(
+        plan.session_id or f"request:{plan.request_id or execution.execution_id}"
+    )
     corrections = plan.corrector()
     history = RequestHistory(plan.history_cache)
     trace_event(
@@ -203,11 +425,161 @@ async def _attempts(
                 request_id=execution.request_id,
             )
             stream = attempt.stream(scope)
-            async for output in stream:
-                yield output
+            stream_started = time.monotonic()
+            first_frame_deadline = None
+            if plan.reporting.first_frame_timeout_s is not None:
+                first_frame_deadline = (
+                    asyncio.get_running_loop().time()
+                    + plan.reporting.first_frame_timeout_s
+                )
+            first_frame_seen = False
+            stream_outcome = "interrupted"
+            connection = AttemptConnectionTelemetry()
+            sent_model = attempt.sent_body.get("model")
+            upstream_model = (
+                sent_model if isinstance(sent_model, str) else plan.gateway_model
+            )
+            metrics = _StreamMetrics(
+                phase_started=stream_started,
+                upstream_model=upstream_model,
+                prompt_size_bytes=_prompt_size_bytes(attempt.sent_body),
+            )
+            logger.bind(
+                event="provider.session.state",
+                state="waiting_upstream",
+                provider=plan.provider_name,
+                session_id_hash=session_hash,
+                request_id=execution.request_id,
+                model=metrics.upstream_model,
+            ).info("Session request is waiting for upstream output")
+            progress_task = asyncio.create_task(
+                _report_stream_progress(
+                    metrics,
+                    stream_started=stream_started,
+                    request_id=execution.request_id,
+                    execution_id=execution.execution_id,
+                    provider=plan.provider_name,
+                    model=plan.gateway_model,
+                    attempt=execution.attempts_started,
+                ),
+                name="fcc-provider-stream-progress",
+            )
+            try:
+                while True:
+                    metrics.phase = "awaiting_provider_output"
+                    wait_started = time.monotonic()
+                    metrics.phase_started = wait_started
+                    try:
+                        with bind_attempt_connection_telemetry(connection):
+                            if (
+                                metrics.output_frame_count == 0
+                                and first_frame_deadline is not None
+                            ):
+                                output = await _next_before_first_frame_deadline(
+                                    stream, first_frame_deadline
+                                )
+                            else:
+                                output = await anext(stream)
+                    except StopAsyncIteration:
+                        break
+                    except BaseException as error:
+                        metrics.exception_type = type(error).__name__
+                        metrics.exception_phase = metrics.phase
+                        raise
+                    finally:
+                        wait_ms = (time.monotonic() - wait_started) * 1000
+                        metrics.provider_output_wait_ms += wait_ms
+                        metrics.provider_output_wait_max_ms = max(
+                            metrics.provider_output_wait_max_ms, wait_ms
+                        )
+                    if output.frames and not first_frame_seen:
+                        first_frame_seen = True
+                        metrics.first_frame_ms = round(
+                            (time.monotonic() - stream_started) * 1000, 2
+                        )
+                        logger.bind(
+                            event="provider.timing.first_output",
+                            request_id=execution.request_id,
+                            execution_id=execution.execution_id,
+                            provider=plan.provider_name,
+                            model=plan.gateway_model,
+                            upstream_model=metrics.upstream_model,
+                            prompt_size_bytes=metrics.prompt_size_bytes,
+                            connection_state=connection.state,
+                            attempt=execution.attempts_started,
+                            first_output_ms=metrics.first_frame_ms,
+                            time_to_first_frame_ms=metrics.first_frame_ms,
+                        ).info("First provider stream output received")
+                        logger.bind(
+                            event="provider.session.state",
+                            state="streaming",
+                            provider=plan.provider_name,
+                            session_id_hash=session_hash,
+                            request_id=execution.request_id,
+                            model=plan.gateway_model,
+                        ).info("Session received provider output")
+                    if output.completed_calls:
+                        logger.bind(
+                            event="provider.session.state",
+                            state="tool_waiting",
+                            inferred=True,
+                            completed_tool_calls=len(output.completed_calls),
+                            provider=plan.provider_name,
+                            session_id_hash=session_hash,
+                            request_id=execution.request_id,
+                            model=plan.gateway_model,
+                        ).info("Session is waiting on a client tool")
+                    metrics.output_frame_count += len(output.frames)
+                    metrics.output_bytes += sum(
+                        len(frame.encode("utf-8", errors="replace"))
+                        for frame in output.frames
+                    )
+                    metrics.phase = "downstream_delivery"
+                    pause_started = time.monotonic()
+                    metrics.phase_started = pause_started
+                    try:
+                        yield output
+                    except BaseException as error:
+                        metrics.exception_type = type(error).__name__
+                        metrics.exception_phase = metrics.phase
+                        raise
+                    finally:
+                        metrics.downstream_pause_ms += (
+                            time.monotonic() - pause_started
+                        ) * 1000
+                stream_outcome = "completed"
+            finally:
+                _stop_stream_progress_reporter(progress_task)
+                logger.bind(
+                    event="provider.timing.stream_finished",
+                    request_id=execution.request_id,
+                    execution_id=execution.execution_id,
+                    provider=plan.provider_name,
+                    model=plan.gateway_model,
+                    upstream_model=metrics.upstream_model,
+                    attempt=execution.attempts_started,
+                    outcome=stream_outcome,
+                    exception_type=metrics.exception_type,
+                    exception_phase=metrics.exception_phase,
+                    prompt_size_bytes=metrics.prompt_size_bytes,
+                    connection_state=connection.state,
+                    first_frame_ms=metrics.first_frame_ms,
+                    stream_elapsed_ms=round(
+                        (time.monotonic() - stream_started) * 1000, 2
+                    ),
+                    produced_output=first_frame_seen,
+                    provider_output_wait_ms=round(metrics.provider_output_wait_ms, 2),
+                    provider_output_wait_max_ms=round(
+                        metrics.provider_output_wait_max_ms, 2
+                    ),
+                    downstream_pause_ms=round(metrics.downstream_pause_ms, 2),
+                    output_frame_count=metrics.output_frame_count,
+                    output_bytes=metrics.output_bytes,
+                ).info("Provider stream finished")
             shell.trace("provider.response.completed", attempt.completed_fields())
             return
         except Exception as raw_error:
+            _log_failed_attempt(plan, execution, attempt, raw_error)
             if not attempt.resolvable(raw_error):
                 raise
             if not _unsafe(raw_error):
@@ -322,7 +694,20 @@ class _Shell:
                     history_source=history.source,
                     history_paths=history.paths,
                 )
-                corrected = self._correct(corrections.correct(rejection), history)
+                client_error_fallback = (
+                    plan.reporting.fallback_client_errors
+                    and response_http_status(error) in {400, 404}
+                )
+                correction = (
+                    corrections.correct(
+                        rejection,
+                        allowed_steps=frozenset({"provider_specific"}),
+                        allow_history=False,
+                    )
+                    if client_error_fallback
+                    else corrections.correct(rejection)
+                )
+                corrected = self._correct(correction, history)
                 if corrected is not None and await _authorize(
                     execution, scope.attempt, error
                 ):
@@ -338,7 +723,13 @@ class _Shell:
                 await scope.attempt.accept()
             else:
                 admission = await scope.fail(
-                    error, provider_failure_override=plan.reporting.failure_override
+                    error,
+                    provider_failure_override=plan.reporting.failure_override,
+                    fallback_client_errors=plan.reporting.fallback_client_errors,
+                    zero_frame_timeout=isinstance(raw_error, FirstFrameTimeout),
+                    fallback_zero_frame_timeout=(
+                        plan.reporting.fallback_zero_frame_timeouts
+                    ),
                 )
                 error = admission.error
 
@@ -446,7 +837,9 @@ class _Shell:
             "provider_retryable": finalized.retryable,
         }
         if reporting.trace_error_message:
-            fields["error_message"] = finalized.message
+            fields["error_message"] = _safe_provider_error_message(
+                reported, attempt.sent_body or attempt.body
+            )
         self.trace("provider.response.error", fields)
         if self._execution.delivery is None:
             return finalized

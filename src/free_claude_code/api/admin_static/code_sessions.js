@@ -1715,6 +1715,8 @@
       api = client;
       root = document.getElementById("codeRoot");
       if (desiredPath) activate(desiredPath);
+      else if (!/^\/admin\/editor-history(?:\/|$)/.test(window.location.pathname))
+        void bootstrap();
     },
     activate,
     deactivate,

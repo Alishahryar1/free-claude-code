@@ -13,7 +13,9 @@ requires-python = "==3.14.10"
 dependencies = [
     "packaging>=26.3",
     "anyio>=4.16.0",
-    "fastapi[standard]>=0.141.1",
+    # Keep the synchronous TestClient transport compatible with provider bridge tests.
+    "fastapi[standard]==0.141.1",
+    "starlette==0.52.1",
     "uvicorn>=0.54.0",
     "httpx[socks]>=0.28.1",
     "httpx2[socks]>=2.7.0,<3",

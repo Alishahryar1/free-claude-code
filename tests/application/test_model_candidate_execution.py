@@ -98,6 +98,46 @@ async def test_missing_delivery_never_opens_a_candidate() -> None:
     open_candidate.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_retryable_failure_without_output_uses_next_candidate() -> None:
+    opened: list[str] = []
+    delivery = StreamDeliveryState()
+    failure = ExecutionFailure(
+        kind=FailureKind.UPSTREAM,
+        status_code=504,
+        message="first output timed out",
+        retryable=True,
+    )
+
+    async def open_candidate(index: int, candidate: object, continuation: object):
+        opened.append(str(index))
+        if index == 0:
+
+            async def fail_before_output():
+                raise failure
+                yield StreamOutput(())
+
+            return fail_before_output()
+
+        async def fallback_stream():
+            yield StreamOutput(("fallback",))
+
+        return fallback_stream()
+
+    stream = stream_model_candidates(
+        _candidates(2),
+        open_candidate,
+        get_delivery=lambda: delivery,
+        request_id="zero-frame-fallback",
+        wire_api="messages",
+    )
+    with bind_stream_delivery(delivery):
+        output = [packet async for packet in stream]
+
+    assert opened == ["0", "1"]
+    assert [packet.frames for packet in output] == [("fallback",)]
+
+
 def _prefix(text: str) -> DeliveredPrefix:
     return DeliveredPrefix(
         text=text,

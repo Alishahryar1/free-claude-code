@@ -19,6 +19,8 @@ from .models import (
     CodeRun,
     CodeSession,
     HarnessEvent,
+    HarnessId,
+    HarnessInfo,
     NativeThread,
 )
 
@@ -189,7 +191,13 @@ class CodeApplicationPort(Protocol):
 
     def catalog(self) -> CodeCatalog: ...
 
-    async def create_session(self, session_id: str, cwd: str) -> CodeSession: ...
+    def harnesses(self) -> tuple[HarnessInfo, ...]: ...
+
+    def catalog_for(self, harness: HarnessId) -> CodeCatalog: ...
+
+    async def create_session(
+        self, session_id: str, cwd: str, harness: HarnessId = "codex"
+    ) -> CodeSession: ...
 
     async def list_sessions(
         self, cursor: tuple[int, str] | None = None, limit: int = 25, query: str = ""

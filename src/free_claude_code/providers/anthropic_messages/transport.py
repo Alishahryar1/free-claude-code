@@ -405,6 +405,7 @@ class AnthropicMessagesTransport:
                 body=body,
                 admission=self._admission,
                 request_id=call.request_id,
+                fallback_available=call.fallback_available,
                 continuation=call.continuation,
                 corrector=partial(
                     RequestCorrector, "messages", reasoning=reasoning_correction
