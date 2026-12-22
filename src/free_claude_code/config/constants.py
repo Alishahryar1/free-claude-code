@@ -1,7 +1,6 @@
 """Shared defaults used by config models and provider adapters."""
 
 DEFAULT_MODEL = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
-DEFAULT_PROMPT_ROUTER_MODEL = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
 DEFAULT_AUTO_PROMPTER_MODEL = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
 
 # Auto-Prompter plan supervision defaults.

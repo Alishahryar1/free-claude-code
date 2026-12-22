@@ -1215,6 +1215,9 @@ async def test_create_provider_instantiates_each_builtin() -> None:
                 rate_window=11,
                 max_concurrency=3,
                 max_attempts=4,
+                base_delay=2.0,
+                max_delay=60.0,
+                jitter=1.0,
                 capacity=ANY,
             )
             admission_factory.reset_mock()

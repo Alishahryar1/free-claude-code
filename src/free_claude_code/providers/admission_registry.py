@@ -29,7 +29,9 @@ class ProviderAdmissionRegistry:
             raise RuntimeError("Provider admission registry is closed")
         if provider_id not in self._controllers:
             self._controllers[provider_id] = {}
-            self._capacities[provider_id] = ProviderCapacityLimiter(self._limits)
+            self._capacities[provider_id] = ProviderCapacityLimiter(
+                self._limits, provider_name=provider_id
+            )
         credential = sha256(api_key.encode()).digest() if api_key else None
         controllers = self._controllers[provider_id]
         if credential not in controllers:

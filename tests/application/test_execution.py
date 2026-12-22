@@ -158,11 +158,13 @@ class ControlledProvider(FakeProvider):
     def __init__(self, steps: list[StreamStep]) -> None:
         super().__init__()
         self._steps = steps
+        self.fallback_availability: list[bool] = []
 
     @override
     async def stream_messages(
         self, request: MessagesRequest | OpenAIResponsesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
+        self.fallback_availability.append(call.fallback_available)
         self._record_stream_call(
             request,
             input_tokens=call.input_tokens,
@@ -593,6 +595,8 @@ async def test_retryable_preframe_failure_selects_fallback_after_closing_primary
     assert order == ["fallback-resolved"]
     assert primary.stream_close_calls == 1
     assert fallback.stream_close_calls == 1
+    assert primary.fallback_availability == [True]
+    assert fallback.fallback_availability == [False]
     fallback_request = fallback.stream_calls[0]["request"]
     assert isinstance(fallback_request, MessagesRequest)
     assert fallback_request.model == "fallback-model"

@@ -95,6 +95,10 @@ class OpenAIChatBehavior:
         """Recognize provider-owned OFF rejection formats without learning state."""
         return False
 
+    @property
+    def fallback_zero_frame_timeouts(self) -> bool:
+        return False
+
     def failure_override(self, error: Exception) -> ExecutionFailure | None:
         """Return provider-specific failure semantics, or defer to shared policy."""
         return None
@@ -153,3 +157,13 @@ class OpenAIChatBehavior:
     ) -> Proposal | None:
         """Offer one provider correction after the standard correction sequence."""
         return None
+
+    @property
+    def fallback_client_errors(self) -> bool:
+        """Whether HTTP 400/404 responses should move to a fallback model."""
+        return False
+
+    @property
+    def trace_request_payload(self) -> bool:
+        """Whether DEBUG traces may include the provider request body."""
+        return True

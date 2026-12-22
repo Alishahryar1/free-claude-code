@@ -4,6 +4,7 @@ import asyncio
 import random
 import time
 import uuid
+from collections import deque
 from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import Context, ContextVar
@@ -21,13 +22,20 @@ from free_claude_code.config.constants import (
     PROVIDER_RECOVERY_JITTER_DEFAULT,
     PROVIDER_RECOVERY_MAX_DELAY_DEFAULT,
 )
-from free_claude_code.core.diagnostics import reported_http_status
+from free_claude_code.core.diagnostics import (
+    reported_http_status,
+    response_http_status,
+)
+from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.stream_delivery import (
     StreamDeliveryState,
     current_stream_delivery,
 )
 from free_claude_code.core.trace import trace_event
-from free_claude_code.providers.admission_capacity import ProviderCapacityLimiter
+from free_claude_code.providers.admission_capacity import (
+    ProviderCapacityLimiter,
+    hash_session_id,
+)
 from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 from free_claude_code.providers.canonical_failures import ProviderFailureOverride
 from free_claude_code.providers.failure_classification import classify
@@ -50,6 +58,9 @@ from free_claude_code.providers.recovery_policy import (
 T = TypeVar("T")
 
 _quiet_discovery = ContextVar("quiet_discovery_recovery_logs", default=False)
+_CLIENT_ERROR_WINDOW_SECONDS = 120.0
+_MODEL_CIRCUIT_COOLDOWN_SECONDS = 300.0
+_MODEL_CLIENT_ERROR_THRESHOLD = 3
 
 
 @contextmanager
@@ -117,13 +128,21 @@ class ProviderExecution:
         max_attempts: int,
         request_id: str | None,
         model: str | None,
+        session_id: str | None = None,
+        fallback_available: bool = False,
     ) -> None:
         self._controller = controller
         self._execution_id = str(uuid.uuid4())
         self._max_attempts = max_attempts
         self._request_id = request_id
+        self._session_hash = hash_session_id(
+            session_id or f"request:{request_id or self._execution_id}"
+        )
+        self._queue_ticket_id = request_id or self._execution_id
         self._model = model
+        self._fallback_available = fallback_available
         self._attempts_started = 0
+        self._zero_frame_retry_attempt: int | None = None
         self._active_claim: _AttemptClaim | None = None
         self._failure: Exception | None = None
         self._state = ProviderExecutionState.ACTIVE
@@ -146,8 +165,20 @@ class ProviderExecution:
         return self._request_id
 
     @property
+    def session_hash(self) -> str:
+        return self._session_hash or ""
+
+    @property
+    def queue_ticket_id(self) -> str:
+        return self._queue_ticket_id
+
+    @property
     def model(self) -> str | None:
         return self._model
+
+    @property
+    def fallback_available(self) -> bool:
+        return self._fallback_available
 
     @property
     def attempts_started(self) -> int:
@@ -368,7 +399,10 @@ class ProviderAttempt:
             return ProviderCorrectionAction.FINAL
         self._execution._record_failure(error)
         status = reported_http_status(error)
-        if self._execution.can_attempt:
+        circuit_open = self._controller._record_model_client_error(
+            self._execution, error
+        )
+        if self._execution.can_attempt and not circuit_open:
             await self._controller._attempt_corrected(self._execution, self._permit)
             self._resolve("corrected", status=status, error=error)
             return ProviderCorrectionAction.RETRY
@@ -382,11 +416,44 @@ class ProviderAttempt:
         error: Exception,
         *,
         provider_failure_override: ProviderFailureOverride | None = None,
+        fallback_client_errors: bool = False,
+        zero_frame_timeout: bool = False,
+        fallback_zero_frame_timeout: bool = False,
     ) -> ProviderFailureDecision:
         """Classify one failure and return its immutable retry decision."""
         if self._resolved or self._closed:
             return ProviderFailureDecision(
                 False, False, self._execution._terminal_failure() or error
+            )
+        status = reported_http_status(error)
+        response_status = response_http_status(error)
+        self._controller._record_model_client_error(self._execution, error)
+        if fallback_client_errors and response_status in {400, 404}:
+            await self._controller._attempt_rejected(self._execution, self._permit)
+            self._execution.fail(error)
+            self._resolve("rejected", status=response_status, error=error)
+            return ProviderFailureDecision(
+                False, False, self._execution._terminal_failure() or error
+            )
+        if (
+            fallback_zero_frame_timeout
+            and zero_frame_timeout
+            and self._execution.delivery is not None
+            and self._execution.delivery.claim_zero_frame_retry()
+        ):
+            await self._controller._attempt_rejected(self._execution, self._permit)
+            self._execution.fail(error)
+            terminal_error = self._execution._terminal_failure() or error
+            self._resolve(
+                "fallback",
+                status=status,
+                error=terminal_error,
+                retry_allowed=False,
+            )
+            return ProviderFailureDecision(
+                True,
+                False,
+                terminal_error,
             )
         effective_error = (
             provider_failure_override(error)
@@ -411,6 +478,7 @@ class ProviderAttempt:
             self._permit,
             error=error,
             status=status,
+            zero_frame_timeout=zero_frame_timeout,
         )
         retry_allowed = self._execution.can_attempt
         if not retry_allowed:
@@ -457,7 +525,10 @@ class ProviderAttempt:
                     self._resolve("abandoned")
         finally:
             self._execution._close_attempt(self._claim)
-            self._controller._release_concurrency()
+            self._controller._release_concurrency(
+                self._execution.session_hash,
+                self._execution.queue_ticket_id,
+            )
 
     def _resolve(
         self,
@@ -513,20 +584,29 @@ class ProviderAdmissionController:
         max_delay: float = PROVIDER_RECOVERY_MAX_DELAY_DEFAULT,
         jitter: float = PROVIDER_RECOVERY_JITTER_DEFAULT,
         capacity: ProviderCapacityLimiter | None = None,
+        session_fair_queue_enabled: bool = False,
     ) -> None:
         limits = ProviderAdmissionLimits(
-            rate_limit, rate_window, max_concurrency, max_attempts
+            rate_limit,
+            rate_window,
+            max_concurrency,
+            max_attempts,
+            nim_session_fair_scheduler=session_fair_queue_enabled,
         )
         self._timing = RecoveryTiming(base_delay, max_delay, jitter)
 
         self._provider_name = provider_name
         self._max_attempts = max_attempts
-        self._capacity = capacity or ProviderCapacityLimiter(limits)
+        self._capacity = capacity or ProviderCapacityLimiter(
+            limits, provider_name=provider_name
+        )
         self._changed = asyncio.Event()
         self._expiry_timer: asyncio.TimerHandle | None = None
         self._expiry_deadline: float | None = None
         self._closed = False
         self._episodes: dict[str | None, _RecoveryEpisode] = {}
+        self._model_client_errors: dict[str, deque[float]] = {}
+        self._model_circuit_until: dict[str, float] = {}
         self._next_generation = 1
         logger.info(
             "Provider admission initialized for {} ({} req / {}s, "
@@ -543,6 +623,8 @@ class ProviderAdmissionController:
         *,
         request_id: str | None = None,
         model: str | None = None,
+        session_id: str | None = None,
+        fallback_available: bool = False,
     ) -> ProviderExecution:
         """Own one operation, with None reserved for model discovery recovery."""
         return ProviderExecution(
@@ -550,6 +632,85 @@ class ProviderAdmissionController:
             max_attempts=self._max_attempts,
             request_id=request_id,
             model=model,
+            session_id=session_id,
+            fallback_available=fallback_available,
+        )
+
+    def _record_model_client_error(
+        self, execution: ProviderExecution, error: Exception
+    ) -> bool:
+        model = execution.model
+        status = response_http_status(error)
+        if (
+            "nim" not in self._provider_name.casefold()
+            or model is None
+            or status not in {400, 404}
+        ):
+            return False
+        now = time.monotonic()
+        if self._model_circuit_until.get(model, 0.0) > now:
+            return True
+        self._model_circuit_until.pop(model, None)
+        failures = self._model_client_errors.setdefault(model, deque())
+        while failures and now - failures[0] >= _CLIENT_ERROR_WINDOW_SECONDS:
+            failures.popleft()
+        failures.append(now)
+        if len(failures) < _MODEL_CLIENT_ERROR_THRESHOLD:
+            return False
+
+        self._model_circuit_until[model] = now + _MODEL_CIRCUIT_COOLDOWN_SECONDS
+        failures.clear()
+        logger.warning(
+            "Provider {} model {} skipped for {:.0f}s after repeated HTTP 400/404 errors",
+            self._provider_name,
+            model,
+            _MODEL_CIRCUIT_COOLDOWN_SECONDS,
+        )
+        trace_event(
+            stage="provider",
+            event="provider.model_circuit.open",
+            source="provider",
+            provider=self._provider_name,
+            request_id=execution.request_id,
+            model=model,
+            status_code=status,
+            failure_count=_MODEL_CLIENT_ERROR_THRESHOLD,
+            window_s=_CLIENT_ERROR_WINDOW_SECONDS,
+            cooldown_s=_MODEL_CIRCUIT_COOLDOWN_SECONDS,
+        )
+        self._notify_recovery_waiters()
+        return True
+
+    def _model_circuit_failure(
+        self, execution: ProviderExecution
+    ) -> ExecutionFailure | None:
+        model = execution.model
+        if "nim" not in self._provider_name.casefold() or model is None:
+            return None
+        until = self._model_circuit_until.get(model)
+        if until is None:
+            return None
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            del self._model_circuit_until[model]
+            self._model_client_errors.pop(model, None)
+            return None
+
+        trace_event(
+            stage="provider",
+            event="provider.model_circuit.skip",
+            source="provider",
+            provider=self._provider_name,
+            request_id=execution.request_id,
+            model=model,
+            status_code=404,
+            retry_after_s=round(remaining, 3),
+        )
+        return ExecutionFailure(
+            kind=FailureKind.UNAVAILABLE,
+            status_code=404,
+            message="Model skipped after repeated HTTP 400/404 failures.",
+            retryable=False,
         )
 
     async def _open_attempt(
@@ -566,21 +727,47 @@ class ProviderAdmissionController:
             raise RuntimeError("provider execution is terminal or exhausted")
         if execution._active_claim is not None:
             raise RuntimeError("provider execution already has an active attempt")
+        if (circuit_error := self._model_circuit_failure(execution)) is not None:
+            execution.fail(circuit_error)
+            raise circuit_error
 
+        admission_started = time.monotonic()
+        recovery_gate_wait = 0.0
+        capacity_wait = 0.0
         while True:
+            gate_started = time.monotonic()
             permit = await self._wait_for_gate(execution)
+            recovery_gate_wait += time.monotonic() - gate_started
             slot_acquired = False
             claim: _AttemptClaim | None = None
             try:
+                capacity_started = time.monotonic()
                 admitted = await self._capacity.acquire(
-                    partial(self._permit_is_current, execution, permit)
+                    partial(self._permit_is_current, execution, permit),
+                    session_hash=execution.session_hash,
+                    ticket_id=execution.queue_ticket_id,
                 )
+                capacity_wait += time.monotonic() - capacity_started
                 if not admitted:
                     await self._abandon_probe_permit(execution, permit)
                     continue
                 slot_acquired = True
                 claim = execution._claim_attempt(operation_kind)
                 attempt = ProviderAttempt(self, execution, permit, claim)
+                logger.bind(
+                    event="provider.timing.admission_completed",
+                    request_id=execution.request_id,
+                    execution_id=execution.execution_id,
+                    provider=self._provider_name,
+                    model=execution.model,
+                    operation_kind=operation_kind.value,
+                    attempt=claim.ordinal,
+                    recovery_gate_wait_ms=round(recovery_gate_wait * 1000, 2),
+                    capacity_wait_ms=round(capacity_wait * 1000, 2),
+                    admission_wait_ms=round(
+                        (time.monotonic() - admission_started) * 1000, 2
+                    ),
+                ).info("Provider admission completed")
                 trace_event(
                     stage="provider",
                     event="provider.attempt.started",
@@ -600,7 +787,9 @@ class ProviderAdmissionController:
                 if claim is not None:
                     execution._close_attempt(claim)
                 if slot_acquired:
-                    self._release_concurrency()
+                    self._release_concurrency(
+                        execution.session_hash, execution.queue_ticket_id
+                    )
                 await self._abandon_probe_permit(execution, permit)
                 raise
 
@@ -614,10 +803,38 @@ class ProviderAdmissionController:
                 raise terminal_error
             if not execution.can_attempt:
                 raise RuntimeError("provider execution is terminal or exhausted")
+            if (circuit_error := self._model_circuit_failure(execution)) is not None:
+                execution.fail(circuit_error)
+                raise circuit_error
             changed = self._changed
             episode = self._episodes.get(execution.model)
             if episode is None:
                 return _GatePermit(generation=None, probe=False)
+            if execution.fallback_available and (
+                episode.terminal_until is not None
+                or episode.leader is not None
+                or episode.probe_active
+                or episode.ready_at > time.monotonic()
+            ):
+                retry_after = max(0.0, episode.ready_at - time.monotonic())
+                failure = ExecutionFailure(
+                    kind=FailureKind.UNAVAILABLE,
+                    status_code=503,
+                    message="Model recovery is gated; trying the configured fallback.",
+                    retryable=False,
+                )
+                trace_event(
+                    stage="provider",
+                    event="provider.recovery.fallback_skip",
+                    source="provider",
+                    provider=self._provider_name,
+                    request_id=execution.request_id,
+                    model=execution.model,
+                    retry_after_s=round(retry_after, 3),
+                    fallback_available=True,
+                )
+                execution.fail(failure)
+                raise failure
             if episode.terminal_until is not None:
                 failure = episode.failure()
                 execution.fail(failure)
@@ -698,6 +915,10 @@ class ProviderAdmissionController:
         permit: _GatePermit,
     ) -> bool:
         if self._closed or not execution.can_attempt:
+            return False
+        model = execution.model
+        until = None if model is None else self._model_circuit_until.get(model)
+        if until is not None and until > time.monotonic():
             return False
         episode = self._episodes.get(execution.model)
         if not permit.probe:
@@ -795,19 +1016,40 @@ class ProviderAdmissionController:
         *,
         error: Exception,
         status: int | None,
+        zero_frame_timeout: bool = False,
     ) -> None:
         """Apply what recovery policy decides about one retryable failure."""
         self._maintain_idle_episodes()
         episode = self._episodes.get(execution.model)
         probing = self._matching_probe(execution, permit) is not None
         now = time.monotonic()
+        retry_after = retry_after_seconds(
+            _retry_after_header(error), now=datetime.now(UTC)
+        )
+        attempt_number = execution.attempts_started
+        timing = self._timing
+        noise = random.uniform(0, timing.jitter)
+        if execution._zero_frame_retry_attempt is not None:
+            attempt_number = max(
+                1,
+                execution.attempts_started - execution._zero_frame_retry_attempt,
+            )
+        if zero_frame_timeout and execution._zero_frame_retry_attempt is None:
+            delivery = execution.delivery
+            immediate_retry = delivery is None or delivery.claim_zero_frame_retry()
+            execution._zero_frame_retry_attempt = (
+                execution.attempts_started
+                if immediate_retry
+                else execution.attempts_started - 1
+            )
+            if immediate_retry:
+                timing = RecoveryTiming(0.0, self._timing.max_delay, 0.0)
+                noise = 0.0
         transition = on_failure(
             FailedAttempt(
-                attempt=execution.attempts_started,
+                attempt=attempt_number,
                 can_retry=execution.can_attempt,
-                retry_after=retry_after_seconds(
-                    _retry_after_header(error), now=datetime.now(UTC)
-                ),
+                retry_after=retry_after,
             ),
             None
             if episode is None
@@ -819,8 +1061,8 @@ class ProviderAdmissionController:
                 and episode.leader._active_claim is None,
             ),
             now=now,
-            timing=self._timing,
-            noise=random.uniform(0, self._timing.jitter),
+            timing=timing,
+            noise=noise,
         )
         label = self._failure_label(status, error)
         match transition:
@@ -1118,6 +1360,8 @@ class ProviderAdmissionController:
         self._expiry_timer = None
         self._expiry_deadline = None
         self._episodes.clear()
+        self._model_client_errors.clear()
+        self._model_circuit_until.clear()
         self._wake_recovery_waiters()
 
     def reconfigure(self, limits: ProviderAdmissionLimits) -> None:
@@ -1141,8 +1385,10 @@ class ProviderAdmissionController:
         changed.set()
         self._capacity.wake_waiters()
 
-    def _release_concurrency(self) -> None:
-        self._capacity.release()
+    def _release_concurrency(
+        self, session_hash: str | None = None, ticket_id: str | None = None
+    ) -> None:
+        self._capacity.release(session_hash, ticket_id)
 
     @staticmethod
     def _failure_label(status: int | None, error: Exception) -> str:

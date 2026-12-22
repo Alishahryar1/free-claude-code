@@ -1583,8 +1583,10 @@ class TestStreamingExceptionHandling:
         assert sum(event.event == "message_stop" for event in parsed) == 1
 
     @pytest.mark.asyncio
-    async def test_create_correction_survives_later_precommit_retry(self) -> None:
-        """A corrected request body outlives the replay-local stream state."""
+    async def test_nim_client_error_does_not_retry_stream_usage_correction(
+        self,
+    ) -> None:
+        """NIM HTTP 400s fall back instead of retrying another request shape."""
         provider = _make_provider()
         request = _make_request()
         response = httpx2.Response(
@@ -1596,39 +1598,22 @@ class TestStreamingExceptionHandling:
             response=response,
             body={"error": {"message": "stream_options is unsupported"}},
         )
-        first_stream = AsyncStreamMock(
-            [_make_chunk(content="hidden")],
-            error=httpx.ReadError("early cutoff"),
-        )
-        second_stream = AsyncStreamMock(
-            [_make_chunk(content="visible"), _make_chunk(finish_reason="stop")]
-        )
 
-        with patch.object(
-            provider._client.chat.completions,
-            "create",
-            new_callable=AsyncMock,
-            side_effect=[usage_rejection, first_stream, second_stream],
-        ) as create:
-            events = await _collect_stream(provider, request)
+        with (
+            patch.object(
+                provider._client.chat.completions,
+                "create",
+                new_callable=AsyncMock,
+                side_effect=usage_rejection,
+            ) as create,
+            pytest.raises(ExecutionFailure),
+        ):
+            await _collect_stream(provider, request)
 
-        parsed = parse_sse_text("".join(events))
-        text_deltas = [
-            object_payload(event.data.get("delta", {})).get("text", "")
-            for event in parsed
-            if event.event == "content_block_delta"
-            and object_payload(event.data.get("delta", {})).get("type") == "text_delta"
-        ]
-
-        assert create.await_count == 3
+        assert create.await_count == 1
         assert create.await_args_list[0].kwargs["stream_options"] == {
             "include_usage": True
         }
-        assert "stream_options" not in create.await_args_list[1].kwargs
-        assert "stream_options" not in create.await_args_list[2].kwargs
-        assert text_deltas == ["visible"]
-        assert sum(event.event == "message_start" for event in parsed) == 1
-        assert sum(event.event == "message_stop" for event in parsed) == 1
 
     @pytest.mark.asyncio
     async def test_precommit_retry_discards_abandoned_tool_name_fragment(self) -> None:
@@ -1838,7 +1823,7 @@ class TestStreamingExceptionHandling:
                 _make_request(),
             )
 
-        assert create.await_count == 3
+        assert create.await_count == 2
         assert failure.kind is FailureKind.CONTEXT_WINDOW_EXCEEDED
         assert failure.retryable is False
         assert not any(

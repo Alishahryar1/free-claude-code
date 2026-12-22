@@ -344,6 +344,8 @@ class OpenAIResponsesTransport:
             body=resolve_history_overrides(body),
             admission=self._admission,
             request_id=call.request_id,
+            session_id=call.session_id,
+            fallback_available=call.fallback_available,
             continuation=call.continuation,
             corrector=partial(self._corrector, reasoning_correction),
             start=partial(

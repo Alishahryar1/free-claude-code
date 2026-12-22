@@ -17,6 +17,10 @@ import pytest
 
 from free_claude_code.config.constants import PROVIDER_MAX_ATTEMPTS_DEFAULT
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.stream_delivery import (
+    StreamDeliveryState,
+    bind_stream_delivery,
+)
 from free_claude_code.providers import admission, failure_reporting
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
@@ -210,6 +214,144 @@ async def test_deterministic_correction_is_typed_and_final_at_exhaustion() -> No
     assert execution.state is ProviderExecutionState.FAILED
     assert execution.last_failure is error
     assert execution.attempts_remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_model_client_error_circuit_opens_after_three_errors_and_expires(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = _controller(provider_name="NIM", max_attempts=2)
+    for status in (400, 404, 400):
+        execution = controller.start_execution(model="broken")
+        attempt = await _open(execution)
+        decision = await attempt.fail(_status_error(status))
+        assert not decision.retryable
+        await attempt.aclose()
+
+    skipped = controller.start_execution(model="broken")
+    with pytest.raises(ExecutionFailure, match="Model skipped") as error:
+        await _open(skipped)
+    assert error.value.status_code == 404
+    assert skipped.attempts_started == 0
+
+    other_model = await _open(controller.start_execution(model="healthy"))
+    await other_model.accept()
+    await other_model.aclose()
+
+    recovery_clock.now += 300
+    recovered = await _open(controller.start_execution(model="broken"))
+    await recovered.accept()
+    await recovered.aclose()
+
+
+@pytest.mark.asyncio
+async def test_model_client_error_circuit_uses_a_rolling_two_minute_window(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = _controller(provider_name="NIM", max_attempts=2)
+    for _ in range(2):
+        attempt = await _open(controller.start_execution(model="broken"))
+        await attempt.fail(_status_error(400))
+        await attempt.aclose()
+
+    recovery_clock.now += 120
+    last = await _open(controller.start_execution(model="broken"))
+    await last.fail(_status_error(404))
+    await last.aclose()
+
+    admitted = await _open(controller.start_execution(model="broken"))
+    await admitted.accept()
+    await admitted.aclose()
+
+
+@pytest.mark.asyncio
+async def test_zero_frame_timeout_retries_immediately_then_uses_two_second_backoff(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = _controller(max_attempts=3, base_delay=2, max_delay=60)
+    execution = controller.start_execution(model="primary")
+    first = await _open(execution)
+    first_decision = await first.fail(
+        TimeoutError("no first output"), zero_frame_timeout=True
+    )
+    assert first_decision.retry_allowed
+    await first.aclose()
+    episode = controller._episodes["primary"]
+    assert episode.ready_at == recovery_clock.now
+
+    second = await _open(execution)
+    second_decision = await second.fail(
+        TimeoutError("no first output"), zero_frame_timeout=True
+    )
+    assert second_decision.retry_allowed
+    await second.aclose()
+    assert controller._episodes["primary"].ready_at == recovery_clock.now + 2
+
+
+@pytest.mark.asyncio
+async def test_zero_frame_timeout_still_respects_retry_after(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = _controller(max_attempts=2, base_delay=2, max_delay=60)
+    execution = controller.start_execution(model="primary")
+    attempt = await _open(execution)
+
+    class TimeoutWithRetryAfter(TimeoutError):
+        def __init__(self) -> None:
+            super().__init__("no first output")
+            self.response = SimpleNamespace(headers={"retry-after": "5"})
+
+    error = TimeoutWithRetryAfter()
+    decision = await attempt.fail(error, zero_frame_timeout=True)
+    assert decision.retry_allowed
+    await attempt.aclose()
+    assert controller._episodes["primary"].ready_at == recovery_clock.now + 5
+
+
+@pytest.mark.asyncio
+async def test_zero_frame_fast_retry_budget_is_shared_across_fallback_models(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = _controller(
+        provider_name="NIM",
+        max_attempts=3,
+        base_delay=2,
+        max_delay=60,
+    )
+    delivery = StreamDeliveryState()
+    with bind_stream_delivery(delivery):
+        primary = await _open(controller.start_execution(model="primary"))
+        first = await primary.fail(
+            TimeoutError("no first output"),
+            zero_frame_timeout=True,
+            fallback_zero_frame_timeout=True,
+        )
+        assert first.retryable
+        assert not first.retry_allowed
+        assert delivery.zero_frame_retry_used
+        await primary.aclose()
+
+        fallback_execution = controller.start_execution(model="fallback")
+        fallback = await _open(fallback_execution)
+        second = await fallback.fail(
+            TimeoutError("no first output"),
+            zero_frame_timeout=True,
+            fallback_zero_frame_timeout=True,
+        )
+        assert second.retry_allowed
+        await fallback.aclose()
+        assert controller._episodes["fallback"].ready_at == recovery_clock.now + 2
+
+        recovery_clock.now += 2
+        next_attempt = await _open(fallback_execution)
+        third = await next_attempt.fail(
+            TimeoutError("no first output"),
+            zero_frame_timeout=True,
+            fallback_zero_frame_timeout=True,
+        )
+        assert third.retry_allowed
+        await next_attempt.aclose()
+        assert controller._episodes["fallback"].ready_at == recovery_clock.now + 4
 
 
 @pytest.mark.asyncio
@@ -614,6 +756,38 @@ async def test_discovery_requests_share_recovery_health() -> None:
     follower_attempt = await asyncio.wait_for(discovery_wait, timeout=1)
     await follower_attempt.accept()
     await follower_attempt.aclose()
+
+
+@pytest.mark.asyncio
+async def test_fallback_skips_model_waiting_for_its_recovery_probe(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = _controller(provider_name="NIM", base_delay=20, max_delay=20)
+    leader_execution = controller.start_execution(model="primary")
+    leader = await _open(leader_execution)
+    assert (await leader.fail(_status_error(503))).retry_allowed
+    await leader.aclose()
+    episode = controller._episodes["primary"]
+    assert episode.ready_at == recovery_clock.now + 20
+
+    fallback_execution = controller.start_execution(
+        model="primary", fallback_available=True
+    )
+    with (
+        patch("free_claude_code.providers.admission.trace_event") as trace,
+        pytest.raises(ExecutionFailure, match="recovery is gated"),
+    ):
+        await _open(fallback_execution)
+
+    assert fallback_execution.state is ProviderExecutionState.FAILED
+    assert episode.leader is leader_execution
+    assert fallback_execution not in episode.waiters
+    assert any(
+        call.kwargs.get("event") == "provider.recovery.fallback_skip"
+        for call in trace.call_args_list
+    )
+    leader_execution.succeed()
+    controller.close()
 
 
 @pytest.mark.asyncio

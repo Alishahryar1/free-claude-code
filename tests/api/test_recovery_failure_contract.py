@@ -102,8 +102,16 @@ async def test_failed_frame_keeps_error_category_and_finishes_execution(
         *,
         request_id: str | None = None,
         model: str | None = None,
+        session_id: str | None = None,
+        fallback_available: bool = False,
     ):
-        execution = original(self, request_id=request_id, model=model)
+        execution = original(
+            self,
+            request_id=request_id,
+            model=model,
+            session_id=session_id,
+            fallback_available=fallback_available,
+        )
         executions.append(execution)
         return execution
 

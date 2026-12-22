@@ -189,13 +189,16 @@ def test_rejected_image_is_replaced_by_a_note_and_remembered(
     finally:
         asyncio.run(provider.cleanup())
 
-    for response in (first, second):
-        assert response.status_code == 200, response.text
-        assert "I cannot see the image." in response.text
-    # The rejected request is retried with the note; the next request for the
-    # same model is sent with the note from the start.
-    assert [image_sent(request) for request in requests] == [True, False, False]
-    assert [note_sent(request) for request in requests] == [False, True, True]
+    if in_stream:
+        for response in (first, second):
+            assert response.status_code == 200, response.text
+            assert "I cannot see the image." in response.text
+        assert [image_sent(request) for request in requests] == [True, False, False]
+        assert [note_sent(request) for request in requests] == [False, True, True]
+    else:
+        assert first.status_code == second.status_code == 400
+        assert [image_sent(request) for request in requests] == [True, True]
+        assert not any(note_sent(request) for request in requests)
 
 
 def test_a_model_that_accepts_images_still_receives_them() -> None:

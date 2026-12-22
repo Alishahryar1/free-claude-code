@@ -31,6 +31,27 @@ class ProviderCall:
     request_headers: Mapping[str, str] = field(default_factory=dict, repr=False)
     model_info: ProviderModelInfo | None = None
     continuation: ContinuationSeed | None = None
+    fallback_available: bool = False
+
+    @property
+    def session_id(self) -> str | None:
+        """Return the best available stable client-session identifier."""
+        headers = {
+            key.lower(): value
+            for key, value in self.request_headers.items()
+            if isinstance(value, str)
+        }
+        for key in (
+            "x-claude-code-session-id",
+            "anthropic-session-id",
+            "x-anthropic-session-id",
+            "claude-session-id",
+            "x-claude-session-id",
+            "x-fcc-launch-id",
+        ):
+            if value := headers.get(key):
+                return value
+        return None
 
 
 class ProviderPort(Protocol):

@@ -131,6 +131,7 @@ class ProviderExecutor:
                     input_tokens=0,
                     request_headers=self._request_headers,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
                 reasoning_override=(
                     None
@@ -471,6 +472,7 @@ class ProviderExecutor:
                     input_tokens=input_tokens,
                     target=target,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
             )
 
@@ -550,6 +552,7 @@ class ProviderExecutor:
                     input_tokens=input_tokens,
                     target=target,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
             )
 
@@ -617,6 +620,7 @@ class ProviderExecutor:
                     input_tokens=input_tokens,
                     target=target,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
             )
 
@@ -676,6 +680,7 @@ class ProviderExecutor:
                     input_tokens=input_tokens,
                     target=target,
                     continuation=continuation,
+                    fallback_available=index < len(routed.resolved.fallbacks),
                 ),
             )
 
@@ -704,6 +709,7 @@ class ProviderExecutor:
         input_tokens: int,
         target: ProviderModelTarget,
         continuation: ContinuationSeed | None,
+        fallback_available: bool,
     ) -> ProviderCall:
         return ProviderCall(
             request_id=request_id,
@@ -715,6 +721,7 @@ class ProviderExecutor:
                 target.provider_id, target.provider_model
             ),
             continuation=continuation,
+            fallback_available=fallback_available,
         )
 
     def _response_stream(

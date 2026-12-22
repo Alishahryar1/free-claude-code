@@ -43,6 +43,7 @@ RUNTIME_FIELDS = (
     "provider_rate_limit",
     "provider_rate_window",
     "provider_max_concurrency",
+    "nim_session_fair_scheduler",
     "provider_max_attempts",
     "http_read_timeout",
     "http_write_timeout",

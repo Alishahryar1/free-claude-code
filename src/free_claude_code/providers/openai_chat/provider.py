@@ -50,7 +50,9 @@ class OpenAIChatProvider(BaseProvider):
         api_key_provider: OpenAIAsyncCredentialProvider | None = None,
         client: AsyncOpenAI | None = None,
         endpoint_transport: httpx2.AsyncBaseTransport | None = None,
+        first_frame_timeout_s: float | None = None,
         validate_prepared_body: PreparedBodyValidator | None = None,
+        track_connections: bool = False,
     ) -> None:
         super().__init__(config, history_cache=history_cache)
         if behavior is None:
@@ -72,6 +74,7 @@ class OpenAIChatProvider(BaseProvider):
             provider_name=self._provider_name,
             default_headers=default_headers,
             api_key_provider=api_key_provider,
+            track_connections=track_connections,
         )
         self._chat = OpenAIChatTransport(
             client=self._client,
@@ -79,6 +82,7 @@ class OpenAIChatProvider(BaseProvider):
             history_cache=self._history_cache,
             behavior=behavior,
             read_timeout_s=config.http_read_timeout,
+            first_frame_timeout_s=first_frame_timeout_s,
             log_raw_sse_events=config.log_raw_sse_events,
             log_api_error_tracebacks=config.log_api_error_tracebacks,
             endpoint_transport=endpoint_transport,
