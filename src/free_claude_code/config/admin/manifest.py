@@ -237,6 +237,10 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         "Server Host",
         "runtime",
         restart_required=True,
+        description=(
+            "127.0.0.1 accepts connections only from this computer. Use 0.0.0.0 to "
+            "allow other devices, and require API authentication with your own token."
+        ),
     ),
     ConfigFieldSpec(
         "PORT",

@@ -110,8 +110,8 @@ terminal open.
 4. Leave `MODEL` on the default `nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b`, or search the model dropdown and select another model.
 5. Click **Apply** to save your model selection.
 
-To protect the local proxy with a bearer token, enable **Proxy Authentication**
-in Admin.
+FCC accepts connections only from this computer. To use it from elsewhere, see
+[Allow Other Devices](#allow-other-devices).
 
 <div align="center">
   <img src="assets/admin-page.png" alt="Free Claude Code Admin UI" width="700">
@@ -410,6 +410,23 @@ in VS Code also completes onboarding.
 
 Run FCC on the same computer and in the same user environment as the client you
 are configuring.
+
+<a id="allow-other-devices"></a>
+
+## Allow Other Devices
+
+FCC accepts connections only from the computer it runs on. To use it from another
+device, a virtual machine, or a container, open **Admin UI → Providers → Runtime** on
+that computer:
+
+1. Turn on **Require API Authentication** and set your own **API/CLI Auth Token**.
+2. Set **Server Host** to `0.0.0.0`, then click **Apply**.
+
+Without a browser on that computer, set the `HOST`, `PROXY_AUTH_ENABLED`, and
+`ANTHROPIC_AUTH_TOKEN` environment variables before starting `fcc-server`.
+
+Anyone who can reach the port and has the token can use your provider keys. The
+Admin UI stays available only on the computer running FCC.
 
 <a id="use-the-api-directly"></a>
 
