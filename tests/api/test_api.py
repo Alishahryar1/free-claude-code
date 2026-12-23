@@ -539,28 +539,41 @@ def test_system_turn_with_invalid_text_block_is_rejected(
 
 
 @pytest.mark.parametrize(
-    "path",
-    ["/v1/messages", "/v1/messages/count_tokens"],
-    ids=["messages", "count-tokens"],
+    ("path", "bad_system_json"),
+    [
+        ("/v1/messages", "42"),
+        ("/v1/messages", "1e400"),
+        ("/v1/messages/count_tokens", "42"),
+        ("/v1/messages/count_tokens", "1e400"),
+    ],
+    ids=[
+        "messages-int",
+        "messages-inf",
+        "count-tokens-int",
+        "count-tokens-inf",
+    ],
 )
 def test_malformed_existing_system_is_not_replaced(
-    client: TestClient, path: str
+    client: TestClient, path: str, bad_system_json: str
 ) -> None:
     """An inline system turn cannot mask a malformed top-level ``system``."""
-    body: JsonObject = {
-        "model": "claude-3-sonnet",
-        "system": 42,
-        "messages": [
-            {"role": "system", "content": "reminder"},
-            {"role": "user", "content": "Hi"},
-        ],
-    }
-    if path == "/v1/messages":
-        body["max_tokens"] = 100
+    max_tokens = ', "max_tokens": 100' if path == "/v1/messages" else ""
+    content = (
+        '{"model": "claude-3-sonnet", "system": '
+        + bad_system_json
+        + ', "messages": [{"role": "system", "content": "reminder"}, '
+        '{"role": "user", "content": "Hi"}]' + max_tokens + "}"
+    )
 
-    response = client.post(path, json=body)
+    response = client.post(
+        path, content=content, headers={"Content-Type": "application/json"}
+    )
 
-    assert response.status_code == 422
+    error = _invalid_request_error(response)
+    assert "System must be a string or a list of text blocks" in string_payload(
+        error["message"]
+    )
+    assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
 
 
 def test_system_turn_with_unsupported_content_is_rejected(

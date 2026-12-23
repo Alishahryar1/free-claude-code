@@ -75,8 +75,7 @@ def move_inline_system_turns_to_top_level(body: MutableMapping[str, object]) -> 
 
     # Merge with any existing top-level ``system`` field. Preserve a list's
     # block structure (including extra fields like ``cache_control``) instead
-    # of flattening it, and append the inline text as a new text block. Leave
-    # malformed ``existing`` values untouched so validation rejects them.
+    # of flattening it, and append the inline text as a new text block.
     existing = body.get("system")
     if is_wire_list(existing):
         merged: list[object] = list(existing)
@@ -88,5 +87,13 @@ def move_inline_system_turns_to_top_level(body: MutableMapping[str, object]) -> 
         )
     elif existing is None:
         body["system"] = system_text
+    else:
+        # Reject malformed values directly rather than leaving them for
+        # Pydantic: non-finite floats such as ``1e400`` cannot be serialized
+        # into FastAPI's validation-error response.
+        raise InvalidRequestError(
+            "System must be a string or a list of text blocks.",
+            error_code=MID_CONVERSATION_SYSTEM_NOT_SUPPORTED,
+        )
 
     _remove_system_turns()
