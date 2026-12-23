@@ -605,6 +605,17 @@ def test_non_finite_system_never_returns_500(client: TestClient, path: str) -> N
         assert response.json()
 
 
+def test_validation_error_decodes_text_plain_bytes(client: TestClient) -> None:
+    """A UTF-8 text/plain body produces a readable 422 detail."""
+    response = client.post(
+        "/v1/messages",
+        content=b"hello",
+        headers={"Content-Type": "text/plain"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["input"] == "hello"
+
+
 def test_system_turn_with_unsupported_content_is_rejected(
     client: TestClient,
 ) -> None:

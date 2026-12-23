@@ -65,6 +65,8 @@ def _json_safe_validation_value(value: object) -> JsonValue:
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else "<non-finite>"
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
     if is_list_or_tuple(value):
         return [_json_safe_validation_value(item) for item in value]
     if is_wire_mapping(value):
