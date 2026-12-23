@@ -203,7 +203,7 @@ async def _create_messages_response(
                 raise InvalidRequestError(str(error)) from error
         else:
             if not isinstance(request_data, MessagesRequest):
-                move_inline_system_turns_to_top_level(raw)
+                move_inline_system_turns_to_top_level(cast(dict[str, object], raw))
                 try:
                     request_data = MessagesRequest.model_validate(raw)
                 except ValidationError as error:

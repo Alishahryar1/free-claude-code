@@ -8,6 +8,13 @@ from free_claude_code.core.json_types import is_wire_list, is_wire_mapping
 MID_CONVERSATION_SYSTEM_NOT_SUPPORTED = "mid_conversation_system_not_supported"
 
 
+def _invalid_system_content() -> InvalidRequestError:
+    return InvalidRequestError(
+        "System turns must contain only text content blocks.",
+        error_code=MID_CONVERSATION_SYSTEM_NOT_SUPPORTED,
+    )
+
+
 def move_inline_system_turns_to_top_level(body: MutableMapping[str, object]) -> None:
     """Move system turns from ``messages`` to the top-level ``system`` field.
 
@@ -27,7 +34,7 @@ def move_inline_system_turns_to_top_level(body: MutableMapping[str, object]) -> 
         for message in messages
         if is_wire_mapping(message) and message.get("role") == "system"
     ]
-    if not system_messages:
+    if len(system_messages) == 0:
         return
 
     # Extract text from each system turn first; reject anything that cannot be
@@ -36,60 +43,50 @@ def move_inline_system_turns_to_top_level(body: MutableMapping[str, object]) -> 
     for message in system_messages:
         content = message.get("content")
         if isinstance(content, str):
-            if content:
+            if content != "":
                 parts.append(content)
             continue
-        if isinstance(content, list):
-            for block in content:
-                if not is_wire_mapping(block):
-                    raise InvalidRequestError(
-                        "System turns must contain only text content blocks.",
-                        error_code=MID_CONVERSATION_SYSTEM_NOT_SUPPORTED,
-                    )
-                if block.get("type") == "text":
-                    text = block.get("text")
-                    if isinstance(text, str) and text:
-                        parts.append(text)
-                else:
-                    raise InvalidRequestError(
-                        "System turns must contain only text content blocks.",
-                        error_code=MID_CONVERSATION_SYSTEM_NOT_SUPPORTED,
-                    )
-            continue
-        raise InvalidRequestError(
-            "System turns must contain only text content blocks.",
-            error_code=MID_CONVERSATION_SYSTEM_NOT_SUPPORTED,
-        )
+        if not is_wire_list(content):
+            raise _invalid_system_content()
+        for block in content:
+            if not is_wire_mapping(block) or block.get("type") != "text":
+                raise _invalid_system_content()
+            text = block.get("text")
+            if not isinstance(text, str):
+                raise _invalid_system_content()
+            if text != "":
+                parts.append(text)
 
-    # Remove the system turns even when they carry no text: empty turns left
-    # in ``messages`` would be rejected during validation. Leave any existing
-    # top-level ``system`` untouched in that case.
-    if not parts:
+    def _remove_system_turns() -> None:
         body["messages"] = [
             message
             for message in messages
             if not (is_wire_mapping(message) and message.get("role") == "system")
         ]
+
+    # Remove the system turns even when they carry no text: empty turns left
+    # in ``messages`` would be rejected during validation. Leave any existing
+    # top-level ``system`` untouched in that case.
+    if len(parts) == 0:
+        _remove_system_turns()
         return
 
     system_text = "\n".join(parts)
 
     # Merge with any existing top-level ``system`` field. Preserve a list's
     # block structure (including extra fields like ``cache_control``) instead
-    # of flattening it, and append the inline text as a new text block.
+    # of flattening it, and append the inline text as a new text block. Leave
+    # malformed ``existing`` values untouched so validation rejects them.
     existing = body.get("system")
-    if isinstance(existing, list):
+    if is_wire_list(existing):
         merged: list[object] = list(existing)
         merged.append({"type": "text", "text": system_text})
         body["system"] = merged
-    elif isinstance(existing, str) and existing:
-        body["system"] = existing + "\n" + system_text
-    else:
+    elif isinstance(existing, str):
+        body["system"] = (
+            existing + "\n" + system_text if existing != "" else system_text
+        )
+    elif existing is None:
         body["system"] = system_text
 
-    # Only after successful extraction, remove the inline system turns.
-    body["messages"] = [
-        message
-        for message in messages
-        if not (is_wire_mapping(message) and message.get("role") == "system")
-    ]
+    _remove_system_turns()

@@ -471,7 +471,7 @@ def test_system_role_messages_merge_with_existing_system(
     if expected_text is not None:
         assert request.system == expected_text
     else:
-        assert request.system is not None
+        assert isinstance(request.system, list)
         assert [block.model_dump() for block in request.system] == expected_blocks
 
 
@@ -505,6 +505,64 @@ def test_empty_system_turns_are_removed(
     assert all(message.role != "system" for message in request.messages)
 
 
+@pytest.mark.parametrize(
+    "invalid_block",
+    [
+        {"type": "text", "text": False},
+        {"type": "text"},
+    ],
+    ids=["non-string-text", "missing-text"],
+)
+def test_system_turn_with_invalid_text_block_is_rejected(
+    client: TestClient, invalid_block: JsonObject
+) -> None:
+    """A text block with invalid text is rejected instead of treated as empty."""
+    _stream_messages_calls.clear()
+    response = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-3-sonnet",
+            "messages": [
+                {"role": "system", "content": [invalid_block]},
+                {"role": "user", "content": "Hi"},
+            ],
+            "max_tokens": 100,
+        },
+    )
+
+    error = _invalid_request_error(response)
+    assert "System turns must contain only text content blocks" in string_payload(
+        error["message"]
+    )
+    assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
+    assert _stream_messages_calls == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/v1/messages", "/v1/messages/count_tokens"],
+    ids=["messages", "count-tokens"],
+)
+def test_malformed_existing_system_is_not_replaced(
+    client: TestClient, path: str
+) -> None:
+    """An inline system turn cannot mask a malformed top-level ``system``."""
+    body: JsonObject = {
+        "model": "claude-3-sonnet",
+        "system": 42,
+        "messages": [
+            {"role": "system", "content": "reminder"},
+            {"role": "user", "content": "Hi"},
+        ],
+    }
+    if path == "/v1/messages":
+        body["max_tokens"] = 100
+
+    response = client.post(path, json=body)
+
+    assert response.status_code == 422
+
+
 def test_system_turn_with_unsupported_content_is_rejected(
     client: TestClient,
 ) -> None:
@@ -536,7 +594,9 @@ def test_system_turn_with_unsupported_content_is_rejected(
     )
 
     error = _invalid_request_error(response)
-    assert "System turns must contain only text content blocks" in error["message"]
+    assert "System turns must contain only text content blocks" in string_payload(
+        error["message"]
+    )
     assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
     assert _stream_messages_calls == []
 
