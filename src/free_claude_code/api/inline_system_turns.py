@@ -37,6 +37,20 @@ def move_inline_system_turns_to_top_level(body: MutableMapping[str, object]) -> 
     if len(system_messages) == 0:
         return
 
+    # Reject a malformed top-level ``system`` before any early return. A
+    # non-finite float such as ``1e400`` cannot be serialized into FastAPI's
+    # validation-error response, so it must not reach Pydantic validation.
+    existing = body.get("system")
+    if (
+        existing is not None
+        and not isinstance(existing, str)
+        and not is_wire_list(existing)
+    ):
+        raise InvalidRequestError(
+            "System must be a string or a list of text blocks.",
+            error_code=MID_CONVERSATION_SYSTEM_NOT_SUPPORTED,
+        )
+
     # Extract text from each system turn first; reject anything that cannot be
     # represented as a top-level system prompt instead of silently dropping it.
     parts: list[str] = []
@@ -76,7 +90,6 @@ def move_inline_system_turns_to_top_level(body: MutableMapping[str, object]) -> 
     # Merge with any existing top-level ``system`` field. Preserve a list's
     # block structure (including extra fields like ``cache_control``) instead
     # of flattening it, and append the inline text as a new text block.
-    existing = body.get("system")
     if is_wire_list(existing):
         merged: list[object] = list(existing)
         merged.append({"type": "text", "text": system_text})
@@ -87,13 +100,5 @@ def move_inline_system_turns_to_top_level(body: MutableMapping[str, object]) -> 
         )
     elif existing is None:
         body["system"] = system_text
-    else:
-        # Reject malformed values directly rather than leaving them for
-        # Pydantic: non-finite floats such as ``1e400`` cannot be serialized
-        # into FastAPI's validation-error response.
-        raise InvalidRequestError(
-            "System must be a string or a list of text blocks.",
-            error_code=MID_CONVERSATION_SYSTEM_NOT_SUPPORTED,
-        )
 
     _remove_system_turns()

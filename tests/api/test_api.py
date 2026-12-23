@@ -576,6 +576,35 @@ def test_malformed_existing_system_is_not_replaced(
     assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["/v1/messages", "/v1/messages/count_tokens"],
+    ids=["messages", "count-tokens"],
+)
+def test_non_finite_system_never_returns_500(client: TestClient, path: str) -> None:
+    """Non-finite system values yield a serializable error, never a 500."""
+    max_tokens = ', "max_tokens": 100' if path == "/v1/messages" else ""
+    cases = [
+        # Empty inline turn with malformed top-level system.
+        '{"model": "claude-3-sonnet", "system": 1e400, '
+        '"messages": [{"role": "system", "content": ""}, '
+        '{"role": "user", "content": "Hi"}]' + max_tokens + "}",
+        # Non-finite float nested inside a top-level system list.
+        '{"model": "claude-3-sonnet", "system": [1e400], '
+        '"messages": [{"role": "system", "content": "reminder"}, '
+        '{"role": "user", "content": "Hi"}]' + max_tokens + "}",
+        # Retry without inline turns still leaves a non-finite top-level system.
+        '{"model": "claude-3-sonnet", "system": 1e400, '
+        '"messages": [{"role": "user", "content": "Hi"}]' + max_tokens + "}",
+    ]
+    for content in cases:
+        response = client.post(
+            path, content=content, headers={"Content-Type": "application/json"}
+        )
+        assert response.status_code in (400, 422)
+        assert response.json()
+
+
 def test_system_turn_with_unsupported_content_is_rejected(
     client: TestClient,
 ) -> None:
