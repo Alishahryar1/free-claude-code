@@ -24,7 +24,7 @@ from free_claude_code.runtime.sqlite_database import (
     query_rows,
     required_column,
 )
-from tests.assertions import cancel_pending, require_present
+from tests.assertions import background_task, cancel_pending, require_present
 from tests.fixture_types import DatabaseFactory
 
 
@@ -543,9 +543,49 @@ def test_historical_database_moves_and_upgrades_without_losing_records(
         assert len(after["code_items"]) == 2
         assert after["code_items"][-1]["kind"] == "prompt"
         with closing(sqlite3.connect(target)) as connection:
-            assert connection.execute("PRAGMA user_version").fetchone() == (5,)
+            assert connection.execute("PRAGMA user_version").fetchone() == (6,)
             assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
             assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.parametrize(
+    "model,migrated",
+    [
+        (
+            "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
+            "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
+        ),
+        (
+            "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+            "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
+        ),
+        (
+            "open_router/nvidia/nemotron-3-ultra-550b-a55b",
+            "open_router/nvidia/nemotron-3-ultra-550b-a55b",
+        ),
+    ],
+)
+def test_retired_nvidia_sessions_move_without_rewriting_finished_runs(
+    tmp_path: Path, model: str, migrated: str
+) -> None:
+    target = tmp_path / "fcc.db"
+    historical_database(target, 3)
+    with closing(sqlite3.connect(target)) as connection, connection:
+        connection.execute(
+            "UPDATE code_sessions SET model=?, reasoning_effort='high'", (model,)
+        ).close()
+        connection.execute("UPDATE code_runs SET model=?", (model,)).close()
+    before = snapshot(target)
+    initialize_database(target)
+    after = snapshot(target)
+    expected = before["code_sessions"][0]
+    if migrated != model:
+        # A new revision makes stale clients refresh before editing the session.
+        expected = {**expected, "model": migrated, "revision": 8}
+    assert after["code_sessions"] == [expected]
+    assert {
+        table: rows for table, rows in after.items() if table != "code_sessions"
+    } == {table: rows for table, rows in before.items() if table != "code_sessions"}
 
 
 def test_fresh_database_uses_only_destination_and_is_repeatable(tmp_path: Path) -> None:
@@ -580,7 +620,7 @@ def test_orphan_journals_are_not_treated_as_a_fresh_database(
     assert not (tmp_path / "fcc.db").exists()
 
 
-@pytest.mark.parametrize("version", [-1, 6])
+@pytest.mark.parametrize("version", [-1, 7])
 def test_unsupported_version_is_not_moved_or_mutated(
     tmp_path: Path, version: int
 ) -> None:
@@ -952,6 +992,10 @@ async def test_production_startup_keeps_http_available_and_chat_cleanup_independ
     assert code is not None
     try:
         await asyncio.wait_for(app.runtime.start(), 3)
+        startup = (
+            background_task("fcc-code-startup"),
+            background_task("fcc-retired-chat-cleanup"),
+        )
         assert await asyncio.to_thread(entered.wait, 3)
         assert code.storage_status()["state"] == "starting"
         async with httpx.AsyncClient(
@@ -959,7 +1003,7 @@ async def test_production_startup_keeps_http_available_and_chat_cleanup_independ
         ) as client:
             assert (await client.get("/health")).status_code == 200
             release.set()
-            await asyncio.wait_for(asyncio.gather(*app.runtime._startup_tasks), 5)
+            await asyncio.wait_for(asyncio.gather(*startup), 5)
             assert code.storage_status()["state"] == (
                 "failed" if fail_migration else "ready"
             )

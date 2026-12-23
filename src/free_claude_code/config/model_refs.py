@@ -21,12 +21,18 @@ from .constants import DEFAULT_MODEL
 from .reasoning import ReasoningPreference
 
 RETIRED_PROVIDER_IDS = frozenset({"github_models"})
+_RETIRED_NVIDIA_MODEL_REFS = frozenset(
+    {
+        "nvidia_nim/nvidia/nemotron-3-super-120b-a12b",
+        "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    }
+)
 
 
 def replace_retired_model_ref(model_ref: str) -> str:
-    """Replace the exact retired hosted endpoint, retaining independent providers."""
-    if model_ref.strip() == "nvidia_nim/nvidia/nemotron-3-super-120b-a12b":
-        return "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+    """Replace exact retired hosted endpoints, retaining independent providers."""
+    if model_ref.strip() in _RETIRED_NVIDIA_MODEL_REFS:
+        return "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
     return model_ref
 
 

@@ -41,27 +41,29 @@ from tests.assertions import assert_frozen_field
 
 _SUPER_REF = "nvidia_nim/nvidia/nemotron-3-super-120b-a12b"
 _ULTRA_REF = "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b"
+_REPLACEMENT_REF = "nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
-def test_default_claude_aliases_use_hosted_ultra() -> None:
+def test_default_claude_aliases_use_hosted_nvidia_model() -> None:
     settings = compose_settings_snapshot({}, {}).settings
     router = ModelRouter(settings)
     for tier in ("fable", "opus", "sonnet", "haiku"):
         assert (
             router.resolve(f"claude-{tier}-test").primary.provider_model_ref
-            == _ULTRA_REF
+            == _REPLACEMENT_REF
         )
 
 
+@pytest.mark.parametrize("retired", [_SUPER_REF, _ULTRA_REF])
 @pytest.mark.parametrize("source", [ConfigSource.MANAGED, ConfigSource.PROCESS])
 @pytest.mark.parametrize(
     "key", ["MODEL", "MODEL_FABLE", "MODEL_OPUS", "MODEL_SONNET", "MODEL_HAIKU"]
 )
-def test_super_migration_preserves_explicit_selection_and_source(
-    source: ConfigSource, key: str
+def test_nvidia_migration_preserves_explicit_selection_and_source(
+    source: ConfigSource, key: str, retired: str
 ) -> None:
     values = {
-        key: f" {_SUPER_REF} ",
+        key: f" {retired} ",
         "REASONING_POLICY": "high",
         "REASONING_OPUS": "off",
     }
@@ -73,7 +75,7 @@ def test_super_migration_preserves_explicit_selection_and_source(
         process.update(values)
     before = managed.copy(), process.copy()
     snapshot = compose_settings_snapshot(managed, process)
-    assert getattr(snapshot.settings, key.lower()) == _ULTRA_REF
+    assert getattr(snapshot.settings, key.lower()) == _REPLACEMENT_REF
     assert snapshot.sources[key] is source
     assert snapshot.settings.reasoning_policy is ReasoningPreference.HIGH
     assert snapshot.settings.reasoning_opus is ReasoningPreference.OFF
@@ -88,7 +90,9 @@ def test_super_fallback_migration_preserves_order_reasoning_and_distinct_keys(
     source: ConfigSource, super_first: bool
 ) -> None:
     first, second = (
-        (_SUPER_REF, _ULTRA_REF) if super_first else (_ULTRA_REF, _SUPER_REF)
+        (_SUPER_REF, _REPLACEMENT_REF)
+        if super_first
+        else (_REPLACEMENT_REF, _SUPER_REF)
     )
     values = {
         "MODEL": _SUPER_REF,
@@ -107,9 +111,9 @@ def test_super_fallback_migration_preserves_order_reasoning_and_distinct_keys(
         values if source is ConfigSource.PROCESS else {},
     )
     assert snapshot.settings.model_fallbacks == (
-        ModelFallback(model=_ULTRA_REF, reasoning=ReasoningPreference.LOW),
+        ModelFallback(model=_REPLACEMENT_REF, reasoning=ReasoningPreference.LOW),
         ModelFallback(
-            model=_ULTRA_REF, reasoning=ReasoningPreference.OFF, api_key_number=2
+            model=_REPLACEMENT_REF, reasoning=ReasoningPreference.OFF, api_key_number=2
         ),
         ModelFallback(model="groq/backup", reasoning=ReasoningPreference.MEDIUM),
     )
@@ -119,16 +123,25 @@ def test_super_fallback_migration_preserves_order_reasoning_and_distinct_keys(
         (entry.target.provider_model_ref, entry.target.api_key_number)
         for entry in route.fallbacks
     ] == [
-        (_ULTRA_REF, 2),
+        (_REPLACEMENT_REF, 2),
         ("groq/backup", 1),
     ]
+
+
+def test_super_and_ultra_fallbacks_merge_into_one_replacement() -> None:
+    fallbacks = f"{_ULTRA_REF},{_SUPER_REF},groq/backup"
+    settings = compose_settings_snapshot({"MODEL_FALLBACKS": fallbacks}, {}).settings
+    assert settings.model_fallbacks == (
+        ModelFallback(model=_REPLACEMENT_REF),
+        ModelFallback(model="groq/backup"),
+    )
 
 
 @pytest.mark.parametrize(
     "refs",
     [
-        [_SUPER_REF, _SUPER_REF, _ULTRA_REF],
-        [_SUPER_REF, _ULTRA_REF, _ULTRA_REF],
+        [_SUPER_REF, _SUPER_REF, _REPLACEMENT_REF],
+        [_SUPER_REF, _REPLACEMENT_REF, _REPLACEMENT_REF],
         [_SUPER_REF, "groq/backup", "groq/backup"],
     ],
 )
@@ -172,6 +185,8 @@ def test_model_repairs_leave_unaffected_fallback_text_unchanged() -> None:
         "open_router/nvidia/nemotron-3-super-120b-a12b",
         "custom_00000000000000000000000000000000/nvidia/nemotron-3-super-120b-a12b",
         _SUPER_REF + "-successor",
+        "open_router/nvidia/nemotron-3-ultra-550b-a55b",
+        _ULTRA_REF + "-successor",
     ],
 )
 def test_super_migration_leaves_other_endpoints_unchanged(model: str) -> None:
@@ -317,6 +332,7 @@ def test_retired_progress_timeout_is_ignored(value: str, source: str) -> None:
 def test_settings_defaults_are_valid_and_nonempty() -> None:
     settings = Settings()
 
+    assert settings.host == "127.0.0.1"
     assert settings.provider_rate_limit == 1
     assert settings.provider_rate_window == 2
     assert settings.provider_max_concurrency == 2
@@ -468,7 +484,7 @@ def test_repair_invalid_managed_provider_proxies_removes_all_eligible_values() -
     managed = _write_managed_config(
         "\n".join(
             (
-                "FCC_CONFIG_SCHEMA=2",
+                "FCC_CONFIG_SCHEMA=3",
                 "MODEL=nvidia_nim/test-model",
                 "OPENROUTER_PROXY=http://proxy.example:notaport",
                 "GROQ_PROXY=https://proxy.example:8443",
@@ -494,7 +510,7 @@ def test_repair_invalid_managed_provider_proxies_removes_all_eligible_values() -
 def test_repair_valid_managed_provider_proxy_leaves_file_unchanged() -> None:
     managed = _write_managed_config(
         "# Keep this exact text on a no-op.\n"
-        "FCC_CONFIG_SCHEMA=2\n"
+        "FCC_CONFIG_SCHEMA=3\n"
         "OPENAI_PROXY=https://proxy.example:8443\n"
     )
     baseline = managed.read_bytes()
@@ -516,7 +532,7 @@ def test_repair_preserves_process_owned_managed_proxy(
 ) -> None:
     invalid_openai = "invalid://managed-proxy"
     managed = _write_managed_config(
-        "FCC_CONFIG_SCHEMA=2\n"
+        "FCC_CONFIG_SCHEMA=3\n"
         f"OPENAI_PROXY={invalid_openai}\n"
         "OPENROUTER_PROXY=invalid://unshadowed\n"
     )
@@ -535,7 +551,7 @@ def test_repair_preserves_process_owned_managed_proxy(
 
 def test_repair_propagates_atomic_write_failure_without_changing_source() -> None:
     managed = _write_managed_config(
-        "FCC_CONFIG_SCHEMA=2\nOPENAI_PROXY=invalid://managed-proxy\n"
+        "FCC_CONFIG_SCHEMA=3\nOPENAI_PROXY=invalid://managed-proxy\n"
     )
     baseline = managed.read_bytes()
 
@@ -554,7 +570,7 @@ def test_repair_propagates_atomic_write_failure_without_changing_source() -> Non
 
 def test_repair_is_idempotent_and_writes_only_once() -> None:
     managed = _write_managed_config(
-        "FCC_CONFIG_SCHEMA=2\nOPENAI_PROXY=invalid://managed-proxy\n"
+        "FCC_CONFIG_SCHEMA=3\nOPENAI_PROXY=invalid://managed-proxy\n"
     )
 
     with patch.object(
@@ -573,7 +589,7 @@ def test_repair_is_idempotent_and_writes_only_once() -> None:
 
 
 def test_repair_propagates_malformed_managed_config() -> None:
-    managed = _write_managed_config('FCC_CONFIG_SCHEMA=2\nOPENAI_PROXY="unterminated\n')
+    managed = _write_managed_config('FCC_CONFIG_SCHEMA=3\nOPENAI_PROXY="unterminated\n')
     baseline = managed.read_bytes()
 
     with pytest.raises(ValueError, match="Could not parse configuration file"):
@@ -586,7 +602,7 @@ def test_repair_propagates_config_lock_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     managed = _write_managed_config(
-        "FCC_CONFIG_SCHEMA=2\nOPENAI_PROXY=invalid://managed-proxy\n"
+        "FCC_CONFIG_SCHEMA=3\nOPENAI_PROXY=invalid://managed-proxy\n"
     )
     baseline = managed.read_bytes()
 
