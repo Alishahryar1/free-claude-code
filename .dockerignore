@@ -1,0 +1,8 @@
+.git
+.github
+tests
+e2e
+smoke
+assets
+**/__pycache__
+.venv

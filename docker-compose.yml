@@ -1,0 +1,18 @@
+# Also usable as a TrueNAS Custom App (Install via YAML). Adjust the data path.
+services:
+  fcc:
+    build: .
+    image: free-claude-code:local
+    restart: unless-stopped
+    ports:
+      - "8082:8082"            # keep on the LAN, never forward it on the router
+    environment:
+      HOST: "0.0.0.0"
+      PROXY_AUTH_ENABLED: "true"
+      ANTHROPIC_AUTH_TOKEN: "change-me-long-random"   # token API clients must send
+      # Remote Admin UI (off by default). Needs BOTH lines. The browser asks for
+      # a user name (ignored) and this password (HTTP Basic).
+      ADMIN_ALLOW_REMOTE: "true"
+      ADMIN_PASSWORD: "change-me-another-long-random"
+    volumes:
+      - ./data:/data           # holds /data/.fcc/.env with provider keys
