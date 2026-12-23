@@ -15,6 +15,7 @@ from free_claude_code.core.web_tools import WebSearchResult
 from free_claude_code.runtime.web_tools import client as web_client
 from free_claude_code.runtime.web_tools.parsers import (
     declared_html_charset,
+    is_binary_body,
     is_text_media_type,
     text_encoding,
 )
@@ -289,6 +290,20 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             '{"title": "ok"}',
         ),
         (
+            {"content-type": "application/vnd.apple.mpegurl"},
+            None,
+            b"#EXTM3U\n",
+            "https://8.8.8.8/",
+            "#EXTM3U\n",
+        ),
+        (
+            {"content-type": "application/pdf"},
+            None,
+            b"",
+            "https://8.8.8.8/",
+            "",
+        ),
+        (
             {"content-type": "text/html"},
             None,
             '<meta charset="Shift_JIS"><title>\u65e5\u672c\u8a9e</title><p>\u3053\u3093\u306b\u3061\u306f</p>'.encode(
@@ -424,6 +439,24 @@ async def test_fetch_charset_and_content_type_handling(
 )
 def test_is_text_media_type(media_type: str, expected: bool) -> None:
     assert is_text_media_type(media_type) is expected
+
+
+@pytest.mark.parametrize(
+    ("body", "encoding", "expected"),
+    [
+        (b"", "utf-8", False),
+        (b"#EXTM3U\n", "utf-8", False),
+        ("caf\u00e9".encode()[:-1], "utf-8", False),
+        ("caf\u00e9".encode("latin-1") + b"\n", "utf-8", True),
+        ("caf\u00e9".encode("latin-1"), "latin-1", False),
+        ("text".encode("utf-16"), "utf-16", False),
+        (b"PK\x03\x04\x00\x00", "utf-8", True),
+        (b"PK\x03\x04\x00\x00", "latin-1", True),
+        (b"%PDF-1.4\n", "utf-8", True),
+    ],
+)
+def test_is_binary_body(body: bytes, encoding: str, expected: bool) -> None:
+    assert is_binary_body(body, encoding) is expected
 
 
 @pytest.mark.parametrize(

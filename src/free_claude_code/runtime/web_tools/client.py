@@ -34,6 +34,7 @@ from .parsers import (
     HTMLTextParser,
     SearchResultParser,
     declared_html_charset,
+    is_binary_body,
     is_text_media_type,
     text_encoding,
 )
@@ -201,9 +202,6 @@ class HTTPWebToolsClient:
                         continue
                     response.raise_for_status()
                     content_type = response.headers.get("content-type", "text/plain")
-                    media_type = content_type.partition(";")[0].strip().lower()
-                    if not is_text_media_type(media_type):
-                        raise WebFetchUnsupportedContentType(media_type)
                     final_url = str(response.url)
                     body_bytes = await _read_aiohttp_body_capped(
                         response, constants.MAX_WEB_FETCH_RESPONSE_BYTES
@@ -212,6 +210,13 @@ class HTTPWebToolsClient:
                     if charset in (None, "") and "html" in content_type.lower():
                         charset = declared_html_charset(body_bytes)
                     encoding = text_encoding(charset)
+                    media_type = content_type.partition(";")[0].strip().lower()
+                    if not is_text_media_type(media_type) and is_binary_body(
+                        body_bytes, encoding
+                    ):
+                        raise WebFetchUnsupportedContentType(
+                            media_type.encode("ascii", "replace").decode("ascii")
+                        )
             finally:
                 await connector.close()
 

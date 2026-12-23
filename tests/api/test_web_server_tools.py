@@ -2435,8 +2435,17 @@ async def test_streams_web_fetch_error_summary_generic_by_default(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content_type", "shown_type"),
+    [
+        ("Application/PDF; qs=0.001", "application/pdf"),
+        ("application/pdf\udcff", "application/pdf?"),
+    ],
+)
 async def test_streams_web_fetch_unsupported_content_type(
     monkeypatch: pytest.MonkeyPatch,
+    content_type: str,
+    shown_type: str,
 ) -> None:
     async def chunks(_size: int) -> AsyncIterator[bytes]:
         yield b"%PDF-1.4\n\xff\xfe"
@@ -2449,7 +2458,7 @@ async def test_streams_web_fetch_unsupported_content_type(
         yield SimpleNamespace(
             status=200,
             url=url,
-            headers={"content-type": "Application/PDF; qs=0.001"},
+            headers={"content-type": content_type},
             charset=None,
             raise_for_status=lambda: None,
             content=SimpleNamespace(iter_chunked=chunks),
@@ -2486,7 +2495,7 @@ async def test_streams_web_fetch_unsupported_content_type(
     starts = [e for e in events if e.event == "content_block_start"]
     result = object_payload(object_payload(starts[1].data["content_block"])["content"])
     assert result["error_code"] == "unsupported_content_type"
-    assert text_content(events) == "Unsupported content type: application/pdf"
+    assert text_content(events) == f"Unsupported content type: {shown_type}"
     assert "%PDF" not in raw
 
 

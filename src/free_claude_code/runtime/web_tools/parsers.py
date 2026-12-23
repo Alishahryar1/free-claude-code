@@ -136,13 +136,25 @@ _TEXT_APPLICATION_TYPES = frozenset(
 
 
 def is_text_media_type(media_type: str) -> bool:
-    """Return whether a lowercase media type without parameters holds readable text."""
+    """Return whether a lowercase media type without parameters is known to be text."""
     return (
         media_type == ""
         or media_type.startswith("text/")
         or media_type.endswith(("+json", "+xml", "+yaml"))
         or media_type in _TEXT_APPLICATION_TYPES
     )
+
+
+def is_binary_body(body: bytes, encoding: str) -> bool:
+    """Return whether a body is a PDF or does not decode as text."""
+    if body.startswith(b"%PDF-"):
+        return True
+    try:
+        # The body may be cut at the size cap, so allow an incomplete last character.
+        text = codecs.getincrementaldecoder(encoding)().decode(body)
+    except UnicodeError:
+        return True
+    return "\0" in text
 
 
 def text_encoding(charset: str | None) -> str:
