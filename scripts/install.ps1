@@ -37,6 +37,7 @@ $PiInstallUrl = "https://pi.dev/install.ps1"
 $OpenCodeReleaseBaseUrl = "https://opencode.ai/files/bin"
 $script:OriginalOpenCodeSearchPath = ""
 $HermesInstallUrl = "https://hermes-agent.nousresearch.com/install.ps1"
+$HermesMinimumVersion = "0.22.3"
 $DshMinimumVersion = "0.2.0-rc.2"
 $DshPackage = "@deepseek-ai/dsh@latest"
 $GrokInstallUrl = "https://x.ai/cli/install.ps1"
@@ -70,6 +71,7 @@ $script:InstallLogWarning = $false
 $script:InstallSteps = [ordered] @{}
 $script:CurrentInstallStep = ""
 $script:InstallStepOutcome = "Completed"
+$script:BrokenCodingAgents = @()
 $script:InstallerPath = $PSCommandPath
 $script:InstallStageNumber = 0
 $script:InstallStageCount = 0
@@ -640,7 +642,50 @@ function Confirm-Application {
     if (-not $command) {
         throw "$DisplayName was installed, but '$CommandName' is not available on PATH."
     }
-    Write-Host (Invoke-Utf8NativeCapture -FilePath $command.Source -Arguments @("--version"))
+    $output = Invoke-Utf8NativeCapture -FilePath $command.Source -Arguments @("--version")
+    if ($CommandName -eq "hermes") {
+        $version = Convert-HermesVersionOutput $output
+        if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "Hermes Agent is present, but 'hermes --version' did not return a stable semantic version."
+        }
+        if (-not (Test-SupportedStableVersion $version $HermesMinimumVersion)) {
+            throw "Hermes Agent requires >=$HermesMinimumVersion; found $version."
+        }
+        Write-Host "Verified Hermes Agent $version."
+        return
+    }
+    Write-Host $output
+}
+
+function Skip-BrokenCodingAgent {
+    param(
+        [string] $DisplayName,
+        [string] $Path,
+        [string] $Reason
+    )
+
+    $script:InstallStepOutcome = "Skipped"
+    $script:BrokenCodingAgents += $DisplayName
+    $message = "$DisplayName at '$Path' failed verification and was skipped. Installation will continue without it. $Reason"
+    Write-InstallLog $message
+    Write-Warning $message
+}
+
+function Test-ExistingCodingAgent {
+    param(
+        [string] $CommandName,
+        [string] $DisplayName
+    )
+
+    # An agent that was already broken must not block installing or updating FCC.
+    try {
+        Confirm-Application -CommandName $CommandName -DisplayName $DisplayName
+        return $true
+    }
+    catch {
+        Skip-BrokenCodingAgent -DisplayName $DisplayName -Path (Get-ApplicationCommand $CommandName).Source -Reason $_.Exception.Message
+        return $false
+    }
 }
 
 function Test-PiApplication {
@@ -949,6 +994,15 @@ function Convert-SemanticVersionOutput {
     }
     if ($Output -match '(?m)^\s*(?:(?:uv|opencode|cline|dsh|node)(?:\s+version)?\s+|Hermes Agent\s+v?|v)?(?<version>\d+\.\d+\.\d+(?:[-+][0-9A-Za-z][0-9A-Za-z.-]*)?)(?:\s+\([^\r\n]*\))?\s*$') {
         return $Matches["version"]
+    }
+    return ""
+}
+
+function Convert-HermesVersionOutput {
+    param([string] $Output)
+
+    if ($Output -match '(?m)^\s*Hermes Agent\s+v?(?<version>[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9A-Za-z.-]+)?)\b') {
+        return $Matches['version']
     }
     return ""
 }
@@ -1308,6 +1362,8 @@ function Ensure-Hermes {
     if ($command) {
         $script:InstallStepOutcome = "Reused"
         Write-Host "Hermes Agent already found on PATH; verifying it."
+        $script:InstallHermes = Test-ExistingCodingAgent -CommandName "hermes" -DisplayName "Hermes Agent"
+        return
     }
     else {
         Install-Hermes

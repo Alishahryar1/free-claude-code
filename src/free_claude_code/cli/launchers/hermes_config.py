@@ -15,8 +15,9 @@ HERMES_KEY_ENV_PREFIX = "FCC_HERMES_"
 
 # A TUI-started gateway exits only after this many idle seconds; the 600s default leaves it running
 # with this launch's provider after the TUI closes, so the next launch attaches and cannot resolve
-# its new provider. In-flight work still keeps the gateway alive before the idle check passes.
-_GATEWAY_IDLE_EXIT_SECONDS = 1
+# its new provider. Hermes polls idle state every 0.5s, so half a second is the shortest useful
+# window. In-flight work still keeps the gateway alive before the idle check passes.
+_GATEWAY_IDLE_EXIT_SECONDS = 0.5
 
 _AUXILIARY_TASKS = (
     "vision",

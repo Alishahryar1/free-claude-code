@@ -9,6 +9,7 @@ CODEX_INSTALL_URL="https://chatgpt.com/codex/install.sh"
 PI_INSTALL_URL="https://pi.dev/install.sh"
 OPENCODE_INSTALL_URL="https://opencode.ai/v2/install"
 HERMES_INSTALL_URL="https://hermes-agent.nousresearch.com/install.sh"
+MIN_HERMES_VERSION="0.22.3"
 MIN_DSH_VERSION="0.2.0-rc.2"
 DSH_PACKAGE="@deepseek-ai/dsh@latest"
 GROK_INSTALL_URL="https://x.ai/cli/install.sh"
@@ -43,6 +44,7 @@ temporary_file=""
 temporary_binary=""
 tool_bin=""
 pi_available=0
+broken_agents=""
 rtk_path=""
 headroom_path=""
 install_log=""
@@ -625,6 +627,33 @@ verify_command() {
     run "$command_path" --version
 }
 
+skip_broken_agent() {
+    install_step_outcome=Skipped
+    broken_agents="${broken_agents:+$broken_agents, }$1"
+    skip_message="$1 at '$2' failed verification and was skipped. Installation will continue without it. $3"
+    write_install_log "warning: $skip_message"
+    printf 'warning: %s\n' "$skip_message" >&2
+}
+
+existing_agent_works() {
+    # An agent that was already broken must not block installing or updating FCC.
+    if [ "$dry_run" -eq 1 ]; then
+        print_command "$1" --version
+        return 0
+    fi
+
+    agent_path=$(command -v "$1")
+    print_command "$agent_path" --version
+    write_install_log "$(print_command "$agent_path" --version)"
+    if "$agent_path" --version; then
+        return 0
+    else
+        status=$?
+    fi
+    skip_broken_agent "$2" "$agent_path" "Its --version command failed with exit code $status."
+    return 1
+}
+
 pi_command_is_compatible() {
     pi_command_path=$(command -v pi 2>/dev/null) || return 1
     pi_help=$("$pi_command_path" --help 2>/dev/null) || return 1
@@ -1130,6 +1159,8 @@ ensure_hermes() {
     if command -v hermes >/dev/null 2>&1; then
         install_step_outcome=Reused
         printf 'Hermes Agent already found on PATH; verifying it.\n'
+        existing_agent_works hermes "Hermes Agent" || install_hermes=0
+        return 0
     else
         install_hermes
     fi
@@ -1412,6 +1443,7 @@ ensure_selected_coding_agents() {
     if [ "$install_hermes" -eq 1 ]; then
         start_install_step "Hermes" "Ensuring Hermes Agent is installed"
         ensure_hermes
+        verify_hermes_selection
     fi
 
     if [ "$install_dsh" -eq 1 ]; then
@@ -1461,6 +1493,37 @@ current_uv_version() {
         [0-9]*.[0-9]*.[0-9]*) printf '%s\n' "$version" ;;
         *) return 1 ;;
     esac
+}
+
+current_hermes_version() {
+    hermes_command=$1
+    if output=$("$hermes_command" --version 2>/dev/null); then
+        :
+    else
+        return 1
+    fi
+
+    version=$(printf '%s\n' "$output" | sed -nE 's/^[[:space:]]*(Hermes Agent[[:space:]]+)?v?([0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?).*/\2/p' | head -n 1)
+    [ -n "$version" ] || return 1
+    printf '%s\n' "$version"
+}
+
+hermes_version_is_supported() {
+    stable_version_is_supported "$1" "$MIN_HERMES_VERSION"
+}
+
+verify_hermes_selection() {
+    if ! version=$(current_hermes_version hermes); then
+        skip_broken_agent "Hermes Agent" "$(command -v hermes)" "Hermes Agent version output could not be parsed."
+        install_hermes=0
+        return 0
+    fi
+    if ! hermes_version_is_supported "$version"; then
+        skip_broken_agent "Hermes Agent" "$(command -v hermes)" "Hermes Agent requires >=$MIN_HERMES_VERSION; found $version."
+        install_hermes=0
+        return 0
+    fi
+    printf 'Verified Hermes Agent %s.\n' "$version"
 }
 
 stable_version_is_supported() {

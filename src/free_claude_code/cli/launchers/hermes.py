@@ -20,6 +20,66 @@ _INSTALL_HINT = (
     "Install Hermes Agent from: https://hermes-agent.nousresearch.com/docs/installation"
 )
 _VERSION_PATTERN = re.compile(r"(?i)\b(?:Hermes Agent\s+)?v?(\d+)\.(\d+)\.(\d+)\b")
+_NON_TUI_FLAGS = frozenset(
+    {
+        "-h",
+        "--help",
+        "-V",
+        "--version",
+        "-z",
+        "--oneshot",
+        "-q",
+        "--query",
+        "--query-file",
+        "-Q",
+    }
+)
+_VALUE_OPTIONS = frozenset(
+    {
+        "-p",
+        "--profile",
+        "-m",
+        "--model",
+        "--provider",
+        "--reasoning",
+        "-t",
+        "--toolsets",
+        "-r",
+        "--resume",
+        "--in",
+        "-s",
+        "--skills",
+        "--image",
+        "--usage-file",
+    }
+)
+
+
+def _may_start_gateway(args: list[str]) -> bool:
+    """Whether this invocation can reach Hermes's interactive TUI and its detached gateway."""
+
+    if any(arg.split("=", 1)[0] in _NON_TUI_FLAGS for arg in args):
+        return False
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            return False
+        name = arg.split("=", 1)[0]
+        if name in _VALUE_OPTIONS:
+            index += 1 if "=" in arg else 2
+            continue
+        if name in {"-c", "--continue"}:
+            if index + 1 < len(args) and not args[index + 1].startswith("-"):
+                index += 2
+            else:
+                index += 1
+            continue
+        if arg.startswith("-"):
+            index += 1
+            continue
+        return arg == "chat"
+    return True
 
 
 def _overlay_loaded(output: str, expected_provider: str) -> bool:
@@ -64,6 +124,7 @@ def _configure(
             "Could not activate the FCC Hermes managed provider.",
             timeout_seconds=15.0,
         ),
+        on_started=files.retain if _may_start_gateway(args) else None,
     )
 
 
@@ -75,8 +136,8 @@ SPEC = HarnessSpec(
     catalog_view="responses",
     compatibility_check=NativeCheck(
         ("--version",),
-        lambda output: version_at_least(output, _VERSION_PATTERN, (0, 20, 4)),
-        "FCC requires Hermes 0.20.4 or newer.",
+        lambda output: version_at_least(output, _VERSION_PATTERN, (0, 22, 3)),
+        "FCC requires Hermes 0.22.3 or newer.",
     ),
 )
 

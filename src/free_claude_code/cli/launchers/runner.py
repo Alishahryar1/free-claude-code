@@ -128,7 +128,7 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
         with ExitStack() as stack:
             stage = "prepare configuration"
             prepared = spec.configure(context, args, LaunchResources(stack))
-            if prepared.activation_check:
+            if prepared.activation_check is not None:
                 _check_native(
                     binary_path, prepared.activation_check, prepared.env, exit_code=1
                 )
@@ -139,6 +139,7 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
                 binary_name=spec.binary_name,
                 display_name=spec.display_name,
                 install_hint=spec.install_hint,
+                on_started=prepared.on_started,
             )
     except (LaunchError, OSError, ValueError) as exc:
         message = (

@@ -45,7 +45,7 @@ def test_hermes_uses_native_defaults_and_keeps_user_commands(
             object_payload(aux)["provider"] == provider
             for aux in object_payload(config["auxiliary"]).values()
         )
-        assert object_payload(config["gateway"])["unmanaged_idle_exit_seconds"] == 1
+        assert object_payload(config["gateway"])["unmanaged_idle_exit_seconds"] == 0.5
         assert "launcher-test-token" not in json.dumps(config)
 
     launch_capture.on_start = inspect
@@ -68,6 +68,27 @@ def test_hermes_uses_native_defaults_and_keeps_user_commands(
     ]
     launch("hermes", [])
     assert launch_ids[0] != launch_ids[1]
+
+
+def test_hermes_managed_config_survives_tui_exit_for_gateway(
+    launch_capture: LaunchCapture,
+) -> None:
+    managed_dirs: list[Path] = []
+
+    def inspect(command: object, env: Mapping[str, str]):
+        managed_dirs.append(Path(env["HERMES_MANAGED_DIR"]))
+
+    launch_capture.on_start = inspect
+    launch("hermes", [])
+    assert len(managed_dirs) == 1
+    assert (managed_dirs[0] / "config.yaml").is_file()
+
+
+def test_hermes_help_launch_cleans_configuration(
+    launch_capture: LaunchCapture,
+) -> None:
+    launch("hermes", ["--help"])
+    assert list(launcher_temp_dir_path().iterdir()) == []
 
 
 @pytest.mark.parametrize("output", ['"other-provider"', "{}", "", "not json"])

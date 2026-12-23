@@ -1,6 +1,7 @@
 """Observe configuration while children run and after launch scopes unwind."""
 
 import os
+import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -34,8 +35,11 @@ def test_private_files_live_until_child_exit(
 
     launch_capture.on_start = inspect
     launch(name, [])
-    assert all(not path.exists() for path in paths)
-    assert list(launcher_temp_dir_path().iterdir()) == []
+    if name == "hermes":
+        assert all(path.exists() for path in paths)
+    else:
+        assert all(not path.exists() for path in paths)
+        assert list(launcher_temp_dir_path().iterdir()) == []
 
 
 @pytest.mark.parametrize("name", FILE_HARNESSES)
@@ -75,11 +79,31 @@ def test_cleanup_after_partial_configuration(launch_capture: LaunchCapture) -> N
 def test_cleanup_after_directory_creation_error(launch_capture: LaunchCapture) -> None:
     with patch.object(
         resources.tempfile,
-        "TemporaryDirectory",
+        "mkdtemp",
         side_effect=PermissionError("no directory"),
     ):
         launch("codex", [], exit_code=1)
     assert not launch_capture.commands
+
+
+def test_stale_launch_directories_are_pruned(launch_capture: LaunchCapture) -> None:
+    base = launcher_temp_dir_path()
+    base.mkdir(parents=True, exist_ok=True)
+    stale = base / "fcc-stale"
+    fresh = base / "fcc-fresh"
+    unmarked = base / "fcc-old-temp"
+    stale.mkdir()
+    fresh.mkdir()
+    unmarked.mkdir()
+    (stale / ".retained").touch()
+    (fresh / ".retained").touch()
+    old = time.time() - 8 * 24 * 60 * 60
+    os.utime(stale, (old, old))
+    os.utime(unmarked, (old, old))
+    launch("cline", [])
+    assert not stale.exists()
+    assert fresh.exists()
+    assert unmarked.exists()
 
 
 def test_nested_launches_keep_independent_live_catalogs(
