@@ -799,6 +799,22 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
         model_listing=OpenAIModelListing(path="/models"),
     ),
+    # Measured against api.openlux.ai/v1 (2026-12-23): ``low``, ``medium`` and
+    # ``high`` return 200 for deepseek-v4.1-flash, claude-haiku-5-5, gpt-5.6-sol,
+    # glm-5.3 and gemini-3.5-flash; the gateway forwards the field to the serving
+    # provider.
+    "openlux": OpenAIChatProfile(
+        OpenAIChatRequestPolicy(
+            "OPENLUX",
+            ReasoningReplayMode.REASONING_CONTENT,
+            default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+        ),
+        NamedEffortReasoning(
+            _LOW_MEDIUM_HIGH,
+            enabled_value="medium",
+        ),
+        model_listing=OpenAIModelListing(path="/models"),
+    ),
     "ollama_cloud": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
             "OLLAMA_CLOUD",

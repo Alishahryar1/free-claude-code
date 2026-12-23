@@ -231,6 +231,14 @@ _PROVIDER_FIELD_OVERRIDES: dict[str, ProviderFieldOverride] = {
             "tool-capable models across its EU-hosted model pools."
         ),
     },
+    "OPENLUX_API_KEY": {
+        "label": "OpenLux API Keys",
+        "description": (
+            "OpenLux OpenAI-compatible multi-provider gateway API key for "
+            "api.openlux.ai/v1. One key reaches Claude, GPT, Gemini, DeepSeek, "
+            "GLM and other models, such as deepseek-v4.1-flash."
+        ),
+    },
     "SCW_SECRET_KEY": {
         "label": "Scaleway API Keys",
         "description": (
