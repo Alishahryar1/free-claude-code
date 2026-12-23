@@ -115,6 +115,36 @@ class MetaCharsetParser(HTMLParser):
                 self.charset = match.group(1)
 
 
+_TEXT_APPLICATION_TYPES = frozenset(
+    {
+        "application/ecmascript",
+        "application/graphql",
+        "application/javascript",
+        "application/json",
+        "application/jsonl",
+        "application/ndjson",
+        "application/sql",
+        "application/toml",
+        "application/x-javascript",
+        "application/x-ndjson",
+        "application/x-sh",
+        "application/x-yaml",
+        "application/xml",
+        "application/yaml",
+    }
+)
+
+
+def is_text_media_type(media_type: str) -> bool:
+    """Return whether a lowercase media type without parameters holds readable text."""
+    return (
+        media_type == ""
+        or media_type.startswith("text/")
+        or media_type.endswith(("+json", "+xml", "+yaml"))
+        or media_type in _TEXT_APPLICATION_TYPES
+    )
+
+
 def text_encoding(charset: str | None) -> str:
     """Return a usable text codec name from a charset label, defaulting to utf-8."""
     if isinstance(charset, str) and charset != "":

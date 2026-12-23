@@ -12,6 +12,7 @@ from aiohttp.abc import AbstractResolver, ResolveResult
 from free_claude_code.application.web_tools.ports import (
     WebFetchEgressPolicy,
     WebFetchEgressViolation,
+    WebFetchUnsupportedContentType,
 )
 from free_claude_code.core.text import text_or
 from free_claude_code.core.web_tools import WebFetchResult, WebSearchResult
@@ -33,6 +34,7 @@ from .parsers import (
     HTMLTextParser,
     SearchResultParser,
     declared_html_charset,
+    is_text_media_type,
     text_encoding,
 )
 
@@ -199,6 +201,9 @@ class HTTPWebToolsClient:
                         continue
                     response.raise_for_status()
                     content_type = response.headers.get("content-type", "text/plain")
+                    media_type = content_type.partition(";")[0].strip().lower()
+                    if not is_text_media_type(media_type):
+                        raise WebFetchUnsupportedContentType(media_type)
                     final_url = str(response.url)
                     body_bytes = await _read_aiohttp_body_capped(
                         response, constants.MAX_WEB_FETCH_RESPONSE_BYTES

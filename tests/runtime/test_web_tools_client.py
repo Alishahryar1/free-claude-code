@@ -15,6 +15,7 @@ from free_claude_code.core.web_tools import WebSearchResult
 from free_claude_code.runtime.web_tools import client as web_client
 from free_claude_code.runtime.web_tools.parsers import (
     declared_html_charset,
+    is_text_media_type,
     text_encoding,
 )
 from tests.assertions import cancel_and_assert_cancelled
@@ -281,11 +282,11 @@ async def test_fetch_cancellation_closes_response_session_and_connector(
             "fallback text",
         ),
         (
-            {"content-type": "application/pdf"},
+            {"content-type": "application/problem+json"},
             None,
-            b"%PDF-1.4\n%mangled\xff\xfe",
+            b'{"title": "ok"}',
             "https://8.8.8.8/",
-            "%PDF-1.4\n%mangled\ufffd\ufffd",
+            '{"title": "ok"}',
         ),
         (
             {"content-type": "text/html"},
@@ -401,6 +402,28 @@ async def test_fetch_charset_and_content_type_handling(
     assert result.title == expected_title
     assert result.media_type == "text/plain"
     assert result.data == expected_data
+
+
+@pytest.mark.parametrize(
+    ("media_type", "expected"),
+    [
+        ("", True),
+        ("text/plain", True),
+        ("text/html", True),
+        ("application/json", True),
+        ("application/ld+json", True),
+        ("application/xml", True),
+        ("application/xhtml+xml", True),
+        ("application/javascript", True),
+        ("application/pdf", False),
+        ("application/octet-stream", False),
+        ("application/zip", False),
+        ("image/png", False),
+        ("audio/mpeg", False),
+    ],
+)
+def test_is_text_media_type(media_type: str, expected: bool) -> None:
+    assert is_text_media_type(media_type) is expected
 
 
 @pytest.mark.parametrize(
