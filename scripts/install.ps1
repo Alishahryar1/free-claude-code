@@ -1001,7 +1001,7 @@ function Convert-SemanticVersionOutput {
 function Convert-HermesVersionOutput {
     param([string] $Output)
 
-    if ($Output -match '(?m)^\s*Hermes Agent\s+v?(?<version>[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9A-Za-z.-]+)?)\b') {
+    if ($Output -match '(?m)^\s*Hermes Agent\s+v?(?<version>[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?=\s|$)') {
         return $Matches['version']
     }
     return ""
@@ -1749,7 +1749,7 @@ function Ensure-SelectedCodingAgents {
         Ensure-Agy
     }
 
-    if ((-not $script:InstallClaudeCode) -and (-not $script:InstallCodex) -and (-not $script:PiAvailable) -and (-not $script:InstallOpenCode) -and (-not $script:InstallCline) -and (-not $script:InstallHermes) -and (-not $script:InstallDsh) -and (-not $script:InstallGrok) -and (-not $script:MuseAvailable) -and (-not $script:InstallAider) -and (-not $script:InstallAgy)) {
+    if ($script:BrokenCodingAgents.Count -eq 0 -and (-not $script:InstallClaudeCode) -and (-not $script:InstallCodex) -and (-not $script:PiAvailable) -and (-not $script:InstallOpenCode) -and (-not $script:InstallCline) -and (-not $script:InstallHermes) -and (-not $script:InstallDsh) -and (-not $script:InstallGrok) -and (-not $script:MuseAvailable) -and (-not $script:InstallAider) -and (-not $script:InstallAgy)) {
         throw "No selected coding agent was installed. Re-run the installer and choose at least one."
     }
 }

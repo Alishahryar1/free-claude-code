@@ -91,6 +91,29 @@ def test_hermes_help_launch_cleans_configuration(
     assert list(launcher_temp_dir_path().iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    ("args", "retained"),
+    [
+        ([], True),
+        (["-z", "hello"], True),
+        (["chat", "--tui", "-q", "hello"], True),
+        (["--tui", "--resume", "My", "Project"], True),
+        (["--tui", "--cpu-profile", "startup.prof", "chat"], True),
+        (["gateway", "attach", "--start", "--json"], True),
+        (["config", "get", "model.provider", "--json"], False),
+        (["doctor"], False),
+        (["--version"], False),
+    ],
+)
+def test_hermes_retains_managed_config_only_for_gateway_clients(
+    args: list[str],
+    retained: bool,
+    launch_capture: LaunchCapture,
+) -> None:
+    launch("hermes", args)
+    assert bool(list(launcher_temp_dir_path().rglob("config.yaml"))) is retained
+
+
 @pytest.mark.parametrize("output", ['"other-provider"', "{}", "", "not json"])
 def test_hermes_failed_activation_cleans_configuration(
     output: str, launch_capture: LaunchCapture

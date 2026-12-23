@@ -1381,6 +1381,42 @@ def test_install_sh_discovers_grok_in_custom_bin_directory(
     assert calls.index("grok-install") < calls.index("grok:--version")
 
 
+@pytest.mark.parametrize(
+    "version_output",
+    (
+        "Hermes Agent v0.22.2 (test build)",
+        "Hermes Agent v0.22.3-rc.1 (test build)",
+        "Hermes Agent v0.22.3rc1 (test build)",
+    ),
+)
+def test_install_sh_skips_unsupported_hermes(
+    posix_harness: PosixHarness, version_output: str
+) -> None:
+    _write_executable(
+        posix_harness.bin_dir / "hermes",
+        _posix_command("hermes", version_output=version_output),
+    )
+
+    result = posix_harness.run_functions("verify_hermes_selection")
+
+    assert result.returncode == 0, result.stderr
+    assert "Hermes Agent requires >=0.22.3" in result.stderr
+
+
+def test_install_sh_dry_run_does_not_execute_hermes(
+    posix_harness: PosixHarness,
+) -> None:
+    _write_executable(
+        posix_harness.bin_dir / "hermes",
+        _posix_command("hermes", version_output="Hermes Agent v0.22.3 (test build)"),
+    )
+
+    result = posix_harness.run_functions("dry_run=1\nverify_hermes_selection")
+
+    assert result.returncode == 0, result.stderr
+    assert posix_harness.calls() == []
+
+
 def test_install_sh_skips_old_hermes(posix_harness: PosixHarness) -> None:
     _write_executable(
         posix_harness.bin_dir / "hermes",
@@ -4192,6 +4228,31 @@ def test_install_ps1_installs_hermes_noninteractively(
     assert result.returncode == 0, result.stderr
     calls = powershell_harness.calls()
     assert calls.index("hermes-install:True") < calls.index("hermes:--version")
+
+
+@pytest.mark.parametrize(
+    "version_output",
+    (
+        "Hermes Agent v0.22.2 (test build)",
+        "Hermes Agent v0.22.3-rc.1 (test build)",
+    ),
+)
+def test_install_ps1_skips_unsupported_hermes(
+    powershell_harness: PowerShellHarness, version_output: str
+) -> None:
+    home = Path(powershell_harness.env["LOCALAPPDATA"]) / "hermes"
+    _write_executable(
+        home / "bin" / "hermes.cmd",
+        _batch_client("hermes", version_output=version_output),
+    )
+
+    result = powershell_harness.run_functions("Add-KnownBinDirectories\nEnsure-Hermes")
+
+    assert result.returncode == 0, result.stderr
+    calls = powershell_harness.calls()
+    assert "hermes:--version" in calls
+    assert "hermes-install:True" not in calls
+    assert "Hermes Agent requires >=0.22.3" in result.stdout + result.stderr
 
 
 def test_install_ps1_skips_old_hermes(

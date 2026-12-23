@@ -20,20 +20,7 @@ _INSTALL_HINT = (
     "Install Hermes Agent from: https://hermes-agent.nousresearch.com/docs/installation"
 )
 _VERSION_PATTERN = re.compile(r"(?i)\b(?:Hermes Agent\s+)?v?(\d+)\.(\d+)\.(\d+)\b")
-_NON_TUI_FLAGS = frozenset(
-    {
-        "-h",
-        "--help",
-        "-V",
-        "--version",
-        "-z",
-        "--oneshot",
-        "-q",
-        "--query",
-        "--query-file",
-        "-Q",
-    }
-)
+_NON_GATEWAY_FLAGS = frozenset({"-h", "--help", "-V", "--version"})
 _VALUE_OPTIONS = frozenset(
     {
         "-p",
@@ -44,41 +31,54 @@ _VALUE_OPTIONS = frozenset(
         "--reasoning",
         "-t",
         "--toolsets",
-        "-r",
-        "--resume",
         "--in",
         "-s",
         "--skills",
         "--image",
         "--usage-file",
+        "-z",
+        "--oneshot",
+        "-q",
+        "--query",
+        "--query-file",
+        "-Q",
+        "--cpu-profile",
     }
 )
+_MULTI_VALUE_OPTIONS = frozenset({"-r", "--resume", "-c", "--continue"})
+_GATEWAY_COMMANDS = frozenset({"chat", "gateway", "cron", "kanban", "acp"})
 
 
 def _may_start_gateway(args: list[str]) -> bool:
-    """Whether this invocation can reach Hermes's interactive TUI and its detached gateway."""
+    """Whether this invocation can start Hermes's detached gateway.
 
-    if any(arg.split("=", 1)[0] in _NON_TUI_FLAGS for arg in args):
+    Hermes starts a gateway for default/chat sessions, one-shot prompts, resumed
+    sessions, and the cron/kanban/ACP clients. Commands such as ``config`` or
+    ``doctor`` do not need the managed overlay after they exit.
+    """
+
+    if any(arg.split("=", 1)[0] in _NON_GATEWAY_FLAGS for arg in args):
         return False
     index = 0
     while index < len(args):
         arg = args[index]
         if arg == "--":
-            return False
+            return True
         name = arg.split("=", 1)[0]
         if name in _VALUE_OPTIONS:
             index += 1 if "=" in arg else 2
             continue
-        if name in {"-c", "--continue"}:
-            if index + 1 < len(args) and not args[index + 1].startswith("-"):
-                index += 2
-            else:
+        if name in _MULTI_VALUE_OPTIONS:
+            index += 1
+            if "=" in arg:
+                continue
+            while index < len(args) and not args[index].startswith("-"):
                 index += 1
             continue
         if arg.startswith("-"):
             index += 1
             continue
-        return arg == "chat"
+        return arg in _GATEWAY_COMMANDS
     return True
 
 

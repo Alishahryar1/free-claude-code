@@ -1471,7 +1471,7 @@ ensure_selected_coding_agents() {
         ensure_agy
     fi
 
-    if [ "$install_claude" -eq 0 ] && [ "$install_codex" -eq 0 ] && [ "$pi_available" -eq 0 ] && [ "$install_opencode" -eq 0 ] && [ "$install_cline" -eq 0 ] && [ "$install_hermes" -eq 0 ] && [ "$install_dsh" -eq 0 ] && [ "$install_grok" -eq 0 ] && [ "$install_muse" -eq 0 ] && [ "$install_aider" -eq 0 ] && [ "$install_agy" -eq 0 ]; then
+    if [ -z "$broken_agents" ] && [ "$install_claude" -eq 0 ] && [ "$install_codex" -eq 0 ] && [ "$pi_available" -eq 0 ] && [ "$install_opencode" -eq 0 ] && [ "$install_cline" -eq 0 ] && [ "$install_hermes" -eq 0 ] && [ "$install_dsh" -eq 0 ] && [ "$install_grok" -eq 0 ] && [ "$install_muse" -eq 0 ] && [ "$install_aider" -eq 0 ] && [ "$install_agy" -eq 0 ]; then
         fail "No selected coding agent was installed. Re-run the installer and choose at least one."
     fi
 }
@@ -1503,7 +1503,7 @@ current_hermes_version() {
         return 1
     fi
 
-    version=$(printf '%s\n' "$output" | sed -nE 's/^[[:space:]]*(Hermes Agent[[:space:]]+)?v?([0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?).*/\2/p' | head -n 1)
+    version=$(printf '%s\n' "$output" | sed -nE 's/^[[:space:]]*(Hermes Agent[[:space:]]+)?v?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)([[:space:]].*)?$/\2/p' | head -n 1)
     [ -n "$version" ] || return 1
     printf '%s\n' "$version"
 }
@@ -1513,8 +1513,11 @@ hermes_version_is_supported() {
 }
 
 verify_hermes_selection() {
+    if [ "$dry_run" -eq 1 ] || [ "$install_hermes" -eq 0 ]; then
+        return 0
+    fi
     if ! version=$(current_hermes_version hermes); then
-        skip_broken_agent "Hermes Agent" "$(command -v hermes)" "Hermes Agent version output could not be parsed."
+        skip_broken_agent "Hermes Agent" "$(command -v hermes)" "Hermes Agent requires >=$MIN_HERMES_VERSION; version output could not be parsed."
         install_hermes=0
         return 0
     fi
