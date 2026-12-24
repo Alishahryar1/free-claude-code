@@ -54,6 +54,7 @@ def extract_openai_model_infos(
     required_null_field: str | None = None,
     required_sequence_items: tuple[tuple[str, str], ...] = (),
     exclude_missing_sequence_fields: bool = False,
+    excluded_model_id_prefixes: tuple[str, ...] = (),
     optional_sequence_items: tuple[tuple[str, str], ...] = (),
     tags_field: str | None = None,
     thinking_tag: str = "reasoning",
@@ -81,6 +82,8 @@ def extract_openai_model_infos(
                 provider_name,
                 f"expected every {item_location} item to include {id_field}",
             )
+        if model_id.startswith(excluded_model_id_prefixes):
+            continue
         included = True
         for path, allowed_values in required_path_values:
             path_value = _path(item, path)

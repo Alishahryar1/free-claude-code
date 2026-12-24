@@ -224,6 +224,28 @@ async def test_model_catalog_lists_only_chat_completions_models(
 
 
 @pytest.mark.asyncio
+async def test_model_catalog_omits_models_that_reject_reasoning_effort(
+    openlux_provider: OpenAIChatProvider,
+) -> None:
+    assert await list_standard_models(
+        openlux_provider,
+        {
+            "data": [
+                {"id": model_id, "supported_endpoint_types": ["openai"]}
+                for model_id in (
+                    "gpt-4o",
+                    "gpt-4o-mini-2024-07-18",
+                    "gpt-4.1-mini",
+                    "gpt-3.5-turbo-0125",
+                    "gpt-5.1",
+                    "llama-3.1-8b",
+                )
+            ]
+        },
+    ) == frozenset({ProviderModelInfo("gpt-5.1"), ProviderModelInfo("llama-3.1-8b")})
+
+
+@pytest.mark.asyncio
 async def test_model_catalog_rejects_missing_id(
     openlux_provider: OpenAIChatProvider,
 ) -> None:

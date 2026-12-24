@@ -60,6 +60,9 @@ _LOW_TO_MAX = (
     (ReasoningEffort.XHIGH, "max"),
     (ReasoningEffort.MAX, "max"),
 )
+# Measured 2026-12-24: gpt-4o*, gpt-4.1* and gpt-3.5* reject the field.
+_OPENLUX_NON_REASONING_PREFIXES = ("gpt-3.5", "gpt-4o", "gpt-4.1")
+
 _OPENLUX_EFFORTS = (
     (ReasoningEffort.MINIMAL, "low"),
     (ReasoningEffort.LOW, "low"),
@@ -104,6 +107,7 @@ class OpenAIModelListing:
     required_null_field: str | None = None
     required_sequence_items: tuple[tuple[str, str], ...] = ()
     exclude_missing_sequence_fields: bool = False
+    excluded_model_id_prefixes: tuple[str, ...] = ()
     optional_sequence_items: tuple[tuple[str, str], ...] = ()
     tags_field: str | None = None
     thinking_tag: str = "reasoning"
@@ -817,7 +821,9 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
     # ``/models`` lists every model a key can call (image, video, audio,
     # embedding too); ``supported_endpoint_types`` names the routes each model
     # serves, and only models with the ``openai`` Chat Completions route are
-    # listed.
+    # listed. OpenAI's non-reasoning families reject ``reasoning_effort`` with
+    # HTTP 400 ("Unrecognized request argument"), and ``/models`` carries no
+    # field that tells them apart from reasoning models, so they are left out.
     "openlux": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
             "OPENLUX",
@@ -833,6 +839,7 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             path="/models",
             required_sequence_items=(("supported_endpoint_types", "openai"),),
             exclude_missing_sequence_fields=True,
+            excluded_model_id_prefixes=_OPENLUX_NON_REASONING_PREFIXES,
         ),
     ),
     "ollama_cloud": OpenAIChatProfile(
