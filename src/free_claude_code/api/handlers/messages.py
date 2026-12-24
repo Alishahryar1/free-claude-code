@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from fastapi.responses import JSONResponse, Response
 from loguru import logger
+from pydantic import ValidationError
 
 from free_claude_code.api.detection import detect_safety_classifier_stop_sequence
 from free_claude_code.api.request_errors import (
@@ -102,6 +103,15 @@ class MessagesHandler:
     async def create_native(
         self, routed: RoutedNativeMessagesRequest, *, request_id: str
     ) -> Response:
+        if detect_safety_classifier_stop_sequence(routed.request) is not None:
+            try:
+                classifier_request = MessagesRequest.model_validate(routed.request.body)
+            except ValidationError as error:
+                raise InvalidRequestError(
+                    "Safety-classifier request is not compatible with the Messages API."
+                ) from error
+            return await self.create(classifier_request, request_id=request_id)
+
         body = self._provider_executor.stream_native_messages(
             routed, request_id=request_id
         )

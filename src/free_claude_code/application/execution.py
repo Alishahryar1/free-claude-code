@@ -305,11 +305,7 @@ class ProviderExecutor:
                 # Successful stream (no 5xx) resets the consecutive-5xx counter.
                 consecutive_5xx = 0
 
-                if (
-                    plan_enabled
-                    and plan_supervisor is not None
-                    and not content_released
-                ):
+                if plan_enabled and plan_supervisor is not None:
                     discovery_input = await self._plan_discovery_input(
                         session_id, code_store, routed.request
                     )
@@ -317,6 +313,7 @@ class ProviderExecutor:
                         session_id,
                         run_outcome=run_outcome,
                         discovery_input=discovery_input,
+                        model_text=auto_prompter.ask_auto_prompter_model_text,
                     )
                     if decision.continue_ and decision.message:
                         if (
@@ -400,6 +397,7 @@ class ProviderExecutor:
                             session_id,
                             run_outcome="",
                             discovery_input=discovery_input,
+                            model_text=auto_prompter.ask_auto_prompter_model_text,
                         )
                         if decision.continue_ and decision.message:
                             logger.info(

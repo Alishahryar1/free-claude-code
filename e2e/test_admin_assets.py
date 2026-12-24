@@ -145,19 +145,22 @@ def test_appearance_preferences_persist_and_remain_usable_on_mobile(
 
     expect(root).to_have_attribute("data-theme", "terminal")
     expect(root).to_have_attribute("data-density", "compact")
-    assert root.evaluate(
-        "node => getComputedStyle(node).getPropertyValue('--bg').trim()"
-    ) != bluebird_background
-    assert root.evaluate(
-        "node => node.style.getPropertyValue('--user-accent').trim()"
-    ) == "#ff38a8"
+    assert (
+        root.evaluate("node => getComputedStyle(node).getPropertyValue('--bg').trim()")
+        != bluebird_background
+    )
+    assert (
+        root.evaluate("node => node.style.getPropertyValue('--user-accent').trim()")
+        == "#ff38a8"
+    )
 
     page.reload()
     expect(root).to_have_attribute("data-theme", "terminal")
     expect(root).to_have_attribute("data-density", "compact")
-    assert root.evaluate(
-        "node => node.style.getPropertyValue('--user-accent').trim()"
-    ) == "#ff38a8"
+    assert (
+        root.evaluate("node => node.style.getPropertyValue('--user-accent').trim()")
+        == "#ff38a8"
+    )
 
     page.set_viewport_size({"width": 390, "height": 844})
     page.locator("#appearancePanel > summary").click()
@@ -166,9 +169,10 @@ def test_appearance_preferences_persist_and_remain_usable_on_mobile(
     page.get_by_role("button", name="Reset appearance").click()
     expect(root).to_have_attribute("data-theme", "bluebird")
     expect(root).to_have_attribute("data-density", "comfortable")
-    assert root.evaluate(
-        "node => node.style.getPropertyValue('--user-accent').trim()"
-    ) == ""
+    assert (
+        root.evaluate("node => node.style.getPropertyValue('--user-accent').trim()")
+        == ""
+    )
 
 
 def test_selected_admin_tab_survives_refresh_and_browser_navigation(
@@ -271,9 +275,9 @@ def test_admin_removes_chat_drafts_and_preserves_other_storage(
     expect(page.get_by_role("button", name="Chat Sessions", exact=True)).to_have_count(
         0
     )
-    page.get_by_role("button", name="Code sessions", exact=True).click()
-    expect(page).to_have_url(f"{admin_base_url}/admin/code")
-    expect(page.get_by_role("button", name="Refresh histories")).to_be_enabled()
+    page.get_by_role("button", name="Editor history", exact=True).click()
+    expect(page).to_have_url(f"{admin_base_url}/admin/editor-history")
+    expect(page.get_by_role("button", name="Refresh editor histories")).to_be_enabled()
     expect(page.get_by_role("button", name="New code session")).to_have_count(0)
 
 
@@ -294,8 +298,8 @@ def test_admin_storage_denial_keeps_admin_usable(
     });""")
     assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
-    page.get_by_role("button", name="Code sessions", exact=True).click()
-    expect(page.get_by_role("button", name="Refresh histories")).to_be_enabled()
+    page.get_by_role("button", name="Editor history", exact=True).click()
+    expect(page.get_by_role("button", name="Refresh editor histories")).to_be_enabled()
     expect(page.get_by_role("button", name="New code session")).to_have_count(0)
     assert errors == []
     assert any("Chat draft cleanup deferred" in message for message in warnings)

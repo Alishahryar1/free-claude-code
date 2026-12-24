@@ -1894,14 +1894,14 @@ function Ensure-Uv {
 
 function Get-PackageSpec {
     $spec = if ($VoiceLocal) { "free-claude-code[voice_local]" } else { "free-claude-code" }
-    if ($FccInstallVersion) { $spec += "==$FccInstallVersion" }
-    elseif ($DryRun) { $spec += "==<selected-release>" }
     return $spec
 }
 
 function Install-FreeClaudeCode {
     Assert-NoFccProcessesRunning
     $packageSpec = Get-PackageSpec
+    $installRef = if ($FccInstallVersion) { "v$FccInstallVersion" } else { "main" }
+    $packageRequirement = "$packageSpec @ git+https://github.com/hsxtheemperor/free-claude-code@$installRef"
     $arguments = @(
         "tool",
         "install",
@@ -1913,7 +1913,7 @@ function Install-FreeClaudeCode {
     if (-not [string]::IsNullOrWhiteSpace($TorchBackend)) {
         $arguments += @("--torch-backend", $TorchBackend)
     }
-    $arguments += $packageSpec
+    $arguments += $packageRequirement
 
     $uvPath = "uv"
     if (-not $DryRun) {
@@ -2299,6 +2299,7 @@ if (-not $DryRun) {
     if (-not $installerRelease) {
         $installerParameters = @{} + $PSBoundParameters
         Invoke-SelectedReleaseInstaller -InstallerArguments $installerParameters
+        if ($FccInstallVersion) { return }
         # Releases not published yet; continue installing from the main branch.
     }
     if ($Update -and -not (Test-FccUpdateNeeded)) {

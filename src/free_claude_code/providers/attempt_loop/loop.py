@@ -709,7 +709,7 @@ class _Shell:
                 )
                 corrected = self._correct(correction, history)
                 if corrected is not None and await _authorize(
-                    execution, scope.attempt, error
+                    execution, scope.attempt, error, corrected=True
                 ):
                     body, step, note = corrected
                     self._corrected(step, note)
@@ -866,12 +866,20 @@ class _Shell:
 
 
 async def _authorize(
-    execution: ProviderExecution, attempt: ProviderAttempt, error: Exception
+    execution: ProviderExecution,
+    attempt: ProviderAttempt,
+    error: Exception,
+    *,
+    corrected: bool = False,
 ) -> bool:
-    """Admission's permission to repeat this attempt with a repaired request."""
+    """Admission's permission to repeat this attempt with a repaired request.
+
+    A corrected body can be free; repeating the same body uses a try.
+    """
     if attempt.accepted:
-        return execution.can_attempt
-    return await attempt.correct(error) is ProviderCorrectionAction.RETRY
+        return execution.allow_correction() if corrected else execution.can_attempt
+    action = await attempt.correct(error, free=corrected)
+    return action is ProviderCorrectionAction.RETRY
 
 
 def _unsafe(error: Exception) -> bool:

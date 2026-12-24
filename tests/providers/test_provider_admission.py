@@ -248,7 +248,7 @@ async def test_model_client_error_circuit_opens_after_three_errors_and_expires(
     recovery_clock: RecoveryClock,
 ) -> None:
     controller = _controller(provider_name="NIM", max_attempts=2)
-    for status in (400, 404, 400):
+    for status in (404, 404, 404):
         execution = controller.start_execution(model="broken")
         attempt = await _open(execution)
         decision = await attempt.fail(_status_error(status))
@@ -278,7 +278,7 @@ async def test_model_client_error_circuit_uses_a_rolling_two_minute_window(
     controller = _controller(provider_name="NIM", max_attempts=2)
     for _ in range(2):
         attempt = await _open(controller.start_execution(model="broken"))
-        await attempt.fail(_status_error(400))
+        await attempt.fail(_status_error(404))
         await attempt.aclose()
 
     recovery_clock.now += 120
@@ -287,6 +287,19 @@ async def test_model_client_error_circuit_uses_a_rolling_two_minute_window(
     await last.aclose()
 
     admitted = await _open(controller.start_execution(model="broken"))
+    await admitted.accept()
+    await admitted.aclose()
+
+
+@pytest.mark.asyncio
+async def test_nim_request_specific_400_does_not_open_model_circuit() -> None:
+    controller = _controller(provider_name="NIM", max_attempts=2)
+    for _ in range(5):
+        attempt = await _open(controller.start_execution(model="healthy"))
+        await attempt.fail(_status_error(400))
+        await attempt.aclose()
+
+    admitted = await _open(controller.start_execution(model="healthy"))
     await admitted.accept()
     await admitted.aclose()
 
@@ -379,6 +392,47 @@ async def test_zero_frame_fast_retry_budget_is_shared_across_fallback_models(
         assert third.retry_allowed
         await next_attempt.aclose()
         assert controller._episodes["fallback"].ready_at == recovery_clock.now + 4
+
+
+@pytest.mark.asyncio
+async def test_free_corrections_do_not_lengthen_the_first_backoff(
+    recovery_clock: RecoveryClock, traces: list[TraceFields]
+) -> None:
+    del recovery_clock
+    execution = admission_controller(base_delay=2, max_delay=60).start_execution()
+
+    for _ in range(2):
+        attempt = await open_generation_attempt(execution)
+        correction = await attempt.correct(http_status_error(400), free=True)
+        assert correction is ProviderCorrectionAction.RETRY
+        await attempt.aclose()
+    assert execution.attempts_remaining == PROVIDER_MAX_ATTEMPTS_DEFAULT
+
+    failed = await open_generation_attempt(execution)
+    assert (await failed.fail(http_status_error(503))).retry_allowed
+    await failed.aclose()
+
+    [scheduled] = trace_events(traces, "provider.retry.scheduled")
+    # The third call is the first try, so it waits the first backoff step.
+    assert (scheduled["attempt"], scheduled["delay_s"]) == (3, 2)
+
+
+@pytest.mark.asyncio
+async def test_retry_logs_count_tries_and_not_corrections(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    execution = admission_controller(max_attempts=2).start_execution()
+    corrected = await open_generation_attempt(execution)
+    _ = await corrected.correct(http_status_error(400), free=True)
+    await corrected.aclose()
+
+    for _ in range(2):
+        failed = await open_generation_attempt(execution)
+        _ = await failed.fail(http_status_error(503))
+        await failed.aclose()
+
+    assert "attempt 1/2 failed" in caplog.text
+    assert "retry exhausted (attempts=2)" in caplog.text
 
 
 @pytest.mark.asyncio

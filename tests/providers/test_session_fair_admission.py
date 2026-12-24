@@ -1,5 +1,7 @@
 import asyncio
-from typing import TYPE_CHECKING
+from collections import deque
+from collections.abc import Callable
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from loguru import logger
@@ -18,6 +20,10 @@ from free_claude_code.providers.admission_policy import ProviderAdmissionLimits
 
 if TYPE_CHECKING:
     from loguru import Message
+
+
+def _private_attribute(value: object, name: str) -> object:
+    return getattr(value, name)
 
 
 def _controller(*, max_concurrency: int = 1) -> ProviderAdmissionController:
@@ -70,6 +76,52 @@ def test_fair_scheduler_flag_only_enables_nim_capacity() -> None:
     assert not ProviderCapacityLimiter(
         limits, provider_name="openai"
     )._fair_queue_enabled
+
+
+def test_expired_ticket_metrics_are_removed_but_live_session_metrics_remain() -> None:
+    capacity = ProviderCapacityLimiter(
+        ProviderAdmissionLimits(
+            rate_limit=100,
+            rate_window=60,
+            max_concurrency=1,
+            max_attempts=1,
+            nim_session_fair_scheduler=True,
+        ),
+        provider_name="nvidia_nim",
+    )
+    now = 1000.0
+    ticket_orders = cast(
+        dict[tuple[str, str], tuple[int, float]],
+        _private_attribute(capacity, "_ticket_orders"),
+    )
+    wait_samples = cast(
+        dict[str, deque[float]],
+        _private_attribute(capacity, "_session_wait_samples"),
+    )
+    starvation_events = cast(
+        dict[str, int],
+        _private_attribute(capacity, "_starvation_events"),
+    )
+    purge = cast(
+        Callable[[float], None], _private_attribute(capacity, "_purge_old_tickets")
+    )
+    ticket_orders[("expired", "old-ticket")] = (
+        1,
+        now - 3601,
+    )
+    wait_samples["expired"] = deque([0.5])
+    starvation_events["expired"] = 2
+    ticket_orders[("active", "new-ticket")] = (2, now - 1)
+    wait_samples["active"] = deque([0.25])
+    starvation_events["active"] = 1
+
+    purge(now)
+
+    assert ("expired", "old-ticket") not in ticket_orders
+    assert "expired" not in wait_samples
+    assert "expired" not in starvation_events
+    assert "active" in wait_samples
+    assert "active" in starvation_events
 
 
 @pytest.mark.asyncio

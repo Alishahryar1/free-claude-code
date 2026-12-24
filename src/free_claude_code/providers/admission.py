@@ -79,6 +79,10 @@ def _log_recovery(message: str, *args: object) -> None:
     log(message, *args)
 
 
+# Corrected requests past this many use the request's tries.
+_MAX_FREE_CORRECTIONS = 5
+
+
 class ProviderOperationKind(StrEnum):
     """Safe trace category for one physical provider call."""
 
@@ -183,6 +187,7 @@ class ProviderExecution:
         self._fallback_available = fallback_available
         self._attempts_started = 0
         self._zero_frame_retry_attempt: int | None = None
+        self._free_corrections = 0
         self._active_claim: _AttemptClaim | None = None
         self._failure: Exception | None = None
         self._state = ProviderExecutionState.ACTIVE
@@ -226,20 +231,40 @@ class ProviderExecution:
 
     @property
     def attempts_started(self) -> int:
+        """Physical calls opened, which numbers each one in traces."""
         return self._attempts_started
+
+    @property
+    def tries_used(self) -> int:
+        """Calls that count toward the limit and the backoff."""
+        return self._attempts_started - self._free_corrections
+
+    @property
+    def has_zero_frame_retry_baseline(self) -> bool:
+        return self._zero_frame_retry_attempt is not None
+
+    def retry_attempt_number(self) -> int:
+        if self._zero_frame_retry_attempt is None:
+            return self.tries_used
+        return max(1, self.tries_used - self._zero_frame_retry_attempt)
+
+    def record_zero_frame_retry_baseline(self, *, immediate_retry: bool) -> None:
+        self._zero_frame_retry_attempt = (
+            self.tries_used if immediate_retry else self.tries_used - 1
+        )
 
     @property
     def can_attempt(self) -> bool:
         return (
             self._state is ProviderExecutionState.ACTIVE
-            and self._attempts_started < self._max_attempts
+            and self.tries_used < self._max_attempts
         )
 
     @property
     def attempts_remaining(self) -> int:
         if self._state is not ProviderExecutionState.ACTIVE:
             return 0
-        return max(0, self._max_attempts - self._attempts_started)
+        return max(0, self._max_attempts - self.tries_used)
 
     @property
     def state(self) -> ProviderExecutionState:
@@ -358,7 +383,14 @@ class ProviderExecution:
             if self._state is not ProviderExecutionState.ACTIVE:
                 self._controller._execution_terminated(self)
 
-    def _record_failure(self, error: Exception) -> None:
+    def allow_correction(self) -> bool:
+        """Count a rejected request as free while any remain, then ask for a try."""
+        if self._free_corrections < _MAX_FREE_CORRECTIONS:
+            self._free_corrections += 1
+        return self.can_attempt
+
+    def record_failure(self, error: Exception) -> None:
+        """Remember the latest attempt failure while the operation is active."""
         if self._state is ProviderExecutionState.ACTIVE:
             self._failure = error
 
@@ -437,16 +469,24 @@ class ProviderAttempt:
         await self._controller._attempt_accepted(self._execution, self._permit)
         self._resolve("accepted", accepted=True)
 
-    async def correct(self, error: Exception) -> ProviderCorrectionAction:
-        """Resolve one deterministic request correction without provider backoff."""
+    async def correct(
+        self, error: Exception, *, free: bool = False
+    ) -> ProviderCorrectionAction:
+        """Resolve one deterministic repair without provider backoff.
+
+        A ``free`` repair uses a try only after the free corrections run out.
+        """
         if self._resolved or self._closed:
             return ProviderCorrectionAction.FINAL
-        self._execution._record_failure(error)
+        self._execution.record_failure(error)
         status = reported_http_status(error)
         circuit_open = self._controller._record_model_client_error(
             self._execution, error
         )
-        if self._execution.can_attempt and not circuit_open:
+        can_retry = (
+            self._execution.allow_correction() if free else self._execution.can_attempt
+        )
+        if can_retry and not circuit_open:
             await self._controller._attempt_corrected(self._execution, self._permit)
             self._resolve("corrected", status=status, error=error)
             return ProviderCorrectionAction.RETRY
@@ -509,7 +549,7 @@ class ProviderAttempt:
         verdict = classify(effective_error)
         status = verdict.transient_status
         retryable = verdict.retryable
-        self._execution._record_failure(error)
+        self._execution.record_failure(error)
         if not retryable:
             await self._controller._attempt_rejected(self._execution, self._permit)
             self._execution.fail(error)
@@ -699,7 +739,7 @@ class ProviderAdmissionController:
         if (
             "nim" not in self._provider_name.casefold()
             or model is None
-            or status not in {400, 404}
+            or status != 404
         ):
             return False
         now = time.monotonic()
@@ -716,7 +756,7 @@ class ProviderAdmissionController:
         self._model_circuit_until[model] = now + _MODEL_CIRCUIT_COOLDOWN_SECONDS
         failures.clear()
         logger.warning(
-            "Provider {} model {} skipped for {:.0f}s after repeated HTTP 400/404 errors",
+            "Provider {} model {} skipped for {:.0f}s after repeated HTTP 404 errors",
             self._provider_name,
             model,
             _MODEL_CIRCUIT_COOLDOWN_SECONDS,
@@ -764,7 +804,7 @@ class ProviderAdmissionController:
         return ExecutionFailure(
             kind=FailureKind.UNAVAILABLE,
             status_code=404,
-            message="Model skipped after repeated HTTP 400/404 failures.",
+            message="Model skipped after repeated HTTP 404 failures.",
             retryable=False,
         )
 
@@ -1082,22 +1122,13 @@ class ProviderAdmissionController:
         retry_after = retry_after_seconds(
             _retry_after_header(error), now=datetime.now(UTC)
         )
-        attempt_number = execution.attempts_started
+        attempt_number = execution.retry_attempt_number()
         timing = self._timing
         noise = random.uniform(0, timing.jitter)
-        if execution._zero_frame_retry_attempt is not None:
-            attempt_number = max(
-                1,
-                execution.attempts_started - execution._zero_frame_retry_attempt,
-            )
-        if zero_frame_timeout and execution._zero_frame_retry_attempt is None:
+        if zero_frame_timeout and not execution.has_zero_frame_retry_baseline:
             delivery = execution.delivery
             immediate_retry = delivery is None or delivery.claim_zero_frame_retry()
-            execution._zero_frame_retry_attempt = (
-                execution.attempts_started
-                if immediate_retry
-                else execution.attempts_started - 1
-            )
+            execution.record_zero_frame_retry_baseline(immediate_retry=immediate_retry)
             if immediate_retry:
                 timing = RecoveryTiming(0.0, self._timing.max_delay, 0.0)
                 noise = 0.0
@@ -1232,7 +1263,7 @@ class ProviderAdmissionController:
         _log_recovery(
             "{}, attempt {}/{} failed; one provider recovery probe in {:.1f}s",
             label,
-            execution.attempts_started,
+            execution.tries_used,
             execution.max_attempts,
             delay,
         )
@@ -1263,7 +1294,7 @@ class ProviderAdmissionController:
         _log_recovery(
             "{} retry exhausted (attempts={})",
             label,
-            execution.attempts_started,
+            execution.tries_used,
         )
         trace_event(
             stage="provider",

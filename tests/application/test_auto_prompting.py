@@ -1,6 +1,7 @@
 """Auto-Prompter retry and plan-supervision contracts."""
 
 import asyncio
+import random
 from collections.abc import AsyncIterator
 from typing import override
 from unittest.mock import AsyncMock
@@ -160,10 +161,13 @@ def test_auto_prompter_settings_round_trip_through_env_aliases() -> None:
     assert settings.auto_prompter_plan_max_iterations == 3
 
 
-def test_get_auto_prompter_rebuilds_when_configuration_changes() -> None:
+def test_get_auto_prompter_rebuilds_when_configuration_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import free_claude_code.application.auto_prompting as module
 
-    module._auto_prompter = None
+    monkeypatch.setattr(module, "_plan_supervisor", None)
+    monkeypatch.setattr(module, "_plan_supervisor_config", None)
     # AUTO_PROMPTER now maps to the auto-restarter; AUTO_PROMPTER_PLAN maps to the plan evaluator.
     disabled = Settings(MODEL="anthropic/primary")
     restarter_enabled = Settings(MODEL="anthropic/primary", AUTO_RESTARTER=True)
@@ -186,7 +190,11 @@ def test_get_auto_prompter_rebuilds_when_configuration_changes() -> None:
     assert second_evaluator.config.enabled is True
     assert second_evaluator is not restarter_prompter
 
-    module._auto_prompter = None
+    resolver_a = AsyncMock()
+    resolver_b = AsyncMock()
+    first_request = get_auto_prompter(disabled, resolver_a, lambda _p, _m: None)
+    second_request = get_auto_prompter(disabled, resolver_b, lambda _p, _m: None)
+    assert first_request is not second_request
 
 
 # ----------------------------------------------------------------------
@@ -421,6 +429,8 @@ async def test_recovery_prompt_uses_model_and_caps_word_count(
     long_reply = " ".join(f"word{index}" for index in range(500))
 
     class PromptProvider:
+        request: MessagesRequest | None = None
+
         @override
         async def stream_messages(
             self, request: MessagesRequest, call: ProviderCall
@@ -466,6 +476,32 @@ async def test_recovery_prompt_uses_model_and_caps_word_count(
 
     assert prompt is not None
     assert len(prompt.split()) == 200
+    assert provider.request is not None
+    assert provider.request.model == "some-model"
+
+
+def test_restarter_backoff_uses_its_own_settings_and_caps_jitter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import free_claude_code.application.auto_prompting as module
+
+    def fixed_poisson(_rng: random.Random, _mean: float) -> int:
+        return 100
+
+    monkeypatch.setattr(module, "_poisson_sample", fixed_poisson)
+    settings = Settings.model_validate(
+        {
+            "MODEL": "anthropic/primary",
+            "AUTO_RESTARTER": True,
+            "AUTO_RESTARTER_BASE_DELAY_SECONDS": 1,
+            "AUTO_RESTARTER_MAX_DELAY_SECONDS": 2,
+            "AUTO_PROMPTER_BASE_DELAY_SECONDS": 100,
+            "AUTO_PROMPTER_MAX_DELAY_SECONDS": 1000,
+        }
+    )
+    prompter = AutoPrompter(settings, AsyncMock(), lambda _p, _m: None)
+
+    assert prompter.compute_backoff_delay(1) == 2
 
 
 def test_recovery_prompt_task_text_contains_original_and_last_message() -> None:
@@ -650,8 +686,15 @@ async def test_executor_plan_continuation_appends_message() -> None:
     provider = ScriptedProvider(
         [
             [
-                "event: message_stop\ndata: {}\n\n",
-                "event: message_stop\ndata: {}\n\n",
+                'event: message_start\ndata: {"type":"message_start","message":'
+                '{"id":"msg","type":"message","role":"assistant","content":[]}}\n\n',
+                'event: content_block_start\ndata: {"type":"content_block_start",'
+                '"index":0,"content_block":{"type":"text","text":""}}\n\n',
+                'event: content_block_delta\ndata: {"type":"content_block_delta",'
+                '"index":0,"delta":{"type":"text_delta","text":"done"}}\n\n',
+                'event: content_block_stop\ndata: {"type":"content_block_stop",'
+                '"index":0}\n\n',
+                'event: message_stop\ndata: {"type":"message_stop"}\n\n',
             ]
         ]
     )
@@ -665,7 +708,9 @@ async def test_executor_plan_continuation_appends_message() -> None:
         *,
         run_outcome: str = "x",
         discovery_input: PlanDiscoveryInput | None = None,
+        model_text: object = None,
     ) -> PlanDecision:
+        del model_text
         return PlanDecision(
             session_id=session_id,
             continue_=True,
@@ -691,9 +736,8 @@ async def test_executor_plan_continuation_appends_message() -> None:
 
     # Two attempts: one with 5xx trigger, one continued via plan supervisor
     # Since plan cap=1, only one continuation should happen
-    assert len(provider.requests) <= 2
-    if len(provider.requests) >= 2:
-        assert routed.request.messages[-1].content == "continue milestone two"
+    assert len(provider.requests) == 2
+    assert routed.request.messages[-1].content == "continue milestone two"
     assert chunks
 
 
@@ -728,7 +772,9 @@ async def test_recovery_prompt_none_falls_through_to_plan_supervisor(
         *,
         run_outcome: str = "",
         discovery_input: PlanDiscoveryInput | None = None,
+        model_text: object = None,
     ) -> PlanDecision:
+        del model_text
         return PlanDecision(
             session_id=session_id,
             continue_=True,

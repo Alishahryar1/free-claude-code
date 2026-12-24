@@ -98,11 +98,13 @@ class AutoPrompter:
         settings: Settings,
         provider_resolver: ProviderResolver,
         model_info_lookup: ModelInfoLookup,
+        *,
+        plan_supervisor: PlanSupervisor | None = None,
     ) -> None:
         self._settings = settings
         self._provider_resolver = provider_resolver
         self._model_info_lookup = model_info_lookup
-        self._plan_supervisor: PlanSupervisor | None = None
+        self._plan_supervisor = plan_supervisor
         self._config = AutoPrompterConfig(
             enabled=settings.auto_prompter_enabled,
             restarter_enabled=settings.auto_restarter_enabled,
@@ -206,11 +208,17 @@ class AutoPrompter:
         if not original_user_request or not last_pre_error_message:
             return None
 
-        # Use the configured auto-prompter model to generate a continuation
+        # Auto-Restarter owns the recovery model; plan evaluation uses the
+        # separate Auto-Prompter model.
+        model_ref = (
+            self._settings.auto_restarter_model
+            if self._settings.auto_restarter_enabled
+            else self._settings.auto_prompter_model
+        )
         try:
             continuation = await self._classify_with_model(
                 request,
-                model_ref=self._settings.auto_prompter_model,
+                model_ref=model_ref,
                 task_text=self._build_prompt_task_text(
                     original_user_request, last_pre_error_message
                 ),
@@ -219,7 +227,7 @@ class AutoPrompter:
         except Exception as error:
             logger.warning(
                 "Auto-Prompter: model {} failed ({}); will not append recovery prompt",
-                self._settings.auto_prompter_model,
+                model_ref,
                 type(error).__name__,
             )
             return None
@@ -340,7 +348,6 @@ class AutoPrompter:
             return None
         if self._plan_supervisor is None:
             self._plan_supervisor = PlanSupervisor(
-                model_text=self.ask_auto_prompter_model_text,
                 discovery_mode=self._settings.auto_prompter_plan_discovery_mode,
                 max_iterations=self._settings.auto_prompter_plan_max_iterations,
             )
@@ -366,15 +373,22 @@ class AutoPrompter:
             attempt = 1
 
         exponent = max(0, attempt - 1)
-        backoff = min(
-            self._config.base_delay_seconds * (2.0**exponent),
-            self._config.max_delay_seconds,
+        base_delay = (
+            self._settings.auto_restarter_base_delay_seconds
+            if self._settings.auto_restarter_enabled
+            else self._config.base_delay_seconds
         )
+        max_delay = (
+            self._settings.auto_restarter_max_delay_seconds
+            if self._settings.auto_restarter_enabled
+            else self._config.max_delay_seconds
+        )
+        backoff = min(base_delay * (2.0**exponent), max_delay)
         # Poisson deviation: the mean is controlled by the jitter config. The deviation
         # factor is 1 + noise/10 so the delay stays close to the exponential schedule.
         noise = _poisson_sample(random.Random(), self._config.jitter)
         deviation_factor = 1.0 + noise / 10.0
-        return max(0.1, backoff * deviation_factor)
+        return min(max_delay, max(0.1, backoff * deviation_factor))
 
     # ------------------------------------------------------------------
     # Error classification helper
@@ -398,8 +412,10 @@ class AutoPrompter:
         )
 
 
-# Global auto-prompter instance - will be lazily initialized per-request
-_auto_prompter: AutoPrompter | None = None
+# Only plan state is shared across requests. Provider resolvers and model lookups
+# remain owned by each request-scoped AutoPrompter.
+_plan_supervisor: PlanSupervisor | None = None
+_plan_supervisor_config: tuple[str, int] | None = None
 
 
 def get_auto_prompter(
@@ -407,8 +423,8 @@ def get_auto_prompter(
     provider_resolver: ProviderResolver,
     model_info_lookup: ModelInfoLookup,
 ) -> AutoPrompter:
-    """Get or create the global auto-prompting instance (plan evaluator)."""
-    global _auto_prompter
+    """Create request-owned prompting state and share only session plan state."""
+    global _plan_supervisor, _plan_supervisor_config
     desired_config = AutoPrompterConfig(
         enabled=settings.auto_prompter_enabled,
         restarter_enabled=settings.auto_restarter_enabled,
@@ -419,14 +435,22 @@ def get_auto_prompter(
         plan_discovery_mode=settings.auto_prompter_plan_discovery_mode,
         plan_max_iterations=settings.auto_prompter_plan_max_iterations,
     )
-    if _auto_prompter is None or _auto_prompter.config != desired_config:
-        _auto_prompter = AutoPrompter(settings, provider_resolver, model_info_lookup)
-    else:
-        _auto_prompter._settings = settings
-        _auto_prompter._provider_resolver = provider_resolver
-        _auto_prompter._model_info_lookup = model_info_lookup
-    return _auto_prompter
-
-
-# Global auto-prompter instance - will be lazily initialized per-request
-_auto_prompter: AutoPrompter | None = None
+    supervisor = None
+    if desired_config.plan_enabled:
+        supervisor_config = (
+            desired_config.plan_discovery_mode,
+            desired_config.plan_max_iterations,
+        )
+        if _plan_supervisor is None or _plan_supervisor_config != supervisor_config:
+            _plan_supervisor = PlanSupervisor(
+                discovery_mode=desired_config.plan_discovery_mode,
+                max_iterations=desired_config.plan_max_iterations,
+            )
+            _plan_supervisor_config = supervisor_config
+        supervisor = _plan_supervisor
+    return AutoPrompter(
+        settings,
+        provider_resolver,
+        model_info_lookup,
+        plan_supervisor=supervisor,
+    )

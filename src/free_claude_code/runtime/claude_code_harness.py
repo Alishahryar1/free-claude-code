@@ -160,6 +160,10 @@ class ClaudeCodeConnection:
         message: str | None = None
         details: JsonObject = {}
         try:
+            if self._closed:
+                status = "interrupted"
+                message = "Claude Code turn was interrupted."
+                return
             self._stderr_tail.clear()
             command = [
                 self._binary,
@@ -196,6 +200,11 @@ class ClaudeCodeConnection:
                 start_new_session=os.name != "nt",
             )
             register_pid(self._process.pid)
+            if self._closed:
+                self._stopping = True
+                status = "interrupted"
+                message = "Claude Code turn was interrupted."
+                return
             assert self._process.stdin is not None
             self._process.stdin.write(
                 (
@@ -327,6 +336,7 @@ class _StreamOutput:
     def __init__(self, connection: ClaudeCodeConnection, turn_id: str) -> None:
         self.connection = connection
         self.turn_id = turn_id
+        self.message_index: int = 0
         self.blocks: dict[int, tuple[str, str, str]] = {}
         self.texts: dict[int, str] = {}
         self.has_text = False
@@ -358,6 +368,11 @@ class _StreamOutput:
 
     async def _stream_event(self, event: JsonObject) -> str | None:
         kind = event.get("type")
+        if kind == "message_start":
+            self.message_index += 1
+            self.blocks.clear()
+            self.texts.clear()
+            return None
         index = event.get("index")
         if not isinstance(index, int):
             return None
@@ -381,7 +396,7 @@ class _StreamOutput:
                 await self._item(
                     ItemUpdate(
                         self.turn_id,
-                        f"text-{index}",
+                        f"text-{self.message_index}-{index}",
                         "text",
                         text=self.texts[index],
                     )
@@ -409,7 +424,7 @@ class _StreamOutput:
                 await self._item(
                     ItemUpdate(
                         self.turn_id,
-                        f"text-{index}",
+                        f"text-{self.message_index}-{index}",
                         "text",
                         text=self.texts[index],
                         complete=True,

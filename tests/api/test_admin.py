@@ -257,6 +257,8 @@ def _catalog_proxy_env_keys() -> tuple[str, ...]:
     [
         "/admin",
         "/admin/model_config",
+        "/admin/auto_prompter",
+        "/admin/auto_restarter",
         "/admin/classifier_settings",
         "/admin/messaging",
         "/admin/integrations",

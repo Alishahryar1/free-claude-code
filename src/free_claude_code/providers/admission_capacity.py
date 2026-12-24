@@ -356,6 +356,7 @@ class ProviderCapacityLimiter:
 
     def _purge_old_tickets(self, now: float) -> None:
         cutoff = now - _TICKET_RETENTION_SECONDS
+        expired_sessions: set[str] = set()
         for key, (_, created_at) in tuple(self._ticket_orders.items()):
             if (
                 created_at < cutoff
@@ -366,6 +367,17 @@ class ProviderCapacityLimiter:
                 )
             ):
                 self._ticket_orders.pop(key, None)
+                expired_sessions.add(key[0])
+
+        if len(expired_sessions) > 0:
+            retained_sessions = {
+                session_hash for session_hash, _ticket_id in self._ticket_orders
+            }
+            retained_sessions.update(self._active_by_session)
+            retained_sessions.update(self._session_queues)
+            for session_hash in expired_sessions - retained_sessions:
+                _ = self._session_wait_samples.pop(session_hash, None)
+                _ = self._starvation_events.pop(session_hash, None)
 
     def _clear_queued_requests(self) -> None:
         self._session_queues.clear()

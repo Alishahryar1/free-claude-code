@@ -14,12 +14,17 @@ from free_claude_code.api.handlers import (
 from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
+from free_claude_code.application.routing import (
+    ModelRouter,
+    RoutedNativeMessagesRequest,
+)
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic.models import (
     Message,
     MessagesRequest,
     TokenCountRequest,
 )
+from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.json_types import load_json_value
@@ -568,6 +573,90 @@ async def test_messages_handler_bypasses_classifier_without_upstream_call(
         assert body["content"][0]["text"] == verdict
     assert response.status_code == 200
     provider_resolver.assert_not_awaited()
+
+
+def _native_classifier_route(
+    settings: Settings,
+    *,
+    model: str = "anthropic/test-model",
+    stream: bool = False,
+) -> RoutedNativeMessagesRequest:
+    router = ModelRouter(settings)
+    request = NativeMessagesRequest(
+        {
+            "model": model,
+            "max_tokens": 100,
+            "stream": stream,
+            "system": _CURRENT_CLASSIFIER_SYSTEM,
+            "messages": [{"role": "user", "content": _CLASSIFIER_USER}],
+        }
+    )
+    return router.route_native_messages(request, router.resolve(model))
+
+
+@pytest.mark.asyncio
+async def test_native_classifier_obeys_bypass_and_deny_controls() -> None:
+    resolver = AsyncMock()
+    settings = Settings(
+        safety_classifier_bypass=True,
+        safety_classifier_policy="deny",
+    )
+    handler = MessagesHandler(
+        settings,
+        provider_resolver=resolver,
+        web_tools=StubWebToolsClient(),
+    )
+
+    response = await handler.create_native(
+        _native_classifier_route(settings), request_id="native-classifier"
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 200
+    assert b"<severity>0</severity>" in response.body
+    resolver.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_native_classifier_obeys_disabled_policy() -> None:
+    resolver = AsyncMock()
+    settings = Settings(safety_classifier_enabled=False)
+    handler = MessagesHandler(
+        settings,
+        provider_resolver=resolver,
+        web_tools=StubWebToolsClient(),
+    )
+
+    response = await handler.create_native(
+        _native_classifier_route(settings), request_id="native-classifier-denied"
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 403
+    resolver.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_native_classifier_uses_classifier_model_routing() -> None:
+    settings = Settings(
+        safety_classifier_routing=True,
+        safety_classifier_model="nvidia_nim/classifier-model",
+    )
+    provider = FakeProvider()
+    handler = MessagesHandler(
+        settings,
+        provider_resolver=AsyncMock(return_value=provider),
+        web_tools=StubWebToolsClient(),
+    )
+
+    response = await handler.create_native(
+        _native_classifier_route(settings, stream=True),
+        request_id="native-classifier-route",
+    )
+
+    assert isinstance(response, StreamingResponse)
+    _ = await _streaming_body_text(response)
+    assert provider.requests[0].model == "classifier-model"
 
 
 @pytest.mark.asyncio

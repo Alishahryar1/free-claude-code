@@ -2,12 +2,20 @@ import asyncio
 import json
 import os
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from free_claude_code.application.code_sessions.models import CodeMode, HarnessEvent
+from free_claude_code.application.code_sessions.models import (
+    CodeMode,
+    HarnessEvent,
+)
+from free_claude_code.application.code_sessions.ports import (
+    EventSink,
+    HarnessConnection,
+)
 from free_claude_code.runtime.claude_code_harness import ClaudeCodeConnection
 
 
@@ -17,6 +25,10 @@ class Selection:
     mode: CodeMode = "full_access"
     reasoning_effort: str | None = "high"
     configuration_key: str = "config"
+
+    async def open(self, cwd: str, sink: EventSink) -> HarnessConnection:
+        del cwd, sink
+        raise AssertionError("This test selection is not used to open a connection")
 
 
 @pytest.mark.asyncio
@@ -120,3 +132,117 @@ async def test_native_delete_removes_only_the_conversation_transcript(
     await connection.delete_thread(thread_id)
     assert not transcript.exists()
     assert other.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.asyncio
+async def test_text_items_are_distinct_across_streamed_messages(
+    tmp_path: Path,
+) -> None:
+    executable = tmp_path / "fake-claude"
+    _ = executable.write_text(
+        """#!/usr/bin/env python3
+import json
+import sys
+
+sys.stdin.readline()
+for text in ("first", "second"):
+    print(json.dumps({"type":"stream_event","event":{"type":"message_start","message":{}}}), flush=True)
+    print(json.dumps({"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}), flush=True)
+    print(json.dumps({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}}), flush=True)
+    print(json.dumps({"type":"stream_event","event":{"type":"content_block_stop","index":0}}), flush=True)
+print(json.dumps({"type":"result","is_error":False,"result":"first second"}), flush=True)
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    events: list[HarnessEvent] = []
+    completed = asyncio.Event()
+
+    async def sink(event: HarnessEvent) -> None:
+        events.append(event)
+        if event.kind == "turn_completed":
+            completed.set()
+
+    connection = ClaudeCodeConnection(
+        str(executable), str(tmp_path), os.environ, sink, "config"
+    )
+    await connection.create_thread()
+    try:
+        _ = await connection.start_turn("prompt", Selection(), "client", {})
+        await asyncio.wait_for(completed.wait(), 3)
+    finally:
+        await connection.close()
+
+    items = [
+        event.item
+        for event in events
+        if event.kind == "item" and event.item is not None and event.item.complete
+    ]
+    assert [item.item_id for item in items] == ["text-1-0", "text-2-0"]
+    assert [item.text for item in items] == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_close_during_process_start_does_not_send_turn_prompt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executable = tmp_path / "fake-claude"
+    prompt_file = tmp_path / "prompt"
+    _ = executable.write_text(
+        f"""#!/usr/bin/env python3
+import pathlib
+import sys
+pathlib.Path({str(prompt_file)!r}).write_text(sys.stdin.readline())
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    events: list[HarnessEvent] = []
+    started = asyncio.Event()
+    continue_start = asyncio.Event()
+    original_create = asyncio.create_subprocess_exec
+
+    async def delayed_create(
+        program: str,
+        *args: str,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        stdin: int | None = None,
+        stdout: int | None = None,
+        stderr: int | None = None,
+        creationflags: int = 0,
+        start_new_session: bool = False,
+    ) -> asyncio.subprocess.Process:
+        started.set()
+        await continue_start.wait()
+        return await original_create(
+            program,
+            *args,
+            cwd=cwd,
+            env=env,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            creationflags=creationflags,
+            start_new_session=start_new_session,
+        )
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed_create)
+
+    async def sink(event: HarnessEvent) -> None:
+        events.append(event)
+
+    connection = ClaudeCodeConnection(
+        str(executable), str(tmp_path), os.environ, sink, "config"
+    )
+    await connection.create_thread()
+    _ = await connection.start_turn("do not send", Selection(), "client", {})
+    await started.wait()
+    closing = asyncio.create_task(connection.close())
+    await asyncio.sleep(0)
+    continue_start.set()
+    await asyncio.wait_for(closing, 3)
+
+    assert not prompt_file.exists()
+    assert all(event.kind != "turn_started" for event in events)

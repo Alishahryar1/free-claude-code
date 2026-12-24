@@ -136,7 +136,12 @@ class PlanSupervisor:
     # Discovery
     # ------------------------------------------------------------------
 
-    async def discover_plan(self, input: PlanDiscoveryInput) -> PlanState:
+    async def discover_plan(
+        self,
+        input: PlanDiscoveryInput,
+        *,
+        model_text: Callable[[str], Awaitable[str]] | None = None,
+    ) -> PlanState:
         """Return the known plan, discovering one if none exists."""
         now = time.monotonic()
         existing = self._plans.get(input.session_id)
@@ -159,7 +164,7 @@ class PlanSupervisor:
         else:
             if self._discovery_mode == "ask_model":
                 prompt = self._plan_discovery_prompt(input.title, summary)
-                text = await self._ask_model_text(prompt)
+                text = await self._ask_model_text(prompt, model_text=model_text)
                 state = _parse_plan_state(input.session_id, input.title, summary, text)
                 if state is None:
                     logger.warning(
@@ -252,6 +257,7 @@ class PlanSupervisor:
         *,
         run_outcome: str,
         discovery_input: PlanDiscoveryInput | None = None,
+        model_text: Callable[[str], Awaitable[str]] | None = None,
     ) -> PlanDecision:
         """Assess the latest completed stop and return continue or stop.
 
@@ -266,7 +272,7 @@ class PlanSupervisor:
                 raise ValueError(
                     "discovery_input is required for the first plan decision"
                 )
-            plan = await self.discover_plan(discovery_input)
+            plan = await self.discover_plan(discovery_input, model_text=model_text)
 
         if plan.needs_user_input:
             return PlanDecision(
@@ -302,9 +308,10 @@ class PlanSupervisor:
             )
 
         assessment: dict[str, object] | None = None
-        if self._model_text is not None:
+        if model_text is not None or self._model_text is not None:
             text = await self._ask_model_text(
-                self._plan_assessment_prompt(plan, run_outcome)
+                self._plan_assessment_prompt(plan, run_outcome),
+                model_text=model_text,
             )
             assessment = _parse_plan_assessment(text)
 
@@ -377,12 +384,18 @@ class PlanSupervisor:
     # Model interaction
     # ------------------------------------------------------------------
 
-    async def _ask_model_text(self, prompt: str) -> str | None:
-        if self._model_text is None:
+    async def _ask_model_text(
+        self,
+        prompt: str,
+        *,
+        model_text: Callable[[str], Awaitable[str]] | None = None,
+    ) -> str | None:
+        ask_model = model_text if model_text is not None else self._model_text
+        if ask_model is None:
             return None
         try:
             return await asyncio.wait_for(
-                self._model_text(prompt), timeout=_PLAN_MODEL_TIMEOUT_SECONDS
+                ask_model(prompt), timeout=_PLAN_MODEL_TIMEOUT_SECONDS
             )
         except Exception as exc:  # keep planning resilient to model failures
             logger.warning(
