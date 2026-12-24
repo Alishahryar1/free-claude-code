@@ -7,12 +7,23 @@ from pathlib import Path
 import pytest
 
 from free_claude_code.cli.launchers.catalog_http import catalog_models_from_response
-from free_claude_code.harnesses.codex import codex_config_args
+from free_claude_code.harnesses.codex import codex_config_args, codex_config_values
 from free_claude_code.harnesses.codex_model_catalog import (
     build_codex_model_catalog,
 )
 from free_claude_code.runtime.codex_catalog import write_codex_model_catalog
 from tests.runtime.catalog_support import models_payload
+
+
+def test_codex_config_propagates_terminal_launch_id() -> None:
+    values = codex_config_values(
+        api_url="http://127.0.0.1:8082",
+        launch_id="launch-42",
+    )
+
+    assert values["model_providers.fcc.http_headers"] == {
+        "x-fcc-launch-id": "launch-42"
+    }
 
 
 def test_launcher_config_composes_with_persistent_codex_config(

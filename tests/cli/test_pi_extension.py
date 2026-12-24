@@ -28,6 +28,7 @@ const { default: extension } = await import(process.argv[1]);
 const handlers = new Map();
 process.env.FCC_PI_BASE_URL = "http://fcc.invalid";
 process.env.FCC_PI_API_KEY = "test-key";
+process.env.FCC_PI_LAUNCH_ID = "launch:test";
 globalThis.fetch = async () => new Response(JSON.stringify({
     object: "list",
     data: [{ id: "opencode_zen/test", provider_model_ref: "opencode_zen/test", contextWindow: 200000 }],
@@ -70,10 +71,26 @@ console.log(JSON.stringify(results));
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == [
-        {"x-existing": "preserve", "x-opencode-session": "conversation-a"},
-        {"x-existing": "preserve", "x-opencode-session": "conversation-a"},
-        {"x-existing": "preserve", "x-opencode-session": "conversation-b"},
-        {"x-existing": "preserve", "x-opencode-session": "conversation-a"},
+        {
+            "x-existing": "preserve",
+            "x-opencode-session": "conversation-a",
+            "x-fcc-launch-id": "launch:test",
+        },
+        {
+            "x-existing": "preserve",
+            "x-opencode-session": "conversation-a",
+            "x-fcc-launch-id": "launch:test",
+        },
+        {
+            "x-existing": "preserve",
+            "x-opencode-session": "conversation-b",
+            "x-fcc-launch-id": "launch:test",
+        },
+        {
+            "x-existing": "preserve",
+            "x-opencode-session": "conversation-a",
+            "x-fcc-launch-id": "launch:test",
+        },
         {"x-existing": "preserve"},
     ]
 

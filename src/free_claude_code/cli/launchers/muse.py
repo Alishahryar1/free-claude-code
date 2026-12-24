@@ -1,5 +1,6 @@
 """Installed Muse Code launcher with a native FCC connection."""
 
+import json
 import re
 from collections.abc import Sequence
 
@@ -45,6 +46,10 @@ def _configure(
             updates={
                 "META_API_KEY": ctx.auth_token,
                 "MUSE_MODEL": catalog.default_model_id,
+                "MUSE_CUSTOM_HEADERS": json.dumps(
+                    {"x-fcc-launch-id": ctx.launch_id},
+                    separators=(",", ":"),
+                ),
             },
         ),
     )

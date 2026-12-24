@@ -2,6 +2,7 @@ import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-codin
 
 const API_KEY_ENV = "FCC_PI_API_KEY";
 const BASE_URL_ENV = "FCC_PI_BASE_URL";
+const LAUNCH_ID_ENV = "FCC_PI_LAUNCH_ID";
 const CATALOG_TIMEOUT_MS = 35000;
 const DEFAULT_MAX_TOKENS = 16384;
 
@@ -159,6 +160,7 @@ export default async function freeClaudeCode(pi: ExtensionAPI): Promise<void> {
 	pi.on("before_provider_headers", (event, ctx) => {
 		if (ctx.model?.provider === "free-claude-code") {
 			event.headers["x-opencode-session"] = ctx.sessionManager.getSessionId();
+			event.headers["x-fcc-launch-id"] = requireEnvironment(LAUNCH_ID_ENV);
 		}
 	});
 

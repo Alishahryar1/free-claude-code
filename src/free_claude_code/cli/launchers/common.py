@@ -1,11 +1,13 @@
 """Shared process helpers for installed client CLI launchers."""
 
 import errno
+import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Mapping
 from contextlib import ExitStack
@@ -33,6 +35,8 @@ PROXY_PREFLIGHT_TIMEOUT_SECONDS = 1.5
 SERVER_STARTUP_TIMEOUT_SECONDS = 30.0
 SERVER_STARTUP_LOCK_TIMEOUT_SECONDS = 30.0
 SERVER_STARTUP_POLL_SECONDS = 0.25
+SESSION_HEARTBEAT_INTERVAL_SECONDS = 10.0
+SESSION_HEARTBEAT_TIMEOUT_SECONDS = 2.0
 
 
 class ProxyState(StrEnum):
@@ -109,10 +113,13 @@ def _probe_proxy(proxy_root_url: str, *, deadline: float) -> ProxyProbe:
     return ProxyProbe(ProxyState.HEALTHY)
 
 
-def server_command() -> list[str]:
+def server_command(*, terminal_dashboard: bool = False) -> list[str]:
     """Run the installed platform owner with its normal process identity."""
 
-    name = "fcc-desktop" if sys.platform in {"win32", "darwin"} else "fcc-server"
+    if terminal_dashboard or sys.platform not in {"win32", "darwin"}:
+        name = "fcc-server"
+    else:
+        name = "fcc-desktop"
     suffix = ".exe" if sys.platform == "win32" else ""
     sibling = Path(sys.executable).parent / f"{name}{suffix}"
     if sibling.is_file() and os.access(sibling, os.X_OK):
@@ -126,7 +133,11 @@ def _spawn_server(
     env: Mapping[str, str],
 ) -> tuple[subprocess.Popen[bytes], Path | None]:
     """Detach the owner and retain errors raised before runtime logging starts."""
-    command = server_command()
+    command = (
+        server_command(terminal_dashboard=True)
+        if env.get("FCC_SERVER_TERMINAL_DASHBOARD") == "1"
+        else server_command()
+    )
     log_path = paths.server_startup_log_path()
     output = subprocess.DEVNULL
     capture_path = None
@@ -381,6 +392,81 @@ def resolve_client_binary(
     return client_command
 
 
+class _SessionHeartbeat:
+    def __init__(self, proxy_root_url: str, launch_id: str, client: str) -> None:
+        self._url = f"{proxy_root_url.rstrip('/')}/admin/api/session-health/heartbeat"
+        self._launch_id = launch_id
+        self._client = client
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._supported = True
+        self._registered = False
+        self._warned = False
+
+    def start(self) -> None:
+        _ = self._send("POST")
+        if self._supported:
+            self._thread = threading.Thread(
+                target=self._run, name="fcc-session-heartbeat", daemon=True
+            )
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=SESSION_HEARTBEAT_TIMEOUT_SECONDS + 0.5)
+        if self._registered and self._supported:
+            _ = self._send("DELETE")
+
+    def _run(self) -> None:
+        while not self._stop.wait(SESSION_HEARTBEAT_INTERVAL_SECONDS):
+            if not self._send("POST") and not self._supported:
+                return
+
+    def _send(self, method: str) -> bool:
+        payload = (
+            json.dumps({"client": self._client}).encode("utf-8")
+            if method == "POST"
+            else None
+        )
+        request = Request(
+            self._url,
+            data=payload,
+            headers={"x-fcc-launch-id": self._launch_id},
+            method=method,
+        )
+        try:
+            with open_local_request(
+                request, timeout=SESSION_HEARTBEAT_TIMEOUT_SECONDS
+            ) as response:
+                if not 200 <= response.status < 300:
+                    self._warn(f"HTTP {response.status}")
+                    return False
+            self._registered = method == "POST" or self._registered
+            self._warned = False
+            return True
+        except HTTPError as exc:
+            if exc.code == 404:
+                self._supported = False
+                self._warn(
+                    "session health is unavailable until the FCC server is updated"
+                )
+                return False
+            self._warn(f"HTTP {exc.code}")
+        except OSError as exc:
+            self._warn(f"{type(exc).__name__}: {exc}")
+        return False
+
+    def _warn(self, detail: str) -> None:
+        if self._warned:
+            return
+        print(
+            f"FCC session health heartbeat failed: {detail}",
+            file=sys.stderr,
+        )
+        self._warned = True
+
+
 def run_client_process(
     *,
     command: list[str],
@@ -388,14 +474,23 @@ def run_client_process(
     binary_name: str,
     display_name: str,
     install_hint: str,
+    proxy_root_url: str | None = None,
+    launch_id: str | None = None,
 ) -> None:
     """Run a client CLI command and mirror its exit code."""
 
     process: subprocess.Popen[bytes] | None = None
+    heartbeat = (
+        _SessionHeartbeat(proxy_root_url, launch_id, display_name)
+        if proxy_root_url is not None and launch_id is not None
+        else None
+    )
     try:
         process = subprocess.Popen(command, env=dict(env))
         if process.pid != 0:
             register_pid(process.pid)
+            if heartbeat is not None:
+                heartbeat.start()
         return_code = process.wait()
     except FileNotFoundError:
         print(
@@ -412,5 +507,7 @@ def run_client_process(
     finally:
         if process is not None and process.pid != 0:
             unregister_pid(process.pid)
+        if heartbeat is not None:
+            heartbeat.stop()
 
     raise SystemExit(return_code)

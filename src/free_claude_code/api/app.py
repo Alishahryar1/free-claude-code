@@ -49,6 +49,7 @@ from .request_ids import (
 from .request_lifetime import ClientRequestLifetimeMiddleware
 from .request_outcomes import RequestOutcomeMiddleware
 from .routes import router
+from .session_health import SessionHealthRegistry
 from .validation_log import summarize_request_validation_body
 
 
@@ -60,11 +61,18 @@ def _public_http_error_message(detail: object) -> str:
 def create_app(services: ApiServices) -> FastAPI:
     """Create the HTTP adapter around explicitly supplied runtime services."""
     app = FastAPI(title="Claude Code Proxy", version=package_version())
+    session_health = SessionHealthRegistry()
     app.state.services = services
     app.add_middleware(AdminNoStoreMiddleware)
     app.add_middleware(ClientRequestLifetimeMiddleware)
-    app.add_middleware(RequestOutcomeMiddleware)
-    app.add_middleware(RequestCorrelationMiddleware)
+    app.add_middleware(
+        RequestOutcomeMiddleware,
+        session_registry=session_health,
+    )
+    app.add_middleware(
+        RequestCorrelationMiddleware,
+        session_registry=session_health,
+    )
 
     app.include_router(admin_router)
     app.include_router(code_router)

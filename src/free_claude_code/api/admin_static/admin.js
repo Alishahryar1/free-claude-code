@@ -1,4 +1,15 @@
 const adminAssetBase = new URL(".", document.currentScript.src);
+const LOG_COLUMN_DEFS = [
+  ["timestamp", "Time"],
+  ["level", "Level"],
+  ["event", "Event"],
+  ["provider", "Provider / model"],
+  ["status", "HTTP / outcome"],
+  ["duration", "Duration"],
+  ["context", "Request / session"],
+  ["source", "Source"],
+  ["message", "Summary"],
+];
 
 const state = {
   config: null,
@@ -22,11 +33,31 @@ const state = {
   configRequest: 0,
   modelOptionsRequest: 0,
   logEntries: [],
+  filteredLogEntries: [],
   logsRequest: null,
-  logsTimer: null,
-  logsAutoRefresh: false,
+  logsStreamController: null,
+  logsReconnectTimer: null,
+  logsCursor: null,
+  logsAutoRefresh: true,
   logsLoading: false,
   logsRefreshAgain: false,
+  logsSortKey: "timestamp",
+  logsSortDirection: "desc",
+  logsVisibleColumns: new Set([
+    "timestamp",
+    "level",
+    "event",
+    "provider",
+    "status",
+    "duration",
+    "message",
+  ]),
+  logsExpanded: new Set(),
+  sessionRows: [],
+  sessionHealth: null,
+  sessionHealthRequest: null,
+  sessionHealthTimer: null,
+  sessionHealthLoading: false,
   activeView: viewFromLocation(),
 };
 
@@ -81,6 +112,13 @@ const VIEW_GROUPS = [
     title: "Integrations",
     sections: [],
     containerId: "view-integrations",
+  },
+  {
+    id: "session-health",
+    label: "Session health",
+    title: "Session health",
+    sections: [],
+    containerId: "view-session-health",
   },
   {
     id: "logs",
@@ -242,22 +280,26 @@ async function refreshStartup() {
 
 document.addEventListener("visibilitychange", () => {
   clearTimeout(state.startupTimer);
-  clearTimeout(state.logsTimer);
   if (document.hidden) {
     state.startupRequest?.controller.abort();
     state.startupRequest = null;
     state.logsRequest?.controller.abort();
+    stopLogsStream();
+    state.sessionHealthRequest?.controller.abort();
+    state.sessionHealthRequest = null;
   } else {
     void refreshStartup();
     if (state.activeView === "logs") void refreshLogs();
+    if (state.activeView === "session-health") void refreshSessionHealth();
   }
 });
 window.addEventListener("pagehide", () => {
   clearTimeout(state.startupTimer);
-  clearTimeout(state.logsTimer);
   state.startupRequest?.controller.abort();
   state.startupRequest = null;
   state.logsRequest?.controller.abort();
+  stopLogsStream();
+  state.sessionHealthRequest?.controller.abort();
 });
 
 async function load({ providersOnly = false } = {}) {
@@ -337,7 +379,9 @@ function setActiveView(viewId, { scroll = false } = {}) {
   if (activeView.id === "environment")
     void window.EditorEnvironment?.activate();
   if (activeView.id === "logs") void refreshLogs();
-  else clearTimeout(state.logsTimer);
+  else stopLogsStream();
+  if (activeView.id === "session-health") void refreshSessionHealth();
+  else clearTimeout(state.sessionHealthTimer);
   void refreshStartup();
   const sessionActive = activeView.id === "code";
   document.querySelector(".app-shell").classList.toggle("session-active", sessionActive);
@@ -347,6 +391,7 @@ function setActiveView(viewId, { scroll = false } = {}) {
     sessionActive ||
     activeView.id === "integrations" ||
     activeView.id === "logs" ||
+    activeView.id === "session-health" ||
     activeView.id === "environment";
 
   document.querySelectorAll(".nav-link").forEach((link) => {
@@ -392,17 +437,116 @@ function navigateToView(viewId) {
   setActiveView(viewId, { scroll: true });
 }
 
-function scheduleLogsRefresh() {
-  clearTimeout(state.logsTimer);
-  state.logsTimer = null;
+function scheduleSessionHealthRefresh() {
+  clearTimeout(state.sessionHealthTimer);
+  state.sessionHealthTimer = null;
   if (
-    state.logsAutoRefresh &&
-    state.activeView === "logs" &&
+    state.activeView === "session-health" &&
     !document.hidden &&
-    !state.logsLoading
+    !state.sessionHealthLoading
   ) {
-    state.logsTimer = setTimeout(() => void refreshLogs({ silent: true }), 5000);
+    state.sessionHealthTimer = setTimeout(
+      () => void refreshSessionHealth({ silent: true }),
+      3000,
+    );
   }
+}
+
+async function refreshSessionHealth({ silent = false } = {}) {
+  if (state.activeView !== "session-health" || document.hidden) return;
+  if (state.sessionHealthLoading) return;
+  state.sessionHealthLoading = true;
+  const request = { controller: new AbortController() };
+  state.sessionHealthRequest = request;
+  const status = byId("sessionHealthStatus");
+  if (!silent) status.textContent = "Reading active terminal sessions…";
+  try {
+    const result = await api("/admin/api/session-health", {
+      signal: request.controller.signal,
+    });
+    if (state.sessionHealthRequest !== request) return;
+    state.sessionHealth = result;
+    state.sessionRows = Array.isArray(result.sessions) ? result.sessions : [];
+    renderSessionHealth();
+    status.textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every 3 seconds`;
+    status.classList.remove("error");
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      status.textContent = `Could not load session health: ${error.message}`;
+      status.classList.add("error");
+    }
+  } finally {
+    if (state.sessionHealthRequest === request) {
+      state.sessionHealthRequest = null;
+      state.sessionHealthLoading = false;
+      scheduleSessionHealthRefresh();
+    }
+  }
+}
+
+function renderSessionHealth() {
+  const totals = state.sessionHealth?.totals || {};
+  byId("sessionCountTotal").textContent = String(totals.sessions || 0);
+  byId("sessionRequestTotal").textContent = String(totals.requests || 0);
+  byId("sessionErrorTotal").textContent = String(totals.errors || 0);
+  const container = byId("sessionHealthRows");
+  container.replaceChildren();
+  if (!state.sessionRows.length) {
+    const row = document.createElement("tr");
+    const empty = document.createElement("td");
+    empty.colSpan = 7;
+    empty.className = "session-empty";
+    empty.textContent = "No terminal sessions are currently connected.";
+    row.appendChild(empty);
+    container.appendChild(row);
+    return;
+  }
+  state.sessionRows.forEach((session) => {
+    const row = document.createElement("tr");
+    const identity = document.createElement("th");
+    identity.scope = "row";
+    const client = document.createElement("strong");
+    client.textContent = session.client || "Terminal client";
+    const launchId = document.createElement("span");
+    launchId.className = "session-id";
+    launchId.textContent = session.id || "";
+    identity.append(client, launchId);
+
+    const status = document.createElement("td");
+    status.appendChild(sessionBadge(session.status || "idle", "session-status"));
+    const health = document.createElement("td");
+    health.appendChild(sessionBadge(session.health || "healthy", "session-health"));
+    const model = document.createElement("td");
+    model.className = "session-model";
+    model.textContent = (session.models || []).join(", ") || session.model || "—";
+    const requests = document.createElement("td");
+    requests.className = "session-count";
+    requests.textContent = String(session.requests || 0);
+    const errors = document.createElement("td");
+    errors.className = `session-count${session.errors ? " has-errors" : ""}`;
+    errors.textContent = String(session.errors || 0);
+    const activity = document.createElement("td");
+    activity.className = "session-time";
+    activity.textContent = formatSessionTime(session.last_activity_at || session.last_seen_at);
+    activity.title = session.last_activity_at || session.last_seen_at || "";
+    row.append(identity, status, health, model, requests, errors, activity);
+    container.appendChild(row);
+  });
+}
+
+function sessionBadge(value, prefix) {
+  const badge = document.createElement("span");
+  const normalized = String(value).toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+  badge.className = `${prefix} ${prefix}-${normalized}`;
+  badge.textContent = String(value).replaceAll("_", " ");
+  return badge;
+}
+
+function formatSessionTime(value) {
+  if (!value) return "No requests yet";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Unknown";
+  return date.toLocaleTimeString();
 }
 
 async function refreshLogs({ silent = false } = {}) {
@@ -412,6 +556,7 @@ async function refreshLogs({ silent = false } = {}) {
     return;
   }
   state.logsLoading = true;
+  stopLogsStream();
   const request = { controller: new AbortController() };
   state.logsRequest = request;
   const status = byId("logsStatus");
@@ -423,8 +568,11 @@ async function refreshLogs({ silent = false } = {}) {
     });
     if (state.logsRequest !== request) return;
     state.logEntries = Array.isArray(result.entries) ? result.entries : [];
+    state.logsCursor = typeof result.cursor === "string" ? result.cursor : null;
+    state.logsExpanded.clear();
+    updateLogFilterOptions();
     renderLogs();
-    status.textContent = `Loaded ${state.logEntries.length} recent entries${state.logsAutoRefresh ? " · refreshing every 5 seconds" : ""}.`;
+    status.textContent = `${state.logEntries.length} recent entries loaded${state.logsAutoRefresh ? " · connecting live feed…" : " · live updates paused"}.`;
     status.classList.remove("error");
   } catch (error) {
     if (error.name !== "AbortError") {
@@ -438,18 +586,299 @@ async function refreshLogs({ silent = false } = {}) {
       if (state.logsRefreshAgain) {
         state.logsRefreshAgain = false;
         void refreshLogs({ silent: true });
-      } else {
-        scheduleLogsRefresh();
+      } else if (state.logsAutoRefresh) {
+        void startLogsStream();
       }
     }
   }
 }
 
-function renderLogs() {
+function stopLogsStream() {
+  clearTimeout(state.logsReconnectTimer);
+  state.logsReconnectTimer = null;
+  state.logsStreamController?.abort();
+  state.logsStreamController = null;
+}
+
+function setLogsLive(enabled) {
+  state.logsAutoRefresh = enabled;
+  const button = byId("autoRefreshLogs");
+  button.setAttribute("aria-pressed", String(enabled));
+  button.textContent = enabled ? "Pause live" : "Resume live";
+  if (!enabled) stopLogsStream();
+}
+
+function scheduleLogsReconnect(delay = 1500) {
+  clearTimeout(state.logsReconnectTimer);
+  if (
+    state.logsAutoRefresh &&
+    state.activeView === "logs" &&
+    !document.hidden
+  ) {
+    state.logsReconnectTimer = setTimeout(() => {
+      state.logsReconnectTimer = null;
+      void startLogsStream();
+    }, delay);
+  }
+}
+
+function parseLogSseBlock(block) {
+  const parsed = { type: "message", data: [], id: "" };
+  for (const line of block.split(/\r?\n/)) {
+    if (!line || line.startsWith(":")) continue;
+    const separator = line.indexOf(":");
+    const field = separator < 0 ? line : line.slice(0, separator);
+    const value = separator < 0 ? "" : line.slice(separator + 1).replace(/^ /, "");
+    if (field === "event") parsed.type = value;
+    else if (field === "data") parsed.data.push(value);
+    else if (field === "id") parsed.id = value;
+  }
+  if (!parsed.data.length) return null;
+  let payload;
+  try {
+    payload = JSON.parse(parsed.data.join("\n"));
+  } catch {
+    throw new Error("The live log stream returned an invalid event.");
+  }
+  return { ...parsed, payload };
+}
+
+function acceptLogStreamEvent(event) {
+  if (event.type === "reset") return "reset";
+  if (event.type === "error") {
+    const detail = event.payload?.detail || "The server closed the log stream.";
+    byId("logsStatus").textContent = `Live log stream stopped: ${detail}`;
+    byId("logsStatus").classList.add("error");
+    return "error";
+  }
+  if (event.type !== "log") return "ignored";
+  const entry = event.payload?.entry;
+  if (!entry || typeof entry !== "object") {
+    throw new Error("The live log stream returned an invalid entry.");
+  }
+  const cursor = typeof entry.cursor === "string" ? entry.cursor : event.id;
+  if (!cursor) throw new Error("A live log entry was missing its cursor.");
+  state.logsCursor = cursor;
+  if (state.logEntries.some((existing) => existing.cursor === cursor)) {
+    return "ignored";
+  }
+  entry.cursor = cursor;
+  state.logEntries.unshift(entry);
+  const limit = Number(byId("logsLimit").value) || 250;
+  state.logEntries = state.logEntries.slice(0, limit);
+  return "added";
+}
+
+async function startLogsStream() {
+  if (
+    !state.logsAutoRefresh ||
+    state.activeView !== "logs" ||
+    document.hidden ||
+    state.logsStreamController
+  ) return;
+  if (!state.logsCursor) {
+    setLogsLive(false);
+    byId("logsStatus").textContent = "Live streaming is not available in this running FCC server build. Manual refresh still works.";
+    byId("logsStatus").classList.remove("error");
+    return;
+  }
+  const controller = new AbortController();
+  state.logsStreamController = controller;
+  let reset = false;
+  try {
+    const response = await fetch(
+      `/admin/api/logs/stream?cursor=${encodeURIComponent(state.logsCursor)}`,
+      {
+        headers: { Accept: "text/event-stream" },
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: controller.signal,
+      },
+    );
+    if (response.status === 404) {
+      setLogsLive(false);
+      byId("logsStatus").textContent = "Live streaming is not available in this running FCC server build. Manual refresh still works.";
+      byId("logsStatus").classList.remove("error");
+      return;
+    }
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error(detail || `HTTP ${response.status}`);
+    }
+    if (!response.body) throw new Error("The browser cannot read the live log stream.");
+    const status = byId("logsStatus");
+    status.textContent = `Live · waiting for new entries · ${state.logEntries.length} loaded`;
+    status.classList.remove("error");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (!controller.signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let changed = false;
+      while (true) {
+        const boundary = buffer.search(/\r?\n\r?\n/);
+        if (boundary < 0) break;
+        const delimiter = buffer.slice(boundary).match(/^\r?\n\r?\n/)?.[0] || "\n\n";
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + delimiter.length);
+        const event = parseLogSseBlock(block);
+        if (!event) continue;
+        const result = acceptLogStreamEvent(event);
+        if (result === "reset") {
+          reset = true;
+          break;
+        }
+        if (result === "error") break;
+        if (result === "added") changed = true;
+      }
+      if (changed) {
+        updateLogFilterOptions();
+        renderLogs({ preservePosition: true });
+        status.textContent = `Live · updated ${new Date().toLocaleTimeString()} · ${state.logEntries.length} loaded`;
+      }
+      if (reset) break;
+    }
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      byId("logsStatus").textContent = `Live log stream unavailable: ${error.message}`;
+      byId("logsStatus").classList.add("error");
+    }
+  } finally {
+    if (state.logsStreamController === controller) {
+      state.logsStreamController = null;
+      if (reset) {
+        state.logsCursor = null;
+        void refreshLogs({ silent: true });
+      } else {
+        scheduleLogsReconnect(2500);
+      }
+    }
+  }
+}
+
+function updateLogFilterOptions() {
+  const options = [
+    ["logsProvider", "All providers", (entry) => entry.provider_id],
+    [
+      "logsSession",
+      "All sessions",
+      (entry) => entry.fcc_launch_id || entry.claude_session_id,
+    ],
+  ];
+  for (const [id, label, valueFor] of options) {
+    const select = byId(id);
+    const selected = select.value;
+    const values = [...new Set(state.logEntries.map(valueFor).filter(Boolean))]
+      .map(String)
+      .sort((left, right) => left.localeCompare(right));
+    select.replaceChildren();
+    const all = document.createElement("option");
+    all.value = "all";
+    all.textContent = label;
+    select.appendChild(all);
+    for (const value of values) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      select.appendChild(option);
+    }
+    select.value = values.includes(selected) ? selected : "all";
+  }
+}
+
+function logTimestampMs(entry) {
+  const timestamp = String(entry.timestamp || "").replace(" ", "T");
+  const parsed = Date.parse(timestamp);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function logStatusCode(entry) {
+  if (Number.isInteger(entry.status_code)) return entry.status_code;
+  const text = `${entry.message || ""} ${entry.error || ""} ${entry.failure_reason || ""}`;
+  const match = text.match(/\b(?:http(?:_status)?\s*[=:]?\s*)?(429|5\d{2})\b/i);
+  return match ? Number(match[1]) : null;
+}
+
+function logColumnText(entry, column) {
+  switch (column) {
+    case "timestamp":
+      return String(entry.timestamp || "");
+    case "level":
+      return String(entry.level || "INFO");
+    case "event":
+      return String(entry.event || entry.state || "—");
+    case "provider":
+      return [entry.provider_id, entry.model].filter(Boolean).join(" / ") || "—";
+    case "status":
+      return [
+        logStatusCode(entry) !== null ? `HTTP ${logStatusCode(entry)}` : "",
+        entry.outcome,
+      ].filter(Boolean).join(" · ") || "—";
+    case "duration":
+      if (!Number.isFinite(entry.duration_ms)) return "—";
+      return entry.duration_ms >= 1000
+        ? `${(entry.duration_ms / 1000).toFixed(2)} s`
+        : `${Math.round(entry.duration_ms)} ms`;
+    case "context":
+      return [entry.fcc_launch_id || entry.claude_session_id, entry.request_id]
+        .filter(Boolean)
+        .join(" / ") || "—";
+    case "source":
+      return String(entry.source || "—");
+    case "message":
+      return String(entry.message || entry.failure_reason || entry.error || "—");
+    default:
+      return "";
+  }
+}
+
+function logMatchesView(entry, view) {
+  const level = String(entry.level || "").toUpperCase();
+  const outcome = String(entry.outcome || "").toLowerCase();
+  if (view === "failures") {
+    return ["ERROR", "CRITICAL"].includes(level) ||
+      (logStatusCode(entry) !== null && logStatusCode(entry) >= 400) ||
+      outcome === "failure" ||
+      Boolean(entry.error_type);
+  }
+  if (view === "requests") {
+    return Boolean(entry.request_id) || String(entry.event || "").includes("request");
+  }
+  if (view === "slow") {
+    return (Number.isFinite(entry.duration_ms) && entry.duration_ms >= 5000) ||
+      /timeout/i.test(`${entry.error_type || ""} ${entry.failure_reason || ""}`);
+  }
+  return true;
+}
+
+function getVisibleLogEntries() {
   const level = byId("logsLevel").value;
+  const view = byId("logsView").value;
+  const provider = byId("logsProvider").value;
+  const session = byId("logsSession").value;
+  const windowSize = byId("logsWindow").value;
+  const now = Date.now();
+  const windowMs = {
+    "15m": 15 * 60 * 1000,
+    "1h": 60 * 60 * 1000,
+    "6h": 6 * 60 * 60 * 1000,
+    "24h": 24 * 60 * 60 * 1000,
+  }[windowSize];
   const query = byId("logsSearch").value.trim().toLowerCase();
   const entries = state.logEntries.filter((entry) => {
     if (level !== "all" && entry.level !== level) return false;
+    if (provider !== "all" && entry.provider_id !== provider) return false;
+    if (
+      session !== "all" &&
+      (entry.fcc_launch_id || entry.claude_session_id) !== session
+    ) return false;
+    if (!logMatchesView(entry, view)) return false;
+    if (windowMs) {
+      const timestamp = logTimestampMs(entry);
+      if (timestamp === null || now - timestamp > windowMs) return false;
+    }
     const searchable = [
       entry.timestamp,
       entry.level,
@@ -458,63 +887,233 @@ function renderLogs() {
       entry.error_type,
       entry.error,
       entry.traceback,
+      entry.event,
+      entry.provider_id,
+      entry.model,
+      entry.status_code,
+      entry.outcome,
+      entry.failure_reason,
+      entry.request_id,
+      entry.fcc_launch_id,
+      entry.claude_session_id,
     ].filter(Boolean).join(" ").toLowerCase();
     return !query || searchable.includes(query);
   });
-  const errors = state.logEntries.filter((entry) => ["ERROR", "CRITICAL"].includes(entry.level)).length;
-  const text = state.logEntries.map((entry) => `${entry.message || ""} ${entry.error || ""}`).join("\n");
-  byId("logCountTotal").textContent = String(state.logEntries.length);
-  byId("logCountErrors").textContent = String(errors);
-  byId("logCount429").textContent = String((text.match(/\b429\b/g) || []).length);
-  byId("logCount5xx").textContent = String((text.match(/\b5\d\d\b/g) || []).length);
-  const container = byId("logsEntries");
-  container.replaceChildren();
-  if (!entries.length) {
-    const empty = document.createElement("p");
-    empty.className = "logs-empty";
-    empty.textContent = state.logEntries.length ? "No entries match these filters." : "No log entries were returned.";
-    container.appendChild(empty);
-    return;
-  }
-  entries.forEach((entry) => {
-    const article = document.createElement("article");
-    const normalizedLevel = String(entry.level || "INFO").toLowerCase();
-    article.className = `log-entry log-level-${normalizedLevel}`;
-    const header = document.createElement("div");
-    header.className = "log-entry-header";
-    const timestamp = document.createElement("time");
-    timestamp.textContent = entry.timestamp || "";
-    const badge = document.createElement("span");
-    badge.className = "log-level-badge";
-    badge.textContent = entry.level || "INFO";
-    const source = document.createElement("span");
-    source.className = "log-source";
-    source.textContent = entry.source || "";
-    header.append(timestamp, badge, source);
-    const message = document.createElement("pre");
-    message.className = "log-message";
-    message.textContent = entry.message || "";
-    article.append(header, message);
-    if (entry.error || entry.traceback) {
-      const details = document.createElement("details");
-      details.className = "log-details";
-      const summary = document.createElement("summary");
-      summary.textContent = entry.error_type
-        ? `${entry.error_type}${entry.error ? `: ${entry.error}` : ""}`
-        : "Exception details";
-      const trace = document.createElement("pre");
-      trace.textContent = entry.traceback || entry.error || "";
-      details.append(summary, trace);
-      article.appendChild(details);
+  const direction = state.logsSortDirection === "asc" ? 1 : -1;
+  entries.sort((left, right) => {
+    const leftValue = state.logsSortKey === "timestamp"
+      ? logTimestampMs(left)
+      : state.logsSortKey === "duration"
+        ? left.duration_ms
+        : logColumnText(left, state.logsSortKey);
+    const rightValue = state.logsSortKey === "timestamp"
+      ? logTimestampMs(right)
+      : state.logsSortKey === "duration"
+        ? right.duration_ms
+        : logColumnText(right, state.logsSortKey);
+    if (leftValue == null) return 1;
+    if (rightValue == null) return -1;
+    if (typeof leftValue === "number" && typeof rightValue === "number") {
+      return (leftValue - rightValue) * direction;
     }
-    container.appendChild(article);
+    return String(leftValue).localeCompare(String(rightValue)) * direction;
   });
+  return entries;
+}
+
+function renderLogDetails(entry) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "log-detail-content";
+  const fields = [
+    ["Event", entry.event],
+    ["Provider", entry.provider_id],
+    ["Model", entry.model],
+    ["Status", entry.status_code],
+    ["Outcome", entry.outcome],
+    ["Duration", Number.isFinite(entry.duration_ms) ? `${entry.duration_ms} ms` : null],
+    ["Failure reason", entry.failure_reason],
+    ["State", entry.state],
+    ["Attempt", entry.attempt],
+    ["Retry count", entry.retry_count],
+    ["Launch", entry.fcc_launch_id],
+    ["Claude session", entry.claude_session_id],
+    ["Request", entry.request_id],
+  ].filter(([, value]) => value !== undefined && value !== null && value !== "");
+  const list = document.createElement("dl");
+  list.className = "log-detail-meta";
+  for (const [label, value] of fields) {
+    const item = document.createElement("div");
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const description = document.createElement("dd");
+    description.textContent = String(value);
+    item.append(term, description);
+    list.appendChild(item);
+  }
+  wrapper.appendChild(list);
+  for (const [label, value] of [
+    ["Message", entry.message],
+    [entry.error_type || "Error", entry.error],
+    ["Traceback", entry.traceback],
+  ]) {
+    if (!value) continue;
+    const section = document.createElement("section");
+    const heading = document.createElement("h4");
+    heading.textContent = label;
+    const text = document.createElement("pre");
+    text.textContent = String(value);
+    section.append(heading, text);
+    wrapper.appendChild(section);
+  }
+  return wrapper;
+}
+
+function renderLogs({ preservePosition = false } = {}) {
+  const viewport = byId("logsEntries");
+  const previousAnchor = preservePosition
+    ? [...viewport.querySelectorAll("tr[data-log-id]")].find(
+      (row) => row.getBoundingClientRect().bottom > viewport.getBoundingClientRect().top,
+    )
+    : null;
+  const previousAnchorId = previousAnchor?.dataset.logId;
+  const previousAnchorTop = previousAnchor?.getBoundingClientRect().top;
+  const entries = getVisibleLogEntries();
+  state.filteredLogEntries = entries;
+  const statuses = entries.map(logStatusCode).filter(Number.isInteger);
+  const errors = entries.filter((entry) =>
+    ["ERROR", "CRITICAL"].includes(entry.level) ||
+    (logStatusCode(entry) !== null && logStatusCode(entry) >= 400),
+  ).length;
+  byId("logCountTotal").textContent = String(entries.length);
+  byId("logCountErrors").textContent = String(errors);
+  byId("logCount429").textContent = String(statuses.filter((status) => status === 429).length);
+  byId("logCount5xx").textContent = String(statuses.filter((status) => status >= 500 && status < 600).length);
+  const columns = LOG_COLUMN_DEFS.filter(([id]) => state.logsVisibleColumns.has(id));
+  const header = byId("logsTableHead");
+  header.replaceChildren();
+  for (const [id, label] of columns) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    if (state.logsSortKey === id) {
+      cell.setAttribute("aria-sort", state.logsSortDirection === "asc" ? "ascending" : "descending");
+    }
+    const sort = document.createElement("button");
+    sort.type = "button";
+    sort.className = "log-sort-button";
+    sort.textContent = `${label}${state.logsSortKey === id ? (state.logsSortDirection === "asc" ? " ↑" : " ↓") : ""}`;
+    sort.addEventListener("click", () => {
+      if (state.logsSortKey === id) {
+        state.logsSortDirection = state.logsSortDirection === "asc" ? "desc" : "asc";
+      } else {
+        state.logsSortKey = id;
+        state.logsSortDirection = id === "timestamp" ? "desc" : "asc";
+      }
+      renderLogs();
+    });
+    cell.appendChild(sort);
+    header.appendChild(cell);
+  }
+  const detailHeader = document.createElement("th");
+  detailHeader.scope = "col";
+  detailHeader.textContent = "Details";
+  header.appendChild(detailHeader);
+  const body = byId("logsTableBody");
+  body.replaceChildren();
+  if (!entries.length) {
+    const empty = document.createElement("tr");
+    empty.className = "logs-empty";
+    const cell = document.createElement("td");
+    cell.colSpan = columns.length + 1;
+    cell.textContent = state.logEntries.length
+      ? "No entries match these filters."
+      : "No log entries were returned.";
+    empty.appendChild(cell);
+    body.appendChild(empty);
+  } else {
+    entries.forEach((entry, index) => {
+      const key = String(entry.cursor || `${entry.timestamp || "log"}-${index}`);
+      const row = document.createElement("tr");
+      const levelClass = String(entry.level || "INFO").toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+      row.className = `log-row log-level-${levelClass}`;
+      row.dataset.logId = key;
+      for (const [id] of columns) {
+        const cell = document.createElement("td");
+        cell.className = `log-cell log-cell-${id}`;
+        const value = logColumnText(entry, id);
+        if (id === "level") {
+          const badge = document.createElement("span");
+          badge.className = "log-level-badge";
+          badge.textContent = value;
+          cell.appendChild(badge);
+        } else if (id === "timestamp") {
+          const time = document.createElement("time");
+          time.dateTime = entry.timestamp || "";
+          time.textContent = value;
+          cell.appendChild(time);
+        } else {
+          cell.textContent = value;
+        }
+        cell.title = value;
+        row.appendChild(cell);
+      }
+      const detailCell = document.createElement("td");
+      detailCell.className = "log-detail-action";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "log-details-toggle";
+      const expanded = state.logsExpanded.has(key);
+      toggle.textContent = expanded ? "Hide" : "Open";
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.setAttribute("aria-label", `${expanded ? "Hide" : "Open"} details for ${entry.level || "log"} at ${entry.timestamp || "unknown time"}`);
+      detailCell.appendChild(toggle);
+      row.appendChild(detailCell);
+      body.appendChild(row);
+
+      const detailsRow = document.createElement("tr");
+      detailsRow.className = "log-detail-row";
+      detailsRow.dataset.logId = key;
+      detailsRow.hidden = !expanded;
+      const detailsCell = document.createElement("td");
+      detailsCell.colSpan = columns.length + 1;
+      if (expanded) {
+        detailsCell.appendChild(renderLogDetails(entry));
+        detailsRow.dataset.populated = "true";
+      }
+      detailsRow.appendChild(detailsCell);
+      body.appendChild(detailsRow);
+      toggle.addEventListener("click", () => {
+        const show = detailsRow.hidden;
+        detailsRow.hidden = !show;
+        toggle.textContent = show ? "Hide" : "Open";
+        toggle.setAttribute("aria-expanded", String(show));
+        if (show) {
+          if (detailsRow.dataset.populated !== "true") {
+            detailsCell.appendChild(renderLogDetails(entry));
+            detailsRow.dataset.populated = "true";
+          }
+          state.logsExpanded.add(key);
+        }
+        else state.logsExpanded.delete(key);
+      });
+    });
+  }
+  if (previousAnchorId && Number.isFinite(previousAnchorTop)) {
+    const anchor = [...body.querySelectorAll("tr[data-log-id]")].find(
+      (row) => row.dataset.logId === previousAnchorId,
+    );
+    if (anchor) viewport.scrollTop += anchor.getBoundingClientRect().top - previousAnchorTop;
+  }
 }
 
 function visibleLogText() {
-  return [...byId("logsEntries").querySelectorAll(".log-entry")]
-    .map((entry) => entry.innerText)
-    .join("\n\n");
+  const columns = LOG_COLUMN_DEFS.filter(([id]) => state.logsVisibleColumns.has(id));
+  const values = (entry) => columns.map(([id]) =>
+    logColumnText(entry, id).replaceAll("\t", " ").replaceAll("\n", " "),
+  );
+  return [
+    columns.map(([, label]) => label).join("\t"),
+    ...state.filteredLogEntries.map((entry) => values(entry).join("\t")),
+  ].join("\n");
 }
 
 function filterProviders() {
@@ -2045,16 +2644,37 @@ function showMessage(message, kind = "") {
 
 byId("applyButton").addEventListener("click", () => apply());
 byId("providerSearch").addEventListener("input", filterProviders);
-byId("logsLevel").addEventListener("change", renderLogs);
-byId("logsSearch").addEventListener("input", renderLogs);
+["logsView", "logsLevel", "logsProvider", "logsSession", "logsWindow"].forEach((id) => {
+  byId(id).addEventListener("change", () => renderLogs());
+});
+byId("logsSearch").addEventListener("input", () => renderLogs());
 byId("logsLimit").addEventListener("change", () => void refreshLogs());
 byId("refreshLogs").addEventListener("click", () => void refreshLogs());
+byId("refreshSessionHealth").addEventListener("click", () => void refreshSessionHealth());
 byId("autoRefreshLogs").addEventListener("click", (event) => {
-  state.logsAutoRefresh = !state.logsAutoRefresh;
-  event.currentTarget.setAttribute("aria-pressed", String(state.logsAutoRefresh));
-  event.currentTarget.textContent = `Auto refresh: ${state.logsAutoRefresh ? "on" : "off"}`;
-  if (state.logsAutoRefresh) void refreshLogs();
-  else clearTimeout(state.logsTimer);
+  setLogsLive(!state.logsAutoRefresh);
+  if (state.logsAutoRefresh) {
+    if (state.logsCursor) void startLogsStream();
+    else void refreshLogs();
+  } else {
+    byId("logsStatus").textContent = "Live updates paused. Resume to receive entries added since this point.";
+  }
+});
+document.querySelectorAll("[data-log-column]").forEach((input) => {
+  input.addEventListener("change", (event) => {
+    const column = event.currentTarget.dataset.logColumn;
+    if (event.currentTarget.checked) {
+      state.logsVisibleColumns.add(column);
+    } else {
+      if (state.logsVisibleColumns.size === 1) {
+        event.currentTarget.checked = true;
+        byId("logsStatus").textContent = "Keep at least one log column visible.";
+        return;
+      }
+      state.logsVisibleColumns.delete(column);
+    }
+    renderLogs();
+  });
 });
 byId("copyLogs").addEventListener("click", async () => {
   try {

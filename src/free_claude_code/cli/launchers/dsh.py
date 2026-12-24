@@ -83,6 +83,7 @@ def _configure(
         default_model_id=catalog.default_model_id,
         proxy_root_url=ctx.proxy_root_url,
         credentials_path=credentials_path,
+        launch_id=ctx.launch_id,
     )
     patch_path = files.write_json("fcc.patch.yml", config)
     patch_args = ["--patch", str(patch_path)]

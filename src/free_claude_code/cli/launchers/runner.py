@@ -125,8 +125,18 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
             catalog = fetch_proxy_model_catalog(
                 proxy_root_url, auth_token, view=spec.catalog_view
             )
+        launch_id = _launch_id_for_env(
+            base_env,
+            use_tmux_pane=spec.binary_name == "claude",
+        )
         context = LaunchContext(
-            binary_path, settings, proxy_root_url, auth_token, base_env, catalog
+            binary_path,
+            settings,
+            proxy_root_url,
+            auth_token,
+            base_env,
+            catalog,
+            launch_id=launch_id,
         )
         with ExitStack() as stack:
             stage = "prepare configuration"
@@ -142,6 +152,8 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
                 binary_name=spec.binary_name,
                 display_name=spec.display_name,
                 install_hint=spec.install_hint,
+                proxy_root_url=context.proxy_root_url,
+                launch_id=context.launch_id,
             )
     except (LaunchError, OSError, ValueError) as exc:
         message = (
@@ -153,3 +165,12 @@ def launch_harness(spec: HarnessSpec, argv: Sequence[str] | None = None) -> None
             message = message.replace(auth_token, "[redacted]")
         print(message, file=sys.stderr)
         raise SystemExit(exc.exit_code if isinstance(exc, LaunchError) else 1) from None
+
+
+def _launch_id_for_env(env: Mapping[str, str], *, use_tmux_pane: bool) -> str:
+    pane = env.get("TMUX_PANE", "")
+    if use_tmux_pane:
+        if pane.startswith("%") and pane[1:].isdigit():
+            return f"tmux:{pane}"
+        return f"launch:{secrets.token_hex(16)}"
+    return secrets.token_hex(16)

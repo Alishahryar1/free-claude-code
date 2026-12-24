@@ -56,6 +56,7 @@ def test_execution_failure_is_the_direct_frozen_slotted_exception() -> None:
         "message",
         "retryable",
         "stream_context",
+        "diagnostic_code",
     )
     assert ExecutionFailure.__slots__ == (
         "kind",
@@ -63,6 +64,7 @@ def test_execution_failure_is_the_direct_frozen_slotted_exception() -> None:
         "message",
         "retryable",
         "stream_context",
+        "diagnostic_code",
     )
     assert str(failure) == "Provider rate limit reached."
     assert failure.args == ("Provider rate limit reached.",)

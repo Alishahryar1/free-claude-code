@@ -228,6 +228,8 @@ def trace_terminal_execution_error(
     if failure is not None:
         fields["failure_kind"] = failure.kind.value
         fields["provider_retryable"] = failure.retryable
+        if failure.diagnostic_code is not None:
+            fields["diagnostic_code"] = failure.diagnostic_code
     trace_event(
         stage="egress",
         event="free_claude_code.api.response.terminal_execution_error",

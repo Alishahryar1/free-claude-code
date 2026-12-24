@@ -134,6 +134,7 @@ class PacketPublication:
                     status_code=502,
                     message="The provider continuation completed without adding output.",
                     retryable=False,
+                    diagnostic_code="continuation_no_new_output",
                 )
             frame = replace_frame_data(frame, payload)
         kind = payload.get("type")

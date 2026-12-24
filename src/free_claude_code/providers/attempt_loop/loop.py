@@ -180,14 +180,26 @@ class _StreamMetrics:
     phase_started: float = 0.0
     upstream_model: str = ""
     prompt_size_bytes: int = 0
+    input_item_count: int | None = None
+    tool_definition_count: int | None = None
     first_frame_ms: float | None = None
     exception_type: str | None = None
     exception_phase: str | None = None
     provider_output_wait_ms: float = 0.0
     provider_output_wait_max_ms: float = 0.0
+    last_provider_wait_ms: float = 0.0
+    provider_yield_count: int = 0
     downstream_pause_ms: float = 0.0
     output_frame_count: int = 0
     output_bytes: int = 0
+
+
+def _top_level_list_count(body: JsonObject, fields: tuple[str, ...]) -> int | None:
+    for field in fields:
+        value = body.get(field)
+        if isinstance(value, list):
+            return len(value)
+    return None
 
 
 def _prompt_size_bytes(body: JsonObject) -> int:
@@ -313,6 +325,8 @@ async def _report_stream_progress(
     provider: str,
     model: str,
     attempt: int,
+    read_timeout_s: float,
+    first_frame_timeout_s: float | None,
 ) -> None:
     while True:
         await asyncio.sleep(_STREAM_PROGRESS_INTERVAL_SECONDS)
@@ -324,9 +338,15 @@ async def _report_stream_progress(
             provider=provider,
             model=model,
             attempt=attempt,
+            read_timeout_s=read_timeout_s,
+            first_frame_timeout_s=first_frame_timeout_s,
+            input_item_count=metrics.input_item_count,
+            tool_definition_count=metrics.tool_definition_count,
             stream_elapsed_ms=round((now - stream_started) * 1000, 2),
             phase=metrics.phase,
             phase_elapsed_ms=round((now - metrics.phase_started) * 1000, 2),
+            provider_yield_count=metrics.provider_yield_count,
+            last_provider_wait_ms=round(metrics.last_provider_wait_ms, 2),
             provider_output_wait_ms=round(metrics.provider_output_wait_ms, 2),
             provider_output_wait_max_ms=round(metrics.provider_output_wait_max_ms, 2),
             downstream_pause_ms=round(metrics.downstream_pause_ms, 2),
@@ -627,6 +647,12 @@ async def _attempts(
                 phase_started=stream_started,
                 upstream_model=upstream_model,
                 prompt_size_bytes=_prompt_size_bytes(attempt.sent_body),
+                input_item_count=_top_level_list_count(
+                    attempt.sent_body, ("messages", "input", "contents")
+                ),
+                tool_definition_count=_top_level_list_count(
+                    attempt.sent_body, ("tools",)
+                ),
             )
             logger.bind(
                 event="provider.session.state",
@@ -645,6 +671,8 @@ async def _attempts(
                     provider=plan.provider_name,
                     model=plan.gateway_model,
                     attempt=execution.attempts_started,
+                    read_timeout_s=plan.read_timeout_s,
+                    first_frame_timeout_s=plan.reporting.first_frame_timeout_s,
                 ),
                 name="fcc-provider-stream-progress",
             )
@@ -676,6 +704,26 @@ async def _attempts(
                         metrics.provider_output_wait_max_ms = max(
                             metrics.provider_output_wait_max_ms, wait_ms
                         )
+                    metrics.provider_yield_count += 1
+                    metrics.last_provider_wait_ms = wait_ms
+                    slow_read_threshold_ms = plan.read_timeout_s * 500
+                    if wait_ms >= slow_read_threshold_ms:
+                        logger.bind(
+                            event="provider.timing.slow_read",
+                            request_id=execution.request_id,
+                            execution_id=execution.execution_id,
+                            provider=plan.provider_name,
+                            model=plan.gateway_model,
+                            upstream_model=metrics.upstream_model,
+                            attempt=execution.attempts_started,
+                            provider_read_index=metrics.provider_yield_count,
+                            read_wait_ms=round(wait_ms, 2),
+                            slow_read_threshold_ms=round(slow_read_threshold_ms, 2),
+                            input_item_count=metrics.input_item_count,
+                            tool_definition_count=metrics.tool_definition_count,
+                            prompt_size_bytes=metrics.prompt_size_bytes,
+                            output_frame_count=metrics.output_frame_count,
+                        ).warning("Provider read approached its timeout")
                     if output.frames and not first_frame_seen:
                         first_frame_seen = True
                         metrics.first_frame_ms = round(
@@ -689,6 +737,8 @@ async def _attempts(
                             model=plan.gateway_model,
                             upstream_model=metrics.upstream_model,
                             prompt_size_bytes=metrics.prompt_size_bytes,
+                            input_item_count=metrics.input_item_count,
+                            tool_definition_count=metrics.tool_definition_count,
                             connection_state=connection.state,
                             attempt=execution.attempts_started,
                             first_output_ms=metrics.first_frame_ms,
@@ -745,7 +795,11 @@ async def _attempts(
                     outcome=stream_outcome,
                     exception_type=metrics.exception_type,
                     exception_phase=metrics.exception_phase,
+                    read_timeout_s=plan.read_timeout_s,
+                    first_frame_timeout_s=plan.reporting.first_frame_timeout_s,
                     prompt_size_bytes=metrics.prompt_size_bytes,
+                    input_item_count=metrics.input_item_count,
+                    tool_definition_count=metrics.tool_definition_count,
                     connection_state=connection.state,
                     first_frame_ms=metrics.first_frame_ms,
                     stream_elapsed_ms=round(
@@ -756,6 +810,8 @@ async def _attempts(
                     provider_output_wait_max_ms=round(
                         metrics.provider_output_wait_max_ms, 2
                     ),
+                    last_provider_wait_ms=round(metrics.last_provider_wait_ms, 2),
+                    provider_yield_count=metrics.provider_yield_count,
                     downstream_pause_ms=round(metrics.downstream_pause_ms, 2),
                     output_frame_count=metrics.output_frame_count,
                     output_bytes=metrics.output_bytes,

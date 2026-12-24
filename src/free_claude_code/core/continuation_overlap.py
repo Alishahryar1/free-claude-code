@@ -486,6 +486,7 @@ class ContinuationOverlap:
                 status_code=502,
                 message="The continuation replay exceeded the retained-data limit.",
                 retryable=False,
+                diagnostic_code="continuation_replay_limit",
             )
 
     @staticmethod
@@ -495,4 +496,5 @@ class ContinuationOverlap:
             status_code=502,
             message="The continuation changed an already observed output prefix.",
             retryable=False,
+            diagnostic_code="continuation_prefix_mismatch",
         )

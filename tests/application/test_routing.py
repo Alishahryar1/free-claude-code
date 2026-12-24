@@ -122,7 +122,11 @@ def test_retired_direct_ids_route_to_default_before_family_aliases(
     assert route.original_model == original
     assert route.primary.provider_model_ref == "groq/default"
     assert [candidate.target.provider_model_ref for candidate in route.fallbacks] == [
-        "groq/backup"
+        "deepseek/fable",
+        "deepseek/opus",
+        "deepseek/sonnet",
+        "deepseek/haiku",
+        "groq/backup",
     ]
     assert route.reasoning_preference is (
         ReasoningPreference.OFF if off else ReasoningPreference.HIGH
@@ -507,9 +511,7 @@ def test_tier_aliases_waterfall_through_overrides_and_their_efforts() -> None:
         (candidate.target.provider_model_ref, candidate.reasoning_preference)
         for candidate in route.fallbacks
     ] == [
-        ("nvidia_nim/kimi", ReasoningPreference.HIGH),
         ("nvidia_nim/minimax", ReasoningPreference.MEDIUM),
-        ("nvidia_nim/minimax", ReasoningPreference.LOW),
         ("nvidia_nim/default", ReasoningPreference.LOW),
     ]
 
@@ -517,12 +519,12 @@ def test_tier_aliases_waterfall_through_overrides_and_their_efforts() -> None:
 @pytest.mark.parametrize(
     ("model", "expected"),
     [
-        ("claude-opus-4", ["sonnet", "haiku", "default"]),
-        ("claude-sonnet-4", ["haiku", "default"]),
-        ("claude-3-haiku", ["default"]),
+        ("claude-opus-4", ["fable", "sonnet", "haiku", "default"]),
+        ("claude-sonnet-4", ["fable", "opus", "haiku", "default"]),
+        ("claude-3-haiku", ["fable", "opus", "sonnet", "default"]),
     ],
 )
-def test_tier_fallbacks_only_move_down_the_waterfall(
+def test_tier_fallbacks_try_all_other_tiers_highest_to_lowest(
     model: str, expected: list[str]
 ) -> None:
     settings = Settings(
@@ -535,9 +537,29 @@ def test_tier_fallbacks_only_move_down_the_waterfall(
 
     route = ModelRouter(settings).resolve(model)
 
-    assert [candidate.target.provider_model for candidate in route.fallbacks] == [
-        *expected[:-1],
-        "default",
+    assert [
+        candidate.target.provider_model for candidate in route.fallbacks
+    ] == expected
+
+
+def test_tier_route_tries_tiers_then_fallbacks_then_default() -> None:
+    settings = Settings(
+        MODEL="groq/default",
+        MODEL_FABLE="nvidia_nim/fable",
+        MODEL_OPUS="nvidia_nim/opus",
+        MODEL_SONNET="open_router/sonnet",
+        MODEL_HAIKU="deepseek/haiku",
+        MODEL_FALLBACKS=[{"model": "open_router/backup"}],
+    )
+
+    route = ModelRouter(settings).resolve("claude-opus-4")
+
+    assert [candidate.target.provider_model_ref for candidate in route.fallbacks] == [
+        "nvidia_nim/fable",
+        "open_router/sonnet",
+        "deepseek/haiku",
+        "open_router/backup",
+        "groq/default",
     ]
 
 

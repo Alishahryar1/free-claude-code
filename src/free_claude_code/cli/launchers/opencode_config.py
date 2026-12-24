@@ -23,7 +23,11 @@ class OpenCodeConfig:
 
 
 def build_opencode_config(
-    models: tuple[CatalogModel, ...], *, default_model_id: str, proxy_root_url: str
+    models: tuple[CatalogModel, ...],
+    *,
+    default_model_id: str,
+    proxy_root_url: str,
+    launch_id: str | None = None,
 ) -> OpenCodeConfig:
     """Translate a non-empty FCC model snapshot into OpenCode v2 config."""
 
@@ -44,6 +48,10 @@ def build_opencode_config(
             "timeout": False,
         },
     }
+    if launch_id not in (None, ""):
+        settings = provider_config["settings"]
+        if isinstance(settings, dict):
+            settings["headers"] = {"x-fcc-launch-id": launch_id}
     default_model = f"{OPENCODE_PROVIDER_ID}/{default_model_id}"
     # OpenCode's buffer is global, so it must also fit the smallest selectable
     # model. Leave its native 20K default alone when every known window fits it.

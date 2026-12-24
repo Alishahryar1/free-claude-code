@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from typing import Self
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -16,6 +16,7 @@ from free_claude_code.api.response_streams import (
     anthropic_sse_streaming_response,
     bind_response_lifetime,
     terminal_execution_error_response,
+    trace_terminal_execution_error,
 )
 from free_claude_code.core.anthropic import (
     anthropic_error_payload,
@@ -105,6 +106,11 @@ async def test_anthropic_pre_start_provider_error_returns_non_200_json() -> None
     assert response.status_code == 429
     assert response.headers["x-should-retry"] == "false"
     body = decode_object(bytes(response.body))
+    assert body["error"] == {
+        "type": "rate_limit_error",
+        "message": "provider says slow down",
+    }
+    body = decode_object(bytes(response.body))
     assert object_payload(body["error"])["type"] == "rate_limit_error"
     assert object_payload(body["error"])["message"] == "provider says slow down"
 
@@ -149,11 +155,31 @@ async def test_terminal_execution_error_response_disables_client_retry() -> None
     assert isinstance(response, JSONResponse)
     assert response.status_code == 429
     assert response.headers["x-should-retry"] == "false"
-    body = decode_object(bytes(response.body))
-    assert body["error"] == {
-        "type": "rate_limit_error",
-        "message": "provider says slow down",
-    }
+
+
+def test_terminal_trace_includes_static_diagnostic_code_without_failure_message() -> (
+    None
+):
+    failure = ExecutionFailure(
+        kind=FailureKind.UPSTREAM,
+        status_code=502,
+        message="private provider details",
+        retryable=False,
+        diagnostic_code="continuation_no_new_output",
+    )
+
+    with patch("free_claude_code.api.response_streams.trace_event") as trace:
+        trace_terminal_execution_error(
+            wire_api="messages",
+            request_id="req_test",
+            status_code=502,
+            error_type="api_error",
+            error=failure,
+        )
+
+    fields = trace.call_args.kwargs
+    assert fields["diagnostic_code"] == "continuation_no_new_output"
+    assert "private provider details" not in str(fields)
 
 
 @pytest.mark.asyncio

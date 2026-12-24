@@ -306,6 +306,17 @@ def test_admin_logs_reads_a_bounded_redacted_tail(
                 "value": "failed token=private-token",
                 "traceback": True,
             },
+            "extra": {
+                "event": "request.completed",
+                "provider_id": "groq",
+                "model": "llama-4",
+                "status_code": 429,
+                "outcome": "failure",
+                "duration_ms": 1200.5,
+                "fcc_launch_id": "tmux:%4",
+                "request_id": "req_public",
+                "api_key": "do-not-export",
+            },
         },
     }
     log_path.write_text(
@@ -325,10 +336,74 @@ def test_admin_logs_reads_a_bounded_redacted_tail(
     assert first_entry["timestamp"] == "2026-12-11 20:00:05"
     assert "private-key" not in response.text
     assert "private-token" not in response.text
+    assert isinstance(response_object(response).get("cursor"), str)
     error = object_payload(entries[-1])
     assert error["level"] == "ERROR"
     assert error["error_type"] == "RuntimeError"
     assert "[REDACTED]" in string_payload(error["message"])
+    assert error["event"] == "request.completed"
+    assert error["provider_id"] == "groq"
+    assert error["model"] == "llama-4"
+    assert error["status_code"] == 429
+    assert error["duration_ms"] == 1200.5
+    assert "api_key" not in error
+
+
+def test_admin_log_stream_sends_new_redacted_entries(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    log_path = tmp_path / "server.log"
+    second = {
+        "text": "second entry",
+        "record": {
+            "time": {"repr": "2026-12-11 20:00:01"},
+            "level": {"name": "ERROR"},
+            "name": "fcc",
+            "function": "request",
+            "message": "token=private-value",
+        },
+    }
+    _ = log_path.write_text("", encoding="utf-8")
+    monkeypatch.setenv("LOG_FILE", str(log_path))
+    read_count = 0
+
+    def bounded_reader(
+        _path: Path, _device: int, _inode: int, _offset: int
+    ) -> tuple[bytes, bool]:
+        nonlocal read_count
+        read_count += 1
+        if read_count == 1:
+            return (json.dumps(second) + "\n").encode("utf-8"), False
+        return b"", True
+
+    monkeypatch.setattr(
+        "free_claude_code.api.admin_routes._read_log_stream_chunk",
+        bounded_reader,
+    )
+    client = _local_client(create_test_app())
+    snapshot = client.get("/admin/api/logs?limit=25")
+    cursor = response_object(snapshot)["cursor"]
+    response = client.get(f"/admin/api/logs/stream?cursor={cursor}")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "event: log" in response.text
+    assert "event: reset" in response.text
+    assert "[REDACTED]" in response.text
+    assert "private-value" not in response.text
+
+
+def test_admin_log_stream_rejects_non_loopback_and_invalid_cursors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _set_home(monkeypatch, tmp_path)
+    app = create_test_app()
+    remote_client = TestClient(app, client=("203.0.113.10", 50000))
+    local_client = _local_client(app)
+
+    assert remote_client.get("/admin/api/logs/stream?cursor=0:0:0").status_code == 403
+    assert local_client.get("/admin/api/logs/stream?cursor=invalid").status_code == 400
 
 
 def test_admin_page_uses_installed_version(

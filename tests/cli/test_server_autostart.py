@@ -763,6 +763,16 @@ def test_server_command_selects_platform_owner(
     if sys.platform != "win32":
         sibling.chmod(0o755)
     assert common.server_command() == [str(sibling), "--auto-started"]
+    terminal_server = executable.parent / (
+        "fcc-server.exe" if platform == "win32" else "fcc-server"
+    )
+    _ = terminal_server.write_text("")
+    if sys.platform != "win32":
+        terminal_server.chmod(0o755)
+    assert common.server_command(terminal_dashboard=True) == [
+        str(terminal_server),
+        "--auto-started",
+    ]
 
 
 def test_missing_installed_owner_does_not_fallback_to_python(

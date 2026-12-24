@@ -49,6 +49,7 @@ def _configure(
             updates={
                 "FCC_PI_BASE_URL": ctx.proxy_root_url.rstrip("/"),
                 "FCC_PI_API_KEY": ctx.auth_token,
+                "FCC_PI_LAUNCH_ID": ctx.launch_id,
             },
         ),
     )

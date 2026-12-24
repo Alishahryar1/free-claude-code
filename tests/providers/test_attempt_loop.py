@@ -217,6 +217,7 @@ async def _run(
     admission: _RecordingAdmission | None = None,
     session_id: str | None = None,
     fallback_available: bool = False,
+    read_timeout_s: float = 30,
     reporting: FailureReporting = _REPORTING,
     **reporting_fields: Unpack[_FailureReportingOverrides],
 ) -> tuple[list[str], BaseException | None]:
@@ -284,6 +285,7 @@ async def _run(
             reporting=reporting,
             session_id=session_id,
             fallback_available=fallback_available,
+            read_timeout_s=read_timeout_s,
             body=body,
             **reporting_fields,
         )
@@ -302,6 +304,7 @@ def _plan(
     reporting: FailureReporting = _REPORTING,
     session_id: str | None = None,
     fallback_available: bool = False,
+    read_timeout_s: float = 30,
     body: JsonObject = BODY,
     **reporting_fields: Unpack[_FailureReportingOverrides],
 ) -> AttemptPlan:
@@ -315,7 +318,7 @@ def _plan(
         start=start,
         reporting=replace(reporting, **reporting_fields),
         history_cache=HistoryModeCache(),
-        read_timeout_s=30,
+        read_timeout_s=read_timeout_s,
         provider_name="TEST",
         transport="messages",
         gateway_model="public",
@@ -482,6 +485,12 @@ async def test_success_prepares_before_admission_and_traces_its_lifecycle(
     assert record.timings[2]["first_frame_ms"] >= 0
     assert record.timings[2]["connection_state"] == "unknown"
     assert record.timings[2]["exception_type"] is None
+    assert record.timings[2]["read_timeout_s"] == 30
+    assert record.timings[2]["first_frame_timeout_s"] is None
+    assert record.timings[2]["input_item_count"] == 0
+    assert record.timings[2]["tool_definition_count"] is None
+    assert record.timings[2]["provider_yield_count"] >= 1
+    assert record.timings[2]["last_provider_wait_ms"] >= 0
 
 
 @pytest.mark.asyncio
@@ -705,7 +714,34 @@ async def test_long_stream_logs_safe_progress_metadata(
     assert progress
     assert progress[0]["phase"] == "awaiting_provider_output"
     assert progress[0]["output_frame_count"] == 0
+    assert progress[0]["read_timeout_s"] == 30
+    assert progress[0]["first_frame_timeout_s"] is None
+    assert progress[0]["input_item_count"] == 0
+    assert progress[0]["tool_definition_count"] is None
     assert "private frame" not in str(progress)
+
+
+@pytest.mark.asyncio
+async def test_slow_provider_read_logs_only_timing_and_request_shape(
+    record: Record,
+) -> None:
+    frames, raised = await _run(
+        record,
+        Step(frames=("private frame",), delay_before_frames=0.02),
+        read_timeout_s=0.01,
+    )
+
+    assert (frames, raised) == (["private frame"], None)
+    [slow_read] = [
+        event
+        for event in record.timings
+        if event["event"] == "provider.timing.slow_read"
+    ]
+    assert slow_read["provider_read_index"] == 1
+    assert slow_read["read_wait_ms"] >= slow_read["slow_read_threshold_ms"]
+    assert slow_read["input_item_count"] == 0
+    assert slow_read["tool_definition_count"] is None
+    assert "private frame" not in str(slow_read)
 
 
 @pytest.mark.asyncio

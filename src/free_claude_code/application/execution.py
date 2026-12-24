@@ -2,8 +2,11 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable, Mapping
+import sys
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Mapping
+from contextlib import aclosing
 from types import MappingProxyType
+from typing import cast
 
 from loguru import logger
 
@@ -11,11 +14,15 @@ from free_claude_code.config.loader import get_settings
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
+    ContentBlockImage,
+    ContentBlockText,
+    ContentBlockToolResult,
     Message,
     MessagesRequest,
     anthropic_request_snapshot,
     get_token_count,
 )
+from free_claude_code.core.anthropic.models import MessageContentBlock
 from free_claude_code.core.anthropic.tokens import TokenCounter
 from free_claude_code.core.async_iterators import try_close_async_iterator
 from free_claude_code.core.failures import ExecutionFailure
@@ -34,6 +41,7 @@ from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
 from free_claude_code.core.token_estimation import estimate_text_tokens
 from free_claude_code.core.trace import (
+    close_stream_input,
     extract_claude_session_id_from_headers,
     trace_event,
     traced_async_stream,
@@ -68,6 +76,125 @@ ResponsesTokenCounter = Callable[[OpenAIResponsesRequest], int]
 # Public run outcome kept for plan assessment; raw SSE frames are capped so very long
 # streams do not inflate the plan model's prompt.
 _PLAN_RUN_OUTCOME_MAX_CHARS = 4000
+_LARGE_INLINE_IMAGE_WARNING_BYTES = 100 * 1024
+_IMAGE_TEXT_FALLBACK_503_THRESHOLD = 2
+_IMAGE_OMISSION_PLACEHOLDER = (
+    "[Image omitted after repeated upstream 503 responses; image content unavailable.]"
+)
+
+
+def _inline_image_source_bytes(source: object) -> int:
+    if not isinstance(source, dict):
+        return 0
+    image_source = cast(dict[str, object], source)
+    if image_source.get("type") != "base64":
+        return 0
+    data = image_source.get("data")
+    if not isinstance(data, str):
+        return 0
+    payload = data.strip()
+    if payload[:5].lower() == "data:":
+        _, separator, payload = payload.partition(",")
+        if separator == "":
+            return 0
+    encoded = "".join(payload.split())
+    padding = len(encoded) - len(encoded.rstrip("="))
+    return max(0, len(encoded) * 3 // 4 - padding)
+
+
+def _iter_inline_image_sources(value: object) -> Iterator[object]:
+    if isinstance(value, ContentBlockImage):
+        yield value.source
+    elif isinstance(value, ContentBlockToolResult):
+        yield from _iter_inline_image_sources(value.content)
+    elif isinstance(value, dict):
+        block = cast(dict[str, object], value)
+        block_type = block.get("type")
+        if block_type == "image":
+            yield block.get("source")
+        elif block_type == "tool_result":
+            yield from _iter_inline_image_sources(block.get("content"))
+    elif isinstance(value, list):
+        for item in cast(list[object], value):
+            yield from _iter_inline_image_sources(item)
+
+
+def _inline_image_payload_bytes(request: MessagesRequest) -> int:
+    return sum(
+        _inline_image_source_bytes(source)
+        for message in request.messages
+        for source in _iter_inline_image_sources(message.content)
+    )
+
+
+def _replace_nested_inline_images(
+    value: str | list[object] | dict[str, object],
+) -> tuple[str | list[object] | dict[str, object], int]:
+    if isinstance(value, list):
+        replaced_parts: list[object] = []
+        replaced_count = 0
+        for item in value:
+            if isinstance(item, ContentBlockImage):
+                if _inline_image_source_bytes(item.source) > 0:
+                    replaced_parts.append(
+                        {"type": "text", "text": _IMAGE_OMISSION_PLACEHOLDER}
+                    )
+                    replaced_count += 1
+                else:
+                    replaced_parts.append(item)
+            elif isinstance(item, dict):
+                block = cast(dict[str, object], item)
+                if (
+                    block.get("type") == "image"
+                    and _inline_image_source_bytes(block.get("source")) > 0
+                ):
+                    replaced_parts.append(
+                        {"type": "text", "text": _IMAGE_OMISSION_PLACEHOLDER}
+                    )
+                    replaced_count += 1
+                else:
+                    replaced_parts.append(block)
+            else:
+                replaced_parts.append(item)
+        return replaced_parts, replaced_count
+    if (
+        isinstance(value, dict)
+        and value.get("type") == "image"
+        and _inline_image_source_bytes(value.get("source")) > 0
+    ):
+        return {"type": "text", "text": _IMAGE_OMISSION_PLACEHOLDER}, 1
+    return value, 0
+
+
+def _request_without_inline_images(
+    request: MessagesRequest,
+) -> tuple[MessagesRequest, int]:
+    compacted = request.model_copy(deep=True)
+    replaced_count = 0
+    for message in compacted.messages:
+        if not isinstance(message.content, list):
+            continue
+        updated_blocks: list[MessageContentBlock] = []
+        for block in message.content:
+            if isinstance(block, ContentBlockImage):
+                if _inline_image_source_bytes(block.source) > 0:
+                    updated_blocks.append(
+                        ContentBlockText(
+                            type="text",
+                            text=_IMAGE_OMISSION_PLACEHOLDER,
+                        )
+                    )
+                    replaced_count += 1
+                else:
+                    updated_blocks.append(block)
+            elif isinstance(block, ContentBlockToolResult):
+                block.content, count = _replace_nested_inline_images(block.content)
+                replaced_count += count
+                updated_blocks.append(block)
+            else:
+                updated_blocks.append(block)
+        message.content = updated_blocks
+    return compacted, replaced_count
 
 
 class ProviderExecutor:
@@ -177,6 +304,18 @@ class ProviderExecutor:
         session_id: str | None = None,
         code_store: CodeStore | None = None,
     ) -> AsyncIterator[StreamOutput]:
+        image_bytes = _inline_image_payload_bytes(routed.request)
+        if image_bytes > _LARGE_INLINE_IMAGE_WARNING_BYTES:
+            logger.warning(
+                "Large inline image request; images will be sent unchanged and "
+                "replaced with explicit text only after {} consecutive upstream "
+                "HTTP 503 failures before output (request_id={}, model={}, "
+                "image_bytes={})",
+                _IMAGE_TEXT_FALLBACK_503_THRESHOLD,
+                request_id,
+                routed.resolved.original_model,
+                image_bytes,
+            )
         input_tokens = self._token_counter(
             routed.request.messages,
             routed.request.system,
@@ -444,6 +583,12 @@ class ProviderExecutor:
         variables so each retry attempt opens candidates against its own copy of
         the request.
         """
+        consecutive_image_503s = 0
+        image_fallback_applied = False
+        image_fallback_enabled = (
+            _inline_image_payload_bytes(routed.request)
+            > _LARGE_INLINE_IMAGE_WARNING_BYTES
+        )
 
         async def open_candidate(
             index: int,
@@ -463,22 +608,134 @@ class ProviderExecutor:
                     preference=candidate.reasoning_preference,
                 )
             )
-            return provider.stream_messages(
-                request,
-                self._call(
-                    request_id=request_id,
-                    response_model=routed.resolved.original_model,
-                    reasoning=resolve_fallback_reasoning(
-                        routed.reasoning,
-                        candidate.reasoning_preference,
-                        client=client_reasoning,
-                    ),
-                    input_tokens=input_tokens,
-                    target=target,
-                    continuation=continuation,
-                    fallback_available=index < len(routed.resolved.fallbacks),
-                ),
+            reasoning = resolve_fallback_reasoning(
+                routed.reasoning,
+                candidate.reasoning_preference,
+                client=client_reasoning,
             )
+            fallback_available = index < len(routed.resolved.fallbacks)
+            call = self._call(
+                request_id=request_id,
+                response_model=routed.resolved.original_model,
+                reasoning=reasoning,
+                input_tokens=input_tokens,
+                target=target,
+                continuation=continuation,
+                fallback_available=fallback_available,
+            )
+
+            async def stream_candidate() -> AsyncIterator[StreamOutput]:
+                nonlocal consecutive_image_503s, image_fallback_applied
+                emitted_output = False
+
+                async def forward(
+                    provider_stream: AsyncIterator[StreamOutput],
+                ) -> AsyncGenerator[StreamOutput]:
+                    nonlocal emitted_output
+                    try:
+                        async for chunk in provider_stream:
+                            if any(chunk.frames) or len(chunk.completed_calls) > 0:
+                                emitted_output = True
+                            yield chunk
+                    finally:
+                        await close_stream_input(
+                            provider_stream,
+                            owner="model_fallback",
+                            source="application",
+                            preserved_error=sys.exception(),
+                        )
+
+                async def stream_attempt(
+                    attempt_request: MessagesRequest,
+                    attempt_call: ProviderCall,
+                ) -> AsyncGenerator[StreamOutput]:
+                    provider_stream = provider.stream_messages(
+                        attempt_request, attempt_call
+                    )
+                    async with aclosing(forward(provider_stream)) as forwarded:
+                        async for chunk in forwarded:
+                            yield chunk
+
+                try:
+                    async with aclosing(stream_attempt(request, call)) as attempt:
+                        async for chunk in attempt:
+                            yield chunk
+                except ExecutionFailure as failure:
+                    if (
+                        not image_fallback_enabled
+                        or image_fallback_applied
+                        or continuation is not None
+                        or emitted_output
+                        or failure.status_code != 503
+                    ):
+                        consecutive_image_503s = 0
+                        raise
+
+                    consecutive_image_503s += 1
+                    failure_to_raise = failure
+                    if (
+                        consecutive_image_503s < _IMAGE_TEXT_FALLBACK_503_THRESHOLD
+                        and not fallback_available
+                    ):
+                        try:
+                            async with aclosing(
+                                stream_attempt(request, call)
+                            ) as repeated_attempt:
+                                async for chunk in repeated_attempt:
+                                    yield chunk
+                        except ExecutionFailure as repeated_failure:
+                            if repeated_failure.status_code != 503 or emitted_output:
+                                consecutive_image_503s = 0
+                                raise
+                            consecutive_image_503s += 1
+                            failure_to_raise = repeated_failure
+                        else:
+                            consecutive_image_503s = 0
+                            return
+
+                    if consecutive_image_503s < _IMAGE_TEXT_FALLBACK_503_THRESHOLD:
+                        raise failure_to_raise from None
+
+                    compacted_request, replaced_count = _request_without_inline_images(
+                        request
+                    )
+                    if replaced_count == 0:
+                        consecutive_image_503s = 0
+                        raise
+
+                    image_fallback_applied = True
+                    routed.request.messages = compacted_request.messages
+                    logger.warning(
+                        "Repeated upstream HTTP 503 failures with inline images; "
+                        "retrying without image payload (request_id={}, "
+                        "provider_id={}, provider_model={}, replaced_images={})",
+                        request_id,
+                        target.provider_id,
+                        target.provider_model,
+                        replaced_count,
+                    )
+                    retry_call = self._call(
+                        request_id=request_id,
+                        response_model=routed.resolved.original_model,
+                        reasoning=reasoning,
+                        input_tokens=self._token_counter(
+                            compacted_request.messages,
+                            compacted_request.system,
+                            compacted_request.tools,
+                        ),
+                        target=target,
+                        continuation=continuation,
+                        fallback_available=fallback_available,
+                    )
+                    async with aclosing(
+                        stream_attempt(compacted_request, retry_call)
+                    ) as retry_attempt:
+                        async for chunk in retry_attempt:
+                            yield chunk
+                else:
+                    consecutive_image_503s = 0
+
+            return stream_candidate()
 
         return open_candidate
 

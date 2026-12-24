@@ -1,10 +1,11 @@
 """Rendered contracts for Admin asset generation consistency."""
 
+import json
 from typing import TypedDict
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import Error, Page, Request, expect
+from playwright.sync_api import Error, Page, Request, Route, expect
 
 from e2e.form_support import assert_autofill_opt_out
 from e2e.layout import visible_bounds
@@ -198,46 +199,92 @@ def test_selected_admin_tab_survives_refresh_and_browser_navigation(
     expect(page.locator("#pageTitle")).to_have_text("Providers")
 
 
-def test_logs_view_filters_entries_and_toggles_refresh(page: Page, admin_base_url: str):
-    page.route(
-        "**/admin/api/logs*",
-        lambda route: route.fulfill(
-            status=200,
-            json={
-                "entries": [
-                    {
-                        "timestamp": "2026-12-11 20:00:00",
-                        "level": "INFO",
-                        "source": "fcc.startup",
-                        "message": "server ready",
-                    },
-                    {
-                        "timestamp": "2026-12-11 20:01:00",
-                        "level": "ERROR",
-                        "source": "fcc.provider",
-                        "message": "upstream returned 429",
-                        "error_type": "RateLimitError",
-                        "error": "quota exhausted",
-                    },
-                ]
-            },
-        ),
-    )
+def test_logs_view_filters_entries_and_streams_live_table(
+    page: Page, admin_base_url: str
+):
+    log_entries = [
+        {
+            "cursor": "1:2:30",
+            "timestamp": "2026-12-11 20:00:00",
+            "level": "INFO",
+            "source": "fcc.startup",
+            "message": "server ready",
+        },
+        {
+            "cursor": "1:2:60",
+            "timestamp": "2026-12-11 20:01:00",
+            "level": "ERROR",
+            "source": "fcc.provider",
+            "message": "upstream returned 429",
+            "error_type": "RateLimitError",
+            "error": "quota exhausted",
+            "event": "request.completed",
+            "provider_id": "nvidia_nim",
+            "model": "model-a",
+            "outcome": "failure",
+            "duration_ms": 1200,
+            "fcc_launch_id": "tmux:%4",
+            "request_id": "req_error",
+        },
+    ]
+    live_entry = {
+        "cursor": "1:2:90",
+        "timestamp": "2026-12-11 20:02:00",
+        "level": "INFO",
+        "source": "fcc.provider",
+        "message": "fallback started",
+        "event": "provider.attempt.started",
+        "provider_id": "nvidia_nim",
+        "model": "model-b",
+        "fcc_launch_id": "tmux:%4",
+        "request_id": "req_live",
+    }
+
+    def log_route(route: Route) -> None:
+        if "/stream?" in route.request.url:
+            data = json.dumps({"entry": live_entry})
+            route.fulfill(
+                status=200,
+                content_type="text/event-stream",
+                body=f"id: {live_entry['cursor']}\nevent: log\ndata: {data}\n\n",
+            )
+            return
+        route.fulfill(status=200, json={"entries": log_entries, "cursor": "1:2:60"})
+
+    page.route("**/admin/api/logs**", log_route)
     page.goto(f"{admin_base_url}/admin/logs")
 
     expect(page.locator("#pageTitle")).to_have_text("Logs")
-    expect(page.locator("#logsEntries .log-entry")).to_have_count(2)
-    page.locator("#logsLevel").select_option("ERROR")
-    expect(page.locator("#logsEntries .log-entry")).to_have_count(1)
+    page.locator("#logsWindow").select_option("all")
+    expect(page.locator("#logsTableBody .log-row")).to_have_count(3)
+    expect(page.locator("#logsTableBody")).to_contain_text("fallback started")
+    _ = page.locator("#logsView").select_option("failures")
+    _ = page.locator("#logsLevel").select_option("ERROR")
+    expect(page.locator("#logsTableBody .log-row")).to_have_count(1)
     expect(page.locator("#logCount429")).to_have_text("1")
+    _ = page.locator("#logsProvider").select_option("nvidia_nim")
+    _ = page.locator("#logsSession").select_option("tmux:%4")
     page.locator("#logsSearch").fill("quota")
-    expect(page.locator("#logsEntries .log-entry")).to_have_count(1)
+    expect(page.locator("#logsTableBody .log-row")).to_have_count(1)
+    page.locator(".log-details-toggle").click()
+    expect(page.locator(".log-detail-content")).to_contain_text("quota exhausted")
+    page.get_by_text("Columns", exact=True).click()
+    page.get_by_label("Source", exact=True).check()
+    expect(page.locator("#logsTableHead")).to_contain_text("Source")
     page.locator("#logsSearch").fill("not present")
-    expect(page.locator("#logsEntries .log-entry")).to_have_count(0)
+    expect(page.locator("#logsTableBody .log-row")).to_have_count(0)
     expect(page.locator(".logs-empty")).to_have_text("No entries match these filters.")
     page.locator("#autoRefreshLogs").click()
-    expect(page.locator("#autoRefreshLogs")).to_have_attribute("aria-pressed", "true")
-    expect(page.locator("#autoRefreshLogs")).to_have_text("Auto refresh: on")
+    expect(page.locator("#autoRefreshLogs")).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#autoRefreshLogs")).to_have_text("Resume live")
+    page.get_by_text("Columns", exact=True).click()
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    )
+    assert page.locator("#logsEntries").evaluate(
+        "node => node.scrollWidth > node.clientWidth"
+    )
 
 
 def test_provider_search_reduces_the_visible_list(page: Page, admin_base_url: str):

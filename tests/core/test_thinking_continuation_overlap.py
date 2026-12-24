@@ -265,8 +265,9 @@ def test_interleaved_thinking_still_rejects_rewritten_prefix(
         parts.insert(0, {"type": parts[0]["type"], "text": "Earlier"})
     else:
         output.insert(0, {**deepcopy(item), "id": "earlier"})
-    with pytest.raises(ExecutionFailure, match="already observed output prefix"):
+    with pytest.raises(ExecutionFailure, match="already observed output prefix") as exc:
         _ = overlap.feed({"type": "response.completed", "response": {"output": output}})
+    assert exc.value.diagnostic_code == "continuation_prefix_mismatch"
 
 
 @pytest.mark.parametrize("field", ["content", "summary"])

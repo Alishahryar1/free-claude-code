@@ -43,15 +43,17 @@ def build_claude_proxy_env(
     proxy_root_url: str,
     auth_token: str,
     base_env: Mapping[str, str],
+    launch_id: str | None = None,
 ) -> dict[str, str]:
     """Return the canonical environment for Claude Code proxy sessions."""
 
     tmux_pane = base_env.get("TMUX_PANE", "")
-    launch_id = (
-        f"tmux:{tmux_pane}"
-        if tmux_pane.startswith("%") and tmux_pane[1:].isdigit()
-        else f"launch:{uuid4().hex}"
-    )
+    if launch_id is None or launch_id == "":
+        launch_id = (
+            f"tmux:{tmux_pane}"
+            if tmux_pane.startswith("%") and tmux_pane[1:].isdigit()
+            else f"launch:{uuid4().hex}"
+        )
     # Claude's aggregate traffic flag also suppresses gateway model discovery.
     return client_environment(
         base_env,

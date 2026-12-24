@@ -18,6 +18,8 @@ def test_pi_registers_bundled_extension_without_a_python_catalog(
     assert command[3:5] == ["--models", "free-claude-code/**"]
     assert launch_capture.environments[0]["FCC_PI_API_KEY"] == "launcher-test-token"
     assert launch_capture.environments[0]["FCC_PI_BASE_URL"] == "http://127.0.0.1:8182"
+    launch_id = launch_capture.environments[0]["FCC_PI_LAUNCH_ID"]
+    assert launch_id.isalnum() and len(launch_id) == 32
     assert len(launch_capture.requests) == 1
 
 

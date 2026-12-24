@@ -1,6 +1,7 @@
 """Application-owned provider execution contracts."""
 
 import asyncio
+import base64
 from collections.abc import AsyncIterator
 from typing import override
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,8 +12,19 @@ from free_claude_code.application.errors import InvalidRequestError
 from free_claude_code.application.execution import ProviderExecutor
 from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.application.ports import ProviderCall
+from free_claude_code.application.routing import (
+    ProviderModelTarget,
+    RoutedMessagesRequest,
+)
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.anthropic.models import MessagesRequest
+from free_claude_code.core.anthropic.models import (
+    ContentBlockImage,
+    ContentBlockText,
+    ContentBlockToolResult,
+    ContentBlockToolUse,
+    Message,
+    MessagesRequest,
+)
 from free_claude_code.core.async_iterators import AsyncCloseable
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
@@ -355,6 +367,51 @@ def _execution_failure(
     )
 
 
+def _routed_request_with_large_images(
+    *fallbacks: ProviderModelTarget,
+) -> RoutedMessagesRequest:
+    routed = routed_messages_request(*fallbacks)
+    encoded_image = base64.b64encode(bytes(100 * 1024 + 1)).decode("ascii")
+    image_source = {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": encoded_image,
+    }
+    routed.request.messages = [
+        Message(
+            role="user",
+            content=[
+                ContentBlockImage(type="image", source=image_source),
+            ],
+        ),
+        Message(
+            role="assistant",
+            content=[
+                ContentBlockToolUse(
+                    type="tool_use",
+                    id="read-image",
+                    name="Read",
+                    input={},
+                ),
+            ],
+        ),
+        Message(
+            role="user",
+            content=[
+                ContentBlockToolResult(
+                    type="tool_result",
+                    tool_use_id="read-image",
+                    content=[
+                        {"type": "image", "source": image_source},
+                        {"type": "text", "text": "remaining tool output"},
+                    ],
+                ),
+            ],
+        ),
+    ]
+    return routed
+
+
 @pytest.mark.asyncio
 async def test_primary_success_never_resolves_fallback() -> None:
     primary = FakeProvider()
@@ -518,6 +575,211 @@ async def test_multiple_retryable_failures_walk_fallbacks_in_order() -> None:
     ]
     assert resolved_ids == ["provider", "second", "third"]
     assert all(provider.stream_close_calls == 1 for provider in providers.values())
+
+
+@pytest.mark.asyncio
+async def test_two_consecutive_503s_retry_large_images_as_text_for_any_candidate() -> (
+    None
+):
+    failure = ExecutionFailure(
+        kind=FailureKind.UNAVAILABLE,
+        status_code=503,
+        message="service unavailable",
+        retryable=True,
+    )
+    primary = ControlledProvider([failure])
+
+    class FailsOnceProvider(FakeProvider):
+        @override
+        async def stream_messages(
+            self, request: MessagesRequest, call: ProviderCall
+        ) -> AsyncIterator[StreamOutput]:
+            self._record_stream_call(
+                request,
+                input_tokens=call.input_tokens,
+                request_id=call.request_id,
+                response_model=call.response_model,
+                reasoning=call.reasoning,
+            )
+            try:
+                if len(self.stream_calls) == 1:
+                    raise failure
+                yield StreamOutput(("recovered",))
+            finally:
+                self.stream_close_calls += 1
+
+    fallback = FailsOnceProvider()
+    providers = {"provider": primary, "fallback": fallback}
+
+    async def resolve(provider_id: str, _api_key_number: int) -> FakeProvider:
+        return providers[provider_id]
+
+    routed = _routed_request_with_large_images(
+        model_target("fallback", "fallback-model")
+    )
+    executor = ProviderExecutor(resolve)
+    with patch("free_claude_code.application.execution.logger.warning") as warning:
+        stream = executor.stream_messages(
+            routed,
+            raw_log_payload=dict,
+            request_id="req_image_503_fallback",
+        )
+        assert warning.call_count == 1
+        assert [frame async for chunk in stream for frame in chunk.frames] == [
+            "recovered"
+        ]
+        assert warning.call_count == 2
+
+    assert len(fallback.stream_calls) == 2
+    original = fallback.stream_calls[0]["request"]
+    compacted = fallback.stream_calls[1]["request"]
+    assert isinstance(original, MessagesRequest)
+    assert isinstance(compacted, MessagesRequest)
+    assert isinstance(original.messages[0].content, list)
+    assert isinstance(original.messages[0].content[0], ContentBlockImage)
+    assert isinstance(compacted.messages[0].content, list)
+    direct_image_text = compacted.messages[0].content[0]
+    assert isinstance(direct_image_text, ContentBlockText)
+    assert "image content unavailable" in direct_image_text.text
+    assert isinstance(compacted.messages[2].content, list)
+    tool_result = compacted.messages[2].content[0]
+    assert isinstance(tool_result, ContentBlockToolResult)
+    assert tool_result.tool_use_id == "read-image"
+    assert tool_result.content == [
+        {
+            "type": "text",
+            "text": "[Image omitted after repeated upstream 503 responses; "
+            "image content unavailable.]",
+        },
+        {"type": "text", "text": "remaining tool output"},
+    ]
+    assert primary.stream_close_calls == 1
+    assert fallback.stream_close_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_single_503_keeps_images_for_the_next_candidate() -> None:
+    primary = ControlledProvider(
+        [
+            ExecutionFailure(
+                kind=FailureKind.UNAVAILABLE,
+                status_code=503,
+                message="service unavailable",
+                retryable=True,
+            )
+        ]
+    )
+    fallback = FakeProvider()
+    providers = {"provider": primary, "fallback": fallback}
+
+    async def resolve(provider_id: str, _api_key_number: int) -> FakeProvider:
+        return providers[provider_id]
+
+    stream = ProviderExecutor(resolve).stream_messages(
+        _routed_request_with_large_images(model_target("fallback", "fallback-model")),
+        raw_log_payload=dict,
+        request_id="req_one_image_503",
+    )
+
+    frames = [frame async for chunk in stream for frame in chunk.frames]
+    assert len(frames) > 0
+    assert len(fallback.stream_calls) == 1
+    fallback_request = fallback.stream_calls[0]["request"]
+    assert isinstance(fallback_request, MessagesRequest)
+    assert isinstance(fallback_request.messages[0].content, list)
+    assert isinstance(fallback_request.messages[0].content[0], ContentBlockImage)
+
+
+@pytest.mark.asyncio
+async def test_two_503s_retry_same_model_when_no_fallback_candidate_exists() -> None:
+    failure = ExecutionFailure(
+        kind=FailureKind.UNAVAILABLE,
+        status_code=503,
+        message="service unavailable",
+        retryable=True,
+    )
+
+    class TwiceThenSucceedsProvider(FakeProvider):
+        @override
+        async def stream_messages(
+            self, request: MessagesRequest, call: ProviderCall
+        ) -> AsyncIterator[StreamOutput]:
+            self._record_stream_call(
+                request,
+                input_tokens=call.input_tokens,
+                request_id=call.request_id,
+                response_model=call.response_model,
+                reasoning=call.reasoning,
+            )
+            try:
+                if len(self.stream_calls) < 3:
+                    raise failure
+                yield StreamOutput(("recovered",))
+            finally:
+                self.stream_close_calls += 1
+
+    provider = TwiceThenSucceedsProvider()
+
+    async def resolve(_provider_id: str, _api_key_number: int) -> FakeProvider:
+        return provider
+
+    stream = ProviderExecutor(resolve).stream_messages(
+        _routed_request_with_large_images(),
+        raw_log_payload=dict,
+        request_id="req_image_503_without_fallback",
+    )
+
+    assert [frame async for chunk in stream for frame in chunk.frames] == ["recovered"]
+    assert len(provider.stream_calls) == 3
+    for call in provider.stream_calls[:2]:
+        request = call["request"]
+        assert isinstance(request, MessagesRequest)
+        assert isinstance(request.messages[0].content, list)
+        assert isinstance(request.messages[0].content[0], ContentBlockImage)
+    compacted_request = provider.stream_calls[2]["request"]
+    assert isinstance(compacted_request, MessagesRequest)
+    assert isinstance(compacted_request.messages[0].content, list)
+    assert isinstance(compacted_request.messages[0].content[0], ContentBlockText)
+
+
+@pytest.mark.asyncio
+async def test_non_503_failure_resets_consecutive_image_503_count() -> None:
+    failures = [
+        ExecutionFailure(
+            kind=FailureKind.UNAVAILABLE,
+            status_code=status,
+            message=f"upstream {status}",
+            retryable=True,
+        )
+        for status in (503, 502, 503)
+    ]
+    providers = {
+        provider_id: ControlledProvider([failure])
+        for provider_id, failure in zip(
+            ("provider", "second", "third"), failures, strict=True
+        )
+    }
+
+    async def resolve(provider_id: str, _api_key_number: int) -> ControlledProvider:
+        return providers[provider_id]
+
+    stream = ProviderExecutor(resolve).stream_messages(
+        _routed_request_with_large_images(
+            model_target("second", "second-model"),
+            model_target("third", "third-model"),
+        ),
+        raw_log_payload=dict,
+        request_id="req_nonconsecutive_image_503s",
+    )
+
+    with pytest.raises(ExecutionFailure) as exc_info:
+        await anext(stream)
+
+    assert exc_info.value is failures[-1]
+    third_request = providers["third"].stream_calls[0]["request"]
+    assert isinstance(third_request, MessagesRequest)
+    assert isinstance(third_request.messages[0].content, list)
+    assert isinstance(third_request.messages[0].content[0], ContentBlockImage)
 
 
 @pytest.mark.asyncio

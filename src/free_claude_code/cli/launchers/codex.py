@@ -27,6 +27,7 @@ def _configure(
         base_env=ctx.base_env,
         args=args,
         files=files,
+        launch_id=ctx.launch_id,
     )
 
 

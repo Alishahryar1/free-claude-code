@@ -212,6 +212,7 @@ class ContinuationStream:
                     status_code=502,
                     message="The provider continuation completed without adding output.",
                     retryable=False,
+                    diagnostic_code="continuation_no_new_output",
                 )
             _ = data.pop("usage", None)
             return data
@@ -230,6 +231,7 @@ class ContinuationStream:
                     status_code=502,
                     message="The provider continuation completed without adding output.",
                     retryable=False,
+                    diagnostic_code="continuation_no_new_output",
                 )
             # After overlap removal, keep an empty terminal valid for SDK chat
             # history. This adds no output and cannot satisfy the progress check.
@@ -264,6 +266,7 @@ class ContinuationStream:
                 status_code=502,
                 message="The provider continuation completed without adding output.",
                 retryable=False,
+                diagnostic_code="continuation_no_new_output",
             )
         if isinstance(response, dict):
             response["output"] = [

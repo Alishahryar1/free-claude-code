@@ -1,8 +1,10 @@
 """Local admin UI routes and APIs."""
 
+import asyncio
+import json
 import os
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 from time import perf_counter
 
@@ -15,7 +17,12 @@ from fastapi import (
     Request,
     Response,
 )
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    StreamingResponse,
+)
 from loguru import logger
 from pydantic import BaseModel, Field
 
@@ -47,6 +54,8 @@ from free_claude_code.runtime.editor_environment import (
 from .admin_security import require_loopback_admin
 from .dependencies import get_services
 from .ports import ApiServices
+from .request_ids import extract_fcc_launch_id
+from .session_health import get_current_session_health_registry
 
 router = APIRouter()
 
@@ -93,6 +102,24 @@ _LOG_SECRET_PATTERNS = (
     ),
     re.compile(r"(?i)([?&](?:api_key|access_token|token)=)[^&\s]+"),
 )
+_LOG_CONTEXT_FIELDS = frozenset(
+    {
+        "event",
+        "provider_id",
+        "model",
+        "status_code",
+        "outcome",
+        "duration_ms",
+        "failure_reason",
+        "request_id",
+        "fcc_launch_id",
+        "claude_session_id",
+        "wire_api",
+        "state",
+        "attempt",
+        "retry_count",
+    }
+)
 
 
 class AdminConfigPayload(BaseModel):
@@ -106,6 +133,12 @@ class ConnectedAccountLoginPayload(BaseModel):
     """Interactive connected-account login selection."""
 
     mode: ConnectedAccountLoginMode | None = None
+
+
+class SessionHeartbeatPayload(BaseModel):
+    """Heartbeat details sent by an FCC-managed terminal client."""
+
+    client: str = Field(default="Terminal client", min_length=1, max_length=80)
 
 
 def _asset_path(filename: str) -> Path:
@@ -135,6 +168,7 @@ def admin_page_response() -> HTMLResponse:
 @router.get("/admin/messaging", include_in_schema=False)
 @router.get("/admin/integrations", include_in_schema=False)
 @router.get("/admin/logs", include_in_schema=False)
+@router.get("/admin/session-health", include_in_schema=False)
 @router.get("/admin/environment", include_in_schema=False)
 @router.get("/admin/editor-history", include_in_schema=False)
 @router.get("/admin/editor-history/{session_id}", include_in_schema=False)
@@ -262,10 +296,12 @@ def admin_logs(
     require_loopback_admin(request)
     configured_path = os.environ.get("LOG_FILE")
     log_path = (
-        Path(configured_path).expanduser() if configured_path else server_log_path()
+        Path(configured_path).expanduser()
+        if configured_path is not None
+        else server_log_path()
     )
     try:
-        entries = _tail_log_entries(log_path, limit)
+        entries, cursor = _tail_log_snapshot(log_path, limit)
     except FileNotFoundError:
         raise HTTPException(
             status_code=404, detail="FCC server log file was not found."
@@ -275,16 +311,87 @@ def admin_logs(
         raise HTTPException(
             status_code=503, detail="FCC server log file could not be read."
         ) from None
-    return _no_store({"entries": entries})
+    return _no_store({"entries": entries, "cursor": cursor})
+
+
+@router.get("/admin/api/logs/stream")
+def admin_logs_stream(
+    request: Request,
+    cursor: str = Query(min_length=1, max_length=128),
+) -> StreamingResponse:
+    require_loopback_admin(request)
+    parsed_cursor = _parse_log_cursor(cursor)
+    configured_path = os.environ.get("LOG_FILE")
+    log_path = (
+        Path(configured_path).expanduser()
+        if configured_path is not None
+        else server_log_path()
+    )
+    try:
+        _ = log_path.stat()
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=404, detail="FCC server log file was not found."
+        ) from None
+    except OSError as exc:
+        logger.error("Could not read FCC server log file ({})", type(exc).__name__)
+        raise HTTPException(
+            status_code=503, detail="FCC server log file could not be read."
+        ) from None
+    return StreamingResponse(
+        _stream_log_entries(request, log_path, parsed_cursor),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/admin/api/session-health")
+def admin_session_health(request: Request) -> JSONResponse:
+    require_loopback_admin(request)
+    return _no_store(get_current_session_health_registry().snapshot())
+
+
+@router.post("/admin/api/session-health/heartbeat")
+def session_health_heartbeat(
+    payload: SessionHeartbeatPayload, request: Request
+) -> JSONResponse:
+    require_loopback_admin(request)
+    launch_id = extract_fcc_launch_id(request.headers)
+    if launch_id is None:
+        raise HTTPException(status_code=400, detail="A valid launch ID is required.")
+    client = payload.client.strip()
+    if client == "":
+        client = "Terminal client"
+    get_current_session_health_registry().heartbeat(launch_id, client)
+    return _no_store({"ok": True})
+
+
+@router.delete("/admin/api/session-health/heartbeat")
+def close_session_health_heartbeat(request: Request) -> JSONResponse:
+    require_loopback_admin(request)
+    launch_id = extract_fcc_launch_id(request.headers)
+    if launch_id is None:
+        raise HTTPException(status_code=400, detail="A valid launch ID is required.")
+    get_current_session_health_registry().close(launch_id)
+    return _no_store({"ok": True})
 
 
 def _tail_log_entries(path: Path, limit: int) -> list[JsonObject]:
+    entries, _ = _tail_log_snapshot(path, limit)
+    return entries
+
+
+def _tail_log_snapshot(path: Path, limit: int) -> tuple[list[JsonObject], str]:
     max_bytes = 2 * 1024 * 1024
     chunk_size = 64 * 1024
     chunks: list[bytes] = []
     with path.open("rb") as stream:
         stream.seek(0, os.SEEK_END)
         position = stream.tell()
+        file_stat = os.fstat(stream.fileno())
         scanned = 0
         newline_count = 0
         while position > 0 and scanned < max_bytes and newline_count <= limit:
@@ -296,15 +403,101 @@ def _tail_log_entries(path: Path, limit: int) -> list[JsonObject]:
             scanned += len(chunk)
             newline_count += chunk.count(b"\n")
     content = b"".join(reversed(chunks))
+    base_offset = position
     if position > 0 and b"\n" in content:
-        content = content.split(b"\n", 1)[1]
-    lines = content.decode("utf-8", errors="replace").splitlines()[-limit:]
+        first_line_end = content.index(b"\n") + 1
+        content = content[first_line_end:]
+        base_offset += first_line_end
+    last_line_end = content.rfind(b"\n") + 1
+    complete_content = content[:last_line_end]
+    stream_cursor = _format_log_cursor(file_stat, base_offset + len(complete_content))
+    raw_lines = complete_content.splitlines(keepends=True)
+    if len(raw_lines) > limit:
+        skipped = raw_lines[:-limit]
+        base_offset += sum(len(line) for line in skipped)
+        raw_lines = raw_lines[-limit:]
     entries: list[JsonObject] = []
-    for line in lines:
-        entry = _parse_log_entry(line)
+    line_offset = base_offset
+    for raw_line in raw_lines:
+        line_offset += len(raw_line)
+        entry = _parse_log_entry(
+            raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+        )
         if entry is not None:
+            entry["cursor"] = _format_log_cursor(file_stat, line_offset)
             entries.append(entry)
-    return entries
+    return entries, stream_cursor
+
+
+def _format_log_cursor(file_stat: os.stat_result, offset: int) -> str:
+    return f"{file_stat.st_dev}:{file_stat.st_ino}:{offset}"
+
+
+def _parse_log_cursor(cursor: str) -> tuple[int, int, int]:
+    match = re.fullmatch(r"(\d+):(\d+):(\d+)", cursor)
+    if match is None:
+        raise HTTPException(status_code=400, detail="Invalid log cursor.")
+    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+def _read_log_stream_chunk(
+    path: Path, device: int, inode: int, offset: int
+) -> tuple[bytes, bool]:
+    with path.open("rb") as stream:
+        file_stat = os.fstat(stream.fileno())
+        if (
+            file_stat.st_dev != device
+            or file_stat.st_ino != inode
+            or offset > file_stat.st_size
+        ):
+            return b"", True
+        _ = stream.seek(offset)
+        return stream.read(min(256 * 1024, file_stat.st_size - offset)), False
+
+
+async def _stream_log_entries(
+    request: Request, path: Path, cursor: tuple[int, int, int]
+) -> AsyncIterator[str]:
+    device, inode, offset = cursor
+    pending = bytearray()
+    pending_offset = offset
+    last_keepalive = perf_counter()
+    while not await request.is_disconnected():
+        try:
+            chunk, rotated = await asyncio.to_thread(
+                _read_log_stream_chunk, path, device, inode, offset
+            )
+        except OSError as exc:
+            logger.error("Could not continue FCC log stream ({})", type(exc).__name__)
+            yield 'event: error\ndata: {"detail":"FCC log stream stopped."}\n\n'
+            return
+        if rotated:
+            yield 'event: reset\ndata: {"reason":"log_file_changed"}\n\n'
+            return
+        if chunk != b"":
+            offset += len(chunk)
+            pending.extend(chunk)
+            while True:
+                try:
+                    line_end = pending.index(b"\n")
+                except ValueError:
+                    break
+                raw_line = bytes(pending[:line_end]).rstrip(b"\r")
+                del pending[: line_end + 1]
+                pending_offset += line_end + 1
+                entry = _parse_log_entry(raw_line.decode("utf-8", errors="replace"))
+                if entry is not None:
+                    entry_cursor = f"{device}:{inode}:{pending_offset}"
+                    entry["cursor"] = entry_cursor
+                    payload = json.dumps(
+                        {"entry": entry}, separators=(",", ":"), ensure_ascii=True
+                    )
+                    yield f"id: {entry_cursor}\nevent: log\ndata: {payload}\n\n"
+            continue
+        if perf_counter() - last_keepalive >= 10:
+            yield ": keepalive\n\n"
+            last_keepalive = perf_counter()
+        await asyncio.sleep(0.25)
 
 
 def _parse_log_entry(line: str) -> JsonObject | None:
@@ -337,6 +530,14 @@ def _parse_log_entry(line: str) -> JsonObject | None:
         "source": source,
         "message": _redact_log_secrets(message),
     }
+    extra = record.get("extra")
+    if isinstance(extra, dict):
+        for key in _LOG_CONTEXT_FIELDS:
+            value = extra.get(key)
+            if isinstance(value, str):
+                entry[key] = _redact_log_secrets(value)
+            elif isinstance(value, int | float | bool):
+                entry[key] = value
     exception = record.get("exception")
     if isinstance(exception, dict):
         error_type = exception.get("type")

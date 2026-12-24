@@ -202,6 +202,21 @@ async def test_failure_without_context_before_any_delivery_restarts(
 
 
 @pytest.mark.asyncio
+async def test_primary_503_advances_to_the_next_configured_model() -> None:
+    outcome = await _run(
+        open_fails(_failure(NO_CONTEXT, status=503)),
+        ok("response from alternate"),
+    )
+
+    assert outcome == Outcome(
+        opened=[(0, None), (1, None)],
+        frames=["response from alternate"],
+        fallbacks=[("restart", "no_candidate_output")],
+        selected=[2],
+    )
+
+
+@pytest.mark.asyncio
 async def test_hidden_output_restarts_from_scratch() -> None:
     outcome = await _run(
         fails_after("a", failure=_failure(CLEAN), release=False), ok("b")

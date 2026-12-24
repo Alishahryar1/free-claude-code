@@ -320,16 +320,59 @@
             </dialog>
           </section>
 
+          <section id="view-session-health" class="admin-view" data-view="session-health" hidden>
+            <article class="session-health-panel">
+              <div class="session-health-heading">
+                <div>
+                  <h3>Live terminal sessions</h3>
+                  <p>Only connected FCC launchers appear here. Idle terminals stay visible while their heartbeat is current.</p>
+                </div>
+                <button id="refreshSessionHealth" class="secondary-button" type="button">Refresh</button>
+              </div>
+              <div class="session-health-summary" aria-label="Live session totals">
+                <div><strong id="sessionCountTotal">0</strong><span>sessions</span></div>
+                <div><strong id="sessionRequestTotal">0</strong><span>requests</span></div>
+                <div><strong id="sessionErrorTotal">0</strong><span>errors</span></div>
+              </div>
+              <p id="sessionHealthStatus" class="session-health-status" role="status">Open this view to load active sessions.</p>
+              <div class="session-table-wrap">
+                <table class="session-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Terminal</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Health</th>
+                      <th scope="col">Model in use</th>
+                      <th scope="col">Requests</th>
+                      <th scope="col">Errors</th>
+                      <th scope="col">Last activity</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sessionHealthRows"></tbody>
+                </table>
+              </div>
+            </article>
+          </section>
+
           <section id="view-logs" class="admin-view" data-view="logs" hidden>
             <article class="logs-panel">
               <div class="logs-heading">
                 <div>
                   <h3>Server logs</h3>
-                  <p>Recent FCC activity, provider failures, retries, and model fallbacks.</p>
+                  <p>Live request, provider, retry, and session events.</p>
                 </div>
                 <span class="logs-local-note">Local only · may include request content</span>
               </div>
               <div class="logs-toolbar">
+                <label>
+                  <span>View</span>
+                  <select id="logsView">
+                    <option value="all">All events</option>
+                    <option value="failures">Failures</option>
+                    <option value="requests">Requests</option>
+                    <option value="slow">Slow or timed out</option>
+                  </select>
+                </label>
                 <label>
                   <span>Level</span>
                   <select id="logsLevel">
@@ -339,6 +382,28 @@
                     <option value="INFO">Info</option>
                     <option value="DEBUG">Debug</option>
                     <option value="TRACE">Trace</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Provider</span>
+                  <select id="logsProvider">
+                    <option value="all">All providers</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Session</span>
+                  <select id="logsSession">
+                    <option value="all">All sessions</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Time range</span>
+                  <select id="logsWindow">
+                    <option value="15m">15 minutes</option>
+                    <option value="1h">1 hour</option>
+                    <option value="6h">6 hours</option>
+                    <option value="24h">24 hours</option>
+                    <option value="all">All loaded</option>
                   </select>
                 </label>
                 <label class="logs-search">
@@ -354,7 +419,7 @@
                   />
                 </label>
                 <label>
-                  <span>Recent entries</span>
+                  <span>Rows loaded</span>
                   <select id="logsLimit">
                     <option value="100">100</option>
                     <option value="250" selected>250</option>
@@ -363,18 +428,38 @@
                   </select>
                 </label>
                 <button id="refreshLogs" class="secondary-button" type="button">Refresh</button>
-                <button id="autoRefreshLogs" class="secondary-button" type="button" aria-pressed="false">Auto refresh: off</button>
+                <button id="autoRefreshLogs" class="secondary-button" type="button" aria-pressed="true">Pause live</button>
                 <button id="copyLogs" class="secondary-button" type="button">Copy visible</button>
                 <button id="downloadLogs" class="secondary-button" type="button">Download visible</button>
+                <details class="logs-column-picker">
+                  <summary>Columns</summary>
+                  <fieldset>
+                    <legend>Show columns</legend>
+                    <label><input type="checkbox" data-log-column="timestamp" checked /> Time</label>
+                    <label><input type="checkbox" data-log-column="level" checked /> Level</label>
+                    <label><input type="checkbox" data-log-column="event" checked /> Event</label>
+                    <label><input type="checkbox" data-log-column="provider" checked /> Provider and model</label>
+                    <label><input type="checkbox" data-log-column="status" checked /> HTTP and outcome</label>
+                    <label><input type="checkbox" data-log-column="duration" checked /> Duration</label>
+                    <label><input type="checkbox" data-log-column="context" /> Request and session IDs</label>
+                    <label><input type="checkbox" data-log-column="source" /> Source</label>
+                    <label><input type="checkbox" data-log-column="message" checked /> Summary</label>
+                  </fieldset>
+                </details>
               </div>
               <div class="logs-summary" aria-label="Log summary">
-                <div><strong id="logCountTotal">0</strong><span>loaded</span></div>
+                <div><strong id="logCountTotal">0</strong><span>visible</span></div>
                 <div><strong id="logCountErrors">0</strong><span>errors</span></div>
                 <div><strong id="logCount429">0</strong><span>429s</span></div>
                 <div><strong id="logCount5xx">0</strong><span>5xxs</span></div>
               </div>
               <p id="logsStatus" class="logs-status" role="status">Open this view to load the latest server logs.</p>
-              <div id="logsEntries" class="logs-entries" aria-live="polite"></div>
+              <div id="logsEntries" class="logs-table-viewport" role="region" aria-label="Server log events" tabindex="0">
+                <table class="logs-table">
+                  <thead><tr id="logsTableHead"></tr></thead>
+                  <tbody id="logsTableBody" aria-live="off"></tbody>
+                </table>
+              </div>
             </article>
           </section>
 

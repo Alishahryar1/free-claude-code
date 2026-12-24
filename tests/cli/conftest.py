@@ -64,6 +64,8 @@ class LaunchCapture:
             if self.health_error is not None:
                 raise self.health_error
             return JsonResponse(b"{}")
+        if "/admin/api/session-health/heartbeat" in request.full_url:
+            return JsonResponse(b'{"ok":true}')
         assert "/v1/models?view=" in request.full_url
         assert request.get_header("Authorization") == "Bearer launcher-test-token"
         if self.catalog_error is not None:

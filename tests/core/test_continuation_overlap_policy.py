@@ -252,9 +252,10 @@ def test_unresolved_frames_are_bounded_and_discarded_on_failure(
     source = responses_parts(["He"], representation="text_done")
     for event in source[:4]:
         _ = overlap.feed(event)
-    with pytest.raises(ExecutionFailure, match="retained-data limit"):
+    with pytest.raises(ExecutionFailure, match="retained-data limit") as exc:
         for _ in range(30):
             _ = overlap.feed({"type": "ping", "padding": "x" * 60})
+    assert exc.value.diagnostic_code == "continuation_replay_limit"
     failure: JsonObject = {"type": "response.failed", "response": {"output": []}}
     assert overlap.feed(failure) == [failure]
 

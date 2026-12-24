@@ -66,9 +66,8 @@ def test_dsh_config_pins_responses_models_retries_and_private_state(
     }
 
     llm = _row_by_id(launch, "llm-pi-ai")
-    provider = object_payload(object_payload(llm["config"])["providers"])[
-        "free-claude-code"
-    ]
+    providers = object_payload(object_payload(llm["config"])["providers"])
+    provider = object_payload(providers["free-claude-code"])
     assert provider == {
         "displayName": "Free Claude Code",
         "apiKeyEnv": "FCC_DSH_API_KEY",
@@ -153,3 +152,20 @@ def test_dsh_config_rejects_empty_catalog() -> None:
             proxy_root_url="http://127.0.0.1:9191",
             credentials_path=Path("credentials.yaml"),
         )
+
+
+def test_dsh_config_tags_requests_with_its_terminal_launch_id(
+    tmp_path: Path,
+) -> None:
+    launch = build_dsh_launch_config(
+        _models(),
+        default_model_id="nvidia_nim/vendor/model",
+        proxy_root_url="http://127.0.0.1:9191",
+        credentials_path=tmp_path / "credentials.yaml",
+        launch_id="launch-42",
+    )
+    llm = _row_by_id(launch, "llm-pi-ai")
+    providers = object_payload(object_payload(llm["config"])["providers"])
+    provider = object_payload(providers["free-claude-code"])
+
+    assert object_payload(provider["headers"]) == {"x-fcc-launch-id": "launch-42"}

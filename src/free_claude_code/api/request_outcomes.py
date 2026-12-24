@@ -15,10 +15,13 @@ from free_claude_code.core.request_outcomes import (
     current_request_outcome,
     record_request_exception,
     record_request_failure,
+    record_request_state,
 )
 from free_claude_code.core.text import text_or
 
 from .generation_paths import generation_api
+from .request_ids import extract_fcc_launch_id, new_request_id
+from .session_health import SessionHealthRegistry
 
 _FAILURE_EVENTS = frozenset({"error", "response.error", "response.failed"})
 
@@ -42,8 +45,13 @@ def _observe_event(event: SSEEvent) -> None:
 class RequestOutcomeMiddleware:
     """Observe inference delivery without changing its body or control flow."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        session_registry: SessionHealthRegistry | None = None,
+    ) -> None:
         self._app = app
+        self._session_registry = session_registry
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path: str = scope.get("path", "")
@@ -56,7 +64,34 @@ class RequestOutcomeMiddleware:
             return
 
         started = monotonic()
-        outcome = RequestOutcome()
+        launch_id = extract_fcc_launch_id(Headers(scope=scope))
+        request_id = new_request_id()
+        registry = self._session_registry
+        if registry is not None and launch_id is not None:
+            registry.begin_request(launch_id, request_id)
+        outcome = RequestOutcome(
+            on_route=(
+                lambda provider, model: (
+                    registry.update_route(launch_id, request_id, provider, model)
+                    if registry is not None and launch_id is not None
+                    else None
+                )
+            ),
+            on_failure=(
+                lambda reason: (
+                    registry.update_state(launch_id, request_id, "error")
+                    if registry is not None and launch_id is not None
+                    else None
+                )
+            ),
+            on_state=(
+                lambda state: (
+                    registry.update_state(launch_id, request_id, state)
+                    if registry is not None and launch_id is not None
+                    else None
+                )
+            ),
+        )
         status_code: int | None = None
         completed = disconnected = cancelled = False
         decoder: AnthropicSSEDecoder | None = None
@@ -120,6 +155,7 @@ class RequestOutcomeMiddleware:
                     .get("content-type", "")
                     .startswith("text/event-stream")
                 ):
+                    record_request_state("streaming")
                     decoder = AnthropicSSEDecoder(
                         event_names=None
                         if generation_api(path) == "gemini"
@@ -161,6 +197,13 @@ class RequestOutcomeMiddleware:
                 result, reason = "failure", "incomplete_response"
             else:
                 result = "success"
+            if registry is not None and launch_id is not None:
+                registry.finish_request(
+                    launch_id,
+                    request_id,
+                    result=result,
+                    failure_reason=reason,
+                )
             logger.bind(
                 event="request.completed",
                 wire_api=generation_api(path),

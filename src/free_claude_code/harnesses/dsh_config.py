@@ -32,6 +32,7 @@ def build_dsh_launch_config(
     default_model_id: str,
     proxy_root_url: str,
     credentials_path: Path,
+    launch_id: str | None = None,
 ) -> tuple[JsonObject, ...]:
     """Translate FCC's catalog into an isolated DSH overlay."""
 
@@ -39,6 +40,7 @@ def build_dsh_launch_config(
         models,
         proxy_root_url=proxy_root_url,
         credential_ref=DSH_API_KEY_ENV,
+        launch_id=launch_id,
     )
     return (
         _configured_row(
@@ -71,12 +73,13 @@ def build_dsh_provider(
     *,
     proxy_root_url: str,
     credential_ref: str,
+    launch_id: str | None = None,
 ) -> JsonObject:
     """Build the same FCC Responses route for temporary and persistent clients."""
     if len(models) == 0:
         raise ValueError("DeepSeek Harness requires at least one routable FCC model")
 
-    return {
+    provider: JsonObject = {
         "displayName": "Free Claude Code",
         "apiKeyEnv": credential_ref,
         "api": "openai-responses",
@@ -86,6 +89,9 @@ def build_dsh_provider(
         "retryPolicy": {"mode": "normal", "maxRetries": 0},
         "streamIdleTimeoutMs": _MAX_TIMER_DELAY_MS,
     }
+    if launch_id not in (None, ""):
+        provider["headers"] = {"x-fcc-launch-id": launch_id}
+    return provider
 
 
 def _model_profile(model: CatalogModel) -> JsonObject:

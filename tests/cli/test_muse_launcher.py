@@ -3,8 +3,10 @@
 import pytest
 
 from free_claude_code.cli.launchers.muse import SPEC
+from free_claude_code.core.json_types import load_json_value
 from tests.cli.conftest import LaunchCapture
 from tests.cli.launchers import launch
+from tests.wire_payload import object_payload, string_payload
 
 
 @pytest.mark.parametrize(
@@ -31,6 +33,10 @@ def test_muse_connection_placement_keeps_native_model_options(
     env = launch_capture.environments[0]
     assert env["META_API_KEY"] == "launcher-test-token"
     assert env["MUSE_MODEL"] == "nvidia_nim/catalog-model:variant"
+    launch_id = string_payload(
+        object_payload(load_json_value(env["MUSE_CUSTOM_HEADERS"]))["x-fcc-launch-id"]
+    )
+    assert launch_id.isalnum() and len(launch_id) == 32
 
 
 def test_muse_install_hint_covers_windows_and_posix() -> None:

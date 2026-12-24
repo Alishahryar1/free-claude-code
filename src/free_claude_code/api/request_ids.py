@@ -11,6 +11,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from free_claude_code.core.trace import extract_claude_session_id_from_headers
 
 from .generation_paths import generation_api
+from .session_health import (
+    SessionHealthRegistry,
+    current_session_health_registry,
+)
 
 REQUEST_ID_HEADER = "request-id"
 OPENAI_REQUEST_ID_HEADER = "x-request-id"
@@ -24,8 +28,13 @@ _FCC_LAUNCH_ID_PATTERN = re.compile(r"[A-Za-z0-9_.:%-]{1,128}")
 class RequestCorrelationMiddleware:
     """Own one request id and logging context for the full ASGI response."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        session_registry: SessionHealthRegistry | None = None,
+    ) -> None:
         self._app = app
+        self._session_registry = session_registry
 
     async def __call__(
         self,
@@ -44,7 +53,7 @@ class RequestCorrelationMiddleware:
         path: str = scope.get("path", "")
         request_headers = Headers(scope=scope)
         claude_sid = extract_claude_session_id_from_headers(request_headers)
-        launch_id = _extract_fcc_launch_id(request_headers)
+        launch_id = extract_fcc_launch_id(request_headers)
 
         async def send_with_correlation(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -67,8 +76,12 @@ class RequestCorrelationMiddleware:
         }
         if launch_id is not None:
             context["fcc_launch_id"] = launch_id
-        with logger.contextualize(**context):
-            await self._app(scope, receive, send_with_correlation)
+        registry_token = current_session_health_registry.set(self._session_registry)
+        try:
+            with logger.contextualize(**context):
+                await self._app(scope, receive, send_with_correlation)
+        finally:
+            current_session_health_registry.reset(registry_token)
 
 
 def new_request_id() -> str:
@@ -109,7 +122,7 @@ def _set_request_id_headers(
         headers[OPENAI_REQUEST_ID_HEADER] = request_id
 
 
-def _extract_fcc_launch_id(headers: Headers) -> str | None:
+def extract_fcc_launch_id(headers: Headers) -> str | None:
     candidate = headers.get("x-fcc-launch-id", "").strip()
     if _FCC_LAUNCH_ID_PATTERN.fullmatch(candidate) is None:
         return None

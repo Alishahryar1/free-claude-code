@@ -1,5 +1,6 @@
 """Lightweight entry points for installed Free Claude Code commands."""
 
+import os
 import sys
 from collections.abc import Sequence
 
@@ -7,15 +8,27 @@ from free_claude_code.core.version import package_version
 
 
 def serve(argv: Sequence[str] | None = None) -> None:
-    """Start the FastAPI server (registered as ``fcc-server``)."""
+    """Attach an interactive terminal to FCC, or own the server when requested."""
     if _print_version_if_requested(argv):
+        return
+
+    args = sys.argv[1:] if argv is None else argv
+    if "--auto-started" not in args and sys.stdin.isatty() and sys.stdout.isatty():
+        from free_claude_code.cli.session_dashboard import serve_session_dashboard
+
+        serve_session_dashboard()
         return
 
     # Keep the server composition root off metadata-only command paths.
     from free_claude_code.cli.commands import serve as run_server
 
-    args = sys.argv[1:] if argv is None else argv
-    run_server(console_logging="--auto-started" not in args)
+    if (
+        "--auto-started" in args
+        and os.environ.get("FCC_SERVER_TERMINAL_DASHBOARD") == "1"
+    ):
+        run_server(console_logging=False, open_admin_browser=False)
+    else:
+        run_server(console_logging="--auto-started" not in args)
 
 
 def _print_version_if_requested(argv: Sequence[str] | None) -> bool:

@@ -30,6 +30,7 @@ class ExecutionFailure(Exception):
     message: str
     retryable: bool
     stream_context: StreamFailureContext | None = None
+    diagnostic_code: str | None = None
 
     def __post_init__(self) -> None:
         Exception.__init__(self, self.message)

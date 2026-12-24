@@ -14,6 +14,7 @@ from tests.wire_payload import (
     decode_object,
     object_array,
     object_payload,
+    string_payload,
 )
 
 
@@ -189,11 +190,13 @@ def test_opencode_child_receives_private_catalog_and_overlay(
     def inspect(command: object, env: Mapping[str, str]) -> None:
         config = decode_object(Path(env["OPENCODE_CONFIG"]).read_text())
         overlay = decode_object(env["OPENCODE_CONFIG_CONTENT"])
-        provider = object_payload(config["providers"])["free-claude-code"]
-        assert (
-            object_payload(object_payload(provider)["settings"])["baseURL"]
-            == "http://127.0.0.1:8182/v1"
-        )
+        providers = object_payload(config["providers"])
+        provider = object_payload(providers["free-claude-code"])
+        settings = object_payload(object_payload(provider)["settings"])
+        headers = object_payload(settings["headers"])
+        launch_id = string_payload(headers["x-fcc-launch-id"])
+        assert isinstance(launch_id, str) and launch_id.isalnum()
+        assert string_payload(settings["baseURL"]) == "http://127.0.0.1:8182/v1"
         for key in ("headerTimeout", "chunkTimeout", "timeout"):
             assert object_payload(object_payload(provider)["settings"])[key] is False
             assert (

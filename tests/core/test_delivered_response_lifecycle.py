@@ -4,6 +4,7 @@ import pytest
 
 from free_claude_code.core.continuation_stream import ContinuationStream
 from free_claude_code.core.delivered_response import DeliveredResponse
+from free_claude_code.core.failures import ExecutionFailure
 from tests.wire_payload import object_array, object_payload
 
 
@@ -143,6 +144,30 @@ def test_empty_blocks_and_usage_updates_do_not_finish_overlap() -> None:
         }
     )
     assert object_payload(events[0]["delta"])["text"] == "world."
+
+
+def test_continuation_without_new_output_has_a_stable_diagnostic_code() -> None:
+    response = DeliveredResponse("messages")
+    response.observe(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "text", "text": "Hello "},
+        }
+    )
+    continuation = ContinuationStream(response)
+    continuation.begin(handoff=False)
+
+    with pytest.raises(ExecutionFailure) as exc:
+        _ = continuation.finalize(
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "end_turn"},
+                "usage": {"output_tokens": 0},
+            }
+        )
+
+    assert exc.value.diagnostic_code == "continuation_no_new_output"
 
 
 @pytest.mark.parametrize("seed", ["added", "done"])
