@@ -407,9 +407,11 @@ async def test_provider_uses_subscription_headers_and_visible_model_catalog() ->
 @pytest.mark.asyncio
 async def test_messages_keep_codex_affinity_per_claude_code_session() -> None:
     sessions: list[str] = []
+    cache_keys: list[object] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         sessions.append(request.headers["session_id"])
+        cache_keys.append(json.loads(request.content).get("prompt_cache_key"))
         return httpx2.Response(200, content=_complete_stream("hello").encode())
 
     first = "f19abefa-dc13-432e-9217-7af3aa386525"
@@ -446,6 +448,7 @@ async def test_messages_keep_codex_affinity_per_claude_code_session() -> None:
     assert sessions[0] == sessions[1]
     assert first not in sessions and second not in sessions
     assert len(set(sessions)) == 8
+    assert cache_keys == sessions
 
 
 @pytest.mark.asyncio

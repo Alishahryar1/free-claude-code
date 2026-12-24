@@ -187,10 +187,12 @@ class OpenAICodexProvider(BaseProvider):
     def stream_messages(
         self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
+        session_id = _messages_session_id(call)
         return self._responses.stream_messages(
             request,
             call,
-            endpoint_context=self._endpoint(session_id=_messages_session_id(call)),
+            endpoint_context=self._endpoint(session_id=session_id),
+            prompt_cache_key=session_id,
         )
 
     @override
