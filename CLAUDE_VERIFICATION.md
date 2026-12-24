@@ -38,7 +38,6 @@ create()
   ├── BYPASS GATE ← NEW: safety_classifier_bypass + stop_seq detected → synth allow, RETURN
   ├── _enforce_safety_classifier_policy() ← falls through if bypass not enabled
   ├── _route_safety_classifier_request() ← falls through if bypass not enabled
-  ├── prompt_weighted_routing (if configured) ← falls through if bypass not enabled
   ├── _model_router.resolve_messages_request() ← falls through if bypass not enabled
   ├── _web_tools.try_stream_messages() ← falls through if bypass not enabled
   ├── _provider_executor.stream_messages() ← falls through if bypass not enabled

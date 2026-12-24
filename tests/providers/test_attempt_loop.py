@@ -105,6 +105,14 @@ def _failure(status: int = 503, *, unsafe: bool = False) -> ExecutionFailure:
     )
 
 
+def _http_error(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "https://provider.test/chat/completions")
+    response = httpx.Response(status, request=request)
+    return httpx.HTTPStatusError(
+        f"upstream returned {status}", request=request, response=response
+    )
+
+
 @dataclass(frozen=True)
 class Step:
     """How one scripted attempt behaves."""
@@ -113,6 +121,8 @@ class Step:
     frames: tuple[str, ...] = ()
     error: Exception | None = None
     normal_stop: bool = False
+    delay_before_frames: float = 0.0
+    delay_after_frames: float = 0.0
 
 
 @dataclass
@@ -121,6 +131,8 @@ class Record:
     kinds: list[ProviderOperationKind] = field(default_factory=list)
     attempts_at_prepare: list[int] = field(default_factory=list)
     traces: list[dict[str, Any]] = field(default_factory=list)
+    timings: list[dict[str, Any]] = field(default_factory=list)
+    failures: list[dict[str, Any]] = field(default_factory=list)
 
     def events(self, name: str) -> list[dict[str, Any]]:
         return [payload for payload in self.traces if payload["event"] == name]
@@ -137,9 +149,20 @@ def record() -> Iterator[Record]:
     result = Record()
 
     def sink(message: Message) -> None:
-        payload: object = message.record["extra"].get(TRACE_PAYLOAD_BINDING)
+        extra_value: object = message.record["extra"]
+        if not isinstance(extra_value, dict):
+            return
+        extra: dict[str, object] = {
+            str(key): value for key, value in extra_value.items()
+        }
+        payload: object = extra.get(TRACE_PAYLOAD_BINDING)
         if isinstance(payload, dict):
             result.traces.append(payload)
+        event = extra.get("event")
+        if isinstance(event, str) and event.startswith("provider.timing."):
+            result.timings.append(dict(extra))
+        if event == "provider.attempt.failed":
+            result.failures.append(dict(extra))
 
     handle = logger.add(sink, level="DEBUG")
     try:
@@ -180,10 +203,14 @@ async def _run(
             self, scope: ProviderAttemptScope
         ) -> AsyncIterator[StreamOutput]:
             self.streamed = True
+            if self.step.delay_before_frames:
+                await asyncio.sleep(self.step.delay_before_frames)
             for frame in self.step.frames:
                 if not scope.attempt.accepted:
                     await scope.attempt.accept()
                 yield StreamOutput((frame,))
+            if self.step.delay_after_frames:
+                await asyncio.sleep(self.step.delay_after_frames)
             self.stopped = self.step.normal_stop
             if self.step.error is not None:
                 raise self.step.error
@@ -254,6 +281,203 @@ async def test_success_prepares_before_admission_and_traces_its_lifecycle(
         ("messages", "m")
     ]
     assert len(record.events("provider.response.completed")) == 1
+    assert [event["event"] for event in record.timings] == [
+        "provider.timing.admission_completed",
+        "provider.timing.first_output",
+        "provider.timing.stream_finished",
+    ]
+    assert record.timings[0]["recovery_gate_wait_ms"] >= 0
+    assert record.timings[0]["capacity_wait_ms"] >= 0
+    assert record.timings[0]["admission_wait_ms"] >= 0
+    assert record.timings[1]["first_output_ms"] >= 0
+    assert record.timings[2]["outcome"] == "completed"
+    assert record.timings[2]["produced_output"] is True
+    assert record.timings[2]["provider_output_wait_ms"] >= 0
+    assert record.timings[2]["provider_output_wait_max_ms"] >= 0
+    assert record.timings[2]["downstream_pause_ms"] >= 0
+    assert record.timings[2]["output_frame_count"] == 2
+    assert record.timings[2]["output_bytes"] == 2
+    assert record.timings[2]["upstream_model"] == "m"
+    assert record.timings[2]["prompt_size_bytes"] > 0
+    assert record.timings[2]["first_frame_ms"] >= 0
+    assert record.timings[2]["connection_state"] == "unknown"
+    assert record.timings[2]["exception_type"] is None
+
+
+@pytest.mark.asyncio
+async def test_stream_failure_logs_exception_type_without_message(
+    record: Record,
+) -> None:
+    frames, raised = await _run(
+        record, Step(error=_Unresolvable("private failure detail"))
+    )
+
+    assert frames == []
+    assert isinstance(raised, _Unresolvable)
+    [finished] = [
+        event
+        for event in record.timings
+        if event["event"] == "provider.timing.stream_finished"
+    ]
+    assert finished["outcome"] == "interrupted"
+    assert finished["exception_type"] == "_Unresolvable"
+    assert finished["exception_phase"] == "awaiting_provider_output"
+    assert "private failure detail" not in str(record.timings)
+
+
+@pytest.mark.asyncio
+async def test_first_frame_timeout_retries_zero_frame_attempt(
+    record: Record,
+) -> None:
+    frames, raised = await _run(
+        record,
+        Step(frames=("late",), delay_before_frames=0.05),
+        Step(frames=("ok",)),
+        max_attempts=2,
+        first_frame_timeout_s=0.005,
+    )
+
+    assert (frames, raised) == (["abandoned", "ok"], None)
+    [failed, succeeded] = [
+        event
+        for event in record.timings
+        if event["event"] == "provider.timing.stream_finished"
+    ]
+    assert failed["exception_type"] == "FirstFrameTimeout"
+    assert failed["output_frame_count"] == 0
+    assert succeeded["exception_type"] is None
+    assert succeeded["output_frame_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_first_nim_timeout_hands_off_to_model_fallback(
+    record: Record,
+) -> None:
+    delivery = StreamDeliveryState()
+    frames, raised = await _run(
+        record,
+        Step(delay_before_frames=0.03),
+        max_attempts=3,
+        delivery=delivery,
+        first_frame_timeout_s=0.005,
+        fallback_zero_frame_timeouts=True,
+    )
+
+    assert frames == ["abandoned"]
+    assert isinstance(raised, ExecutionFailure)
+    assert raised.retryable
+    assert delivery.zero_frame_retry_used
+    assert len(record.bodies) == 1
+    [failed] = [
+        event
+        for event in record.timings
+        if event["event"] == "provider.timing.stream_finished"
+    ]
+    assert failed["exception_type"] == "FirstFrameTimeout"
+    assert failed["output_frame_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_first_frame_timeout_stops_applying_after_first_frame(
+    record: Record,
+) -> None:
+    frames, raised = await _run(
+        record,
+        Step(frames=("ok",), delay_after_frames=0.02),
+        first_frame_timeout_s=0.005,
+    )
+
+    assert (frames, raised) == (["ok"], None)
+
+
+@pytest.mark.asyncio
+async def test_client_error_skips_generic_correction_but_allows_provider_correction(
+    record: Record,
+) -> None:
+    generic_calls: list[Rejection] = []
+    provider_calls: list[Rejection] = []
+
+    def propose(calls: list[Rejection]):
+        def correction(rejection: Rejection) -> Proposal:
+            calls.append(rejection)
+            return Proposal({**rejection.body, "n": 1})
+
+        return correction
+
+    _, generic_error = await _run(
+        record,
+        Step(error=_http_error(400)),
+        correction=CorrectionStep("generic", propose(generic_calls)),
+        max_attempts=3,
+        fallback_client_errors=True,
+    )
+    assert isinstance(generic_error, ExecutionFailure)
+    assert generic_calls == []
+    assert len(record.bodies) == 1
+    assert record.failures[-1]["status_code"] == 400
+    assert record.failures[-1]["model"] == "m"
+    assert record.failures[-1]["exception_type"] == "HTTPStatusError"
+    assert record.failures[-1]["outcome"] == "failed"
+
+    record.bodies.clear()
+    _, provider_error = await _run(
+        record,
+        Step(error=_http_error(400)),
+        Step(frames=("ok",)),
+        correction=CorrectionStep("provider_specific", propose(provider_calls)),
+        max_attempts=3,
+        fallback_client_errors=True,
+    )
+    assert provider_error is None
+    assert len(provider_calls) == 1
+    assert len(record.bodies) == 2
+
+
+def test_safe_provider_error_preview_redacts_prompt_and_credentials() -> None:
+    error = Exception(
+        '{"error":{"message":"Invalid private phrase; authorization: Bearer '
+        'nvapi-1234567890abcdef"}}'
+    )
+    preview = loop_module._safe_provider_error_message(
+        error,
+        {"messages": [{"role": "user", "content": "private phrase"}]},
+    )
+
+    assert preview is not None
+    assert len(preview) <= 200
+    assert "private phrase" not in preview
+    assert "nvapi-1234567890abcdef" not in preview
+
+
+def test_safe_provider_error_preview_does_not_redact_short_metadata_substrings() -> None:
+    preview = loop_module._safe_provider_error_message(
+        Exception("Provider produced no output frame before the deadline"),
+        {"model": "m", "messages": [{"role": "user", "content": "m"}]},
+    )
+
+    assert preview == "Provider produced no output frame before the deadline"
+
+
+@pytest.mark.asyncio
+async def test_long_stream_logs_safe_progress_metadata(
+    record: Record, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(loop_module, "_STREAM_PROGRESS_INTERVAL_SECONDS", 0.005)
+
+    frames, raised = await _run(
+        record, Step(frames=("private frame",), delay_before_frames=0.02)
+    )
+
+    assert (frames, raised) == (["private frame"], None)
+    progress = [
+        event
+        for event in record.timings
+        if event["event"] == "provider.timing.stream_progress"
+    ]
+    assert progress
+    assert progress[0]["phase"] == "awaiting_provider_output"
+    assert progress[0]["output_frame_count"] == 0
+    assert "private frame" not in str(progress)
 
 
 @pytest.mark.asyncio

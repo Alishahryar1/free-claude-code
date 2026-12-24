@@ -22,7 +22,6 @@ from free_claude_code.application.model_metadata import (
 )
 from free_claude_code.config.admin.values import MASKED_SECRET
 from free_claude_code.config.api_keys import normalize_api_keys
-from free_claude_code.config.constants import DEFAULT_PROMPT_ROUTER_MODEL
 from free_claude_code.config.env_files import (
     dotenv_values_from_file,
     dotenv_values_from_text,
@@ -218,8 +217,6 @@ def _clear_process_config(monkeypatch: pytest.MonkeyPatch) -> None:
         "ANTHROPIC_AUTH_TOKEN",
         "PROXY_AUTH_ENABLED",
         "PROVIDER_AUTO_RECOVERY",
-        "PROMPT_WEIGHTED_ROUTING",
-        "PROMPT_ROUTER_MODEL",
         "TELEGRAM_PROXY_URL",
         "FCC_ENV_FILE",
         "CLOUDFLARE_ACCOUNT_ID",
@@ -889,8 +886,8 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
     assert "ANTHROPIC_AUTH_TOKEN" in keys
     assert "PROXY_AUTH_ENABLED" in keys
     assert "PROVIDER_AUTO_RECOVERY" in keys
-    assert "PROMPT_WEIGHTED_ROUTING" in keys
-    assert "PROMPT_ROUTER_MODEL" in keys
+    assert "PROMPT_WEIGHTED_ROUTING" not in keys
+    assert "PROMPT_ROUTER_MODEL" not in keys
     assert "SAFETY_CLASSIFIER_ROUTING" in keys
     assert "SAFETY_CLASSIFIER_MODEL" in keys
     assert "LOG_LEVEL" in keys
@@ -958,19 +955,6 @@ def test_admin_config_masks_secrets_and_exposes_manifest(
     assert object_payload(auto_recovery_field)["type"] == "boolean"
     assert object_payload(auto_recovery_field)["value"] == "false"
     assert object_payload(auto_recovery_field)["restart_required"] is False
-    prompt_routing_field = next(
-        field
-        for field in array_payload(body["fields"])
-        if object_payload(field)["key"] == "PROMPT_WEIGHTED_ROUTING"
-    )
-    assert object_payload(prompt_routing_field)["type"] == "boolean"
-    assert object_payload(prompt_routing_field)["value"] == "false"
-    prompt_model_field = next(
-        field
-        for field in array_payload(body["fields"])
-        if object_payload(field)["key"] == "PROMPT_ROUTER_MODEL"
-    )
-    assert object_payload(prompt_model_field)["value"] == DEFAULT_PROMPT_ROUTER_MODEL
     classifier_routing_field = next(
         field
         for field in array_payload(body["fields"])

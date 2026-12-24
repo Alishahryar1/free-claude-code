@@ -17,6 +17,7 @@ class StreamDeliveryState:
         self._attempt_revision = 0
         self._prefix_reader: Callable[[], DeliveredPrefix] | None = None
         self.transition: Literal["continue", "handoff"] | None = None
+        self._zero_frame_retry_used = False
 
     @property
     def content_released(self) -> bool:
@@ -29,6 +30,16 @@ class StreamDeliveryState:
     @property
     def attempt_content_released(self) -> bool:
         return self._attempt_content_released
+
+    @property
+    def zero_frame_retry_used(self) -> bool:
+        return self._zero_frame_retry_used
+
+    def claim_zero_frame_retry(self) -> bool:
+        if self._zero_frame_retry_used:
+            return False
+        self._zero_frame_retry_used = True
+        return True
 
     @property
     def prefix(self) -> DeliveredPrefix | None:

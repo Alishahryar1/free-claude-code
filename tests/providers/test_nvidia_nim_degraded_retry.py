@@ -1,6 +1,6 @@
 """NVIDIA Cloud Function deployment failures use provider-owned retry semantics."""
 
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx2
 import openai
@@ -20,9 +20,7 @@ from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.provider_calls import provider_call
 from tests.providers.request_factory import make_messages_request
 from tests.providers.support import (
-    SDKStreamDouble,
     make_provider_config,
-    sdk_chat_chunk,
 )
 
 _FUNCTION_ID = "87ea0ddc-cff1-4bca-bf8b-3bd98a35ddd0"
@@ -98,22 +96,6 @@ def _context_window_error(
     return openai.BadRequestError("Bad Request", response=response, body=body)
 
 
-def _successful_stream(text: str = "Recovered"):
-    chunk = MagicMock()
-    chunk.choices = [
-        MagicMock(
-            delta=MagicMock(content=text, reasoning_content=""),
-            finish_reason="stop",
-        )
-    ]
-    chunk.usage = None
-
-    async def stream():
-        yield sdk_chat_chunk(chunk)
-
-    return SDKStreamDouble(stream())
-
-
 def _nim(admission: ProviderAdmissionController) -> NvidiaNimProvider:
     return NvidiaNimProvider(
         _config("https://integrate.api.nvidia.com/v1"),
@@ -122,7 +104,7 @@ def _nim(admission: ProviderAdmissionController) -> NvidiaNimProvider:
 
 
 @pytest.mark.asyncio
-async def test_degraded_function_retries_unchanged_request_then_succeeds() -> None:
+async def test_degraded_function_http_400_does_not_retry_same_model() -> None:
     admission = _admission()
     provider = _nim(admission)
 
@@ -131,10 +113,11 @@ async def test_degraded_function_retries_unchanged_request_then_succeeds() -> No
             provider._client.chat.completions,
             "create",
             new_callable=AsyncMock,
-            side_effect=[_bad_request(), _successful_stream()],
+            side_effect=_bad_request(),
         ) as create,
+        pytest.raises(ExecutionFailure),
     ):
-        events = [
+        [
             frame
             async for event in provider.stream_messages(
                 make_messages_request(),
@@ -143,16 +126,11 @@ async def test_degraded_function_retries_unchanged_request_then_succeeds() -> No
             for frame in event.frames
         ]
 
-    assert create.await_count == 2
-    assert create.call_args_list[0].kwargs == create.call_args_list[1].kwargs
-    event_text = "".join(events)
-    assert "Recovered" in event_text
-    assert "event: message_stop" in event_text
-    assert "event: error" not in event_text
+    assert create.await_count == 1
 
 
 @pytest.mark.asyncio
-async def test_degraded_function_exhaustion_is_detailed_redacted_overload() -> None:
+async def test_degraded_function_http_400_keeps_detailed_redacted_overload() -> None:
     admission = _admission()
     provider = _nim(admission)
     error = _bad_request(
@@ -181,7 +159,7 @@ async def test_degraded_function_exhaustion_is_detailed_redacted_overload() -> N
             for frame in event.frames
         ]
 
-    assert create.await_count == PROVIDER_MAX_ATTEMPTS_DEFAULT
+    assert create.await_count == 1
 
     failure = exc_info.value
     assert failure.kind is FailureKind.OVERLOADED

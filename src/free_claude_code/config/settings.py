@@ -28,7 +28,6 @@ from .constants import (
     DEFAULT_AUTO_RESTARTER_MODEL,
     DEFAULT_AUTO_RESTARTER_RESTART_SERVER,
     DEFAULT_MODEL,
-    DEFAULT_PROMPT_ROUTER_MODEL,
     HTTP_CONNECT_TIMEOUT_DEFAULT,
     PROVIDER_MAX_ATTEMPTS_DEFAULT,
 )
@@ -216,7 +215,6 @@ class Settings(BaseModel):
             "model_sonnet",
             "model_haiku",
             "model_fallbacks",
-            "prompt_router_model",
             "safety_classifier_model",
         ):
             value: str | tuple[ModelFallback, ...] | None = getattr(self, field)
@@ -289,15 +287,6 @@ class Settings(BaseModel):
         default=None,
         validation_alias="MODEL_FALLBACKS",
     )
-    prompt_weighted_routing: bool = Field(
-        default=False,
-        validation_alias="PROMPT_WEIGHTED_ROUTING",
-    )
-    prompt_router_model: NonEmptyString = Field(
-        default=DEFAULT_PROMPT_ROUTER_MODEL,
-        validation_alias="PROMPT_ROUTER_MODEL",
-    )
-
     # ==================== Safety Classifier ====================
     # Claude Code's auto-mode safety classifier is a separate /v1/messages call.
     # It can be pinned to a dedicated provider/model so a slow main model does

@@ -177,53 +177,6 @@ class ModelRouter:
             reasoning_preference=reasoning_preference,
         )
 
-    def tier_for_model(self, model_name: str) -> str | None:
-        direct_provider_id, _, _ = self._direct_provider_model(model_name)
-        if direct_provider_id is not None:
-            return None
-        route = self._matched_route(model_name)
-        return route[0] if route is not None else None
-
-    def resolve_assigned_messages_request(
-        self,
-        request: MessagesRequest,
-        *,
-        tier: str,
-        effort: ReasoningPreference,
-    ) -> RoutedMessagesRequest:
-        """Resolve a prompt-classified tier while retaining the public model name."""
-        if tier not in {"fable", "opus", "sonnet", "haiku"}:
-            raise ValueError(f"Unknown prompt-routing tier: {tier}")
-        routed = self.resolve_messages_request(
-            request.model_copy(update={"model": f"claude-{tier}-4"})
-        )
-        tier_efforts = {
-            "fable": ReasoningPreference.XHIGH,
-            "opus": ReasoningPreference.HIGH,
-            "sonnet": ReasoningPreference.MEDIUM,
-            "haiku": ReasoningPreference.LOW,
-        }
-        resolved = replace(
-            routed.resolved,
-            original_model=request.model,
-            reasoning_preference=effort,
-            fallbacks=tuple(
-                replace(
-                    candidate,
-                    reasoning_preference=tier_efforts[candidate.tier],
-                )
-                if effort is not ReasoningPreference.CLIENT
-                and candidate.tier in tier_efforts
-                else candidate
-                for candidate in routed.resolved.fallbacks
-            ),
-        )
-        return replace(
-            routed,
-            resolved=resolved,
-            reasoning=resolve_reasoning_policy(request, effort),
-        )
-
     def _target_from_ref(
         self, provider_model_ref: str, api_key_number: int = 1
     ) -> ProviderModelTarget:

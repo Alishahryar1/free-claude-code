@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import openai
 import pytest
-from httpx2 import Request, Response, Timeout
+from httpx2 import AsyncClient, Request, Response, Timeout
 from openai.types.chat import ChatCompletionChunk
 
 from free_claude_code.config.constants import (
@@ -229,6 +229,12 @@ async def test_argument_aliases_survive_request_corrections(
                 request, provider_call(request.model, reasoning=reasoning)
             )
         )
+        if correction == "reasoning_content":
+            with pytest.raises(ExecutionFailure):
+                await _saved_reply(stream, wire)
+            assert len(bodies) == 1
+            assert request.model_dump() == original
+            return
         saved = await _saved_reply(stream, wire)
     if wire == "messages":
         call = next(
@@ -247,9 +253,6 @@ async def test_argument_aliases_survive_request_corrections(
         assert call["call_id"] == "call_grep"
     assert len(bodies) == (2 if correction else 1)
     assert all(NIM_TOOL_ARGUMENT_ALIASES_KEY not in body for body in bodies)
-    if correction == "reasoning_content":
-        assert "reasoning_content" not in object_array(bodies[-1]["messages"])[0]
-        assert "Need the tool." not in json.dumps(bodies[-1])
     assert request.model_dump() == original
 
 
@@ -293,17 +296,30 @@ async def test_argument_aliases_survive_shared_history_correction(
         bodies,
         provider,
     ):
-        saved = await _saved_reply(
-            provider.stream_messages(request, provider_call(request.model)), "messages"
+        saved: list[JsonObject] | None = None
+        if early_sse:
+            saved = await _saved_reply(
+                provider.stream_messages(request, provider_call(request.model)),
+                "messages",
+            )
+        else:
+            with pytest.raises(ExecutionFailure):
+                await _saved_reply(
+                    provider.stream_messages(request, provider_call(request.model)),
+                    "messages",
+                )
+    if early_sse:
+        assert saved is not None
+        call = next(
+            block
+            for block in object_array(saved[0]["content"])
+            if block["type"] == "tool_use"
         )
-    call = next(
-        block
-        for block in object_array(saved[0]["content"])
-        if block["type"] == "tool_use"
-    )
-    assert call["input"] == {"pattern": "needle", "type": "py"}
-    assert len(bodies) == 2
-    assert "opaque-original" not in json.dumps(bodies[-1])
+        assert call["input"] == {"pattern": "needle", "type": "py"}
+        assert len(bodies) == 2
+        assert "opaque-original" not in json.dumps(bodies[-1])
+    else:
+        assert len(bodies) == 1
     assert all(NIM_TOOL_ARGUMENT_ALIASES_KEY not in body for body in bodies)
 
 
@@ -403,7 +419,14 @@ async def test_init(provider_config: ProviderConfig) -> None:
         )
         assert provider._api_key == "test_key"
         assert provider._base_url == "https://test.api.nvidia.com/v1"
+        assert provider._chat._first_frame_timeout_s == 45.0
+        assert provider._chat._behavior.trace_request_payload is False
         mock_openai.assert_called_once()
+        http_client_arg: object = mock_openai.call_args.kwargs["http_client"]
+        assert isinstance(http_client_arg, AsyncClient)
+        http_client = http_client_arg
+        assert len(http_client.event_hooks["request"]) == 1
+        await http_client.aclose()
 
 
 @pytest.mark.asyncio
@@ -427,6 +450,10 @@ async def test_init_uses_configurable_timeouts() -> None:
         assert timeout.read == 600.0
         assert timeout.write == 15.0
         assert timeout.connect == 5.0
+        http_client_arg: object = call_kwargs["http_client"]
+        assert isinstance(http_client_arg, AsyncClient)
+        http_client = http_client_arg
+        await http_client.aclose()
 
 
 @pytest.mark.asyncio
@@ -534,7 +561,7 @@ def test_responses_request_omits_sampling_defaults(
 
 
 @pytest.mark.asyncio
-async def test_reasoning_rejection_preserves_normal_output_allowance() -> None:
+async def test_reasoning_rejection_does_not_retry_same_model() -> None:
     request = _alias_request()
     request.max_tokens = 64
     original = deepcopy(request.model_dump())
@@ -549,20 +576,19 @@ async def test_reasoning_rejection_preserves_normal_output_allowance() -> None:
         bodies,
         provider,
     ):
-        await _saved_reply(
-            provider.stream_messages(
-                request,
-                provider_call(request.model, reasoning=ReasoningPolicy.prefer_off()),
-            ),
-            "messages",
-        )
+        with pytest.raises(ExecutionFailure):
+            await _saved_reply(
+                provider.stream_messages(
+                    request,
+                    provider_call(
+                        request.model, reasoning=ReasoningPolicy.prefer_off()
+                    ),
+                ),
+                "messages",
+            )
 
-    assert len(bodies) == 2
+    assert len(bodies) == 1
     assert bodies[0]["reasoning_effort"] == "none"
-    assert "reasoning_effort" not in bodies[1]
-    assert all(
-        body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS for body in bodies
-    )
     assert request.model_dump() == original
 
 
@@ -1408,7 +1434,7 @@ async def test_stream_messages_task_tool_preserves_background_true(
 
 
 @pytest.mark.asyncio
-async def test_stream_messages_retries_without_reasoning_content(
+async def test_stream_messages_does_not_retry_reasoning_content_error(
     nim_provider: NvidiaNimProvider,
 ) -> None:
     req = make_request(
@@ -1458,21 +1484,18 @@ async def test_stream_messages_retries_without_reasoning_content(
     ) as mock_create:
         mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
 
-        events = [
-            frame
-            async for e in nim_provider.stream_messages(req, provider_call(req.model))
-            for frame in e.frames
-        ]
+        with pytest.raises(ExecutionFailure):
+            [
+                frame
+                async for e in nim_provider.stream_messages(
+                    req, provider_call(req.model)
+                )
+                for frame in e.frames
+            ]
 
-    assert mock_create.await_count == 2
+    assert mock_create.await_count == 1
     first_call = mock_create.await_args_list[0].kwargs
-    second_call = mock_create.await_args_list[1].kwargs
     assert first_call["messages"][0]["reasoning_content"] == "Need the tool."
-    assert "reasoning_content" not in second_call["messages"][0]
-    assert "Need the tool." not in json.dumps(second_call)
-    assert second_call["messages"][0]["tool_calls"][0]["id"] == "toolu_reasoning"
-    assert any("Recovered" in event for event in events)
-    assert any("message_stop" in event for event in events)
 
 
 @pytest.mark.asyncio

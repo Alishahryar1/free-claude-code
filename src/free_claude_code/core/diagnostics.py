@@ -211,6 +211,13 @@ def reported_http_status(exc: BaseException) -> int | None:
     return response_status if isinstance(response_status, int) else None
 
 
+def response_http_status(exc: BaseException) -> int | None:
+    """Return only the status from an actual upstream HTTP response."""
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
 def _body_from_response(exc: Exception) -> object:
     response: object = getattr(exc, "response", None)
     if response is None:

@@ -90,7 +90,7 @@ async def test_stream_failure_default_logs_cause_types_only(
 
 
 @pytest.mark.asyncio
-async def test_http_failure_logs_redacted_upstream_response_body(
+async def test_http_failure_logs_status_without_upstream_response_body(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     provider = _provider()
@@ -120,13 +120,13 @@ async def test_http_failure_logs_redacted_upstream_response_body(
 
     messages = " | ".join(record.getMessage() for record in caplog.records)
     assert "http_status=503" in messages
-    assert "inference queue unavailable" in messages
-    assert "<redacted>" in messages
+    assert "inference queue unavailable" not in messages
+    assert "api_key" not in messages
     assert "SECRET" not in messages
 
 
 @pytest.mark.asyncio
-async def test_stream_failure_verbose_traceback_redacts_credentials(
+async def test_stream_failure_verbose_mode_keeps_error_logs_metadata_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     provider = _provider(verbose=True)
@@ -151,6 +151,7 @@ async def test_stream_failure_verbose_traceback_redacts_credentials(
         ]
 
     messages = " | ".join(record.getMessage() for record in caplog.records)
-    assert "api_key=<redacted>" in messages
-    assert "useful traceback detail" in messages
+    assert "exc_type=RuntimeError" in messages
+    assert "api_key" not in messages
+    assert "useful traceback detail" not in messages
     assert "SECRET_OPENAI_COMPAT" not in messages
