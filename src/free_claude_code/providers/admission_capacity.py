@@ -24,7 +24,7 @@ _TICKET_RETENTION_SECONDS = 3600.0
 
 def hash_session_id(session_id: str | None) -> str | None:
     """Return a short, non-reversible identifier for session telemetry."""
-    if not session_id:
+    if session_id is None or session_id == "":
         return None
     return hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
 
@@ -90,7 +90,13 @@ class ProviderCapacityLimiter:
         ticket_id: str | None = None,
     ) -> bool:
         """Charge capacity only while the caller's recovery permit is valid."""
-        if self._fair_queue_enabled and session_hash and ticket_id:
+        if (
+            self._fair_queue_enabled
+            and session_hash is not None
+            and session_hash != ""
+            and ticket_id is not None
+            and ticket_id != ""
+        ):
             return await self._acquire_fair(
                 permit_is_current, session_hash=session_hash, ticket_id=ticket_id
             )
@@ -143,8 +149,8 @@ class ProviderCapacityLimiter:
         ticket = self._ticket_orders.get(ticket_key)
         session_queue = self._session_queues.setdefault(session_hash, [])
         if len(session_queue) >= _SESSION_QUEUE_LIMIT and ticket is None:
-            if not session_queue:
-                self._session_queues.pop(session_hash, None)
+            if len(session_queue) == 0:
+                _ = self._session_queues.pop(session_hash, None)
             logger.bind(
                 event="provider.session_queue.rejected",
                 provider=self._provider_name,
@@ -164,7 +170,7 @@ class ProviderCapacityLimiter:
             self._next_ticket_order += 1
             self._ticket_orders[ticket_key] = ticket
         waiter = _QueuedRequest(ticket_id, session_hash, ticket[0], now)
-        was_empty = not session_queue
+        was_empty = len(session_queue) == 0
         session_queue.append(waiter)
         session_queue.sort(key=lambda queued: queued.order)
         if was_empty:
@@ -244,7 +250,7 @@ class ProviderCapacityLimiter:
     def _capacity_ready_at(self, now: float) -> float:
         limits = self._limits
         cutoff = now - limits.rate_window
-        while self._admission_times and self._admission_times[0] <= cutoff:
+        while len(self._admission_times) > 0 and self._admission_times[0] <= cutoff:
             self._last_discarded_at = self._admission_times.popleft()
 
         ready_at = now
@@ -269,18 +275,19 @@ class ProviderCapacityLimiter:
         eligible = [
             (session, queue[0])
             for session in self._session_rotation
-            if (queue := self._session_queues.get(session))
+            if (queue := self._session_queues.get(session)) is not None
+            and len(queue) > 0
             and self._active_by_session.get(session, 0)
             < self._session_concurrency_limit()
         ]
-        if not eligible:
+        if len(eligible) == 0:
             return None
         aged = [
             (session, waiter)
             for session, waiter in eligible
             if now - waiter.enqueued_at >= _SESSION_QUEUE_AGE_SECONDS
         ]
-        if aged:
+        if len(aged) > 0:
             return min(aged, key=lambda item: item[1].order)[0]
         return eligible[0][0]
 
@@ -288,13 +295,13 @@ class ProviderCapacityLimiter:
         pending = [
             waiter
             for session, queue in self._session_queues.items()
-            if queue
+            if len(queue) > 0
             and self._active_by_session.get(session, 0)
             < self._session_concurrency_limit()
             for waiter in (queue[0],)
             if now - waiter.enqueued_at < _SESSION_QUEUE_AGE_SECONDS
         ]
-        if not pending:
+        if len(pending) == 0:
             return None
         return max(
             0.0,
@@ -311,8 +318,8 @@ class ProviderCapacityLimiter:
             queue.remove(waiter)
         except ValueError:
             return
-        if not queue:
-            self._session_queues.pop(waiter.session_hash, None)
+        if len(queue) == 0:
+            _ = self._session_queues.pop(waiter.session_hash, None)
             with suppress(ValueError):
                 self._session_rotation.remove(waiter.session_hash)
         elif rotate:
@@ -366,7 +373,7 @@ class ProviderCapacityLimiter:
                     for waiter in self._session_queues.get(key[0], ())
                 )
             ):
-                self._ticket_orders.pop(key, None)
+                _ = self._ticket_orders.pop(key, None)
                 expired_sessions.add(key[0])
 
         if len(expired_sessions) > 0:
@@ -392,7 +399,7 @@ class ProviderCapacityLimiter:
             if active > 0:
                 self._active_by_session[session_hash] = active
             else:
-                self._active_by_session.pop(session_hash, None)
+                _ = self._active_by_session.pop(session_hash, None)
             if ticket_id is not None:
                 ticket_key = (session_hash, ticket_id)
                 self._active_tickets.discard(ticket_key)

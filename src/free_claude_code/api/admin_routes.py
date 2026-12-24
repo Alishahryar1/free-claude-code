@@ -22,6 +22,13 @@ from pydantic import BaseModel, Field
 from free_claude_code.application.connected_accounts import (
     ConnectedAccountLoginMode,
 )
+from free_claude_code.application.editor_environment import (
+    discover_editor_sessions,
+    editor_session_by_id,
+    environment_snapshot,
+    read_project_artifact,
+    resolve_project_path,
+)
 from free_claude_code.application.errors import ApplicationError
 from free_claude_code.application.model_catalog import read_model_catalog
 from free_claude_code.application.model_metadata import ProviderModelRefreshResult
@@ -36,13 +43,6 @@ from free_claude_code.config.provider_catalog import (
 from free_claude_code.core.json_types import JsonObject, JsonValue, load_json_value
 from free_claude_code.core.text import text_or
 from free_claude_code.core.version import package_version
-from free_claude_code.runtime.editor_environment import (
-    discover_editor_sessions,
-    editor_session_by_id,
-    environment_snapshot,
-    read_project_artifact,
-    resolve_project_path,
-)
 
 from .admin_security import require_loopback_admin
 from .dependencies import get_services
@@ -259,11 +259,13 @@ async def admin_status(
 def admin_logs(
     request: Request,
     limit: int = Query(default=250, ge=25, le=1000),
-):
+) -> Response:
     require_loopback_admin(request)
     configured_path = os.environ.get("LOG_FILE")
     log_path = (
-        Path(configured_path).expanduser() if configured_path else server_log_path()
+        Path(configured_path).expanduser()
+        if configured_path is not None and configured_path != ""
+        else server_log_path()
     )
     try:
         entries = _tail_log_entries(log_path, limit)
@@ -284,14 +286,14 @@ def _tail_log_entries(path: Path, limit: int) -> list[JsonObject]:
     chunk_size = 64 * 1024
     chunks: list[bytes] = []
     with path.open("rb") as stream:
-        stream.seek(0, os.SEEK_END)
+        _ = stream.seek(0, os.SEEK_END)
         position = stream.tell()
         scanned = 0
         newline_count = 0
         while position > 0 and scanned < max_bytes and newline_count <= limit:
             size = min(chunk_size, position, max_bytes - scanned)
             position -= size
-            stream.seek(position)
+            _ = stream.seek(position)
             chunk = stream.read(size)
             chunks.append(chunk)
             scanned += len(chunk)
@@ -325,7 +327,7 @@ def _parse_log_entry(line: str) -> JsonObject | None:
     name = record.get("name")
     function = record.get("function")
     source = ".".join(
-        value for value in (name, function) if isinstance(value, str) and value
+        value for value in (name, function) if isinstance(value, str) and len(value) > 0
     )
     message = record.get("message")
     if not isinstance(level_name, str) or not isinstance(timestamp_text, str):
@@ -356,7 +358,7 @@ def _parse_log_entry(line: str) -> JsonObject | None:
 
 def _redact_log_secrets(value: str) -> str:
     def replacement(match: re.Match[str]) -> str:
-        if match.lastindex and match.lastindex >= 2:
+        if match.lastindex is not None and match.lastindex >= 2:
             return f"{match.group(1)}{match.group(2)}[REDACTED]"
         return f"{match.group(1)}[REDACTED]"
 

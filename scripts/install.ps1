@@ -1892,6 +1892,48 @@ function Ensure-Uv {
     Confirm-Uv
 }
 
+function Ensure-Git {
+    if (Get-ApplicationCommand "git") { return }
+
+    $winget = Get-ApplicationCommand "winget"
+    if (-not $winget) {
+        if ($DryRun) {
+            Write-Host "Git is required for the FCC source. Install Git for Windows before continuing."
+            return
+        }
+        throw "Git is required to install Free Claude Code from the fork. Install Git for Windows and rerun the installer."
+    }
+
+    Invoke-NativeCommand -FilePath $winget.Source -Arguments @(
+        "install",
+        "--id",
+        "Git.Git",
+        "--exact",
+        "--scope",
+        "user",
+        "--silent",
+        "--accept-source-agreements",
+        "--accept-package-agreements"
+    )
+    if ($DryRun) { return }
+
+    $directories = @()
+    if ($env:LOCALAPPDATA) {
+        $directories += Join-Path $env:LOCALAPPDATA "Programs\Git\cmd"
+    }
+    foreach ($root in @($env:ProgramFiles, $env:ProgramW6432)) {
+        if ($root) {
+            $directories += Join-Path $root "Git\cmd"
+        }
+    }
+    foreach ($directory in $directories) {
+        Add-PathEntry $directory
+    }
+    if (-not (Get-ApplicationCommand "git")) {
+        throw "Git installation completed, but git was not found. Open a new terminal or install Git for Windows manually."
+    }
+}
+
 function Get-PackageSpec {
     $spec = if ($VoiceLocal) { "free-claude-code[voice_local]" } else { "free-claude-code" }
     return $spec
@@ -1899,6 +1941,7 @@ function Get-PackageSpec {
 
 function Install-FreeClaudeCode {
     Assert-NoFccProcessesRunning
+    Ensure-Git
     $packageSpec = Get-PackageSpec
     $installRef = if ($FccInstallVersion) { "v$FccInstallVersion" } else { "main" }
     $packageRequirement = "$packageSpec @ git+https://github.com/hsxtheemperor/free-claude-code@$installRef"
@@ -2348,6 +2391,7 @@ try {
     }
 
     $script:InstallSteps["uv"] = "Not attempted"
+    $script:InstallSteps["Git"] = "Not attempted"
     $selectedAgents = @()
     foreach ($choice in @(
         @("Claude Code", $script:InstallClaudeCode), @("Codex", $script:InstallCodex),
@@ -2384,6 +2428,9 @@ try {
 
     Start-InstallStep "uv" "Ensuring uv $MinUvVersion or newer is installed"
     Ensure-Uv
+
+    Start-InstallStep "Git" "Ensuring Git is installed for the FCC source"
+    Ensure-Git
 
     Ensure-SelectedCodingAgents
 

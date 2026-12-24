@@ -90,7 +90,7 @@ class CodeService:
         self._harnesses = (
             dict(harness) if isinstance(harness, Mapping) else {"codex": harness}
         )
-        if not self._harnesses:
+        if len(self._harnesses) == 0:
             raise ValueError("At least one code-session harness is required.")
         self._owners: dict[str, _SessionRuntime] = {}
         self._gates: dict[str, _SessionGate] = {}
@@ -162,7 +162,9 @@ class CodeService:
         if any(harness.available for harness in available):
             return True, None
         return False, "; ".join(
-            harness.message or f"{harness.name} is unavailable."
+            harness.message
+            if harness.message is not None and harness.message != ""
+            else f"{harness.name} is unavailable."
             for harness in available
         )
 
@@ -343,7 +345,9 @@ class CodeService:
         available, message = factory.availability()
         if not available:
             raise CodeUnavailableError(
-                message or "The selected harness is unavailable."
+                message
+                if message is not None and message != ""
+                else "The selected harness is unavailable."
             )
         try:
             folder = Path(cwd).expanduser().resolve(strict=True)

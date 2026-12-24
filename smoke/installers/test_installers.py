@@ -223,12 +223,29 @@ def test_install_ps1_pins_selected_fcc_release(
         *(["-VoiceLocal"] if voice else []),
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    spec = (
-        "free-claude-code[voice_local]==2.0.0" if voice else "free-claude-code==2.0.0"
-    )
+    package = "free-claude-code[voice_local]" if voice else "free-claude-code"
+    spec = f"{package} @ git+https://github.com/hsxtheemperor/free-claude-code@v2.0.0"
     assert any(call.endswith(spec) for call in powershell_harness.calls())
     assert "/v2.0.0/scripts/install.ps1" in result.stdout
     assert "$env:FCC_INSTALL_VERSION = '2.0.0'" in result.stdout
+
+
+def test_install_ps1_bootstraps_git_for_fork_install(
+    powershell_harness: PowerShellHarness,
+) -> None:
+    (powershell_harness.bin_dir / "git.cmd").unlink()
+    powershell_harness.add_winget()
+
+    result = powershell_harness.run_functions("Ensure-Git")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert any(
+        call.startswith("winget:install --id Git.Git --exact --scope user")
+        for call in powershell_harness.calls()
+    )
+    assert (
+        Path(powershell_harness.env["LOCALAPPDATA"]) / "Programs/Git/cmd/git.cmd"
+    ).is_file()
 
 
 FCC_UPDATE_DECISIONS = [
@@ -2727,6 +2744,37 @@ class PowerShellHarness:
     def add_uv(self, version: str) -> None:
         write_executable(self.bin_dir / "uv.cmd", _batch_uv(version))
 
+    def add_git(self) -> None:
+        write_executable(
+            self.bin_dir / "git.cmd",
+            r"""@echo off
+echo git:%*>>"%CALL_LOG%"
+if "%1"=="--version" echo git version 2.48.1.windows.1
+exit /b 0
+""",
+        )
+
+    def add_winget(self) -> None:
+        write_executable(
+            self.fixtures / "git-command.cmd",
+            r"""@echo off
+echo git:%*>>"%CALL_LOG%"
+if "%1"=="--version" echo git version 2.48.1.windows.1
+exit /b 0
+""",
+        )
+        write_executable(
+            self.bin_dir / "winget.cmd",
+            r"""@echo off
+echo winget:%*>>"%CALL_LOG%"
+if "%1"=="install" (
+  mkdir "%LOCALAPPDATA%\Programs\Git\cmd" 2>nul
+  copy /y "%FAKE_FIXTURES%\git-command.cmd" "%LOCALAPPDATA%\Programs\Git\cmd\git.cmd" >nul
+)
+exit /b 0
+""",
+        )
+
     def add_rtk(self) -> None:
         write_executable(self.bin_dir / "rtk.cmd", _batch_rtk())
 
@@ -3253,9 +3301,11 @@ $installer = [scriptblock]::Create($installerSource)
     _ = env.pop("CARGO_HOME", None)
     _ = env.pop("GROK_BIN_DIR", None)
     _ = env.pop("HERMES_HOME", None)
-    return PowerShellHarness(
+    harness = PowerShellHarness(
         tmp_path, bin_dir, fixtures, tool_bin, log, env, powershell, wrapper
     )
+    harness.add_git()
+    return harness
 
 
 class TestPowerShellModuleIsolation:
@@ -4882,7 +4932,9 @@ def test_install_ps1_voice_flags_only_change_fcc_spec(
         if "tool install" in call and "--refresh-package free-claude-code" in call
     ]
     assert len(install_calls) == 1
-    assert install_calls[0].endswith(f"{package}=={RELEASE_VERSION}")
+    assert install_calls[0].endswith(
+        f"{package} @ git+https://github.com/hsxtheemperor/free-claude-code@main"
+    )
     assert ("--torch-backend cu130" in install_calls[0]) == ("cu130" in args)
 
 
@@ -4977,7 +5029,10 @@ def test_installers_use_native_clients_and_single_python_selection() -> None:
         assert "--python" in text
 
     assert '"$package_requirement @ git+$FCC_FORK_GIT_URL@$install_ref"' in shell
-    assert "git+" not in powershell
+    assert (
+        "$packageSpec @ git+https://github.com/hsxtheemperor/free-claude-code@$installRef"
+        in powershell
+    )
     assert "--refresh-package" in powershell
     # macOS pre-installs the GIL build with `uv python install`; Windows never does.
     assert "python install" not in powershell
@@ -6582,7 +6637,10 @@ def test_install_ps1_preview_creates_no_log_or_probe(
     assert powershell_harness.calls() == []
     assert not (Path(powershell_harness.env["USERPROFILE"]) / ".fcc/logs").exists()
     if option == "-DryRun":
-        assert "free-claude-code==<selected-release>" in result.stdout
+        assert (
+            "free-claude-code @ git+https://github.com/hsxtheemperor/"
+            "free-claude-code@main" in result.stdout
+        )
 
 
 @pytest.mark.parametrize("option", ["--help", "--dry-run"])

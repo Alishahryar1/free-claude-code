@@ -16,7 +16,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
-from typing import TypeGuard
+from typing import TypeGuard, cast
 
 from loguru import logger
 
@@ -182,7 +182,7 @@ class _StreamMetrics:
 
 def _prompt_size_bytes(body: JsonObject) -> int:
     prompt = {field: body[field] for field in _PROMPT_FIELDS if field in body}
-    if not prompt:
+    if len(prompt) == 0:
         return 0
     encoded = json.dumps(prompt, ensure_ascii=False, separators=(",", ":"))
     return len(encoded.encode("utf-8"))
@@ -196,9 +196,10 @@ def _is_string_container(
 
 def _strings(value: object) -> tuple[str, ...]:
     if isinstance(value, str):
-        return (value,) if value else ()
+        return (value,) if len(value) > 0 else ()
     if isinstance(value, Mapping):
-        return tuple(text for child in value.values() for text in _strings(child))
+        mapping = cast(Mapping[object, object], value)
+        return tuple(text for child in mapping.values() for text in _strings(child))
     if _is_string_container(value):
         return tuple(text for child in value for text in _strings(child))
     return ()
@@ -212,11 +213,11 @@ def _prompt_strings(sent_body: Mapping[str, object]) -> tuple[str, ...]:
         text
         for message in messages
         if isinstance(message, Mapping)
-        for text in _strings(message.get("content"))
+        for text in _strings(cast(Mapping[str, object], message).get("content"))
     )
 
 
-def _safe_provider_error_message(
+def safe_provider_error_message(
     error: Exception, sent_body: Mapping[str, object]
 ) -> str | None:
     detail = extract_upstream_error_detail(error)
@@ -229,13 +230,15 @@ def _safe_provider_error_message(
             message = body_text
         else:
             if isinstance(body, Mapping):
-                nested = body.get("error")
+                body_mapping = cast(Mapping[str, object], body)
+                nested = body_mapping.get("error")
                 if isinstance(nested, Mapping):
-                    candidate = nested.get("message")
+                    candidate = cast(Mapping[str, object], nested).get("message")
                     if isinstance(candidate, str):
                         message = candidate
-                if message is None and isinstance(body.get("message"), str):
-                    message = body["message"]
+                body_message = body_mapping.get("message")
+                if message is None and isinstance(body_message, str):
+                    message = body_message
             elif isinstance(body, str):
                 message = body
     if message is None:
@@ -273,8 +276,9 @@ def _log_failed_attempt(
         status_code=reported_http_status(error),
         exception_type=type(error).__name__,
         outcome="failed",
-        error_message=_safe_provider_error_message(
-            error, attempt.sent_body or attempt.body
+        error_message=safe_provider_error_message(
+            error,
+            attempt.sent_body if len(attempt.sent_body) > 0 else attempt.body,
         ),
     ).warning("Provider attempt failed")
 
@@ -327,7 +331,7 @@ async def _report_stream_progress(
 
 def _stop_stream_progress_reporter(task: asyncio.Task[None]) -> None:
     if not task.done():
-        task.cancel()
+        _ = task.cancel()
         return
     if not task.cancelled():
         error = task.exception()
@@ -383,9 +387,17 @@ async def _attempts(
     operation_kind: ProviderOperationKind,
 ) -> AsyncGenerator[StreamOutput]:
     shell = _Shell(plan, execution, request)
-    session_hash = hash_session_id(
-        plan.session_id or f"request:{plan.request_id or execution.execution_id}"
+    request_id = (
+        plan.request_id
+        if plan.request_id is not None and plan.request_id != ""
+        else execution.execution_id
     )
+    session_key = (
+        plan.session_id
+        if plan.session_id is not None and plan.session_id != ""
+        else f"request:{request_id}"
+    )
+    session_hash = hash_session_id(session_key)
     corrections = plan.corrector()
     history = RequestHistory(plan.history_cache)
     trace_event(
@@ -492,7 +504,7 @@ async def _attempts(
                         metrics.provider_output_wait_max_ms = max(
                             metrics.provider_output_wait_max_ms, wait_ms
                         )
-                    if output.frames and not first_frame_seen:
+                    if len(output.frames) > 0 and not first_frame_seen:
                         first_frame_seen = True
                         metrics.first_frame_ms = round(
                             (time.monotonic() - stream_started) * 1000, 2
@@ -518,7 +530,7 @@ async def _attempts(
                             request_id=execution.request_id,
                             model=plan.gateway_model,
                         ).info("Session received provider output")
-                    if output.completed_calls:
+                    if len(output.completed_calls) > 0:
                         logger.bind(
                             event="provider.session.state",
                             state="tool_waiting",
@@ -701,7 +713,7 @@ class _Shell:
                 correction = (
                     corrections.correct(
                         rejection,
-                        allowed_steps=frozenset({"provider_specific"}),
+                        allowed_steps=frozenset({"media", "provider_specific"}),
                         allow_history=False,
                     )
                     if client_error_fallback
@@ -837,8 +849,9 @@ class _Shell:
             "provider_retryable": finalized.retryable,
         }
         if reporting.trace_error_message:
-            fields["error_message"] = _safe_provider_error_message(
-                reported, attempt.sent_body or attempt.body
+            fields["error_message"] = safe_provider_error_message(
+                reported,
+                attempt.sent_body if len(attempt.sent_body) > 0 else attempt.body,
             )
         self.trace("provider.response.error", fields)
         if self._execution.delivery is None:

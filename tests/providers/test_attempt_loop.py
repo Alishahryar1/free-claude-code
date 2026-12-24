@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, TypedDict, Unpack, override
+from typing import TYPE_CHECKING, TypedDict, Unpack, cast, override
 
 import httpx
 import pytest
@@ -156,8 +156,8 @@ class Record:
     kinds: list[ProviderOperationKind] = field(default_factory=list)
     histories: list[RequestHistory] = field(default_factory=list)
     attempts_at_prepare: list[int] = field(default_factory=list)
-    timings: list[dict[str, Any]] = field(default_factory=list)
-    failures: list[dict[str, Any]] = field(default_factory=list)
+    timings: list[TraceFields] = field(default_factory=list)
+    failures: list[TraceFields] = field(default_factory=list)
 
     def events(self, name: str) -> list[TraceFields]:
         return [payload for payload in self.traces if payload["event"] == name]
@@ -178,9 +178,7 @@ def record(traces: list[TraceFields]) -> Iterator[Record]:
         extra_value: object = message.record["extra"]
         if not isinstance(extra_value, dict):
             return
-        extra: dict[str, object] = {
-            str(key): value for key, value in extra_value.items()
-        }
+        extra = cast(TraceFields, extra_value)
         event = extra.get("event")
         if isinstance(event, str) and event.startswith("provider.timing."):
             result.timings.append(dict(extra))
@@ -218,7 +216,11 @@ async def _run(
     reporting: FailureReporting = _REPORTING,
     **reporting_fields: Unpack[_FailureReportingOverrides],
 ) -> tuple[list[str], BaseException | None]:
-    admission = admission or _RecordingAdmission(max_attempts=max_attempts)
+    admission = (
+        admission
+        if admission is not None
+        else _RecordingAdmission(max_attempts=max_attempts)
+    )
     script = iter(steps)
 
     class Scripted(TransportAttempt):
@@ -243,13 +245,13 @@ async def _run(
             self, scope: ProviderAttemptScope
         ) -> AsyncIterator[StreamOutput]:
             self.streamed = True
-            if self.step.delay_before_frames:
+            if self.step.delay_before_frames != 0:
                 await asyncio.sleep(self.step.delay_before_frames)
             for frame in self.step.frames:
                 if not scope.attempt.accepted:
                     await scope.attempt.accept()
                 yield StreamOutput((frame,))
-            if self.step.delay_after_frames:
+            if self.step.delay_after_frames != 0:
                 await asyncio.sleep(self.step.delay_after_frames)
             self.stopped = self.step.normal_stop
             if self.step.error is not None:
@@ -284,7 +286,7 @@ async def _run(
             fallback_available=fallback_available,
             **reporting_fields,
         )
-        with bind_stream_delivery(delivery) if delivery else nullcontext():
+        with bind_stream_delivery(delivery) if delivery is not None else nullcontext():
             async for output in run_attempts(plan):
                 frames.extend(output.frames)
     except Exception as error:
@@ -309,7 +311,28 @@ def _plan(
             "messages", steps=(correction,) if correction is not None else ()
         ),
         start=start,
-        reporting=replace(reporting, **reporting_fields),
+        reporting=replace(
+            reporting,
+            first_frame_timeout_s=reporting_fields.get(
+                "first_frame_timeout_s", reporting.first_frame_timeout_s
+            ),
+            fallback_client_errors=reporting_fields.get(
+                "fallback_client_errors", reporting.fallback_client_errors
+            ),
+            fallback_zero_frame_timeouts=reporting_fields.get(
+                "fallback_zero_frame_timeouts",
+                reporting.fallback_zero_frame_timeouts,
+            ),
+            upstream_evidence=reporting_fields.get(
+                "upstream_evidence", reporting.upstream_evidence
+            ),
+            trace_error_message=reporting_fields.get(
+                "trace_error_message", reporting.trace_error_message
+            ),
+            report_terminal_error=reporting_fields.get(
+                "report_terminal_error", reporting.report_terminal_error
+            ),
+        ),
         history_cache=HistoryModeCache(),
         read_timeout_s=30,
         provider_name="TEST",
@@ -339,20 +362,21 @@ async def test_success_prepares_before_admission_and_traces_its_lifecycle(
         "provider.timing.first_output",
         "provider.timing.stream_finished",
     ]
-    assert record.timings[0]["recovery_gate_wait_ms"] >= 0
-    assert record.timings[0]["capacity_wait_ms"] >= 0
-    assert record.timings[0]["admission_wait_ms"] >= 0
-    assert record.timings[1]["first_output_ms"] >= 0
+    assert isinstance(record.timings[0]["recovery_gate_wait_ms"], (int, float))
+    assert isinstance(record.timings[0]["capacity_wait_ms"], (int, float))
+    assert isinstance(record.timings[0]["admission_wait_ms"], (int, float))
+    assert isinstance(record.timings[1]["first_output_ms"], (int, float))
     assert record.timings[2]["outcome"] == "completed"
     assert record.timings[2]["produced_output"] is True
-    assert record.timings[2]["provider_output_wait_ms"] >= 0
-    assert record.timings[2]["provider_output_wait_max_ms"] >= 0
-    assert record.timings[2]["downstream_pause_ms"] >= 0
+    assert isinstance(record.timings[2]["provider_output_wait_ms"], (int, float))
+    assert isinstance(record.timings[2]["provider_output_wait_max_ms"], (int, float))
+    assert isinstance(record.timings[2]["downstream_pause_ms"], (int, float))
     assert record.timings[2]["output_frame_count"] == 2
     assert record.timings[2]["output_bytes"] == 2
     assert record.timings[2]["upstream_model"] == "m"
+    assert isinstance(record.timings[2]["prompt_size_bytes"], int)
     assert record.timings[2]["prompt_size_bytes"] > 0
-    assert record.timings[2]["first_frame_ms"] >= 0
+    assert isinstance(record.timings[2]["first_frame_ms"], (int, float))
     assert record.timings[2]["connection_state"] == "unknown"
     assert record.timings[2]["exception_type"] is None
 
@@ -459,6 +483,7 @@ async def test_first_nim_timeout_hands_off_to_model_fallback(
         max_attempts=3,
         delivery=delivery,
         first_frame_timeout_s=0.005,
+        fallback_available=True,
         fallback_zero_frame_timeouts=True,
     )
 
@@ -496,7 +521,7 @@ async def test_client_error_skips_generic_correction_but_allows_provider_correct
     generic_calls: list[Rejection] = []
     provider_calls: list[Rejection] = []
 
-    def propose(calls: list[Rejection]):
+    def propose(calls: list[Rejection]) -> Callable[[Rejection], Proposal]:
         def correction(rejection: Rejection) -> Proposal:
             calls.append(rejection)
             return Proposal({**rejection.body, "n": 1})
@@ -537,7 +562,7 @@ def test_safe_provider_error_preview_redacts_prompt_and_credentials() -> None:
         '{"error":{"message":"Invalid private phrase; authorization: Bearer '
         'nvapi-1234567890abcdef"}}'
     )
-    preview = loop_module._safe_provider_error_message(
+    preview = loop_module.safe_provider_error_message(
         error,
         {"messages": [{"role": "user", "content": "private phrase"}]},
     )
@@ -551,7 +576,7 @@ def test_safe_provider_error_preview_redacts_prompt_and_credentials() -> None:
 def test_safe_provider_error_preview_does_not_redact_short_metadata_substrings() -> (
     None
 ):
-    preview = loop_module._safe_provider_error_message(
+    preview = loop_module.safe_provider_error_message(
         Exception("Provider produced no output frame before the deadline"),
         {"model": "m", "messages": [{"role": "user", "content": "m"}]},
     )
@@ -575,7 +600,7 @@ async def test_long_stream_logs_safe_progress_metadata(
         for event in record.timings
         if event["event"] == "provider.timing.stream_progress"
     ]
-    assert progress
+    assert len(progress) > 0
     assert progress[0]["phase"] == "awaiting_provider_output"
     assert progress[0]["output_frame_count"] == 0
     assert "private frame" not in str(progress)

@@ -211,7 +211,7 @@ async def test_code_library_has_one_harness_and_no_native_work_on_open(
     assert object_payload(harnesses[0])["id"] == "codex"
     assert object_payload(harnesses[0])["name"] == "Codex"
     assert object_payload(harnesses[0])["available"] is True
-    assert object_payload(harnesses[0])["models"]
+    assert len(array_payload(object_payload(harnesses[0])["models"])) > 0
     session = await create_session(code_api)
     detail = await client.get(f"/admin/api/code/sessions/{session['id']}")
     assert detail.status_code == 200
@@ -224,41 +224,60 @@ async def test_code_library_has_one_harness_and_no_native_work_on_open(
 
 @pytest.mark.asyncio
 async def test_claude_code_harness_can_create_and_run_a_session(
-    code_api: tuple[httpx.AsyncClient, CodeService, FakeHarness, Path, FastAPI],
+    database_factory: DatabaseFactory,
+    tmp_path: Path,
 ) -> None:
-    client, code, _, folder, _ = code_api
+    folder = tmp_path
+    codex_harness = FakeHarness()
     claude_harness = FakeHarness()
-    code._harnesses["claude_code"] = claude_harness
-    bootstrap = response_object(await client.get("/admin/api/code/bootstrap"))
-    harnesses = {
-        object_payload(value)["id"]: object_payload(value)
-        for value in array_payload(bootstrap["harnesses"])
-    }
-    assert harnesses["claude_code"]["name"] == "Claude Code"
-    assert harnesses["claude_code"]["available"] is True
-    response = await client.post(
-        "/admin/api/code/sessions",
-        json={
-            "session_id": str(uuid.uuid4()),
-            "cwd": str(folder),
-            "harness": "claude_code",
-        },
+    store = SQLiteCodeStore(
+        database_factory(tmp_path / "multi-code.db", tmp_path / "multi-code.lock")
     )
-    assert response.status_code == 201
-    session = response_payload(response)
-    assert session["harness"] == "claude_code"
-    assert session["model"] == claude_harness.model
-    await code.send(
-        session["id"],
-        str(uuid.uuid4()),
-        session["revision"],
-        "Continue with Claude Code",
-        expected_epoch=code.epoch,
+    code = CodeService(
+        store,
+        {"codex": codex_harness, "claude_code": claude_harness},
     )
-    await asyncio.wait_for(claude_harness.started.wait(), 3)
-    assert len(claude_harness.connections) == 1
-    await claude_harness.connections[0].finish("turn-1")
-    await code.wait_idle(session["id"])
+    await code.start()
+    app = create_test_app(code=code)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as client:
+            bootstrap = response_object(await client.get("/admin/api/code/bootstrap"))
+            harnesses = {
+                object_payload(value)["id"]: object_payload(value)
+                for value in array_payload(bootstrap["harnesses"])
+            }
+            assert harnesses["claude_code"]["name"] == "Claude Code"
+            assert harnesses["claude_code"]["available"] is True
+            response = await client.post(
+                "/admin/api/code/sessions",
+                json={
+                    "session_id": str(uuid.uuid4()),
+                    "cwd": str(folder),
+                    "harness": "claude_code",
+                },
+            )
+            assert response.status_code == 201
+            session = response_object(response)
+            session_id = string_payload(session["id"])
+            assert session["harness"] == "claude_code"
+            assert session["model"] == claude_harness.model
+            await code.send(
+                session_id,
+                str(uuid.uuid4()),
+                int_payload(session["revision"]),
+                "Continue with Claude Code",
+                expected_epoch=code.epoch,
+            )
+            await asyncio.wait_for(claude_harness.started.wait(), 3)
+            assert len(claude_harness.connections) == 1
+            await claude_harness.connections[0].finish("turn-1")
+            await code.wait_idle(session_id)
+    finally:
+        await code.close()
+        await store.database.close()
+        await runtime_for_app(app).close()
 
 
 @pytest.mark.asyncio

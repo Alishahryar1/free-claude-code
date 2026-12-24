@@ -1,9 +1,9 @@
 """Auto-Prompter retry and plan-supervision contracts."""
 
 import asyncio
+import json
 import random
-from collections.abc import AsyncIterator
-from typing import override
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,8 +11,8 @@ import pytest
 from free_claude_code.application.auto_prompting import (
     AutoPrompter,
     AutoPrompterConfig,
-    _poisson_sample,
     get_auto_prompter,
+    poisson_sample,
 )
 from free_claude_code.application.code_sessions.models import CodeItem
 from free_claude_code.application.execution import ProviderExecutor
@@ -29,7 +29,11 @@ from free_claude_code.application.routing import (
 )
 from free_claude_code.config.reasoning import ReasoningPreference
 from free_claude_code.config.settings import Settings
-from free_claude_code.core.anthropic.models import Message, MessagesRequest
+from free_claude_code.core.anthropic.models import (
+    ContentBlockText,
+    Message,
+    MessagesRequest,
+)
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
@@ -68,11 +72,10 @@ class ScriptedProvider:
     the script list is exhausted.
     """
 
-    def __init__(self, scripts: list[list[object]]) -> None:
+    def __init__(self, scripts: Sequence[Sequence[str | BaseException]]) -> None:
         self._scripts = scripts
         self.requests: list[MessagesRequest] = []
 
-    @override
     async def stream_messages(
         self, request: MessagesRequest, call: ProviderCall
     ) -> AsyncIterator[StreamOutput]:
@@ -113,8 +116,31 @@ def _server_error() -> ExecutionFailure:
     )
 
 
+def _assistant_text_frames(text: str) -> list[str]:
+    return [
+        'event: message_start\ndata: {"type":"message_start","message":'
+        '{"id":"msg_test","type":"message","role":"assistant","content":[],'
+        '"model":"provider-model","stop_reason":null,"stop_sequence":null}}\n\n',
+        'event: content_block_start\ndata: {"type":"content_block_start",'
+        '"index":0,"content_block":{"type":"text","text":""}}\n\n',
+        "event: content_block_delta\ndata: "
+        + json.dumps(
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": text},
+            }
+        )
+        + "\n\n",
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+        'event: message_delta\ndata: {"type":"message_delta","delta":'
+        '{"stop_reason":"end_turn","stop_sequence":null}}\n\n',
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ]
+
+
 def _executor(provider: ScriptedProvider, settings: Settings) -> ProviderExecutor:
-    def resolve_provider(_provider_id: str, _api_key_number: int):
+    def resolve_provider(_provider_id: str, _api_key_number: int) -> ScriptedProvider:
         return provider
 
     return ProviderExecutor(
@@ -122,6 +148,14 @@ def _executor(provider: ScriptedProvider, settings: Settings) -> ProviderExecuto
         token_counter=lambda _messages, _system, _tools: 11,
         settings=settings,
     )
+
+
+def _fixed_poisson(result: int) -> Callable[[random.Random, float], int]:
+    def sample(rng: random.Random, mean: float) -> int:
+        del rng, mean
+        return result
+
+    return sample
 
 
 # ----------------------------------------------------------------------
@@ -139,15 +173,17 @@ def test_auto_prompter_is_disabled_by_default() -> None:
 
 
 def test_auto_prompter_settings_round_trip_through_env_aliases() -> None:
-    settings = Settings(
-        MODEL="anthropic/primary",
-        AUTO_PROMPTER=True,
-        AUTO_PROMPTER_MODEL="nvidia_nim/perplexity-ai/pplx-decoder-v1.3",
-        AUTO_PROMPTER_BASE_DELAY_SECONDS=30,
-        AUTO_PROMPTER_MAX_DELAY_SECONDS=90,
-        AUTO_PROMPTER_PLAN=True,
-        AUTO_PROMPTER_PLAN_DISCOVERY_MODE="read_items",
-        AUTO_PROMPTER_PLAN_MAX_ITERATIONS=3,
+    settings = Settings.model_validate(
+        {
+            "MODEL": "anthropic/primary",
+            "AUTO_PROMPTER": True,
+            "AUTO_PROMPTER_MODEL": "nvidia_nim/perplexity-ai/pplx-decoder-v1.3",
+            "AUTO_PROMPTER_BASE_DELAY_SECONDS": 30,
+            "AUTO_PROMPTER_MAX_DELAY_SECONDS": 90,
+            "AUTO_PROMPTER_PLAN": True,
+            "AUTO_PROMPTER_PLAN_DISCOVERY_MODE": "read_items",
+            "AUTO_PROMPTER_PLAN_MAX_ITERATIONS": 3,
+        }
     )
 
     assert settings.auto_prompter_enabled is True
@@ -168,9 +204,9 @@ def test_get_auto_prompter_rebuilds_when_configuration_changes(
 
     monkeypatch.setattr(module, "_plan_supervisor", None)
     monkeypatch.setattr(module, "_plan_supervisor_config", None)
-    # AUTO_PROMPTER now maps to the auto-restarter; AUTO_PROMPTER_PLAN maps to the plan evaluator.
+    # Legacy aliases still map to the auto-restarter and plan evaluator fields.
     disabled = Settings(MODEL="anthropic/primary")
-    restarter_enabled = Settings(MODEL="anthropic/primary", AUTO_RESTARTER=True)
+    restarter_enabled = Settings(MODEL="anthropic/primary", auto_restarter_enabled=True)
     evaluator_enabled = Settings(MODEL="anthropic/primary", AUTO_PROMPTER_PLAN=True)
 
     first_prompter = get_auto_prompter(disabled, AsyncMock(), lambda _p, _m: None)
@@ -207,11 +243,11 @@ def test_backoff_starts_at_base_delay_and_doubles(
 ) -> None:
     import free_claude_code.application.auto_prompting as module
 
-    monkeypatch.setattr(module, "_poisson_sample", lambda _rng, _mean: 0)
+    monkeypatch.setattr(module, "poisson_sample", _fixed_poisson(0))
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_PROMPTER=True,
+        auto_restarter_enabled=True,
         AUTO_PROMPTER_BASE_DELAY_SECONDS=100,
         AUTO_PROMPTER_MAX_DELAY_SECONDS=1000,
     )
@@ -228,11 +264,11 @@ def test_backoff_applies_poisson_deviation_factor(
 ) -> None:
     import free_claude_code.application.auto_prompting as module
 
-    monkeypatch.setattr(module, "_poisson_sample", lambda _rng, _mean: 3)
+    monkeypatch.setattr(module, "poisson_sample", _fixed_poisson(3))
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_PROMPTER=True,
+        auto_restarter_enabled=True,
         AUTO_PROMPTER_BASE_DELAY_SECONDS=100,
         AUTO_PROMPTER_MAX_DELAY_SECONDS=1000,
     )
@@ -247,11 +283,11 @@ def test_backoff_is_capped_at_max_delay(
 ) -> None:
     import free_claude_code.application.auto_prompting as module
 
-    monkeypatch.setattr(module, "_poisson_sample", lambda _rng, _mean: 0)
+    monkeypatch.setattr(module, "poisson_sample", _fixed_poisson(0))
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_PROMPTER=True,
+        auto_restarter_enabled=True,
         AUTO_PROMPTER_BASE_DELAY_SECONDS=100,
         AUTO_PROMPTER_MAX_DELAY_SECONDS=150,
     )
@@ -264,11 +300,11 @@ def test_poisson_sampler_produces_non_negative_integers() -> None:
     import random
 
     rng = random.Random(1234)
-    samples = [_poisson_sample(rng, 2.0) for _ in range(50)]
+    samples = [poisson_sample(rng, 2.0) for _ in range(50)]
 
     assert all(sample >= 0 for sample in samples)
     assert sum(samples) / len(samples) == pytest.approx(2.0, abs=1.5)
-    assert _poisson_sample(rng, 0.0) == 0
+    assert poisson_sample(rng, 0.0) == 0
 
 
 # ----------------------------------------------------------------------
@@ -284,7 +320,7 @@ async def test_pre_start_5xx_triggers_recovery_prompt_and_retry(
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_PROMPTER=True,
+        auto_restarter_enabled=True,
         AUTO_PROMPTER_BASE_DELAY_SECONDS=1,
     )
     provider = ScriptedProvider(
@@ -317,7 +353,7 @@ async def test_pre_start_5xx_triggers_recovery_prompt_and_retry(
     assert len(routed.request.messages) == 2
     assert routed.request.messages[-1].role == "user"
     assert routed.request.messages[-1].content == "continue the parser work"
-    assert chunks
+    assert len(chunks) > 0
 
 
 @pytest.mark.asyncio
@@ -328,7 +364,7 @@ async def test_5xx_after_public_output_is_not_retried(
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_PROMPTER=True,
+        auto_restarter_enabled=True,
         AUTO_PROMPTER_BASE_DELAY_SECONDS=1,
     )
     provider = ScriptedProvider(
@@ -360,7 +396,7 @@ async def test_non_5xx_failure_is_not_retried(
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_PROMPTER=True,
+        auto_restarter_enabled=True,
         AUTO_PROMPTER_BASE_DELAY_SECONDS=1,
     )
     failure = ExecutionFailure(
@@ -423,7 +459,7 @@ async def test_recovery_prompt_uses_model_and_caps_word_count(
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_RESTARTER=True,
+        auto_restarter_enabled=True,
         AUTO_RESTARTER_MODEL="nvidia_nim/some-model",
     )
     long_reply = " ".join(f"word{index}" for index in range(500))
@@ -431,7 +467,6 @@ async def test_recovery_prompt_uses_model_and_caps_word_count(
     class PromptProvider:
         request: MessagesRequest | None = None
 
-        @override
         async def stream_messages(
             self, request: MessagesRequest, call: ProviderCall
         ) -> AsyncIterator[StreamOutput]:
@@ -460,7 +495,7 @@ async def test_recovery_prompt_uses_model_and_caps_word_count(
 
     provider = PromptProvider()
 
-    def resolve_provider(_provider_id: str, _api_key_number: int):
+    def resolve_provider(_provider_id: str, _api_key_number: int) -> PromptProvider:
         return provider
 
     prompter = AutoPrompter(
@@ -488,7 +523,7 @@ def test_restarter_backoff_uses_its_own_settings_and_caps_jitter(
     def fixed_poisson(_rng: random.Random, _mean: float) -> int:
         return 100
 
-    monkeypatch.setattr(module, "_poisson_sample", fixed_poisson)
+    monkeypatch.setattr(module, "poisson_sample", fixed_poisson)
     settings = Settings.model_validate(
         {
             "MODEL": "anthropic/primary",
@@ -505,10 +540,10 @@ def test_restarter_backoff_uses_its_own_settings_and_caps_jitter(
 
 
 def test_recovery_prompt_task_text_contains_original_and_last_message() -> None:
-    settings = Settings(MODEL="anthropic/primary", AUTO_PROMPTER=True)
+    settings = Settings(MODEL="anthropic/primary", auto_restarter_enabled=True)
     prompter = AutoPrompter(settings, AsyncMock(), lambda _p, _m: None)
 
-    text = prompter._build_prompt_task_text("build the parser", "parser half written")
+    text = prompter.build_prompt_task_text("build the parser", "parser half written")
 
     assert "Original user request: build the parser" in text
     assert "Last message before error: parser half written" in text
@@ -600,7 +635,7 @@ async def test_plan_supervisor_ask_user_mode_requests_input() -> None:
 
     assert decision.continue_ is False
     assert decision.needs_user_input is True
-    assert decision.question
+    assert decision.question is not None and decision.question != ""
 
 
 @pytest.mark.asyncio
@@ -631,11 +666,11 @@ async def test_plan_supervisor_read_items_mode_builds_plan_from_items() -> None:
 
 def test_plan_supervisor_rejects_unknown_discovery_mode() -> None:
     with pytest.raises(ValueError):
-        PlanSupervisor(discovery_mode="nonsense")
+        _ = PlanSupervisor(discovery_mode="nonsense")
 
 
 def test_auto_prompter_plan_supervisor_is_none_when_disabled() -> None:
-    settings = Settings(MODEL="anthropic/primary", AUTO_PROMPTER=True)
+    settings = Settings(MODEL="anthropic/primary", auto_restarter_enabled=True)
     prompter = AutoPrompter(settings, AsyncMock(), lambda _p, _m: None)
 
     assert prompter.plan_supervisor is None
@@ -644,7 +679,7 @@ def test_auto_prompter_plan_supervisor_is_none_when_disabled() -> None:
 def test_auto_prompter_plan_supervisor_uses_configured_discovery_mode() -> None:
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_PROMPTER=True,
+        auto_restarter_enabled=True,
         AUTO_PROMPTER_PLAN=True,
         AUTO_PROMPTER_PLAN_DISCOVERY_MODE="read_items",
     )
@@ -665,80 +700,87 @@ def test_auto_prompter_config_dataclass_tracks_enabled_flag() -> None:
 async def test_executor_uses_settings_injected_into_executor() -> None:
     """The executor must not depend on a process-wide settings cache."""
 
-    settings = Settings(MODEL="anthropic/primary", AUTO_RESTARTER=True)
+    settings = Settings(MODEL="anthropic/primary", auto_restarter_enabled=True)
     provider = ScriptedProvider([["event: message_stop\ndata: {}\n\n"]])
     executor = _executor(provider, settings)
 
-    assert executor._resolved_settings().auto_restarter_enabled is True
+    assert executor.resolved_settings().auto_restarter_enabled is True
 
 
 @pytest.mark.asyncio
-async def test_executor_plan_continuation_appends_message() -> None:
+async def test_executor_plan_continuation_appends_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from free_claude_code.application.plan_supervisor import PlanDecision
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_PROMPTER=True,
+        auto_restarter_enabled=True,
         AUTO_PROMPTER_PLAN=True,
         AUTO_PROMPTER_PLAN_DISCOVERY_MODE="read_items",
         AUTO_PROMPTER_PLAN_MAX_ITERATIONS=1,
     )
     provider = ScriptedProvider(
         [
-            [
-                'event: message_start\ndata: {"type":"message_start","message":'
-                '{"id":"msg","type":"message","role":"assistant","content":[]}}\n\n',
-                'event: content_block_start\ndata: {"type":"content_block_start",'
-                '"index":0,"content_block":{"type":"text","text":""}}\n\n',
-                'event: content_block_delta\ndata: {"type":"content_block_delta",'
-                '"index":0,"delta":{"type":"text_delta","text":"done"}}\n\n',
-                'event: content_block_stop\ndata: {"type":"content_block_stop",'
-                '"index":0}\n\n',
-                'event: message_stop\ndata: {"type":"message_stop"}\n\n',
-            ]
+            _assistant_text_frames("first completed work"),
+            _assistant_text_frames("final summary"),
         ]
     )
     executor = _executor(provider, settings)
 
-    original_after_stop = PlanSupervisor.decide_after_stop
+    decisions = iter((True, False))
 
     async def fake_decide(
         self: PlanSupervisor,
         session_id: str,
         *,
-        run_outcome: str = "x",
+        run_outcome: str,
         discovery_input: PlanDiscoveryInput | None = None,
-        model_text: object = None,
+        model_text: Callable[[str], Awaitable[str]] | None = None,
     ) -> PlanDecision:
         del model_text
+        should_continue = next(decisions)
         return PlanDecision(
             session_id=session_id,
-            continue_=True,
-            complete=False,
-            message="continue milestone two",
-            reason="plan_incomplete",
+            continue_=should_continue,
+            complete=not should_continue,
+            message="continue milestone two" if should_continue else None,
+            reason="plan_incomplete" if should_continue else "plan_complete",
         )
 
-    import free_claude_code.application.plan_supervisor as ps_mod
+    monkeypatch.setattr(PlanSupervisor, "decide_after_stop", fake_decide)
+    routed = _routed_request()
+    chunks = [
+        chunk
+        async for chunk in executor.stream_messages(
+            routed, raw_log_payload=dict, request_id="req_plan"
+        )
+    ]
 
-    ps_mod.PlanSupervisor.decide_after_stop = fake_decide
-
-    try:
-        routed = _routed_request()
-        chunks = [
-            chunk
-            async for chunk in executor.stream_messages(
-                routed, raw_log_payload=dict, request_id="req_plan"
-            )
-        ]
-    finally:
-        ps_mod.PlanSupervisor.decide_after_stop = original_after_stop
-
-    # Two attempts: one with 5xx trigger, one continued via plan supervisor
-    # Since plan cap=1, only one continuation should happen
     assert len(provider.requests) == 2
+    assert len(provider.requests[1].messages) == 3
+    previous_assistant_message = provider.requests[1].messages[1]
+    assert previous_assistant_message.role == "assistant"
+    assert isinstance(previous_assistant_message.content, list)
+    first_content = previous_assistant_message.content[0]
+    assert isinstance(first_content, ContentBlockText)
+    assert first_content.text == "first completed work"
+    assert provider.requests[1].messages[2].content == "continue milestone two"
     assert routed.request.messages[-1].content == "continue milestone two"
-    assert chunks
+    assert (
+        sum(
+            "event: message_start" in frame
+            for chunk in chunks
+            for frame in chunk.frames
+        )
+        == 1
+    )
+    assert "final summary" in "".join(
+        frame for chunk in chunks for frame in chunk.frames
+    )
+    assert "first completed work" not in "".join(
+        frame for chunk in chunks for frame in chunk.frames
+    )
 
 
 @pytest.mark.asyncio
@@ -750,8 +792,8 @@ async def test_recovery_prompt_none_falls_through_to_plan_supervisor(
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_RESTARTER=True,
-        AUTO_RESTARTER_BASE_DELAY_SECONDS=1,
+        auto_restarter_enabled=True,
+        auto_restarter_base_delay_seconds=1,
         AUTO_PROMPTER_PLAN=True,
         AUTO_PROMPTER_PLAN_MAX_ITERATIONS=1,
     )
@@ -770,9 +812,9 @@ async def test_recovery_prompt_none_falls_through_to_plan_supervisor(
         self: PlanSupervisor,
         session_id: str,
         *,
-        run_outcome: str = "",
+        run_outcome: str,
         discovery_input: PlanDiscoveryInput | None = None,
-        model_text: object = None,
+        model_text: Callable[[str], Awaitable[str]] | None = None,
     ) -> PlanDecision:
         del model_text
         return PlanDecision(
@@ -787,24 +829,17 @@ async def test_recovery_prompt_none_falls_through_to_plan_supervisor(
     monkeypatch.setattr(AutoPrompter, "generate_recovery_prompt", fake_generate_none)
     monkeypatch.setattr(execution_module.asyncio, "sleep", AsyncMock())
 
-    import free_claude_code.application.plan_supervisor as ps_mod
-
-    original_decide = ps_mod.PlanSupervisor.decide_after_stop
-    ps_mod.PlanSupervisor.decide_after_stop = fake_decide
-
-    try:
-        routed = _routed_request()
-        chunks = [
-            chunk
-            async for chunk in executor.stream_messages(
-                routed, raw_log_payload=dict, request_id="req_none_fallback"
-            )
-        ]
-    finally:
-        ps_mod.PlanSupervisor.decide_after_stop = original_decide
+    monkeypatch.setattr(PlanSupervisor, "decide_after_stop", fake_decide)
+    routed = _routed_request()
+    chunks = [
+        chunk
+        async for chunk in executor.stream_messages(
+            routed, raw_log_payload=dict, request_id="req_none_fallback"
+        )
+    ]
 
     assert len(provider.requests) == 2
-    assert chunks
+    assert len(chunks) > 0
 
 
 @pytest.mark.asyncio
@@ -816,8 +851,8 @@ async def test_repeated_pre_output_5xx_continues_until_success(
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_RESTARTER=True,
-        AUTO_RESTARTER_BASE_DELAY_SECONDS=1,
+        auto_restarter_enabled=True,
+        auto_restarter_base_delay_seconds=1,
     )
     provider = ScriptedProvider(
         [
@@ -848,7 +883,7 @@ async def test_repeated_pre_output_5xx_continues_until_success(
     assert prompts == ["continue the work", "continue the work"]
     assert len(provider.requests) == 3
     assert len(routed.request.messages) == 3  # original + 2 recovery prompts
-    assert chunks
+    assert len(chunks) > 0
 
 
 @pytest.mark.asyncio
@@ -860,8 +895,8 @@ async def test_recovery_prompt_empty_string_does_not_retry(
 
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_RESTARTER=True,
-        AUTO_RESTARTER_BASE_DELAY_SECONDS=1,
+        auto_restarter_enabled=True,
+        auto_restarter_base_delay_seconds=1,
     )
     provider = ScriptedProvider([[_server_error()]])
     executor = _executor(provider, settings)
@@ -888,7 +923,7 @@ def test_excessive_5xx_threshold_logs_but_does_not_auto_restart(
     """Consecutive 5xx threshold is respected; restart is signaled but not auto-executed."""
     settings = Settings(
         MODEL="anthropic/primary",
-        AUTO_RESTARTER=True,
+        auto_restarter_enabled=True,
         AUTO_RESTARTER_MAX_CONSECUTIVE_5XX=3,
         AUTO_RESTARTER_RESTART_SERVER=False,
     )

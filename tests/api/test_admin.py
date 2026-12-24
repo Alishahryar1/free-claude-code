@@ -310,7 +310,7 @@ def test_admin_logs_reads_a_bounded_redacted_tail(
             },
         },
     }
-    log_path.write_text(
+    _ = log_path.write_text(
         "\n".join(json.dumps(record) for record in records) + "\n",
         encoding="utf-8",
     )

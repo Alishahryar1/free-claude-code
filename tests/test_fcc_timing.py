@@ -86,7 +86,7 @@ def test_timing_summary_can_group_requests_by_tmux_pane(tmp_path: Path) -> None:
             stream_elapsed_ms=700,
         ),
     ]
-    log_path.write_text(
+    _ = log_path.write_text(
         "".join(json.dumps(record) + "\n" for record in records),
         encoding="utf-8",
     )

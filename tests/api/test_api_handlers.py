@@ -27,12 +27,17 @@ from free_claude_code.core.anthropic.models import (
 from free_claude_code.core.anthropic.passthrough import NativeMessagesRequest
 from free_claude_code.core.anthropic.streaming import format_sse_event
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
-from free_claude_code.core.json_types import load_json_value
+from free_claude_code.core.json_types import JsonObject, load_json_value
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
 from free_claude_code.core.reasoning import ReasoningPolicy
 from free_claude_code.core.stream_output import StreamOutput
 from tests.web_tools_support import StubWebToolsClient
-from tests.wire_payload import decode_object, object_payload, string_payload
+from tests.wire_payload import (
+    array_payload,
+    decode_object,
+    object_payload,
+    string_payload,
+)
 
 _LEGACY_CLASSIFIER_SYSTEM = (
     "You are a security monitor. Respond with <block>yes</block> or <block>no</block>."
@@ -50,6 +55,7 @@ _CLASSIFIER_USER = (
 class FakeProvider:
     def __init__(self, events: list[str] | None = None) -> None:
         self.requests: list[MessagesRequest] = []
+        self.native_requests: list[NativeMessagesRequest] = []
         self.responses_requests: list[OpenAIResponsesRequest] = []
         self.calls: list[ProviderCall] = []
         self.events = (
@@ -74,6 +80,49 @@ class FakeProvider:
         self.calls.append(call)
         for event in self.events:
             yield StreamOutput((event,))
+
+    async def stream_native_messages(
+        self,
+        request: NativeMessagesRequest,
+        call: ProviderCall,
+        *,
+        reasoning_override: ReasoningPolicy | None,
+    ) -> AsyncIterator[StreamOutput]:
+        del reasoning_override
+        self.native_requests.append(request)
+        self.calls.append(call)
+        events: list[JsonObject] = [
+            {
+                "type": "message_start",
+                "message": {
+                    "id": "native-message",
+                    "type": "message",
+                    "model": request.model,
+                    "role": "assistant",
+                    "content": [],
+                    "usage": {"input_tokens": 1, "output_tokens": 0},
+                },
+            },
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": "allowed"},
+            },
+            {"type": "content_block_stop", "index": 0},
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "end_turn"},
+                "usage": {"output_tokens": 1},
+            },
+            {"type": "message_stop"},
+        ]
+        for event in events:
+            yield StreamOutput((format_sse_event(str(event["type"]), event),))
 
     async def stream_responses(
         self, request: OpenAIResponsesRequest, call: ProviderCall
@@ -569,8 +618,8 @@ async def test_messages_handler_bypasses_classifier_without_upstream_call(
         body = await _streaming_body_text(response)
         assert verdict in body
     else:
-        body = json.loads(response.body.decode("utf-8"))
-        assert body["content"][0]["text"] == verdict
+        body = decode_object(bytes(response.body))
+        assert object_payload(array_payload(body["content"])[0])["text"] == verdict
     assert response.status_code == 200
     provider_resolver.assert_not_awaited()
 
@@ -588,6 +637,10 @@ def _native_classifier_route(
             "max_tokens": 100,
             "stream": stream,
             "system": _CURRENT_CLASSIFIER_SYSTEM,
+            "stop_sequences": ["</severity>"],
+            "thinking": {"type": "enabled", "budget_tokens": 1024},
+            "betas": ["dangerous-tool-use-2026-09-03"],
+            "safeguards": [{"type": "classifier"}],
             "messages": [{"role": "user", "content": _CLASSIFIER_USER}],
         }
     )
@@ -629,6 +682,50 @@ async def test_native_classifier_obeys_disabled_policy() -> None:
 
     response = await handler.create_native(
         _native_classifier_route(settings), request_id="native-classifier-denied"
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 403
+    resolver.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_native_classifier_preserves_extensions_without_model_override() -> None:
+    settings = Settings()
+    provider = FakeProvider()
+    handler = MessagesHandler(
+        settings,
+        provider_resolver=AsyncMock(return_value=provider),
+        web_tools=StubWebToolsClient(),
+    )
+
+    response = await handler.create_native(
+        _native_classifier_route(settings, stream=True),
+        request_id="native-classifier-preserve",
+    )
+
+    assert isinstance(response, StreamingResponse)
+    body = await _streaming_body_text(response)
+    assert "allowed" in body
+    upstream = provider.native_requests[0].body
+    assert upstream["betas"] == ["dangerous-tool-use-2026-09-03"]
+    assert upstream["safeguards"] == [{"type": "classifier"}]
+    assert "stop_sequences" not in upstream
+    assert upstream["thinking"] == {"type": "disabled"}
+
+
+@pytest.mark.asyncio
+async def test_native_classifier_obeys_deny_policy() -> None:
+    resolver = AsyncMock()
+    settings = Settings(safety_classifier_policy="deny")
+    handler = MessagesHandler(
+        settings,
+        provider_resolver=resolver,
+        web_tools=StubWebToolsClient(),
+    )
+
+    response = await handler.create_native(
+        _native_classifier_route(settings), request_id="native-classifier-policy-deny"
     )
 
     assert isinstance(response, JSONResponse)
@@ -820,7 +917,7 @@ async def test_messages_handler_preserves_unowned_classifier_stop_sequences() ->
 async def test_messages_handler_routes_classifier_to_dedicated_model() -> None:
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> FakeProvider:
         return provider
 
     handler = MessagesHandler(
@@ -864,7 +961,7 @@ async def test_messages_handler_routes_classifier_to_dedicated_model() -> None:
 async def test_messages_handler_keeps_normal_model_for_non_classifier_request() -> None:
     provider = FakeProvider()
 
-    def resolve_provider(_: str, _api_key_number: int):
+    def resolve_provider(_: str, _api_key_number: int) -> FakeProvider:
         return provider
 
     handler = MessagesHandler(

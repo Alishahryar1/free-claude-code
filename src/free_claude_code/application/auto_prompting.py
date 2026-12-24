@@ -3,8 +3,9 @@
 import math
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
+from typing import cast
 
 from loguru import logger
 
@@ -47,7 +48,7 @@ class AutoPrompterConfig:
     plan_max_iterations: int = 0
 
 
-def _poisson_sample(rng: random.Random, mean: float) -> int:
+def poisson_sample(rng: random.Random, mean: float) -> int:
     """Knuth sampler for a Poisson-distributed non-negative integer."""
     if mean <= 0:
         return 0
@@ -68,24 +69,26 @@ def _message_text(message: object) -> str:
     the content blocks are read as dictionaries rather than model objects.
     """
 
-    if not isinstance(message, dict):
+    if not isinstance(message, Mapping):
         content = getattr(message, "content", None)
         if isinstance(content, str):
             return content.strip()
-        blocks = content if isinstance(content, list) else []
+        blocks = cast(list[object], content) if isinstance(content, list) else []
     else:
-        raw_content = message.get("content")
-        blocks = raw_content if isinstance(raw_content, list) else []
+        raw_content = cast(Mapping[str, object], message).get("content")
+        blocks = (
+            cast(list[object], raw_content) if isinstance(raw_content, list) else []
+        )
 
     text_parts: list[str] = []
     for block in blocks:
-        if isinstance(block, dict):
-            text = block.get("text")
-            if isinstance(text, str) and text:
+        if isinstance(block, Mapping):
+            text = cast(Mapping[str, object], block).get("text")
+            if isinstance(text, str) and len(text) > 0:
                 text_parts.append(text)
             continue
         text = getattr(block, "text", None)
-        if isinstance(text, str) and text:
+        if isinstance(text, str) and len(text) > 0:
             text_parts.append(text)
     return "\n".join(text_parts).strip()
 
@@ -160,8 +163,14 @@ class AutoPrompter:
         logger.debug(
             "Auto-Prompter: recorded 5xx error pre-start; original_request={}, "
             "last_message={}",
-            self._original_user_request[:60] if self._original_user_request else None,
-            self._last_pre_error_message[:60] if self._last_pre_error_message else None,
+            self._original_user_request[:60]
+            if self._original_user_request is not None
+            and len(self._original_user_request) > 0
+            else None,
+            self._last_pre_error_message[:60]
+            if self._last_pre_error_message is not None
+            and len(self._last_pre_error_message) > 0
+            else None,
         )
 
     def _extract_user_text(self, messages: Sequence[Message]) -> str:
@@ -169,7 +178,7 @@ class AutoPrompter:
         for message in reversed(messages):
             if message.role == "user":
                 text = _message_text(message)
-                if text:
+                if len(text) > 0:
                     return text
         return ""
 
@@ -178,7 +187,7 @@ class AutoPrompter:
         for message in reversed(messages):
             if message.role != "user":
                 text = _message_text(message)
-                if text:
+                if len(text) > 0:
                     return text
         return ""
 
@@ -202,10 +211,10 @@ class AutoPrompter:
 
         messages = request.messages
         original_user_request = self._extract_user_text(messages)
-        last_pre_error_message = (
-            self._extract_last_message_text(messages) or original_user_request
-        )
-        if not original_user_request or not last_pre_error_message:
+        last_pre_error_message = self._extract_last_message_text(messages)
+        if len(last_pre_error_message) == 0:
+            last_pre_error_message = original_user_request
+        if len(original_user_request) == 0 or len(last_pre_error_message) == 0:
             return None
 
         # Auto-Restarter owns the recovery model; plan evaluation uses the
@@ -219,11 +228,11 @@ class AutoPrompter:
             continuation = await self._classify_with_model(
                 request,
                 model_ref=model_ref,
-                task_text=self._build_prompt_task_text(
+                task_text=self.build_prompt_task_text(
                     original_user_request, last_pre_error_message
                 ),
             )
-            return continuation or None
+            return continuation if len(continuation) > 0 else None
         except Exception as error:
             logger.warning(
                 "Auto-Prompter: model {} failed ({}); will not append recovery prompt",
@@ -232,14 +241,14 @@ class AutoPrompter:
             )
             return None
 
-    def _build_prompt_task_text(
+    def build_prompt_task_text(
         self, original_user_request: str, last_pre_error_message: str
     ) -> str:
         """Build the task text for the auto-prompting model."""
         parts = []
-        if original_user_request:
+        if len(original_user_request) > 0:
             parts.append(f"Original user request: {original_user_request}")
-        if last_pre_error_message:
+        if len(last_pre_error_message) > 0:
             parts.append(f"Last message before error: {last_pre_error_message}")
         parts.append(
             "Generate a concise continuation instruction (under 200 words) that "
@@ -282,7 +291,7 @@ class AutoPrompter:
         stream = provider.stream_messages(prompt_request, call)
         frames = await collect_response(stream, protocol="messages")
 
-        async def frame_stream():
+        async def frame_stream() -> AsyncIterator[str]:
             for frame in frames:
                 yield frame
 
@@ -329,7 +338,7 @@ class AutoPrompter:
         stream = provider.stream_messages(request, call)
         frames = await collect_response(stream, protocol="messages")
 
-        async def frame_stream():
+        async def frame_stream() -> AsyncIterator[str]:
             for frame in frames:
                 yield frame
 
@@ -386,7 +395,7 @@ class AutoPrompter:
         backoff = min(base_delay * (2.0**exponent), max_delay)
         # Poisson deviation: the mean is controlled by the jitter config. The deviation
         # factor is 1 + noise/10 so the delay stays close to the exponential schedule.
-        noise = _poisson_sample(random.Random(), self._config.jitter)
+        noise = poisson_sample(random.Random(), self._config.jitter)
         deviation_factor = 1.0 + noise / 10.0
         return min(max_delay, max(0.1, backoff * deviation_factor))
 

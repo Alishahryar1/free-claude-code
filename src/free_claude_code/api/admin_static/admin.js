@@ -294,6 +294,7 @@ async function load({ providersOnly = false } = {}) {
   void refreshConnectedAccounts();
   void hydrateModelOptions();
   window.EditorEnvironment?.initialize(api);
+  window.CodeSessions.setProviderNames(config.custom_providers);
   window.CodeSessions.initialize(api);
   window.EditorHistory.initialize(api);
   if (state.config !== config) return;

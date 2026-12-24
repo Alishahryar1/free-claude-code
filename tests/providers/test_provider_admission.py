@@ -316,7 +316,8 @@ async def test_zero_frame_timeout_retries_immediately_then_uses_two_second_backo
     )
     assert first_decision.retry_allowed
     await first.aclose()
-    episode = controller._episodes["primary"]
+    episode = controller.recovery_snapshot("primary")
+    assert episode is not None
     assert episode.ready_at == recovery_clock.now
 
     second = await _open(execution)
@@ -325,7 +326,9 @@ async def test_zero_frame_timeout_retries_immediately_then_uses_two_second_backo
     )
     assert second_decision.retry_allowed
     await second.aclose()
-    assert controller._episodes["primary"].ready_at == recovery_clock.now + 2
+    episode = controller.recovery_snapshot("primary")
+    assert episode is not None
+    assert episode.ready_at == recovery_clock.now + 2
 
 
 @pytest.mark.asyncio
@@ -345,7 +348,9 @@ async def test_zero_frame_timeout_still_respects_retry_after(
     decision = await attempt.fail(error, zero_frame_timeout=True)
     assert decision.retry_allowed
     await attempt.aclose()
-    assert controller._episodes["primary"].ready_at == recovery_clock.now + 5
+    episode = controller.recovery_snapshot("primary")
+    assert episode is not None
+    assert episode.ready_at == recovery_clock.now + 5
 
 
 @pytest.mark.asyncio
@@ -360,7 +365,9 @@ async def test_zero_frame_fast_retry_budget_is_shared_across_fallback_models(
     )
     delivery = StreamDeliveryState()
     with bind_stream_delivery(delivery):
-        primary = await _open(controller.start_execution(model="primary"))
+        primary = await _open(
+            controller.start_execution(model="primary", fallback_available=True)
+        )
         first = await primary.fail(
             TimeoutError("no first output"),
             zero_frame_timeout=True,
@@ -380,7 +387,9 @@ async def test_zero_frame_fast_retry_budget_is_shared_across_fallback_models(
         )
         assert second.retry_allowed
         await fallback.aclose()
-        assert controller._episodes["fallback"].ready_at == recovery_clock.now + 2
+        episode = controller.recovery_snapshot("fallback")
+        assert episode is not None
+        assert episode.ready_at == recovery_clock.now + 2
 
         recovery_clock.now += 2
         next_attempt = await _open(fallback_execution)
@@ -391,7 +400,38 @@ async def test_zero_frame_fast_retry_budget_is_shared_across_fallback_models(
         )
         assert third.retry_allowed
         await next_attempt.aclose()
-        assert controller._episodes["fallback"].ready_at == recovery_clock.now + 4
+        episode = controller.recovery_snapshot("fallback")
+        assert episode is not None
+        assert episode.ready_at == recovery_clock.now + 4
+
+
+@pytest.mark.asyncio
+async def test_zero_frame_timeout_retries_when_no_model_fallback_exists(
+    recovery_clock: RecoveryClock,
+) -> None:
+    controller = _controller(
+        provider_name="NIM",
+        max_attempts=3,
+        base_delay=2,
+        max_delay=60,
+    )
+    delivery = StreamDeliveryState()
+    with bind_stream_delivery(delivery):
+        execution = controller.start_execution(model="only-model")
+        attempt = await _open(execution)
+        decision = await attempt.fail(
+            TimeoutError("no first output"),
+            zero_frame_timeout=True,
+            fallback_zero_frame_timeout=True,
+        )
+
+    assert decision.retryable
+    assert decision.retry_allowed
+    assert delivery.zero_frame_retry_used
+    await attempt.aclose()
+    episode = controller.recovery_snapshot("only-model")
+    assert episode is not None
+    assert episode.ready_at == recovery_clock.now
 
 
 @pytest.mark.asyncio
@@ -850,7 +890,8 @@ async def test_fallback_skips_model_waiting_for_its_recovery_probe(
     leader = await _open(leader_execution)
     assert (await leader.fail(_status_error(503))).retry_allowed
     await leader.aclose()
-    episode = controller._episodes["primary"]
+    episode = controller.recovery_snapshot("primary")
+    assert episode is not None
     assert episode.ready_at == recovery_clock.now + 20
 
     fallback_execution = controller.start_execution(

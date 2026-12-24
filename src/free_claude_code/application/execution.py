@@ -13,6 +13,7 @@ from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
     Message,
     MessagesRequest,
+    aggregate_anthropic_sse_to_message,
     anthropic_request_snapshot,
     get_token_count,
 )
@@ -70,6 +71,22 @@ ResponsesTokenCounter = Callable[[OpenAIResponsesRequest], int]
 _PLAN_RUN_OUTCOME_MAX_CHARS = 4000
 
 
+async def _completed_assistant_message(
+    chunks: list[StreamOutput],
+) -> Message | None:
+    async def frames() -> AsyncIterator[str]:
+        for chunk in chunks:
+            for frame in chunk.frames:
+                yield frame
+
+    message, error, complete = await aggregate_anthropic_sse_to_message(frames())
+    if error is not None or not complete or not isinstance(message, dict):
+        return None
+    return Message.model_validate(
+        {"role": "assistant", "content": message.get("content", [])}
+    )
+
+
 class ProviderExecutor:
     """Prepare routed requests and compose their model execution streams."""
 
@@ -95,10 +112,12 @@ class ProviderExecutor:
         self._responses_token_counter = responses_token_counter
         self._generation_id = generation_id
         self._log_raw_payloads = log_raw_payloads
-        self._request_headers = MappingProxyType(dict(request_headers or {}))
+        self._request_headers = MappingProxyType(
+            dict(request_headers if request_headers is not None else {})
+        )
         self._settings = settings
 
-    def _resolved_settings(self) -> Settings:
+    def resolved_settings(self) -> Settings:
         """Return the injected settings, falling back to the process-wide cache.
 
         The executor is created per request in the API handlers, so the injected
@@ -211,12 +230,12 @@ class ProviderExecutor:
         """
 
         auto_prompter = get_auto_prompter(
-            self._resolved_settings(),
+            self.resolved_settings(),
             self._provider_resolver,
-            self._model_info_lookup or (lambda _provider, _model: None),
+            self._model_info_lookup,
         )
 
-        settings = self._resolved_settings()
+        settings = self.resolved_settings()
         plan_enabled = auto_prompter.is_auto_prompter_enabled() and (
             settings.auto_prompter_plan_enabled
         )
@@ -228,17 +247,21 @@ class ProviderExecutor:
         # supervisor cannot keep an autonomous loop alive.
         plan_max_iterations = settings.auto_prompter_plan_max_iterations
         plan_continuations = 0
-        session_id = (
-            session_id
-            or extract_claude_session_id_from_headers(self._request_headers)
-            or request_id
-        )
+        buffer_plan_output = plan_enabled and plan_supervisor is not None
+        completed_plan_chunks: list[StreamOutput] = []
+        if session_id is None or session_id == "":
+            session_id = extract_claude_session_id_from_headers(self._request_headers)
+        if session_id is None or session_id == "":
+            session_id = request_id
 
         max_attempts = max(
             settings.provider_max_attempts, 50
         )  # generous cap; auto-prompter has its own logic
         consecutive_5xx = 0
-        delivery_state = current_stream_delivery() or StreamDeliveryState()
+        current_delivery = current_stream_delivery()
+        delivery_state = (
+            current_delivery if current_delivery is not None else StreamDeliveryState()
+        )
 
         attempt = 1
         while attempt <= max_attempts:
@@ -280,6 +303,7 @@ class ProviderExecutor:
                     open_candidate=open_candidate,
                 )
                 run_outcome = ""
+                attempt_chunks: list[StreamOutput] = []
                 try:
                     while True:
                         try:
@@ -287,13 +311,18 @@ class ProviderExecutor:
                                 chunk = await anext(body)
                         except StopAsyncIteration:
                             break
-                        yield chunk
+                        if buffer_plan_output:
+                            attempt_chunks.append(chunk)
+                        else:
+                            yield chunk
                         if (
                             plan_enabled
                             and len(run_outcome) < _PLAN_RUN_OUTCOME_MAX_CHARS
                         ):
                             remaining = _PLAN_RUN_OUTCOME_MAX_CHARS - len(run_outcome)
-                            run_outcome += chunk.frames[0] if chunk.frames else ""
+                            run_outcome += (
+                                chunk.frames[0] if len(chunk.frames) > 0 else ""
+                            )
                             run_outcome = run_outcome[:remaining]
                 finally:
                     with bind_stream_delivery(delivery_state):
@@ -306,6 +335,7 @@ class ProviderExecutor:
                 consecutive_5xx = 0
 
                 if plan_enabled and plan_supervisor is not None:
+                    completed_plan_chunks = attempt_chunks
                     discovery_input = await self._plan_discovery_input(
                         session_id, code_store, routed.request
                     )
@@ -315,9 +345,13 @@ class ProviderExecutor:
                         discovery_input=discovery_input,
                         model_text=auto_prompter.ask_auto_prompter_model_text,
                     )
-                    if decision.continue_ and decision.message:
+                    if (
+                        decision.continue_
+                        and decision.message is not None
+                        and decision.message != ""
+                    ):
                         if (
-                            plan_max_iterations
+                            plan_max_iterations != 0
                             and plan_continuations >= plan_max_iterations
                         ):
                             logger.info(
@@ -326,17 +360,38 @@ class ProviderExecutor:
                                 plan_max_iterations,
                                 session_id,
                             )
+                            for completed_chunk in attempt_chunks:
+                                yield completed_chunk
                             return
                         plan_continuations += 1
+                        assistant_message = await _completed_assistant_message(
+                            attempt_chunks
+                        )
+                        if assistant_message is None:
+                            logger.warning(
+                                "Plan supervisor: incomplete assistant turn for "
+                                "session {}; stopping automatic continuation",
+                                session_id,
+                            )
+                            for completed_chunk in attempt_chunks:
+                                yield completed_chunk
+                            return
+                        routed.request.messages.append(assistant_message)
                         routed.request.messages.append(
                             Message(role="user", content=decision.message)
                         )
                         attempt += 1
                         continue
+                if buffer_plan_output:
+                    for completed_chunk in attempt_chunks:
+                        yield completed_chunk
                 return
             except ExecutionFailure as failure:
                 content_released = delivery_state.content_released
-                is_5xx = 500 <= (failure.status_code or 0) <= 599
+                status_code = (
+                    failure.status_code if failure.status_code is not None else 0
+                )
+                is_5xx = 500 <= status_code <= 599
                 if is_5xx:
                     consecutive_5xx += 1
                 else:
@@ -370,7 +425,7 @@ class ProviderExecutor:
                             prompt = await auto_prompter.generate_recovery_prompt(
                                 routed.request
                             )
-                        if prompt:
+                        if prompt is not None and prompt != "":
                             # Append recovery prompt to request messages
                             recovery_msg = Message(role="user", content=prompt)
                             routed.request.messages.append(recovery_msg)
@@ -399,7 +454,11 @@ class ProviderExecutor:
                             discovery_input=discovery_input,
                             model_text=auto_prompter.ask_auto_prompter_model_text,
                         )
-                        if decision.continue_ and decision.message:
+                        if (
+                            decision.continue_
+                            and decision.message is not None
+                            and decision.message != ""
+                        ):
                             logger.info(
                                 "Auto-Prompter: continuing after auto-prompt failure "
                                 "for session {} (reason: {})",
@@ -419,13 +478,12 @@ class ProviderExecutor:
                             session_id,
                             decision.reason,
                         )
-                        # Do not re-raise; exit the retry loop cleanly.
+                        for completed_chunk in completed_plan_chunks:
+                            yield completed_chunk
                         return
                 # If the 5xx pre-output condition is not met, or plan supervision is not
                 # enabled, re-raise the original failure.
                 raise
-
-            attempt += 1
 
     def _messages_candidate_opener(
         self,
@@ -495,8 +553,9 @@ class ProviderExecutor:
             try:
                 run = await code_store.latest_run(session_id)
                 if run is not None:
-                    run_text = getattr(run, "text", "") or ""
-                items = await code_store.items(session_id, None, 12) or ()
+                    run_text = run.text
+                loaded_items = await code_store.items(session_id, None, 12)
+                items = loaded_items if loaded_items is not None else ()
             except Exception as error:  # keep planning resilient to store failures
                 logger.warning(
                     "Plan supervisor: session query failed ({}); using request context",

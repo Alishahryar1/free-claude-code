@@ -109,17 +109,19 @@ async def test_retryable_failure_without_output_uses_next_candidate() -> None:
         retryable=True,
     )
 
-    async def open_candidate(index: int, candidate: object, continuation: object):
+    async def open_candidate(
+        index: int, candidate: object, continuation: object
+    ) -> AsyncIterator[StreamOutput]:
         opened.append(str(index))
         if index == 0:
 
-            async def fail_before_output():
+            async def fail_before_output() -> AsyncIterator[StreamOutput]:
                 raise failure
                 yield StreamOutput(())
 
             return fail_before_output()
 
-        async def fallback_stream():
+        async def fallback_stream() -> AsyncIterator[StreamOutput]:
             yield StreamOutput(("fallback",))
 
         return fallback_stream()

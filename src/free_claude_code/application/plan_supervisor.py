@@ -8,8 +8,9 @@ continuation when the whole plan is complete (or an optional iteration cap is re
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import cast
 
 from loguru import logger
 
@@ -123,14 +124,14 @@ class PlanSupervisor:
 
     @property
     def max_iterations(self) -> int | None:
-        return self._max_iterations or None
+        return self._max_iterations if self._max_iterations != 0 else None
 
     def get_plan(self, session_id: str) -> PlanState | None:
         return self._plans.get(session_id)
 
     def reset_plan(self, session_id: str) -> None:
-        self._plans.pop(session_id, None)
-        self._iteration_counts.pop(session_id, None)
+        _ = self._plans.pop(session_id, None)
+        _ = self._iteration_counts.pop(session_id, None)
 
     # ------------------------------------------------------------------
     # Discovery
@@ -153,7 +154,7 @@ class PlanSupervisor:
             state = PlanState(
                 plan_id=input.session_id,
                 session_id=input.session_id,
-                title=input.title or "Active plan",
+                title=input.title if len(input.title) > 0 else "Active plan",
                 summary="Awaiting user-specified plan",
                 needs_user_input=True,
                 question=(
@@ -180,13 +181,13 @@ class PlanSupervisor:
             state,
             session_id=input.session_id,
             plan_id=input.session_id,
-            title=input.title or state.title,
-            summary=state.summary or summary,
+            title=input.title if len(input.title) > 0 else state.title,
+            summary=state.summary if len(state.summary) > 0 else summary,
             discovered_at=now,
             updated_at=now,
         )
         self._plans[input.session_id] = state
-        self._iteration_counts.setdefault(input.session_id, 0)
+        _ = self._iteration_counts.setdefault(input.session_id, 0)
         return state
 
     def _build_session_summary(self, input: PlanDiscoveryInput) -> str:
@@ -194,12 +195,12 @@ class PlanSupervisor:
             f"Session: {input.title}",
             f"Session id: {input.session_id}",
         ]
-        if input.run_text.strip():
+        if len(input.run_text.strip()) > 0:
             parts.append(f"Latest run output: {self._truncate(input.run_text, 2000)}")
 
         for item in list(input.items)[-12:]:
-            text = (item.title or "") + "\n" + (item.text or "")
-            if text.strip():
+            text = item.title + "\n" + item.text
+            if len(text.strip()) > 0:
                 parts.append(
                     f"Item {item.id} [{item.kind}] complete={item.complete}: "
                     f"{self._truncate(text, 1000)}"
@@ -212,8 +213,8 @@ class PlanSupervisor:
         for index, item in enumerate(
             list(input.items)[:_MAX_MILESTONES_PER_PHASE], start=1
         ):
-            title = item.title or f"Milestone {index}"
-            text = (item.title or "") + "\n" + (item.text or "")
+            title = item.title if len(item.title) > 0 else f"Milestone {index}"
+            text = item.title + "\n" + item.text
             done = item.complete or any(
                 keyword in text.lower() for keyword in _DONE_KEYWORDS
             )
@@ -226,12 +227,14 @@ class PlanSupervisor:
                 )
             )
 
-        if not milestones:
+        if len(milestones) == 0:
             milestones.append(
                 PlanMilestone(
                     id="milestone-1",
                     title="Continue active coding task",
-                    description=input.run_text or input.title,
+                    description=(
+                        input.run_text if len(input.run_text) > 0 else input.title
+                    ),
                     done=False,
                 )
             )
@@ -242,7 +245,7 @@ class PlanSupervisor:
         return PlanState(
             plan_id=input.session_id,
             session_id=input.session_id,
-            title=input.title or "Active plan",
+            title=input.title if len(input.title) > 0 else "Active plan",
             summary="Discovered from code-session items",
             phases=(phase,),
         )
@@ -323,7 +326,7 @@ class PlanSupervisor:
             assessment is not None and assessment.get("plan_complete")
         )
         all_done = _all_phases_complete(plan)
-        if model_complete and (all_done or not plan.phases):
+        if model_complete and (all_done or len(plan.phases) == 0):
             return PlanDecision(
                 session_id=session_id,
                 continue_=False,
@@ -333,11 +336,18 @@ class PlanSupervisor:
                 action=PLAN_ACTION_STOP,
             )
 
-        continuation = _string_value(
-            assessment.get("continuation") if assessment else None
-        ) or self._default_continuation_message(plan)
-        action = _string_value(assessment.get("action") if assessment else None)
-        action = action or PLAN_ACTION_CONTINUE
+        continuation_value = _string_value(
+            assessment.get("continuation") if assessment is not None else None
+        )
+        continuation = (
+            continuation_value
+            if continuation_value is not None
+            else self._default_continuation_message(plan)
+        )
+        action_value = _string_value(
+            assessment.get("action") if assessment is not None else None
+        )
+        action = action_value if action_value is not None else PLAN_ACTION_CONTINUE
         if isinstance(action, str) and action not in {
             PLAN_ACTION_CONTINUE,
             PLAN_ACTION_RETRY_DIFFERENT,
@@ -361,9 +371,13 @@ class PlanSupervisor:
         assessment: dict[str, object] | None,
     ) -> PlanState:
         completed_milestone_ids = _string_set(
-            (assessment or {}).get("completed_milestone_ids")
+            assessment.get("completed_milestone_ids")
+            if assessment is not None
+            else None
         )
-        completed_phase_ids = _string_set((assessment or {}).get("completed_phase_ids"))
+        completed_phase_ids = _string_set(
+            assessment.get("completed_phase_ids") if assessment is not None else None
+        )
 
         new_phases: list[PlanPhase] = []
         for phase in plan.phases:
@@ -460,7 +474,7 @@ class PlanSupervisor:
             for milestone in phase.milestones
             if not milestone.done
         ]
-        if not remaining:
+        if len(remaining) == 0:
             return "No remaining plan milestones."
 
         text = (
@@ -505,10 +519,14 @@ def json_list(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _fallback(value: object, default: object) -> object:
+    return value if bool(value) else default
+
+
 def _parse_plan_state(
     session_id: str, title: str, summary: str, text: str | None
 ) -> PlanState | None:
-    if not text:
+    if text is None or len(text) == 0:
         return None
     try:
         payload = load_json_value(_strip_code_fence(text))
@@ -516,38 +534,54 @@ def _parse_plan_state(
         return None
     if not isinstance(payload, dict):
         return None
+    payload_mapping = cast(Mapping[str, object], payload)
 
     phases: list[PlanPhase] = []
     for phase_index, phase in enumerate(
-        _list_value(payload.get("phases"))[:_MAX_PLAN_PHASES], start=1
+        _list_value(payload_mapping.get("phases"))[:_MAX_PLAN_PHASES], start=1
     ):
         if not isinstance(phase, dict):
             continue
+        phase_mapping = cast(Mapping[str, object], phase)
         milestones: list[PlanMilestone] = []
         for milestone_index, milestone in enumerate(
-            _list_value(phase.get("milestones"))[:_MAX_MILESTONES_PER_PHASE], start=1
+            _list_value(phase_mapping.get("milestones"))[:_MAX_MILESTONES_PER_PHASE],
+            start=1,
         ):
             if not isinstance(milestone, dict):
                 continue
+            milestone_mapping = cast(Mapping[str, object], milestone)
             milestones.append(
                 PlanMilestone(
-                    id=str(milestone.get("id") or f"{phase_index}-{milestone_index}"),
-                    title=str(milestone.get("title") or f"Milestone {milestone_index}")[
-                        :120
-                    ],
-                    description=str(milestone.get("description") or "")[:500],
-                    done=bool(milestone.get("done")),
+                    id=str(
+                        _fallback(
+                            milestone_mapping.get("id"),
+                            f"{phase_index}-{milestone_index}",
+                        )
+                    ),
+                    title=str(
+                        _fallback(
+                            milestone_mapping.get("title"),
+                            f"Milestone {milestone_index}",
+                        )
+                    )[:120],
+                    description=str(
+                        _fallback(milestone_mapping.get("description"), "")
+                    )[:500],
+                    done=bool(milestone_mapping.get("done")),
                 )
             )
         phases.append(
             PlanPhase(
-                id=str(phase.get("id") or f"phase-{phase_index}"),
-                title=str(phase.get("title") or f"Phase {phase_index}")[:120],
+                id=str(_fallback(phase_mapping.get("id"), f"phase-{phase_index}")),
+                title=str(
+                    _fallback(phase_mapping.get("title"), f"Phase {phase_index}")
+                )[:120],
                 milestones=tuple(milestones),
             )
         )
 
-    if not phases:
+    if len(phases) == 0:
         phases = [
             PlanPhase(
                 id="phase-1",
@@ -566,14 +600,14 @@ def _parse_plan_state(
     return PlanState(
         plan_id=session_id,
         session_id=session_id,
-        title=str(payload.get("title") or title)[:120],
-        summary=str(payload.get("summary") or summary)[:1000],
+        title=str(_fallback(payload_mapping.get("title"), title))[:120],
+        summary=str(_fallback(payload_mapping.get("summary"), summary))[:1000],
         phases=tuple(phases),
     )
 
 
 def _parse_plan_assessment(text: str | None) -> dict[str, object] | None:
-    if not text:
+    if text is None or len(text) == 0:
         return None
     try:
         payload = load_json_value(_strip_code_fence(text))
@@ -581,22 +615,29 @@ def _parse_plan_assessment(text: str | None) -> dict[str, object] | None:
         return None
     if not isinstance(payload, dict):
         return None
+    payload_mapping = cast(Mapping[str, object], payload)
 
     return {
-        "completed_milestone_ids": _string_list(payload.get("completed_milestone_ids")),
-        "completed_phase_ids": _string_list(payload.get("completed_phase_ids")),
-        "plan_complete": bool(payload.get("plan_complete")),
-        "continuation": _string_value(payload.get("continuation")),
-        "action": _string_value(payload.get("action")) or PLAN_ACTION_CONTINUE,
+        "completed_milestone_ids": _string_list(
+            payload_mapping.get("completed_milestone_ids")
+        ),
+        "completed_phase_ids": _string_list(payload_mapping.get("completed_phase_ids")),
+        "plan_complete": bool(payload_mapping.get("plan_complete")),
+        "continuation": _string_value(payload_mapping.get("continuation")),
+        "action": (
+            _string_value(payload_mapping.get("action"))
+            if _string_value(payload_mapping.get("action")) is not None
+            else PLAN_ACTION_CONTINUE
+        ),
     }
 
 
 def _list_value(value: object) -> list[object]:
-    return value if isinstance(value, list) else []
+    return cast(list[object], value) if isinstance(value, list) else []
 
 
 def _string_list(value: object) -> list[str]:
-    return [str(item) for item in _list_value(value) if item]
+    return [str(item) for item in _list_value(value) if bool(item)]
 
 
 def _string_set(value: object) -> set[str]:
@@ -604,11 +645,11 @@ def _string_set(value: object) -> set[str]:
 
 
 def _string_value(value: object) -> str | None:
-    return value.strip() if isinstance(value, str) and value.strip() else None
+    return value.strip() if isinstance(value, str) and len(value.strip()) > 0 else None
 
 
 def _all_phases_complete(plan: PlanState) -> bool:
-    if not plan.phases:
+    if len(plan.phases) == 0:
         return False
     return all(
         len(phase.milestones) > 0

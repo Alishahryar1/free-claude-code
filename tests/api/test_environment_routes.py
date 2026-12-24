@@ -1,11 +1,13 @@
 import json
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from free_claude_code.runtime import editor_environment
+from free_claude_code.application import editor_environment
 from tests.api.support import create_test_app
+from tests.wire_payload import array_payload, object_payload, response_object
 
 
 def _client(app: FastAPI) -> TestClient:
@@ -17,7 +19,7 @@ def _client(app: FastAPI) -> TestClient:
 
 
 def test_environment_api_exposes_read_only_inventory_and_artifacts(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
     config = tmp_path / "config"
@@ -30,16 +32,20 @@ def test_environment_api_exposes_read_only_inventory_and_artifacts(
     monkeypatch.setattr(
         editor_environment, "_vscode_user_roots", lambda: (config / "Code/User",)
     )
-    monkeypatch.setattr(editor_environment, "_detect_bin", lambda *_: False)
+
+    def no_binaries(*_names: str) -> bool:
+        return False
+
+    monkeypatch.setattr(editor_environment, "_detect_bin", no_binaries)
 
     skill = home / ".agents/skills/lint/SKILL.md"
     skill.parent.mkdir(parents=True)
-    skill.write_text(
+    _ = skill.write_text(
         "---\nname: Lint\ndescription: Check local changes\n---\nprivate body",
         encoding="utf-8",
     )
     config_path = project / ".mcp.json"
-    config_path.write_text(
+    _ = config_path.write_text(
         json.dumps(
             {
                 "mcpServers": {
@@ -55,10 +61,10 @@ def test_environment_api_exposes_read_only_inventory_and_artifacts(
     )
     plan = project / "plans/plan.md"
     plan.parent.mkdir()
-    plan.write_text("# Plan\nPrivate content", encoding="utf-8")
+    _ = plan.write_text("# Plan\nPrivate content", encoding="utf-8")
     session = home / ".claude/projects/project/thread.jsonl"
     session.parent.mkdir(parents=True)
-    session.write_text(
+    _ = session.write_text(
         "\n".join(
             [
                 json.dumps(
@@ -83,9 +89,18 @@ def test_environment_api_exposes_read_only_inventory_and_artifacts(
         "/admin/api/environment", params={"project_path": str(project)}
     )
     assert response.status_code == 200
-    snapshot = response.json()
-    assert any(item["name"] == "Lint" for item in snapshot["skills"])
-    mcp = next(item for item in snapshot["mcp_servers"] if item["name"] == "safe-name")
+    snapshot = response_object(response)
+    assert any(
+        object_payload(item)["name"] == "Lint"
+        for item in array_payload(snapshot["skills"])
+    )
+    mcp = object_payload(
+        next(
+            item
+            for item in array_payload(snapshot["mcp_servers"])
+            if object_payload(item)["name"] == "safe-name"
+        )
+    )
     assert mcp["command"] == "node"
     assert "private-argument" not in response.text
     assert "private-token" not in response.text
@@ -97,19 +112,21 @@ def test_environment_api_exposes_read_only_inventory_and_artifacts(
     assert histories.status_code == 200
     imported = next(
         item
-        for item in histories.json()["sessions"]
-        if item["editor_id"] == "claude_code"
+        for item in array_payload(response_object(histories)["sessions"])
+        if object_payload(item)["editor_id"] == "claude_code"
     )
+    imported = object_payload(imported)
     detail = client.get(f"/admin/api/environment/sessions/{imported['id']}")
     assert detail.status_code == 200
-    assert detail.json()["content"]
-    assert detail.json()["plans"][0]["name"] == "plan"
+    detail_body = response_object(detail)
+    assert detail_body["content"] is not None
+    assert object_payload(array_payload(detail_body["plans"])[0])["name"] == "plan"
     artifact = client.get(
-        f"/admin/api/environment/plans/{snapshot['plans'][0]['id']}",
+        f"/admin/api/environment/plans/{object_payload(array_payload(snapshot['plans'])[0])['id']}",
         params={"project_path": str(project)},
     )
     assert artifact.status_code == 200
-    assert artifact.json()["content"] == "# Plan\nPrivate content"
+    assert response_object(artifact)["content"] == "# Plan\nPrivate content"
 
 
 def test_environment_api_rejects_missing_project_directories() -> None:

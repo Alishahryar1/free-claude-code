@@ -1,6 +1,6 @@
 """Rendered contracts for Admin asset generation consistency."""
 
-from typing import TypedDict
+from typing import TypedDict, cast
 from urllib.parse import urlsplit
 
 import pytest
@@ -122,26 +122,27 @@ def test_settings_text_fields_opt_out_of_autofill(
 
 def test_appearance_preferences_persist_and_remain_usable_on_mobile(
     page: Page, admin_base_url: str
-):
-    page.goto(f"{admin_base_url}/admin")
+) -> None:
+    _ = page.goto(f"{admin_base_url}/admin")
     root = page.locator("html")
     expect(root).to_have_attribute("data-theme", "bluebird")
     expect(root).to_have_attribute("data-density", "comfortable")
-    bluebird_background = root.evaluate(
-        "node => getComputedStyle(node).getPropertyValue('--bg').trim()"
+    bluebird_background = cast(
+        str,
+        root.evaluate("node => getComputedStyle(node).getPropertyValue('--bg').trim()"),
     )
     assert "ui-monospace" in page.locator("body").evaluate(
         "node => getComputedStyle(node).fontFamily"
     )
 
     page.locator("#appearancePanel > summary").click()
-    page.get_by_label("Theme").select_option("terminal")
+    _ = page.get_by_label("Theme").select_option("terminal")
     accent = page.get_by_label("Accent color")
     accent.evaluate("""input => {
       input.value = "#ff38a8";
       input.dispatchEvent(new Event("input", { bubbles: true }));
     }""")
-    page.get_by_label("Layout density").select_option("compact")
+    _ = page.get_by_label("Layout density").select_option("compact")
 
     expect(root).to_have_attribute("data-theme", "terminal")
     expect(root).to_have_attribute("data-density", "compact")
@@ -154,7 +155,7 @@ def test_appearance_preferences_persist_and_remain_usable_on_mobile(
         == "#ff38a8"
     )
 
-    page.reload()
+    _ = page.reload()
     expect(root).to_have_attribute("data-theme", "terminal")
     expect(root).to_have_attribute("data-density", "compact")
     assert (
@@ -198,8 +199,10 @@ def test_selected_admin_tab_survives_refresh_and_browser_navigation(
     expect(page.locator("#pageTitle")).to_have_text("Providers")
 
 
-def test_logs_view_filters_entries_and_toggles_refresh(page: Page, admin_base_url: str):
-    page.route(
+def test_logs_view_filters_entries_and_toggles_refresh(
+    page: Page, admin_base_url: str
+) -> None:
+    _ = page.route(
         "**/admin/api/logs*",
         lambda route: route.fulfill(
             status=200,
@@ -223,11 +226,11 @@ def test_logs_view_filters_entries_and_toggles_refresh(page: Page, admin_base_ur
             },
         ),
     )
-    page.goto(f"{admin_base_url}/admin/logs")
+    _ = page.goto(f"{admin_base_url}/admin/logs")
 
     expect(page.locator("#pageTitle")).to_have_text("Logs")
     expect(page.locator("#logsEntries .log-entry")).to_have_count(2)
-    page.locator("#logsLevel").select_option("ERROR")
+    _ = page.locator("#logsLevel").select_option("ERROR")
     expect(page.locator("#logsEntries .log-entry")).to_have_count(1)
     expect(page.locator("#logCount429")).to_have_text("1")
     page.locator("#logsSearch").fill("quota")
@@ -240,8 +243,10 @@ def test_logs_view_filters_entries_and_toggles_refresh(page: Page, admin_base_ur
     expect(page.locator("#autoRefreshLogs")).to_have_text("Auto refresh: on")
 
 
-def test_provider_search_reduces_the_visible_list(page: Page, admin_base_url: str):
-    page.goto(f"{admin_base_url}/admin")
+def test_provider_search_reduces_the_visible_list(
+    page: Page, admin_base_url: str
+) -> None:
+    _ = page.goto(f"{admin_base_url}/admin")
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()
     page.locator("#providerSearch").fill("nvidia_nim")
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_visible()

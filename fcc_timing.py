@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 
 def _percentile(values: list[float], percentile: float) -> float:
@@ -21,7 +22,15 @@ def _percentile(values: list[float], percentile: float) -> float:
 def _mapping(value: object) -> Mapping[str, object] | None:
     if not isinstance(value, dict):
         return None
-    return {key: item for key, item in value.items() if isinstance(key, str)}
+    return {
+        key: item
+        for key, item in cast(Mapping[object, object], value).items()
+        if isinstance(key, str)
+    }
+
+
+def _display_value(value: object | None, fallback: str) -> str:
+    return str(value) if bool(value) else fallback
 
 
 def _timestamp(record: Mapping[str, object]) -> float | None:
@@ -69,10 +78,10 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
                     "provider.timing.admission_completed",
                     "provider.timing.first_output",
                     "provider.timing.stream_finished",
-                } and extra.get("request_id"):
+                } and bool(extra.get("request_id")):
                     timings.append((timestamp, extra))
-                elif event == "provider.timing.stream_progress" and extra.get(
-                    "request_id"
+                elif event == "provider.timing.stream_progress" and bool(
+                    extra.get("request_id")
                 ):
                     progress_events.append((timestamp, extra))
     except OSError as error:
@@ -87,7 +96,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
         for _, extra in requests
         if isinstance(request_id := extra.get("request_id"), str)
     }
-    timing_cutoff = requests[0][0] if requests else None
+    timing_cutoff = requests[0][0] if len(requests) > 0 else None
     timings = [
         item
         for item in timings
@@ -114,18 +123,20 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
 
     print(f"Log: {log_path}")
     print(f"Completed inference requests: {len(requests)}")
-    if malformed:
+    if malformed > 0:
         print(f"Malformed JSON lines skipped: {malformed}")
-    if requests:
+    if len(requests) > 0:
         first = datetime.fromtimestamp(requests[0][0]).astimezone().isoformat()
         last = datetime.fromtimestamp(requests[-1][0]).astimezone().isoformat()
         print(f"Completed-request time range: {first} .. {last}")
 
         statuses = Counter(
-            str(extra.get("status_code") or "none") for _, extra in requests
+            str(extra.get("status_code")) if bool(extra.get("status_code")) else "none"
+            for _, extra in requests
         )
         outcomes = Counter(
-            str(extra.get("outcome") or "unknown") for _, extra in requests
+            str(extra.get("outcome")) if bool(extra.get("outcome")) else "unknown"
+            for _, extra in requests
         )
         durations: list[float] = []
         for _, extra in requests:
@@ -134,7 +145,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
                 durations.append(float(value))
         print(f"HTTP statuses: {dict(sorted(statuses.items()))}")
         print(f"Outcomes: {dict(sorted(outcomes.items()))}")
-        if durations:
+        if len(durations) > 0:
             print(
                 "End-to-end duration (ms): "
                 f"min={min(durations):.0f} "
@@ -188,7 +199,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
             value = extra.get(field_name)
             if extra.get("event") == event_name and isinstance(value, (int, float)):
                 values.append(float(value))
-        if values:
+        if len(values) > 0:
             print(
                 f"{label} per attempt (ms): "
                 f"n={len(values)} "
@@ -199,11 +210,11 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
         else:
             print(f"{label} per attempt: no timing events found")
     stream_outcomes = Counter(
-        str(extra.get("outcome") or "unknown")
+        _display_value(extra.get("outcome"), "unknown")
         for _, extra in timings
         if extra.get("event") == "provider.timing.stream_finished"
     )
-    if stream_outcomes:
+    if len(stream_outcomes) > 0:
         print(f"Provider stream outcomes: {dict(sorted(stream_outcomes.items()))}")
     stream_attempts = [
         extra
@@ -218,7 +229,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
     request_attempt_counts = [
         attempts_by_request.get(request_id, 0) for request_id in request_ids
     ]
-    if request_attempt_counts:
+    if len(request_attempt_counts) > 0:
         print(
             "Provider stream attempts per completed request: "
             f"median={statistics.median(request_attempt_counts):.1f} "
@@ -231,7 +242,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
     nim_stream_attempts = [
         extra
         for extra in stream_attempts
-        if "nim" in str(extra.get("provider") or "").casefold()
+        if "nim" in _display_value(extra.get("provider"), "").casefold()
     ]
     nim_attempts_by_request = Counter(
         str(extra["request_id"])
@@ -241,7 +252,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
     nim_request_attempt_counts = [
         nim_attempts_by_request.get(request_id, 0) for request_id in request_ids
     ]
-    if nim_request_attempt_counts:
+    if len(nim_request_attempt_counts) > 0:
         print(
             "NIM stream attempts per completed request: "
             f"median={statistics.median(nim_request_attempt_counts):.1f} "
@@ -250,7 +261,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
         )
 
     prompt_sizes = _numeric_values(nim_stream_attempts, "prompt_size_bytes")
-    if prompt_sizes:
+    if len(prompt_sizes) > 0:
         print(
             "NIM prompt size per attempt (serialized prompt bytes): "
             f"n={len(prompt_sizes)} median={statistics.median(prompt_sizes):.0f} "
@@ -259,15 +270,20 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
     else:
         print("NIM prompt size per attempt: no telemetry found")
     connection_states = Counter(
-        str(extra.get("connection_state") or "unknown") for extra in nim_stream_attempts
+        _display_value(extra.get("connection_state"), "unknown")
+        for extra in nim_stream_attempts
     )
     print(f"NIM attempt connection states: {dict(sorted(connection_states.items()))}")
     exception_types = Counter(
-        str(extra.get("exception_type") or "none") for extra in nim_stream_attempts
+        _display_value(extra.get("exception_type"), "none")
+        for extra in nim_stream_attempts
     )
     print(f"NIM attempt exception types: {dict(sorted(exception_types.items()))}")
     upstream_models = Counter(
-        str(extra.get("upstream_model") or extra.get("model") or "unknown")
+        _display_value(
+            model if bool(model := extra.get("upstream_model")) else extra.get("model"),
+            "unknown",
+        )
         for extra in nim_stream_attempts
     )
     print(f"NIM upstream models per attempt: {dict(sorted(upstream_models.items()))}")
@@ -289,7 +305,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
     timeout_waits = _numeric_values(
         first_output_timeouts, "provider_output_wait_max_ms"
     )
-    if timeout_waits:
+    if len(timeout_waits) > 0:
         print(
             "NIM first-output timeout attempts: "
             f"{len(first_output_timeouts)} across "
@@ -309,21 +325,22 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
         [
             timestamp
             for timestamp, extra in admission_events
-            if "nim" in str(extra.get("provider") or "").casefold()
+            if "nim" in _display_value(extra.get("provider"), "").casefold()
         ]
     )
     print(
         "Peak admission attempts in any rolling 60s: "
         f"all_providers={peak_attempts} nim={peak_nim_attempts}"
     )
-    if progress_events:
+    if len(progress_events) > 0:
         progress_phases = Counter(
-            str(extra.get("phase") or "unknown") for _, extra in progress_events
+            _display_value(extra.get("phase"), "unknown")
+            for _, extra in progress_events
         )
         elapsed = _numeric_values(
             [extra for _, extra in progress_events], "stream_elapsed_ms"
         )
-        max_elapsed = f"{max(elapsed):.0f}ms" if elapsed else "n/a"
+        max_elapsed = f"{max(elapsed):.0f}ms" if len(elapsed) > 0 else "n/a"
         print(
             "Active stream progress snapshots: "
             f"n={len(progress_events)} phases={dict(sorted(progress_phases.items()))} "
@@ -342,7 +359,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
             [extra for _, extra in requests],
             field,
         )
-        if values:
+        if len(values) > 0:
             print(
                 f"{label} per request (ms): "
                 f"n={len(values)} median={statistics.median(values):.0f} "
@@ -353,7 +370,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
     response_bytes = _numeric_values(
         [extra for _, extra in requests], "response_body_bytes"
     )
-    if response_bytes:
+    if len(response_bytes) > 0:
         print(
             "Response body bytes per request: "
             f"n={len(response_bytes)} median={statistics.median(response_bytes):.0f} "
@@ -362,7 +379,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
     response_chunks = _numeric_values(
         [extra for _, extra in requests], "response_body_chunks"
     )
-    if response_chunks:
+    if len(response_chunks) > 0:
         print(
             "Response body chunks per request: "
             f"n={len(response_chunks)} median={statistics.median(response_chunks):.0f} "
@@ -372,7 +389,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
     if per_session:
         _summarize_sessions(requests, timings, progress_events)
 
-    if trace_records:
+    if trace_records > 0:
         print(f"Verbose DEBUG trace records present: {trace_records}")
     else:
         print("Verbose DEBUG trace records present: 0")
@@ -390,7 +407,7 @@ def summarize(log_path: Path, limit: int | None, per_session: bool = False) -> i
 def _session_key(extra: Mapping[str, object]) -> tuple[str, str] | None:
     for field in ("fcc_launch_id", "claude_session_id"):
         value = extra.get(field)
-        if isinstance(value, str) and value.strip():
+        if isinstance(value, str) and bool(value.strip()):
             return field, value.strip()
     return None
 
@@ -478,7 +495,7 @@ def _summarize_sessions(
         f"{attributed_timings}/{len(timings)} timing events, "
         f"{attributed_progress}/{len(progress_events)} progress snapshots"
     )
-    if not groups:
+    if len(groups) == 0:
         print("No session identifiers were present in the selected log records.")
         return
 
@@ -489,7 +506,8 @@ def _summarize_sessions(
         session_timings = group["timings"]
         session_progress = group["progress"]
         outcomes = Counter(
-            str(extra.get("outcome") or "unknown") for extra in session_requests
+            _display_value(extra.get("outcome"), "unknown")
+            for extra in session_requests
         )
         durations = _numeric_values(session_requests, "duration_ms")
         admission = _numeric_values(
@@ -525,16 +543,16 @@ def _summarize_sessions(
             extra
             for extra in session_timings
             if extra.get("event") == "provider.timing.stream_finished"
-            and "nim" in str(extra.get("provider") or "").casefold()
+            and "nim" in _display_value(extra.get("provider"), "").casefold()
         ]
         prompt_sizes = _numeric_values(nim_stream_timings, "prompt_size_bytes")
         connection_states = Counter(
-            str(extra.get("connection_state") or "unknown")
+            _display_value(extra.get("connection_state"), "unknown")
             for extra in nim_stream_timings
         )
 
         def metric(values: list[float]) -> str:
-            if not values:
+            if len(values) == 0:
                 return "n=0"
             return (
                 f"n={len(values)} median={statistics.median(values):.0f}ms "
@@ -567,26 +585,25 @@ def main() -> int:
         per_session: bool = False
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    _ = parser.add_argument(
         "log_file",
         nargs="?",
         type=Path,
         default=Path("~/.fcc/logs/server.log").expanduser(),
         help="FCC JSON log path (default: ~/.fcc/logs/server.log)",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--last",
         type=int,
         metavar="N",
         help="summarize only the N most recent completed requests",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--per-session",
         action="store_true",
         help="also group timing data by Claude session or FCC launch ID",
     )
-    args = Arguments()
-    parser.parse_args(namespace=args)
+    args = parser.parse_args(namespace=Arguments())
     if args.last is not None and args.last < 1:
         parser.error("--last must be positive")
     return summarize(args.log_file, args.last, args.per_session)

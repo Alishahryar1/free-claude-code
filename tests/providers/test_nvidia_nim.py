@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Literal
+from typing import Literal, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import openai
@@ -322,9 +322,15 @@ def _make_internal_server_error(message: str) -> openai.InternalServerError:
 @pytest.mark.asyncio
 async def test_init(provider_config: ProviderConfig) -> None:
     """Test provider initialization."""
-    with patch(
-        "free_claude_code.providers.openai_chat.client.AsyncOpenAI", wraps=AsyncOpenAI
-    ) as mock_openai:
+    with (
+        patch(
+            "free_claude_code.providers.openai_chat.client.AsyncOpenAI",
+            wraps=AsyncOpenAI,
+        ) as mock_openai,
+        patch(
+            "free_claude_code.providers.openai_chat.provider.OpenAIChatTransport"
+        ) as mock_transport,
+    ):
         provider = NvidiaNimProvider(
             provider_config,
             admission=immediate_admission(),
@@ -335,10 +341,11 @@ async def test_init(provider_config: ProviderConfig) -> None:
             api_key="test_key",
             base_url="https://test.api.nvidia.com/v1",
         )
-        assert provider._api_key == "test_key"
-        assert provider._base_url == "https://test.api.nvidia.com/v1"
-        assert provider._chat._first_frame_timeout_s == 45.0
-        assert provider._chat._behavior.trace_request_payload is False
+        transport_args = mock_transport.call_args.kwargs
+        assert transport_args["first_frame_timeout_s"] == 45.0
+        behavior: object = transport_args["behavior"]
+        assert isinstance(behavior, NvidiaNimChatBehavior)
+        assert behavior.trace_request_payload is False
         mock_openai.assert_called_once()
         http_client_arg: object = mock_openai.call_args.kwargs["http_client"]
         assert isinstance(http_client_arg, AsyncClient)
@@ -861,6 +868,78 @@ async def test_stream_messages_does_not_retry_unrelated_bad_request(
 
 
 @pytest.mark.asyncio
+async def test_stream_messages_replaces_rejected_image_before_failing_client_error(
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
+) -> None:
+    provider, mock_create = nim_chat
+    request = MessagesRequest.model_validate(
+        {
+            "model": "text-only-model",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/png",
+                                "data": "YQ==",
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    mock_chunk = MagicMock()
+    mock_chunk.choices = [
+        MagicMock(
+            delta=MagicMock(content="I cannot see the image.", reasoning_content=""),
+            finish_reason="stop",
+        )
+    ]
+    mock_chunk.usage = MagicMock(completion_tokens=3)
+
+    async def answered() -> AsyncIterator[ChatCompletionChunk]:
+        yield sdk_chat_chunk(mock_chunk)
+
+    mock_create.side_effect = [
+        _make_bad_request_error("This model does not support image input"),
+        SDKStreamDouble(answered()),
+    ]
+    frames = [
+        frame
+        async for chunk in provider.stream_messages(
+            request, provider_call(request.model, reasoning=REASONING_OFF)
+        )
+        for frame in chunk.frames
+    ]
+
+    assert mock_create.await_count == 2
+    assert len(frames) > 0
+    first_messages = cast(
+        list[JsonObject], mock_create.call_args_list[0].kwargs["messages"]
+    )
+    second_messages = cast(
+        list[JsonObject], mock_create.call_args_list[1].kwargs["messages"]
+    )
+    first_content = first_messages[0]["content"]
+    assert isinstance(first_content, list)
+    assert isinstance(first_content[0], dict)
+    assert first_content[0]["type"] == "image_url"
+    assert second_messages[0]["content"] == [
+        {
+            "type": "text",
+            "text": (
+                "[image omitted: this model cannot accept image input. "
+                "Tell the user the image was not seen.]"
+            ),
+        }
+    ]
+
+
+@pytest.mark.asyncio
 async def test_tool_call_stream(nim_chat: tuple[NvidiaNimProvider, AsyncMock]) -> None:
     """Test streaming tool calls."""
     nim_provider, mock_create = nim_chat
@@ -1318,8 +1397,9 @@ async def test_stream_messages_task_tool_preserves_background_true(
 
 @pytest.mark.asyncio
 async def test_stream_messages_does_not_retry_reasoning_content_error(
-    nim_provider: NvidiaNimProvider,
+    nim_chat: tuple[NvidiaNimProvider, AsyncMock],
 ) -> None:
+    nim_provider, mock_create = nim_chat
     req = make_request(
         system=None,
         messages=[
@@ -1357,24 +1437,19 @@ async def test_stream_messages_does_not_retry_reasoning_content_error(
     ]
     mock_chunk.usage = MagicMock(completion_tokens=5)
 
-    async def mock_stream():
+    async def mock_stream() -> AsyncIterator[ChatCompletionChunk]:
         yield sdk_chat_chunk(mock_chunk)
 
     error = _make_bad_request_error("Unsupported field: reasoning_content")
 
-    with patch.object(
-        nim_provider._client.chat.completions, "create", new_callable=AsyncMock
-    ) as mock_create:
-        mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
+    mock_create.side_effect = [error, SDKStreamDouble(mock_stream())]
 
-        with pytest.raises(ExecutionFailure):
-            [
-                frame
-                async for e in nim_provider.stream_messages(
-                    req, provider_call(req.model)
-                )
-                for frame in e.frames
-            ]
+    with pytest.raises(ExecutionFailure):
+        [
+            frame
+            async for e in nim_provider.stream_messages(req, provider_call(req.model))
+            for frame in e.frames
+        ]
 
     assert mock_create.await_count == 1
     first_call = mock_create.await_args_list[0].kwargs

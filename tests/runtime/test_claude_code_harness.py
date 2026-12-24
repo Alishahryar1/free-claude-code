@@ -38,7 +38,7 @@ async def test_cli_streams_prompt_on_stdin_and_resumes_native_session(
     arguments = tmp_path / "arguments.jsonl"
     inputs = tmp_path / "inputs.jsonl"
     executable = tmp_path / "fake-claude"
-    executable.write_text(
+    _ = executable.write_text(
         """#!/usr/bin/env python3
 import json
 import os
@@ -110,6 +110,147 @@ print(json.dumps({"type":"result","is_error":False,"result":"Hello"}), flush=Tru
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt_first", [False, True])
+async def test_first_unsuccessful_turn_resumes_existing_session(
+    tmp_path: Path,
+    interrupt_first: bool,
+) -> None:
+    arguments = tmp_path / "arguments.jsonl"
+    ready = tmp_path / "ready"
+    executable = tmp_path / "fake-claude"
+    _ = executable.write_text(
+        """#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+
+with open(os.environ["FCC_TEST_ARGUMENTS"], "a") as output:
+    output.write(json.dumps(sys.argv[1:]) + chr(10))
+open(os.environ["FCC_TEST_READY"], "w").close()
+sys.stdin.readline()
+if "--session-id" in sys.argv:
+    if os.environ["FCC_TEST_INTERRUPT_FIRST"] == "1":
+        time.sleep(30)
+    print(json.dumps({"type":"result","is_error":True,"result":"failed"}), flush=True)
+    sys.exit(1)
+print(json.dumps({"type":"stream_event","event":{"type":"message_start","message":{}}}), flush=True)
+print(json.dumps({"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}), flush=True)
+print(json.dumps({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"recovered"}}}), flush=True)
+print(json.dumps({"type":"stream_event","event":{"type":"content_block_stop","index":0}}), flush=True)
+print(json.dumps({"type":"result","is_error":False,"result":"recovered"}), flush=True)
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    env = {
+        **os.environ,
+        "FCC_TEST_ARGUMENTS": str(arguments),
+        "FCC_TEST_INTERRUPT_FIRST": "1" if interrupt_first else "0",
+        "FCC_TEST_READY": str(ready),
+    }
+    events: list[HarnessEvent] = []
+    turn_started = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def sink(event: HarnessEvent) -> None:
+        events.append(event)
+        if event.kind == "turn_started":
+            turn_started.set()
+        elif event.kind == "turn_completed":
+            completed.set()
+
+    connection = ClaudeCodeConnection(
+        str(executable), str(tmp_path), env, sink, "config"
+    )
+    native = await connection.create_thread()
+    try:
+        first_turn_id = await connection.start_turn("first", Selection(), "client", {})
+        if interrupt_first:
+            await asyncio.wait_for(turn_started.wait(), 3)
+
+            async def wait_until_ready() -> None:
+                while not ready.exists():
+                    await asyncio.sleep(0.01)
+
+            await asyncio.wait_for(wait_until_ready(), 3)
+            await connection.interrupt(first_turn_id)
+        await asyncio.wait_for(completed.wait(), 3)
+
+        completed.clear()
+        second_turn_id = await connection.start_turn(
+            "second", Selection(), "client", {}
+        )
+        await asyncio.wait_for(completed.wait(), 3)
+
+        calls = [json.loads(line) for line in arguments.read_text().splitlines()]
+        assert "--session-id" in calls[0] and native.id in calls[0]
+        assert "--resume" in calls[1] and native.id in calls[1]
+        completions = [event for event in events if event.kind == "turn_completed"]
+        assert [event.status for event in completions] == [
+            "interrupted" if interrupt_first else "failed",
+            "completed",
+        ]
+        assert [event.turn_id for event in completions] == [
+            first_turn_id,
+            second_turn_id,
+        ]
+    finally:
+        await connection.close()
+
+
+@pytest.mark.asyncio
+async def test_stream_reader_accepts_large_valid_jsonl_records(tmp_path: Path) -> None:
+    large_text = "x" * (128 * 1024)
+    executable = tmp_path / "fake-claude"
+    _ = executable.write_text(
+        f"""#!/usr/bin/env python3
+import json
+import sys
+
+sys.stdin.readline()
+text = {large_text!r}
+print(json.dumps({{"type":"stream_event","event":{{"type":"message_start","message":{{}}}}}}), flush=True)
+print(json.dumps({{"type":"stream_event","event":{{"type":"content_block_start","index":0,"content_block":{{"type":"text"}}}}}}), flush=True)
+print(json.dumps({{"type":"stream_event","event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":text}}}}}}), flush=True)
+print(json.dumps({{"type":"stream_event","event":{{"type":"content_block_stop","index":0}}}}), flush=True)
+print(json.dumps({{"type":"result","is_error":False,"result":"completed"}}), flush=True)
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    events: list[HarnessEvent] = []
+    completed = asyncio.Event()
+
+    async def sink(event: HarnessEvent) -> None:
+        events.append(event)
+        if event.kind == "turn_completed":
+            completed.set()
+
+    connection = ClaudeCodeConnection(
+        str(executable), str(tmp_path), os.environ, sink, "config"
+    )
+    await connection.create_thread()
+    try:
+        await connection.start_turn("prompt", Selection(), "client", {})
+        await asyncio.wait_for(completed.wait(), 3)
+    finally:
+        await connection.close()
+
+    text_items = [
+        event.item
+        for event in events
+        if event.kind == "item" and event.item is not None
+    ]
+    assert len(large_text) > 64 * 1024
+    assert text_items[0].text == large_text
+    assert text_items[-1].complete is True
+    assert next(event for event in events if event.kind == "turn_completed").status == (
+        "completed"
+    )
+
+
+@pytest.mark.asyncio
 async def test_native_delete_removes_only_the_conversation_transcript(
     tmp_path: Path,
 ) -> None:
@@ -118,9 +259,9 @@ async def test_native_delete_removes_only_the_conversation_transcript(
     project.mkdir(parents=True)
     thread_id = str(uuid.uuid4())
     transcript = project / f"{thread_id}.jsonl"
-    transcript.write_text("conversation", encoding="utf-8")
+    _ = transcript.write_text("conversation", encoding="utf-8")
     other = project / "other.jsonl"
-    other.write_text("keep", encoding="utf-8")
+    _ = other.write_text("keep", encoding="utf-8")
 
     async def sink(event: HarnessEvent) -> None:
         del event
@@ -211,6 +352,7 @@ pathlib.Path({str(prompt_file)!r}).write_text(sys.stdin.readline())
         stdin: int | None = None,
         stdout: int | None = None,
         stderr: int | None = None,
+        limit: int = 2**16,
         creationflags: int = 0,
         start_new_session: bool = False,
     ) -> asyncio.subprocess.Process:
@@ -224,6 +366,7 @@ pathlib.Path({str(prompt_file)!r}).write_text(sys.stdin.readline())
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,
+            limit=limit,
             creationflags=creationflags,
             start_new_session=start_new_session,
         )
