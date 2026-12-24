@@ -791,10 +791,10 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
     "openlux": ProviderDescriptor(
         provider_id="openlux",
         display_name="OpenLux",
-        website_url="https://www.openlux.ai/?utm_source=free-claude-code",
+        website_url="https://www.openlux.ai/?channel=c_3shqqut2&utm_source=free-claude-code",
         logo_filename="openlux.svg",
         credential_env="OPENLUX_API_KEY",
-        credential_url="https://www.openlux.ai/console/token?utm_source=free-claude-code",
+        credential_url="https://www.openlux.ai/console/token?channel=c_3shqqut2&utm_source=free-claude-code",
         default_base_url=OPENLUX_DEFAULT_BASE,
         proxy_env="OPENLUX_PROXY",
     ),

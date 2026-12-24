@@ -67,15 +67,12 @@ def test_constructs_standard_openai_chat_provider(
     )
 
 
-@pytest.mark.parametrize(
-    "reasoning",
-    [ReasoningPolicy.provider_default(), ReasoningPolicy.off()],
-)
-def test_default_and_off_reasoning_omit_effort_and_keep_standard_fields(
+def test_default_reasoning_omits_effort_and_keeps_standard_fields(
     openlux_provider: OpenAIChatProvider,
-    reasoning: ReasoningPolicy,
 ) -> None:
-    body = messages_chat_body(openlux_provider, _request(), reasoning=reasoning)
+    body = messages_chat_body(
+        openlux_provider, _request(), reasoning=ReasoningPolicy.provider_default()
+    )
 
     assert body["max_tokens"] == ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
     assert body["model"] == _MODEL
@@ -91,6 +88,19 @@ def test_default_and_off_reasoning_omit_effort_and_keep_standard_fields(
     assert "extra_body" not in body
 
 
+def test_off_reasoning_sends_none_effort(
+    openlux_provider: OpenAIChatProvider,
+) -> None:
+    body = messages_chat_body(
+        openlux_provider, _request(), reasoning=ReasoningPolicy.off()
+    )
+
+    assert body["reasoning_effort"] == "none"
+    assert "reasoning" not in body
+    assert "thinking" not in body
+    assert "extra_body" not in body
+
+
 @pytest.mark.parametrize(
     ("reasoning", "expected"),
     (
@@ -99,8 +109,8 @@ def test_default_and_off_reasoning_omit_effort_and_keep_standard_fields(
         (ReasoningPolicy.on(effort=ReasoningEffort.LOW), "low"),
         (ReasoningPolicy.on(effort=ReasoningEffort.MEDIUM), "medium"),
         (ReasoningPolicy.on(effort=ReasoningEffort.HIGH), "high"),
-        (ReasoningPolicy.on(effort=ReasoningEffort.XHIGH), "high"),
-        (ReasoningPolicy.on(effort=ReasoningEffort.MAX), "high"),
+        (ReasoningPolicy.on(effort=ReasoningEffort.XHIGH), "xhigh"),
+        (ReasoningPolicy.on(effort=ReasoningEffort.MAX), "xhigh"),
     ),
 )
 def test_reasoning_maps_efforts_onto_documented_vocabulary(
@@ -174,8 +184,43 @@ async def test_model_catalog_returns_pool_ids(
     openlux_provider: OpenAIChatProvider,
 ) -> None:
     assert await list_standard_models(
-        openlux_provider, {"data": [{"id": "claude-sonnet-5-6"}, {"id": _MODEL}]}
+        openlux_provider,
+        {
+            "data": [
+                {
+                    "id": "claude-sonnet-5-6",
+                    "supported_endpoint_types": ["anthropic", "openai"],
+                },
+                {"id": _MODEL, "supported_endpoint_types": ["openai"]},
+            ]
+        },
     ) == frozenset({ProviderModelInfo("claude-sonnet-5-6"), ProviderModelInfo(_MODEL)})
+
+
+@pytest.mark.asyncio
+async def test_model_catalog_lists_only_chat_completions_models(
+    openlux_provider: OpenAIChatProvider,
+) -> None:
+    assert await list_standard_models(
+        openlux_provider,
+        {
+            "data": [
+                {"id": _MODEL, "supported_endpoint_types": ["openai"]},
+                {
+                    "id": "gpt-5.6-sol",
+                    "supported_endpoint_types": ["openai", "openai-response"],
+                },
+                {"id": "gpt-5.4-pro", "supported_endpoint_types": ["openai-response"]},
+                {"id": "seedream-5", "supported_endpoint_types": ["image-generation"]},
+                {
+                    "id": "text-embedding-3-large",
+                    "supported_endpoint_types": ["Embedding"],
+                },
+                {"id": "aigc-video-hailuo", "supported_endpoint_types": ["aigc-video"]},
+                {"id": "unlabelled-model"},
+            ]
+        },
+    ) == frozenset({ProviderModelInfo(_MODEL), ProviderModelInfo("gpt-5.6-sol")})
 
 
 @pytest.mark.asyncio
@@ -200,7 +245,9 @@ async def test_model_catalog_uses_documented_url_and_bearer_auth() -> None:
         "openlux",
         make_provider_config(api_key="wire-openlux-key", base_url=OPENLUX_DEFAULT_BASE),
     )
-    response = httpx2.Response(200, json={"data": [{"id": _MODEL}]})
+    response = httpx2.Response(
+        200, json={"data": [{"id": _MODEL, "supported_endpoint_types": ["openai"]}]}
+    )
 
     model_infos = await list_models_with_responses(provider, response)
 

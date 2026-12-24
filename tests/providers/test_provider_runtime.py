@@ -662,7 +662,7 @@ async def test_openlux_provider_config_uses_key_base_and_proxy() -> None:
     assert descriptor.display_name == "OpenLux"
     assert descriptor.credential_env == "OPENLUX_API_KEY"
     assert descriptor.credential_url == (
-        "https://www.openlux.ai/console/token?utm_source=free-claude-code"
+        "https://www.openlux.ai/console/token?channel=c_3shqqut2&utm_source=free-claude-code"
     )
     assert descriptor.default_base_url == OPENLUX_DEFAULT_BASE
     assert descriptor.base_url_env is None

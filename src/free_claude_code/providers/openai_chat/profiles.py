@@ -60,6 +60,14 @@ _LOW_TO_MAX = (
     (ReasoningEffort.XHIGH, "max"),
     (ReasoningEffort.MAX, "max"),
 )
+_OPENLUX_EFFORTS = (
+    (ReasoningEffort.MINIMAL, "low"),
+    (ReasoningEffort.LOW, "low"),
+    (ReasoningEffort.MEDIUM, "medium"),
+    (ReasoningEffort.HIGH, "high"),
+    (ReasoningEffort.XHIGH, "xhigh"),
+    (ReasoningEffort.MAX, "xhigh"),
+)
 _KIMI_CODE_EFFORTS = (
     (ReasoningEffort.MINIMAL, "low"),
     (ReasoningEffort.LOW, "low"),
@@ -799,10 +807,17 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
         ),
         model_listing=OpenAIModelListing(path="/models"),
     ),
-    # Measured against api.openlux.ai/v1 (2026-12-23): ``low``, ``medium`` and
-    # ``high`` return 200 for deepseek-v4.1-flash, claude-haiku-5-5, gpt-5.6-sol,
-    # glm-5.3 and gemini-3.5-flash; the gateway forwards the field to the serving
-    # provider.
+    # Measured against api.openlux.ai/v1 (2026-12-24): ``none``, ``low``,
+    # ``medium``, ``high`` and ``xhigh`` return 200 for deepseek-v4.1-flash,
+    # claude-haiku-5-5, gpt-5.6-sol, glm-5.3, gemini-3.5-flash, qwen3.5-plus and
+    # kimi-k3; the gateway forwards the field to the serving provider. ``none``
+    # turns thinking off on deepseek-v4.1-flash, gemini-3.5-flash, qwen3.5-plus
+    # and kimi-k3. ``max`` is rejected by qwen3.5-plus (HTTP 400), so FCC's
+    # ``max`` is sent as ``xhigh``, which every measured model accepts.
+    # ``/models`` lists every model a key can call (image, video, audio,
+    # embedding too); ``supported_endpoint_types`` names the routes each model
+    # serves, and only models with the ``openai`` Chat Completions route are
+    # listed.
     "openlux": OpenAIChatProfile(
         OpenAIChatRequestPolicy(
             "OPENLUX",
@@ -810,10 +825,15 @@ OPENAI_CHAT_PROFILES: dict[str, OpenAIChatProfile] = {
             default_max_tokens=ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
         ),
         NamedEffortReasoning(
-            _LOW_MEDIUM_HIGH,
+            _OPENLUX_EFFORTS,
+            disabled_value="none",
             enabled_value="medium",
         ),
-        model_listing=OpenAIModelListing(path="/models"),
+        model_listing=OpenAIModelListing(
+            path="/models",
+            required_sequence_items=(("supported_endpoint_types", "openai"),),
+            exclude_missing_sequence_fields=True,
+        ),
     ),
     "ollama_cloud": OpenAIChatProfile(
         OpenAIChatRequestPolicy(

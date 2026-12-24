@@ -273,7 +273,7 @@ For another API endpoint, open **Providers → Custom providers → Add provider
 | [Atlas Cloud](https://console.atlascloud.ai/api-keys) | `ATLASCLOUD_API_KEY` | `atlascloud/deepseek-ai/deepseek-v4-flash` |
 | [xKiro](https://xkiro.com/) | `XKIRO_API_KEY` | `xkiro/qwen/qwen3.7-flash:free` |
 | [Opper](https://platform.opper.ai/) | `OPPER_API_KEY` | `opper/claude-sonnet-4-6` |
-| [OpenLux](https://www.openlux.ai/console/token?utm_source=free-claude-code) | `OPENLUX_API_KEY` | `openlux/deepseek-v4.1-flash` |
+| [OpenLux](https://www.openlux.ai/console/token?channel=c_3shqqut2&utm_source=free-claude-code) | `OPENLUX_API_KEY` | `openlux/deepseek-v4.1-flash` |
 | [Ollama Cloud](https://ollama.com/settings/keys) | `OLLAMA_API_KEY` | `ollama_cloud/qwen3-coder:480b` |
 | [LM Studio](https://lmstudio.ai/) | `LM_STUDIO_BASE_URL` | `lmstudio/<model-id>` |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | `LLAMACPP_BASE_URL` | `llamacpp/<model-id>` |
