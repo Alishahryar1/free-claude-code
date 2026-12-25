@@ -232,6 +232,31 @@ def test_invalid_vscode_environment_shape_reports_the_setting(
     assert path.read_text() == source
 
 
+def test_invalid_vscode_environment_entry_reports_string_fields(
+    integration: tuple[TestClient, Path, ApplicationRuntime],
+) -> None:
+    client, path, _ = integration
+    source = '{"claudeCode.environmentVariables": [{"name":"A","value":true}]}'
+    _ = path.write_text(source)
+    response = client.post(f"{ROOT}/connect")
+    assert response.status_code == 400
+    assert "string" in response.json()["detail"]
+    assert path.read_text() == source
+
+
+def test_invalid_vscode_settings_with_surrogate_returns_400(
+    integration: tuple[TestClient, Path, ApplicationRuntime],
+) -> None:
+    client, path, _ = integration
+    source = '{\n  // duplicate\n  "a\\ud800": 1,\n  "a\\ud800": 2\n}'
+    _ = path.write_text(source)
+    response = client.post(f"{ROOT}/connect")
+    assert response.status_code == 400
+    assert "Duplicate key" in response.json()["detail"]
+    assert "\ud800" not in response.text
+    assert path.read_text() == source
+
+
 def test_connection_status_does_not_resolve_global_state(
     integration: tuple[TestClient, Path, ApplicationRuntime],
     monkeypatch: pytest.MonkeyPatch,

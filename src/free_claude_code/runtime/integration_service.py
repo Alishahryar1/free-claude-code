@@ -687,8 +687,11 @@ class IntegrationService:
                 if action == "connect"
                 else "VS Code settings.json"
             )
+            # JSON5 errors can contain lone surrogates; Starlette's JSONResponse
+            # rejects those when encoding the response.
+            safe_exc = str(exc).encode("utf-8", "replace").decode("utf-8")
             raise InvalidRequestError(
-                f"Claude integration settings in {files} are invalid: {exc}"
+                f"Claude integration settings in {files} are invalid: {safe_exc}"
             ) from None
         except OSError:
             files = (
