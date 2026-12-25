@@ -1,0 +1,33 @@
+repos:
+  - repo: local
+    hooks:
+      - id: suppressions
+        name: check suppressions
+        entry: '# type: ignore|# ty: ignore|#\s*pyrefly:\s*ignore'
+        language: pygrep
+        types_or: [python, pyi]
+      - id: legacy-annotations
+        name: check legacy annotations
+        entry: from __future__ import annotations
+        language: pygrep
+        types_or: [python, pyi]
+      # Lint fixes can need reformatting, so format after them.
+      - id: ruff-check
+        name: ruff check --fix
+        entry: uv run --locked ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      # Deleting a file can break others, but Git passes no filename for it.
+      - id: pyrefly-check
+        name: pyrefly check
+        entry: uv run --locked pyrefly check --error-stale-baseline
+        language: system
+        pass_filenames: false
+        always_run: true

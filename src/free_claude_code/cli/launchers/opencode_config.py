@@ -31,7 +31,7 @@ def build_opencode_config(
 ) -> OpenCodeConfig:
     """Translate a non-empty FCC model snapshot into OpenCode v2 config."""
 
-    if not models:
+    if len(models) == 0:
         raise ValueError("OpenCode requires at least one routable FCC model")
 
     model_config: JsonObject = {
@@ -113,6 +113,6 @@ def _model_config(model: CatalogModel) -> JsonObject:
         # An omitted output limit inherits 32K in OpenCode, which can consume
         # the entire known window. This fallback is an OpenCode runtime budget.
         limits["output"] = max(1, min(4096, model.context_window_tokens // 4))
-    if limits:
+    if len(limits) > 0:
         config["limit"] = limits
     return config

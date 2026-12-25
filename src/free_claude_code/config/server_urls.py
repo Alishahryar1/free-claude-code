@@ -8,7 +8,7 @@ from free_claude_code.config.settings import Settings
 def _browser_host_for_local_urls(settings: Settings) -> str:
     """Host fragment for URLs shown to humans on the same machine as the server."""
 
-    host = settings.host.strip() if settings.host else "127.0.0.1"
+    host = settings.host.strip() if settings.host != "" else "127.0.0.1"
     if host in {"0.0.0.0", "::", "[::]"}:
         host = "127.0.0.1"
     if ":" in host and not host.startswith("["):
@@ -35,7 +35,12 @@ def same_proxy_url(value: object, expected: str) -> bool:
 
     def normalized(url: str) -> tuple[str, str | None, int | None, str]:
         parsed = urlsplit(url)
-        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        if (
+            parsed.username not in (None, "")
+            or parsed.password not in (None, "")
+            or parsed.query != ""
+            or parsed.fragment != ""
+        ):
             raise ValueError("Unexpected URL components")
         host = parsed.hostname
         if host in {"localhost", "127.0.0.1", "::1"}:

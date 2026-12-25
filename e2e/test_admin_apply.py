@@ -3,6 +3,8 @@
 import pytest
 from playwright.sync_api import Page, Route, expect
 
+from e2e.form_support import request_object
+from e2e.navigation import assert_page_loaded
 from e2e.provider_support import api_key_input, close_provider, open_provider
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.providers.credential_validation import check_credentials
@@ -24,11 +26,11 @@ def test_saved_unverified_notice_names_the_credential_owners(
     provider_id: str,
     key: str,
     owners: str,
-):
+) -> None:
     monkeypatch.setattr(
         "free_claude_code.runtime.application.check_credentials", check_credentials
     )
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     dialog = open_provider(page, provider_id)
     api_key_input(page, key).fill("e2e-saved-unverified")
     dialog.get_by_role("button", name="Save", exact=True).click()
@@ -54,7 +56,7 @@ def test_apply_is_the_only_config_action_and_retains_invalid_edits(
         lambda request: record_config_mutation(request.method, request.url),
     )
     page.emulate_media(reduced_motion="reduce")
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
 
     expect(page.get_by_role("button", name="Validate", exact=True)).to_have_count(0)
@@ -78,7 +80,7 @@ def test_apply_is_the_only_config_action_and_retains_invalid_edits(
 
 def test_key_rejection_retains_edits_and_restores_focus(
     page: Page, admin_base_url: str
-):
+) -> None:
     request_count = 0
 
     def reject_key(route: Route) -> None:
@@ -87,10 +89,10 @@ def test_key_rejection_retains_edits_and_restores_focus(
         expect(page.locator("#messageArea")).to_have_text("Checking API keys…")
         expect(page.locator("#view-providers")).to_have_attribute("inert", "")
         expect(page.locator("#applyButton")).to_be_disabled()
-        submitted = route.request.post_data_json
-        assert isinstance(submitted, dict)
-        assert set(submitted["values"]) == {"MISTRAL_API_KEY"}
-        assert submitted["values"]["MISTRAL_API_KEY"]["entries"] == [
+        submitted = request_object(route.request)
+        values = object_payload(submitted["values"])
+        assert set(values) == {"MISTRAL_API_KEY"}
+        assert object_payload(values["MISTRAL_API_KEY"])["entries"] == [
             {"value": "bad-key"}
         ]
         route.fulfill(
@@ -108,14 +110,14 @@ def test_key_rejection_retains_edits_and_restores_focus(
             }
         )
 
-    page.route("**/admin/api/config/apply", reject_key)
-    page.goto(f"{admin_base_url}/admin")
+    _ = page.route("**/admin/api/config/apply", reject_key)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.get_by_role("button", name="Model Config", exact=True).click()
     other = page.locator("#field-MODEL_SONNET")
     other.fill("open_router/other-edit")
     page.get_by_role("button", name="Providers", exact=True).click()
-    open_provider(page, "mistral")
+    _ = open_provider(page, "mistral")
     key = api_key_input(page, "MISTRAL_API_KEY")
     key.fill("bad-key")
     with page.expect_response("**/admin/api/config/apply"):
@@ -133,20 +135,20 @@ def test_key_rejection_retains_edits_and_restores_focus(
     expect(page.locator("#field-MISTRAL_API_KEY-1-result")).to_be_hidden()
     expect(page.locator("#saveProvider")).to_be_enabled()
     close_provider(page)
-    open_provider(page, "open_router")
+    _ = open_provider(page, "open_router")
     expect(page.locator("#field-OPENROUTER_API_KEY")).to_be_disabled()
 
 
 @pytest.mark.parametrize("restart", [False, True])
 def test_unverified_warning_survives_apply(
     page: Page, admin_base_url: str, restart: bool
-):
+) -> None:
     availability: list[Route] = []
-    page.route(
+    _ = page.route(
         "**/admin/api/providers/lmstudio/local-status",
         lambda route: availability.append(route),
     )
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={
@@ -168,15 +170,15 @@ def test_unverified_warning_survives_apply(
             }
         ),
     )
-    page.route(
+    _ = page.route(
         "**/admin/api/status",
         lambda route: route.fulfill(
             json={"status": "running", "instance_id": "new-server"}
         ),
     )
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.locator("#messageArea")).to_contain_text(
@@ -216,11 +218,11 @@ def test_unverified_warning_survives_apply(
 
 def test_apply_network_error_unlocks_form_and_keeps_edits(
     page: Page, admin_base_url: str
-):
-    page.route("**/admin/api/config/apply", lambda route: route.abort())
-    page.goto(f"{admin_base_url}/admin")
+) -> None:
+    _ = page.route("**/admin/api/config/apply", lambda route: route.abort())
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     key = api_key_input(page, "NVIDIA_NIM_API_KEY")
     key.fill("unsaved-key")
     page.get_by_role("button", name="Save", exact=True).click()
@@ -230,10 +232,12 @@ def test_apply_network_error_unlocks_form_and_keeps_edits(
     expect(page.locator("#saveProvider")).to_be_disabled()
 
 
-def test_restart_waits_for_a_new_running_server(page: Page, admin_base_url: str):
+def test_restart_waits_for_a_new_running_server(
+    page: Page, admin_base_url: str
+) -> None:
     status = {"status": "running", "instance_id": "old-server"}
     status_url = f"{admin_base_url}/admin/api/status"
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={
@@ -249,11 +253,11 @@ def test_restart_waits_for_a_new_running_server(page: Page, admin_base_url: str)
             }
         ),
     )
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
-    page.wait_for_function("!state.startupRequest && !state.startupTimer")
-    page.route(status_url, lambda route: route.fulfill(json=status))
-    open_provider(page, "nvidia_nim")
+    page.wait_for_function("!state.startupRequest && !state.startupTimer").dispose()
+    _ = page.route(status_url, lambda route: route.fulfill(json=status))
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     with page.expect_request("**/admin/api/status"):
         page.get_by_role("button", name="Save", exact=True).click()
@@ -278,14 +282,12 @@ def test_restart_waits_for_a_new_running_server(page: Page, admin_base_url: str)
 
 def test_restart_timeout_can_reconnect_without_resubmitting_keys(
     page: Page, admin_base_url: str
-):
+) -> None:
     ready = False
     submissions: list[JsonObject] = []
 
-    def apply_result(route: Route):
-        payload = route.request.post_data_json
-        assert isinstance(payload, dict)
-        submissions.append(payload)
+    def apply_result(route: Route) -> None:
+        submissions.append(request_object(route.request))
         route.fulfill(
             json={
                 "applied": True,
@@ -307,18 +309,18 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
             }
         )
 
-    def status_result(route: Route):
+    def status_result(route: Route) -> None:
         if ready:
             route.fulfill(json={"status": "running", "instance_id": "new-server"})
         else:
             route.abort()
 
-    page.route("**/admin/api/config/apply", apply_result)
-    page.route("**/admin/api/status", status_result)
-    page.goto(f"{admin_base_url}/admin")
+    _ = page.route("**/admin/api/config/apply", apply_result)
+    _ = page.route("**/admin/api/status", status_result)
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
     page.clock.install()
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     with page.expect_request("**/admin/api/status"):
         page.get_by_role("button", name="Save", exact=True).click()
@@ -346,9 +348,9 @@ def test_restart_timeout_can_reconnect_without_resubmitting_keys(
 
 def test_restart_to_another_local_origin_keeps_the_warning(
     page: Page, admin_base_url: str
-):
+) -> None:
     target = admin_base_url.replace("127.0.0.1", "localhost") + "/admin"
-    page.route(
+    _ = page.route(
         "**/admin/api/config/apply",
         lambda route: route.fulfill(
             json={
@@ -371,21 +373,21 @@ def test_restart_to_another_local_origin_keeps_the_warning(
             }
         ),
     )
-    page.route(
+    _ = page.route(
         "**/admin/api/status",
         lambda route: route.fulfill(
             headers={"Access-Control-Allow-Origin": admin_base_url},
             json={"status": "running", "instance_id": "new-server"},
         ),
     )
-    page.goto(f"{admin_base_url}/admin")
+    assert_page_loaded(page.goto(f"{admin_base_url}/admin"))
     expect(page.locator("#messageArea")).to_have_text("")
-    open_provider(page, "nvidia_nim")
+    _ = open_provider(page, "nvidia_nim")
     api_key_input(page, "NVIDIA_NIM_API_KEY").fill("new-key")
     page.get_by_role("button", name="Save", exact=True).click()
     page.wait_for_url(target)
     expect(page.locator('[data-provider="nvidia_nim"]')).to_be_enabled()
     expect(page.locator("#messageArea")).to_contain_text("Verification unavailable.")
     assert "new-key" not in page.url
-    page.reload()
+    assert_page_loaded(page.reload())
     expect(page.locator("#messageArea")).to_have_text("")

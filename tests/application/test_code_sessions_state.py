@@ -17,7 +17,7 @@ from free_claude_code.application.code_sessions.state import (
 )
 
 
-def running_state():
+def running_state() -> SessionState:
     session = CodeSession(
         id="session", cwd="project", model="provider/model", native_thread_id="native"
     )
@@ -44,15 +44,15 @@ def test_admission_installs_only_the_acknowledged_records() -> None:
         candidate.title == "hello world" and candidate.revision == session.revision + 1
     )
     assert state.session == session and state.run is None
-    assert not state.items and not state.runs
+    assert len(state.items) == 0 and len(state.runs) == 0
 
     admitted = run.model_copy(update={"ordinal": 7})
     state.accept_admission(candidate, admitted, item)
     assert state.run == admitted and state.runs[admitted.id] == admitted
     assert state.items[item.id] == item and item.sequence == 1
-    assert state.busy and not state.pending_items
+    assert state.busy and state.pending_items == ()
     with pytest.raises(CodeConflictError, match="busy"):
-        state.prepare_admission("another", "next", session.model, None, "config")
+        _ = state.prepare_admission("another", "next", session.model, None, "config")
 
 
 def test_terminal_bundle_preserves_null_turn_prompt_and_requires_buffer_acknowledgment() -> (
@@ -89,7 +89,7 @@ def test_terminal_bundle_preserves_null_turn_prompt_and_requires_buffer_acknowle
         == "pending"
     )
     state.acknowledge_flush()
-    assert not state.pending_items and state.dirty_characters == 0
+    assert state.pending_items == () and state.dirty_characters == 0
     with pytest.raises(CodeConflictError, match="busy"):
         state.check_can_send()
 

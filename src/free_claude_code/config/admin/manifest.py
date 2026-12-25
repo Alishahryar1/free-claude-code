@@ -211,7 +211,8 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         "number",
         description=(
             "Total tries per model for one request, including the first. Retries, "
-            "mid-stream continuations, and model discovery all count against it."
+            "mid-stream continuations, and model discovery all count against it. "
+            "The first 5 requests that FCC corrects after a rejection do not."
         ),
     ),
     ConfigFieldSpec(
@@ -237,6 +238,10 @@ _NON_PROVIDER_FIELDS: tuple[ConfigFieldSpec, ...] = (
         "Server Host",
         "runtime",
         restart_required=True,
+        description=(
+            "127.0.0.1 accepts connections only from this computer. Use 0.0.0.0 to "
+            "allow other devices, and require API authentication with your own token."
+        ),
     ),
     ConfigFieldSpec(
         "PORT",

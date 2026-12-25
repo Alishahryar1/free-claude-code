@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.providers.failure_classification import error_mappings
 
 _MAX_DECIMAL_DIGITS = 19
 _TPM_PREFIX = r"(?<![a-z])tokens\s+per\s+minute\s*\(\s*tpm\s*\)\s*:\s*"
@@ -103,12 +104,7 @@ def _status_code(error: Exception) -> int | None:
 
 
 def _error_detail(value: object) -> Mapping[object, object] | None:
-    if not isinstance(value, Mapping):
-        return None
-    candidates: list[Mapping[object, object]] = []
-    if _DETAIL_FIELDS.issubset(value):
-        candidates.append(value)
-    nested = value.get("error")
-    if isinstance(nested, Mapping) and _DETAIL_FIELDS.issubset(nested):
-        candidates.append(nested)
+    candidates = [
+        item for item in error_mappings(value) if _DETAIL_FIELDS.issubset(item)
+    ]
     return candidates[0] if len(candidates) == 1 else None

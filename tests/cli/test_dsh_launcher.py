@@ -11,7 +11,7 @@ import pytest
 from free_claude_code.cli.launchers import runner
 from free_claude_code.core.json_types import load_json_value
 from tests.cli.conftest import LaunchCapture
-from tests.cli.test_launcher_workflow import launch
+from tests.cli.launchers import launch
 
 
 @pytest.mark.parametrize(
@@ -77,7 +77,7 @@ from tests.cli.test_launcher_workflow import launch
 def test_dsh_attaches_patch_without_overriding_native_profile(
     args: list[str], expected: list[str], launch_capture: LaunchCapture
 ) -> None:
-    def inspect(command: list[str], env: Mapping[str, str]):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         path = Path(command[command.index("--patch") + 1])
         patch = load_json_value(path.read_text())
         serialized = json.dumps(patch)
@@ -135,7 +135,7 @@ def test_control_commands_do_not_require_fcc(
     with patch.object(runner, "get_settings") as settings:
         launch("dsh", args)
     settings.assert_not_called()
-    assert not launch_capture.requests
+    assert launch_capture.requests == []
     assert launch_capture.commands == [["dsh", *args]]
     assert "FCC_DSH_API_KEY" not in launch_capture.environments[0]
 

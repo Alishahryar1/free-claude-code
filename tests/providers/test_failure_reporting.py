@@ -38,7 +38,7 @@ def _openai_status_error(
     return error_type(
         message,
         response=response,
-        body=body or {"error": {"message": message}},
+        body=body if body is not None else {"error": {"message": message}},
     )
 
 
@@ -60,7 +60,9 @@ def _http_status_error(
     response = httpx.Response(
         status_code,
         request=request,
-        json=body or {"error": {"message": message, "api_key": "SECRET"}},
+        json=body
+        if body is not None
+        else {"error": {"message": message, "api_key": "SECRET"}},
     )
     return httpx.HTTPStatusError(message, request=request, response=response)
 
@@ -690,7 +692,7 @@ def test_raw_provider_failure_maps_to_canonical_failure(
     assert failure.kind is case.kind
     assert failure.status_code == case.status_code
     assert failure.retryable is case.retryable
-    assert failure.message.strip()
+    assert failure.message.strip() != ""
     assert "Request ID: req_classification" in failure.message
     assert "SECRET" not in failure.message
     if case.message is not None:

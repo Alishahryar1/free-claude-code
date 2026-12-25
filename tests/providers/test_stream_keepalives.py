@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import override
 
@@ -20,6 +20,7 @@ from free_claude_code.api.response_streams import (
 from free_claude_code.core.anthropic import ReasoningReplayMode
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
 from free_claude_code.core.reasoning import ReasoningPolicy
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.admission import (
     ProviderAdmissionController,
     ProviderOperationKind,
@@ -37,14 +38,12 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
+from tests.assertions import cancel_and_assert_cancelled
 from tests.provider_calls import provider_call
+from tests.providers.chat_support import chat_chunk_bytes
+from tests.providers.messages_support import Endpoint, messages_events, messages_sse
 from tests.providers.request_factory import make_messages_request
-from tests.providers.test_anthropic_messages_transport import Endpoint, _events, _sse
-from tests.providers.test_openai_responses_transport import (
-    _completed_event,
-    _text_delta,
-)
-from tests.providers.test_sdk_stream_lifecycle import _chat_chunk
+from tests.providers.responses_support import completed_event, text_delta
 
 EGRESSES = ("chat", "responses", "messages", "native_messages", "gemini")
 READ_TIMEOUT = 0.2
@@ -59,8 +58,8 @@ class Heartbeats(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         self.reads = 0
 
     @override
-    async def __aiter__(self):
-        if self.prefix:
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        if self.prefix != b"":
             yield self.prefix
         while True:
             await asyncio.sleep(0.005)
@@ -69,7 +68,7 @@ class Heartbeats(httpx.AsyncByteStream, httpx2.AsyncByteStream):
             yield self.frame
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.closed = True
 
 
@@ -80,7 +79,9 @@ async def upstream(
     *,
     timeout: float | int = READ_TIMEOUT,
     attempts: int = 1,
-):
+) -> AsyncGenerator[
+    tuple[Callable[[], AsyncIterator[StreamOutput]], ProviderAdmissionController]
+]:
     admission = ProviderAdmissionController(
         provider_name="TEST",
         rate_limit=10000,
@@ -92,7 +93,7 @@ async def upstream(
         jitter=0,
     )
 
-    def reply(request: object):
+    def reply(request: object) -> httpx.Response:
         body = body_factory()
         assert isinstance(body, httpx.AsyncByteStream)
         return httpx.Response(
@@ -106,7 +107,7 @@ async def upstream(
     transport = None
     if egress in {"chat", "responses"}:
 
-        def sdk_reply(request: object):
+        def sdk_reply(request: object) -> httpx2.Response:
             body = body_factory()
             assert isinstance(body, httpx2.AsyncByteStream)
             return httpx2.Response(
@@ -158,7 +159,7 @@ async def upstream(
             http, admission, HistoryModeCache(), read_timeout=timeout
         )
 
-    def stream():
+    def stream() -> AsyncIterator[StreamOutput]:
         if egress == "native_messages":
             assert isinstance(transport, AnthropicMessagesTransport)
             return transport.forward_messages(
@@ -248,7 +249,7 @@ async def test_keepalive_only_upstream_times_out_and_releases_capacity(
 async def test_keepalive_timeout_uses_existing_attempt_budget(egress: str) -> None:
     wires = []
 
-    def body():
+    def body() -> Heartbeats:
         assert all(wire.closed for wire in wires)
         wire = Heartbeats(b": keep-alive\n\n")
         wires.append(wire)
@@ -271,9 +272,7 @@ async def test_cancellation_during_heartbeats_closes_and_releases(egress: str) -
         try:
             async with asyncio.timeout(1):
                 await wire.started.wait()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            await cancel_and_assert_cancelled(task)
             assert wire.closed
             async with asyncio.timeout(1):
                 attempt = await admission.start_execution().open_attempt(
@@ -281,24 +280,24 @@ async def test_cancellation_during_heartbeats_closes_and_releases(egress: str) -
                 )
             await attempt.aclose()
         finally:
-            task.cancel()
+            _ = task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
 
-def successful_frames(egress: str):
+def successful_frames(egress: str) -> list[bytes]:
     if egress == "chat":
         return [
-            _chat_chunk("hello"),
-            _chat_chunk("", finish_reason="stop"),
+            chat_chunk_bytes("hello"),
+            chat_chunk_bytes("", finish_reason="stop"),
             b"data: [DONE]\n\n",
         ]
     if egress == "responses":
         return [
             b"data: " + json.dumps(event).encode() + b"\n\n"
-            for event in (_text_delta("hello"), _completed_event())
+            for event in (text_delta("hello"), completed_event())
         ]
     if egress in {"messages", "native_messages"}:
-        return [_sse(event) for event in _events()]
+        return [messages_sse(event) for event in messages_events()]
     return [
         b"data: " + json.dumps(payload).encode() + b"\n\n"
         for payload in (
@@ -318,12 +317,12 @@ class Frames(httpx.AsyncByteStream, httpx2.AsyncByteStream):
         self.closed = False
 
     @override
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         for chunk in self.chunks:
             yield chunk
 
     @override
-    async def aclose(self):
+    async def aclose(self) -> None:
         self.closed = True
 
 
@@ -388,7 +387,7 @@ async def test_timeout_after_public_output_preserves_prefix_and_reports_failure(
 @pytest.mark.asyncio
 async def test_chat_buffered_recovery_read_also_times_out() -> None:
     prefix = "x" * 70000  # Exceed the private workflow's early holdback.
-    first = Frames([_chat_chunk(prefix)])
+    first = Frames([chat_chunk_bytes(prefix)])
     recovery = Heartbeats(b": keep-alive\n\n")
     bodies = iter([first, recovery])
     async with upstream("chat", lambda: next(bodies), attempts=2) as (stream, _):
@@ -413,7 +412,7 @@ async def test_stopped_generation_is_not_retried_when_tail_keeps_sending_pings(
     wire = Heartbeats(b": keep-alive\n\n", prefix=prefix)
     requests = 0
 
-    def body():
+    def body() -> Heartbeats:
         nonlocal requests
         requests += 1
         return wire

@@ -7,8 +7,9 @@ from urllib.request import Request
 
 from free_claude_code.application.model_catalog import CatalogModel, ModelCatalog
 from free_claude_code.cli.local_http import open_local_request
-from free_claude_code.core.json_types import JsonValue
+from free_claude_code.core.json_types import JsonValue, is_wire_list
 from free_claude_code.core.model_capabilities import ModelInputModality
+from free_claude_code.core.text import text_or
 
 CATALOG_TIMEOUT_SECONDS = 35.0
 
@@ -36,7 +37,7 @@ def fetch_proxy_model_catalog(
 
 def model_catalog_from_response(payload: Mapping[str, JsonValue]) -> ModelCatalog:
     models = catalog_models_from_response(payload)
-    if not models:
+    if len(models) == 0:
         raise ValueError("model catalog contains no routable models")
     default_model_id = _nonempty_string(payload.get("default_model_id"))
     if default_model_id is None:
@@ -86,7 +87,9 @@ def _catalog_candidates(
             CatalogModel(
                 wire_slug=model_id,
                 provider_model_ref=provider_model_ref,
-                display_name=_nonempty_string(item.get("display_name")) or model_id,
+                display_name=text_or(
+                    _nonempty_string(item.get("display_name")), model_id
+                ),
                 supports_reasoning=_optional_boolean(item.get("supportsReasoning")),
                 input_modalities=_input_modalities(item.get("inputModalities")),
                 context_window_tokens=(
@@ -105,7 +108,7 @@ def _catalog_candidates(
 def _nonempty_string(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    return value if value.strip() else None
+    return value if value.strip() != "" else None
 
 
 def _optional_boolean(value: object) -> bool | None:
@@ -117,7 +120,7 @@ def _optional_positive_int(value: object) -> int | None:
 
 
 def _input_modalities(value: object) -> frozenset[ModelInputModality] | None:
-    if not isinstance(value, list) or not value:
+    if not is_wire_list(value) or len(value) == 0:
         return None
     try:
         modalities = frozenset(ModelInputModality(item) for item in value)
@@ -133,6 +136,6 @@ def _provider_model_ref(value: object) -> str | None:
     if ref is None:
         return None
     provider_id, separator, model_id = ref.partition("/")
-    if not separator or not provider_id or not model_id:
+    if separator == "" or provider_id == "" or model_id == "":
         return None
     return ref

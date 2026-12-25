@@ -37,7 +37,7 @@ def no_thinking_gateway_model_id(provider_model_ref: str) -> str:
 def decode_gateway_model_id(model_name: str) -> DecodedGatewayModelId | None:
     """Decode a model id advertised by this gateway, if it is one."""
     prefix, separator, remainder = model_name.partition("/")
-    if not separator:
+    if separator == "":
         if prefix in {DESKTOP_MODEL_PREFIX, DESKTOP_NO_THINKING_PREFIX}:
             raise ValueError("Invalid Desktop model ID")
         return None
@@ -47,10 +47,10 @@ def decode_gateway_model_id(model_name: str) -> DecodedGatewayModelId | None:
             decoded = bytes.fromhex(remainder).decode("utf-8")
         except ValueError:
             raise ValueError("Invalid Desktop model ID") from None
-        if not remainder or decoded.encode("utf-8").hex() != remainder:
+        if remainder == "" or decoded.encode("utf-8").hex() != remainder:
             raise ValueError("Invalid Desktop model ID")
         provider_id, separator, provider_model = decoded.partition("/")
-        if not provider_id or not separator or not provider_model:
+        if provider_id == "" or separator == "" or provider_model == "":
             raise ValueError("Invalid Desktop model ID")
         return DecodedGatewayModelId(
             provider_id, provider_model, prefix == DESKTOP_NO_THINKING_PREFIX
@@ -63,7 +63,7 @@ def decode_gateway_model_id(model_name: str) -> DecodedGatewayModelId | None:
         return None
 
     provider_id, provider_separator, provider_model = remainder.partition("/")
-    if not provider_separator or not provider_model:
+    if provider_separator == "" or provider_model == "":
         return None
 
     return DecodedGatewayModelId(

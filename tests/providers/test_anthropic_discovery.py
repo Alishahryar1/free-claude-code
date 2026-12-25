@@ -18,7 +18,7 @@ from free_claude_code.core.reasoning import (
 from free_claude_code.providers.anthropic.models import model_record
 from free_claude_code.providers.model_listing import ModelListResponseError
 from tests.provider_calls import provider_call
-from tests.providers.test_anthropic_messages_transport import _events, _sse
+from tests.providers.messages_support import messages_events, messages_sse
 from tests.providers.test_anthropic_provider import provider
 from tests.wire_payload import decode_object, object_payload
 
@@ -78,7 +78,7 @@ async def test_malformed_refresh_never_publishes_a_partial_catalog(
     refresh = False
     calls = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         assert request.headers["authorization"] == "Bearer upstream-secret"
         assert request.headers["anthropic-workspace-id"] == "wrkspc_test"
@@ -104,7 +104,7 @@ async def test_malformed_refresh_never_publishes_a_partial_catalog(
 
 @pytest.mark.asyncio
 async def test_valid_empty_catalog_is_published_without_fabricated_models() -> None:
-    def callback(request: object):
+    def callback(request: object) -> httpx.Response:
         return httpx.Response(200, json={"data": [], "has_more": False})
 
     p = provider(callback)
@@ -118,7 +118,7 @@ async def test_valid_empty_catalog_is_published_without_fabricated_models() -> N
 async def test_concurrent_alias_lookup_is_cached_and_uses_same_credentials() -> None:
     calls = []
 
-    async def handle(request: httpx.Request):
+    async def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         await asyncio.sleep(0)
         assert request.url.path == "/v1/models/latest-alias"
@@ -142,7 +142,7 @@ async def test_concurrent_alias_lookup_is_cached_and_uses_same_credentials() -> 
 async def test_concurrent_models_use_independent_conversion_capabilities() -> None:
     sent = []
 
-    async def handle(request: httpx.Request):
+    async def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(
                 200,
@@ -154,14 +154,16 @@ async def test_concurrent_models_use_independent_conversion_capabilities() -> No
         sent.append(decode_object(request.content))
         await asyncio.sleep(0)
         return httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=_sse(*_events())
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=messages_sse(*messages_events()),
         )
 
     p = provider(handle)
     try:
         await p.list_model_infos()
 
-        async def messages():
+        async def messages() -> list[str]:
             return [
                 frame
                 async for event in p.stream_messages(
@@ -178,7 +180,7 @@ async def test_concurrent_models_use_independent_conversion_capabilities() -> No
                 for frame in event.frames
             ]
 
-        async def responses():
+        async def responses() -> list[str]:
             return [
                 frame
                 async for event in p.stream_responses(
@@ -214,7 +216,7 @@ async def test_refresh_does_not_mutate_an_inflight_model_record() -> None:
     refresh = False
     sent = []
 
-    async def handle(request: httpx.Request):
+    async def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(
                 200,
@@ -229,12 +231,14 @@ async def test_refresh_does_not_mutate_an_inflight_model_record() -> None:
         posted.set()
         await release.wait()
         return httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=_sse(*_events())
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=messages_sse(*messages_events()),
         )
 
     p = provider(handle)
 
-    async def run():
+    async def run() -> list[str]:
         return [
             frame
             async for event in p.stream_messages(
@@ -272,7 +276,7 @@ async def test_refresh_does_not_mutate_an_inflight_model_record() -> None:
 async def test_fresh_owner_does_not_trust_stale_generic_capabilities() -> None:
     calls = []
 
-    def handle(request: httpx.Request):
+    def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         assert request.method == "GET"
         return httpx.Response(404, json={"error": {"type": "not_found_error"}})

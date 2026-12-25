@@ -12,7 +12,6 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
 
 from loguru import logger
 
@@ -24,6 +23,7 @@ from free_claude_code.core.failures import ExecutionFailure
 from free_claude_code.core.json_types import JsonObject
 from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.core.stream_recovery import ContinuationSeed
+from free_claude_code.core.text import text_or
 from free_claude_code.core.trace import close_stream_input, trace_event
 from free_claude_code.providers.admission import (
     ProviderAdmission,
@@ -42,7 +42,10 @@ from free_claude_code.providers.continuation import (
 from free_claude_code.providers.endpoint import RequestEndpoint
 from free_claude_code.providers.failure_classification import classify
 from free_claude_code.providers.failure_reporting import finalize_provider_failure
-from free_claude_code.providers.history_negotiation import RequestHistory
+from free_claude_code.providers.history_negotiation import (
+    HistoryModeCache,
+    RequestHistory,
+)
 from free_claude_code.providers.http import ProviderAttemptScope
 from free_claude_code.providers.recovery_errors import underlying_provider_error
 from free_claude_code.providers.request_correction import (
@@ -67,7 +70,6 @@ from .attempt import AttemptContext, TransportAttempt
 class FailureReporting:
     """How one transport reports the failures it cannot recover."""
 
-    read_timeout_s: float
     failure_override: ProviderFailureOverride | None = None
     # Request errors that must reach the caller exactly as raised.
     raise_unfinalized: tuple[type[Exception], ...] = ()
@@ -87,6 +89,8 @@ class AttemptPlan:
     corrector: Callable[[], RequestCorrector]
     start: Callable[[AttemptContext], TransportAttempt]
     reporting: FailureReporting
+    history_cache: HistoryModeCache
+    read_timeout_s: float
     provider_name: str
     transport: UpstreamProtocol
     gateway_model: str
@@ -95,8 +99,8 @@ class AttemptPlan:
     # The credential owner a rejected attempt may refresh, once per request.
     refreshable: RequestEndpoint | None = None
     # Trace fields and payload, read from the body before any attempt prepares it.
-    sent_fields: Callable[[JsonObject], Mapping[str, Any]] | None = None
-    sent_payload: Callable[[JsonObject], Mapping[str, Any]] | None = None
+    sent_fields: Callable[[JsonObject], Mapping[str, object]] | None = None
+    sent_payload: Callable[[JsonObject], Mapping[str, object]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +165,7 @@ async def _attempts(
 ) -> AsyncGenerator[StreamOutput]:
     shell = _Shell(plan, execution, request)
     corrections = plan.corrector()
-    history = RequestHistory()
+    history = RequestHistory(plan.history_cache)
     trace_event(
         partial(plan.sent_payload, body) if plan.sent_payload is not None else None,
         stage="provider",
@@ -179,7 +183,15 @@ async def _attempts(
     while execution.can_attempt:
         source = SourceRecoveryState(execution, previous=source)
         attempt = plan.start(
-            AttemptContext(body, operation_kind, history, source, request)
+            AttemptContext(
+                body=body,
+                operation_kind=operation_kind,
+                history=history,
+                source=source,
+                continuation=request,
+                provider_name=plan.provider_name,
+                read_timeout_s=plan.read_timeout_s,
+            )
         )
         scope: ProviderAttemptScope | None = None
         stream: AsyncIterator[StreamOutput] | None = None
@@ -217,7 +229,7 @@ async def _attempts(
                     body = next_body
                     operation_kind = ProviderOperationKind.CONTINUATION
                     corrections = plan.corrector()
-                    history = RequestHistory()
+                    history = RequestHistory(plan.history_cache)
                 case _Handoff():
                     for output in attempt.handoff():
                         yield output
@@ -312,7 +324,7 @@ class _Shell:
                 )
                 corrected = self._correct(corrections.correct(rejection), history)
                 if corrected is not None and await _authorize(
-                    execution, scope.attempt, error
+                    execution, scope.attempt, error, corrected=True
                 ):
                     body, step, note = corrected
                     self._corrected(step, note)
@@ -355,7 +367,7 @@ class _Shell:
             )
             return _Retry(attempt.body)
         if step is NextStep.RECOVER:
-            if scope is not None and content_released:
+            if scope is not None and content_released is True:
                 # Free the attempt before public recovery reuses the execution.
                 # A terminal failure leaves cleanup to the loop, which closes
                 # with the error the caller actually receives.
@@ -401,7 +413,7 @@ class _Shell:
         logger.warning(
             "{}_STREAM: correcting the request after an upstream rejection: {} ({})",
             plan.provider_name,
-            note or step,
+            text_or(note, step),
             step,
         )
 
@@ -422,12 +434,12 @@ class _Shell:
         finalized = finalize_provider_failure(
             error,
             provider_name=plan.provider_name,
-            read_timeout_s=reporting.read_timeout_s,
+            read_timeout_s=plan.read_timeout_s,
             request_id=self._execution.request_id,
             provider_failure_override=reporting.failure_override,
             upstream_evidence=reporting.upstream_evidence,
         )
-        fields: dict[str, Any] = {
+        fields: JsonObject = {
             "exc_type": type(reported).__name__,
             "failure_kind": finalized.kind.value,
             "status_code": finalized.status_code,
@@ -447,7 +459,7 @@ class _Shell:
             responses_failure_payload=attempt.failure_payload(raw_error, finalized),
         )
 
-    def trace(self, event: str, fields: Mapping[str, Any]) -> None:
+    def trace(self, event: str, fields: Mapping[str, object]) -> None:
         plan = self._plan
         trace_event(
             stage="provider",
@@ -461,18 +473,26 @@ class _Shell:
 
 
 async def _authorize(
-    execution: ProviderExecution, attempt: ProviderAttempt, error: Exception
+    execution: ProviderExecution,
+    attempt: ProviderAttempt,
+    error: Exception,
+    *,
+    corrected: bool = False,
 ) -> bool:
-    """Admission's permission to repeat this attempt with a repaired request."""
+    """Admission's permission to repeat this attempt with a repaired request.
+
+    A corrected body can be free; repeating the same body uses a try.
+    """
     if attempt.accepted:
-        return execution.can_attempt
-    return await attempt.correct(error) is ProviderCorrectionAction.RETRY
+        return execution.allow_correction() if corrected else execution.can_attempt
+    action = await attempt.correct(error, free=corrected)
+    return action is ProviderCorrectionAction.RETRY
 
 
 def _unsafe(error: Exception) -> bool:
     """A failure whose source is unsafe owes the client no buffered frames."""
     return bool(
         isinstance(error, ExecutionFailure)
-        and error.stream_context
+        and error.stream_context is not None
         and error.stream_context.source.unsafe_reason
     )

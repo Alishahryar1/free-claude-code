@@ -81,7 +81,7 @@ class TestTreeQueueManager:
     def test_tree_queue_manager_init(self) -> None:
         from free_claude_code.messaging.trees import TreeQueueManager
 
-        async def process(_claim):
+        async def process(_claim: NodeClaim) -> None:
             return None
 
         mgr = TreeQueueManager(process, store=AsyncMock())
@@ -94,7 +94,7 @@ class TestTreeQueueManager:
 
         processed = asyncio.Event()
 
-        async def processor(claim: NodeClaim):
+        async def processor(claim: NodeClaim) -> None:
             assert claim.node.node_id == "1"
             processed.set()
 
@@ -118,7 +118,7 @@ class TestTreeQueueManager:
         from free_claude_code.messaging.models import MessageScope
         from free_claude_code.messaging.trees import TreeQueueManager
 
-        async def process(_claim):
+        async def process(_claim: NodeClaim) -> None:
             return None
 
         mgr = TreeQueueManager(process, store=AsyncMock())

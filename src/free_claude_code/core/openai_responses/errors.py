@@ -1,9 +1,8 @@
 """Errors and error envelopes for OpenAI Responses compatibility."""
 
-from typing import Any
-
 from free_claude_code.core.diagnostics import redact_sensitive_error_text
 from free_claude_code.core.failures import ExecutionFailure, FailureKind
+from free_claude_code.core.json_types import JsonObject
 
 _FAILURE_ERROR_TYPES = {
     FailureKind.INVALID_REQUEST: "invalid_request_error",
@@ -47,13 +46,13 @@ def openai_error_payload(
     message: str,
     error_type: str,
     code: str | None = None,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Return an OpenAI-compatible error envelope."""
 
     return {"error": _openai_error(message=message, error_type=error_type, code=code)}
 
 
-def openai_error_from_failure(failure: ExecutionFailure) -> dict[str, Any]:
+def openai_error_from_failure(failure: ExecutionFailure) -> JsonObject:
     """Return the inner OpenAI error object for a canonical failure."""
     return _openai_error(
         message=failure.message,
@@ -66,7 +65,7 @@ def openai_error_from_failure(failure: ExecutionFailure) -> dict[str, Any]:
     )
 
 
-def _openai_error(*, message: str, error_type: str, code: str | None) -> dict[str, Any]:
+def _openai_error(*, message: str, error_type: str, code: str | None) -> JsonObject:
     return {
         "message": redact_sensitive_error_text(message),
         "type": error_type,
@@ -75,6 +74,6 @@ def _openai_error(*, message: str, error_type: str, code: str | None) -> dict[st
     }
 
 
-def openai_failure_payload(failure: ExecutionFailure) -> dict[str, Any]:
+def openai_failure_payload(failure: ExecutionFailure) -> JsonObject:
     """Return an OpenAI-compatible envelope for a canonical failure."""
     return {"error": openai_error_from_failure(failure)}

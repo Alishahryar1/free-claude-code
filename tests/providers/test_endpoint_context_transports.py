@@ -25,9 +25,11 @@ from free_claude_code.providers.openai_chat import (
     OpenAIChatProfile,
     OpenAIChatProvider,
     OpenAIChatRequestPolicy,
+    OpenAIChatTransport,
 )
 from free_claude_code.providers.openai_responses import OpenAIResponsesTransport
 from tests.provider_calls import provider_call
+from tests.providers.chat_support import make_chat_transport
 from tests.providers.support import immediate_admission, make_provider_config
 from tests.wire_payload import decode_object
 
@@ -48,12 +50,14 @@ class Context:
             "uSeR-AgEnT": f"context-{self.name}",
             "accept": "text/event-stream",
         }
-        if self.authorization:
+        if self.authorization not in (None, ""):
             headers["authorization"] = self.authorization
         return HttpEndpoint(
             f"https://{self.name}.invalid/",
             headers,
-            f"{self.token}-fresh" if force_refresh and self.token else self.token,
+            f"{self.token}-fresh"
+            if force_refresh and self.token not in (None, "")
+            else self.token,
         )
 
 
@@ -95,7 +99,7 @@ def _response(request: httpx2.Request) -> httpx2.Response:
 
 def _transport(
     client: AsyncOpenAI, *, responses: bool, pool: httpx2.AsyncBaseTransport
-) -> OpenAIChatProvider | OpenAIResponsesTransport:
+) -> OpenAIChatTransport | OpenAIResponsesTransport:
     admission = immediate_admission(max_attempts=3)
     if responses:
         return OpenAIResponsesTransport(
@@ -106,26 +110,15 @@ def _transport(
             log_raw_sse_events=False,
             endpoint_transport=pool,
         )
-    return OpenAIChatProvider(
-        make_provider_config(None, "https://original.invalid"),
-        profile=OpenAIChatProfile(
-            OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.REASONING_CONTENT),
-            NO_REASONING,
-        ),
-        admission=admission,
-        client=client,
-        endpoint_transport=pool,
-    )
+    return make_chat_transport(client, admission=admission, endpoint_transport=pool)
 
 
 def _stream(
-    provider: OpenAIChatProvider | OpenAIResponsesTransport,
+    transport: OpenAIChatTransport | OpenAIResponsesTransport,
     context: Context,
     *,
     responses_ingress: bool,
 ) -> AsyncIterator[StreamOutput]:
-    # Endpoint contexts are a transport input; providers own theirs.
-    transport = provider._chat if isinstance(provider, OpenAIChatProvider) else provider
     if responses_ingress:
         return transport.stream_responses(
             OpenAIResponsesRequest(model="upstream", input="hi"),
@@ -148,7 +141,7 @@ def _stream(
 
 
 async def _consume(stream: AsyncIterator[StreamOutput]) -> None:
-    assert [frame async for event in stream for frame in event.frames]
+    assert len([frame async for event in stream for frame in event.frames]) > 0
 
 
 @pytest.mark.asyncio
@@ -235,7 +228,7 @@ async def test_concurrent_endpoint_views_do_not_share_headers_or_close_base(
             assert request.headers.get_list("user-agent") == [
                 f"context-{request.headers['X-Session']}"
             ]
-            assert "X-Old" not in request.headers and not request.url.query
+            assert "X-Old" not in request.headers and request.url.query == b""
             assert "X-Secret" not in request.headers and "Cookie" not in request.headers
             assert (
                 "OpenAI-Organization" not in request.headers
@@ -249,8 +242,25 @@ async def test_concurrent_endpoint_views_do_not_share_headers_or_close_base(
                 assert request.headers["X-Session"] == "b"
         assert len(seen) == 2
         assert client.api_key == "base-secret" and client.organization == "old-org"
-        if isinstance(transport, OpenAIChatProvider):
-            await transport.cleanup()
+        assert not client.is_closed()
+
+
+@pytest.mark.asyncio
+async def test_chat_provider_cleanup_leaves_injected_client_open() -> None:
+    async with AsyncOpenAI(
+        api_key="base",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(_response)),
+    ) as client:
+        provider = OpenAIChatProvider(
+            make_provider_config(None, "https://original.invalid"),
+            profile=OpenAIChatProfile(
+                OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.REASONING_CONTENT),
+                NO_REASONING,
+            ),
+            admission=immediate_admission(),
+            client=client,
+        )
+        await provider.cleanup()
         assert not client.is_closed()
 
 
@@ -411,8 +421,7 @@ async def test_stream_authentication_precedes_overlapping_request_correction(
     async with AsyncOpenAI(
         api_key="base", http_client=httpx2.AsyncClient(transport=pool), max_retries=0
     ) as client:
-        provider = OpenAIChatProvider(
-            make_provider_config(None, "https://original.invalid"),
+        transport = make_chat_transport(
             profile=OpenAIChatProfile(
                 OpenAIChatRequestPolicy("TEST", ReasoningReplayMode.REASONING_CONTENT),
                 NamedEffortReasoning((), disabled_value="none"),
@@ -423,18 +432,13 @@ async def test_stream_authentication_precedes_overlapping_request_correction(
             endpoint_transport=pool,
         )
         context = Context("a")
-        try:
-            await _consume(
-                provider._chat.stream_messages(
-                    request,
-                    provider_call(
-                        request.model, reasoning=ReasoningPolicy.prefer_off()
-                    ),
-                    endpoint_context=context,
-                )
+        await _consume(
+            transport.stream_messages(
+                request,
+                provider_call(request.model, reasoning=ReasoningPolicy.prefer_off()),
+                endpoint_context=context,
             )
-        finally:
-            await provider.cleanup()
+        )
     assert context.calls == [False, True]
     assert len(bodies) == 2 and bodies[1] == bodies[0]
     assert "opaque-original" in json.dumps(bodies[0])

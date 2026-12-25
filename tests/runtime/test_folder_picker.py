@@ -6,14 +6,16 @@ import subprocess
 import sys
 from contextlib import suppress
 from pathlib import Path
+from typing import Never
 
 import pytest
 
 from free_claude_code.application.errors import ApplicationUnavailableError
 from free_claude_code.runtime.folder_picker import NativeFolderPicker
+from tests.assertions import cancel_pending
 
 
-async def _retained_handle_probe(directory: str, cancel: bool):
+async def _retained_handle_probe(directory: str, cancel: bool) -> None:
     root = Path(directory)
     ready = root / "descendant.pid"
     child_script = (
@@ -33,10 +35,10 @@ async def _retained_handle_probe(directory: str, cancel: bool):
     process = None
 
     async def spawn(
-        _initial,
+        _initial: str | None,
         stdout: int = asyncio.subprocess.PIPE,
         stderr: int = asyncio.subprocess.PIPE,
-    ):
+    ) -> asyncio.subprocess.Process:
         nonlocal process
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -48,7 +50,7 @@ async def _retained_handle_probe(directory: str, cancel: bool):
             start_new_session=sys.platform != "win32",
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         )
-        (root / "helper.pid").write_text(str(process.pid))
+        _ = (root / "helper.pid").write_text(str(process.pid))
         return process
 
     patcher = pytest.MonkeyPatch()
@@ -56,12 +58,14 @@ async def _retained_handle_probe(directory: str, cancel: bool):
     request = asyncio.create_task(picker.pick_folder(None))
     try:
         async with asyncio.timeout(5):
-            while not ready.exists() or not ready.read_text():
+            while not ready.exists() or ready.read_text() == "":
                 await asyncio.sleep(0.01)
         if cancel:
-            request.cancel()
+            cancel_pending(request)
         done, _ = await asyncio.wait({request}, timeout=1)
-        assert done, "Picker is waiting for output handles retained by a descendant"
+        assert len(done) > 0, (
+            "Picker is waiting for output handles retained by a descendant"
+        )
         if cancel:
             with pytest.raises(asyncio.CancelledError):
                 await request
@@ -110,9 +114,11 @@ class DialogProcess:
         self.return_spawn = asyncio.Event()
         self.return_spawn.set()
         self.process: asyncio.subprocess.Process
-        self.captures = []
+        self.captures: list[int] = []
 
-    async def spawn(self, _initial_path, stdout: int, stderr: int):
+    async def spawn(
+        self, _initial_path: str | None, stdout: int, stderr: int
+    ) -> asyncio.subprocess.Process:
         self.captures.extend((stdout, stderr))
         self.process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -129,13 +135,13 @@ class DialogProcess:
         return self.process
 
 
-async def _exec_identity_probe(directory: str, after_exec: bool):
+async def _exec_identity_probe(directory: str, after_exec: bool) -> None:
     root = Path(directory)
     helper_ready, exec_ready, proceed = (
         root / name for name in ("helper.pid", "exec.pid", "proceed")
     )
     command = root / "native-picker"
-    command.write_text(
+    _ = command.write_text(
         f"#!{sys.executable}\nimport os, pathlib, threading\n"
         f"pathlib.Path({str(exec_ready)!r}).write_text(str(os.getpid()))\n"
         "threading.Event().wait()\n",
@@ -148,7 +154,8 @@ async def _exec_identity_probe(directory: str, after_exec: bool):
         f"pathlib.Path({str(helper_ready)!r}).write_text(str(os.getpid()))\n"
         f"while not pathlib.Path({str(proceed)!r}).exists(): time.sleep(0.01)\n"
         f"native.shutil.which = lambda _: {str(command)!r}\n"
-        "native._linux(None)\n"
+        "native.sys.platform = 'linux'\n"
+        "raise SystemExit(native.main())\n"
     )
     picker = NativeFolderPicker()
     with pytest.MonkeyPatch.context() as patcher:
@@ -156,17 +163,17 @@ async def _exec_identity_probe(directory: str, after_exec: bool):
         request = asyncio.create_task(picker.pick_folder(None))
         try:
             async with asyncio.timeout(5):
-                while not helper_ready.exists() or not helper_ready.read_text():
+                while not helper_ready.exists() or helper_ready.read_text() == "":
                     await asyncio.sleep(0.01)
                 if after_exec:
                     proceed.touch()
-                    while not exec_ready.exists() or not exec_ready.read_text():
+                    while not exec_ready.exists() or exec_ready.read_text() == "":
                         await asyncio.sleep(0.01)
                     assert int(exec_ready.read_text()) == child.process.pid
                 assert int(helper_ready.read_text()) == child.process.pid
-            request.cancel()
+            cancel_pending(request)
             done, _ = await asyncio.wait({request}, timeout=1)
-            assert done, "Picker cancellation did not reap its owned process"
+            assert len(done) > 0, "Picker cancellation did not reap its owned process"
             with pytest.raises(asyncio.CancelledError):
                 await request
             assert child.process.returncode is not None
@@ -201,18 +208,26 @@ def test_posix_exec_preserves_owned_pid_and_cancellation(
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def dialog_selection(path: str | None) -> DialogProcess:
+    if sys.platform.startswith("linux") and path is None:
+        script = "import sys; sys.exit(1)"
+    else:
+        output = (
+            json.dumps({"path": path})
+            if sys.platform == "win32"
+            else (path if path is not None else "")
+        )
+        script = f"print({output!r})"
+    return DialogProcess(script)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_selection_and_cancellation_return_after_child_exit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cancelled: bool
 ) -> None:
     path = None if cancelled else str(tmp_path / "project café with spaces")
-    if sys.platform.startswith("linux") and cancelled:
-        script = "import sys; sys.exit(1)"
-    else:
-        output = json.dumps({"path": path}) if sys.platform == "win32" else path or ""
-        script = f"print({output!r})"
-    child = DialogProcess(script)
+    child = dialog_selection(path)
     picker = NativeFolderPicker()
     monkeypatch.setattr(picker, "_spawn", child.spawn)
     assert await picker.pick_folder(None) == path
@@ -221,7 +236,7 @@ async def test_selection_and_cancellation_return_after_child_exit(
     )
     for capture in child.captures:
         with pytest.raises(OSError):
-            os.fstat(capture)
+            _ = os.fstat(capture)
     # Completion makes the next independent click available.
     assert await picker.pick_folder(None) == path
     await picker.close()
@@ -239,17 +254,19 @@ async def test_spawn_and_result_failures_close_captures_before_unregister(
     captures = []
     registrations = []
 
-    async def spawn(initial: str | None, stdout: int, stderr: int):
+    async def spawn(
+        initial: str | None, stdout: int, stderr: int
+    ) -> asyncio.subprocess.Process:
         captures.extend((stdout, stderr))
         if spawn_fails:
             raise FileNotFoundError("Native executable disappeared")
         return await child.spawn(initial, stdout, stderr)
 
-    def unregister(pid: int):
+    def unregister(pid: int) -> None:
         assert child.process.returncode is not None
         for capture in captures:
             with pytest.raises(OSError):
-                os.fstat(capture)
+                _ = os.fstat(capture)
         registrations.remove(pid)
 
     monkeypatch.setattr(picker, "_spawn", spawn)
@@ -257,11 +274,15 @@ async def test_spawn_and_result_failures_close_captures_before_unregister(
     monkeypatch.setattr(folder_picker, "unregister_pid", unregister)
     with pytest.raises(ApplicationUnavailableError):
         await picker.pick_folder(None)
-    assert not registrations
+    assert registrations == []
     for capture in captures:
         with pytest.raises(OSError):
-            os.fstat(capture)
-    assert picker._active is None
+            _ = os.fstat(capture)
+    # The picker can accept a new selection after either kind of failure.
+    spawn_fails = False
+    child = dialog_selection(None)
+    assert await picker.pick_folder(None) is None
+    assert registrations == []
     await picker.close()
 
 
@@ -272,7 +293,7 @@ async def test_selection_failure_racing_shutdown_is_reported_to_request(
     picker = NativeFolderPicker()
     started = asyncio.Event()
 
-    async def spawn(_initial, stdout: object, stderr: object):
+    async def spawn(_initial: str | None, stdout: int, stderr: int) -> Never:
         started.set()
         await picker._stop.wait()
         raise FileNotFoundError("Native picker disappeared while shutdown started")
@@ -314,11 +335,11 @@ async def test_two_clicks_and_disconnect_during_spawn_keep_one_owned_child(
     request = asyncio.create_task(picker.pick_folder(None))
     try:
         await child.started.wait()
-        request.cancel()
+        cancel_pending(request)
         with pytest.raises(ApplicationUnavailableError, match="already open"):
             await picker.pick_folder(None)
         assert not request.done()
-        request.cancel()
+        cancel_pending(request)
         child.return_spawn.set()
         with pytest.raises(asyncio.CancelledError):
             await request
@@ -359,7 +380,7 @@ async def test_interrupted_close_still_waits_for_child_cleanup(
     closing = asyncio.create_task(picker.close())
     # The explicit stop signal acknowledges that close has started.
     await picker._stop.wait()
-    closing.cancel()
+    cancel_pending(closing)
     child.return_spawn.set()
     with pytest.raises(asyncio.CancelledError):
         await closing
