@@ -48,7 +48,7 @@ def start_server(
 
     env = os.environ.copy()
     for key in env_unset:
-        env.pop(key, None)
+        _ = env.pop(key, None)
     env.update(
         {
             "HOST": "127.0.0.1",
@@ -59,12 +59,15 @@ def start_server(
             "PYTHONUNBUFFERED": "1",
         }
     )
-    if env_overrides:
+    if env_overrides is not None and len(env_overrides) > 0:
         env.update(env_overrides)
 
-    cmd = command or cmd_fcc_server()
+    cmd = command if command is not None and len(command) > 0 else cmd_fcc_server()
 
-    caller_home = any(key in (env_overrides or {}) for key in ("HOME", "USERPROFILE"))
+    caller_home = any(
+        key in (env_overrides if env_overrides is not None else {})
+        for key in ("HOME", "USERPROFILE")
+    )
     with (
         server_environment(env, caller_home=caller_home) as child_env,
         log_path.open("ab") as log_file,
@@ -124,7 +127,7 @@ def _stop_process(process: subprocess.Popen[bytes]) -> None:
     else:
         process.terminate()
     try:
-        process.wait(timeout=8)
+        _ = process.wait(timeout=8)
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait(timeout=5)
+        _ = process.wait(timeout=5)

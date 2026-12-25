@@ -155,15 +155,15 @@ class ProviderDescriptor:
     def configuration_envs(self) -> tuple[str, ...]:
         """Return env keys whose values must resolve for this provider to run."""
         envs = [
-            *((self.credential_env,) if self.credential_env else ()),
+            *((self.credential_env,) if self.credential_env not in (None, "") else ()),
             *(
                 (self.base_url_env,)
-                if self.base_url_env and self.default_base_url is None
+                if self.base_url_env not in (None, "") and self.default_base_url is None
                 else ()
             ),
             *(option.env for option in self.options if option.required),
         ]
-        if not envs and self.local and self.base_url_env:
+        if len(envs) == 0 and self.local and self.base_url_env not in (None, ""):
             envs.append(self.base_url_env)
         return tuple(envs)
 

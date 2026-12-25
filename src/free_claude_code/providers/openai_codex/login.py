@@ -95,13 +95,13 @@ class BrowserAuthorization:
             ) -> web.Response:
                 if request.query.get("state") != state:
                     return web.Response(status=400, text="State mismatch")
-                if error := request.query.get("error"):
+                if (error := request.query.get("error")) not in (None, ""):
                     description = request.query.get("error_description", error)
                     if not result.done():
                         result.set_exception(OpenAILoginError(description))
                     return _callback_page("Sign-in failed", description, status=400)
                 code = request.query.get("code")
-                if not code:
+                if code in (None, ""):
                     return web.Response(status=400, text="Missing authorization code")
                 if not result.done():
                     result.set_result(
@@ -117,7 +117,7 @@ class BrowserAuthorization:
                     close_window=True,
                 )
 
-            app.router.add_get("/auth/callback", callback)
+            _ = app.router.add_get("/auth/callback", callback)
             candidate_runner = web.AppRunner(app, access_log=None)
             await candidate_runner.setup()
             try:
@@ -175,7 +175,7 @@ class BrowserAuthorization:
             return
         self._closed = True
         if not self._result.done():
-            self._result.cancel()
+            _ = self._result.cancel()
         await self._runner.cleanup()
 
 
@@ -188,8 +188,7 @@ async def request_device_authorization(
         OPENAI_DEVICE_USER_CODE_URL,
         json={"client_id": OPENAI_OAUTH_CLIENT_ID},
     )
-    response.raise_for_status()
-    payload: JsonValue = response.json()
+    payload: JsonValue = response.raise_for_status().json()
     if not isinstance(payload, dict):
         raise OpenAILoginError("OpenAI returned an invalid device-code response.")
     device_auth_id = payload.get("device_auth_id")
@@ -242,7 +241,7 @@ async def wait_for_device_grant(
                 code_verifier=verifier,
             )
         if response.status_code not in {403, 404}:
-            response.raise_for_status()
+            _ = response.raise_for_status()
         await asyncio.sleep(authorization.interval)
     raise OpenAILoginError("OpenAI device sign-in timed out.")
 

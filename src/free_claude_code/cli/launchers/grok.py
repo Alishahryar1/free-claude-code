@@ -86,7 +86,7 @@ def _configure(
             ),
         },
     )
-    if args and args[0] == "agent":
+    if len(args) > 0 and args[0] == "agent":
         command = [
             ctx.binary_path,
             "--disable-web-search",

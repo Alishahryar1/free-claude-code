@@ -72,12 +72,12 @@ def test_settings_revalidate_existing_provider_instances() -> None:
 def test_structured_settings_reject_incomplete_or_mixed_provider_data() -> None:
     data = Settings().model_dump()
     with pytest.raises(ValidationError, match="GROQ_API_KEY"):
-        Settings.model_validate(data | {"GROQ_API_KEY": "wrong-boundary"})
+        _ = Settings.model_validate(data | {"GROQ_API_KEY": "wrong-boundary"})
     with pytest.raises(ValidationError, match="providers"):
-        Settings(providers={})
+        _ = Settings(providers={})
     del data["providers"]["vertex"]["options"]["location"]
     with pytest.raises(ValidationError, match="location"):
-        Settings.model_validate(data)
+        _ = Settings.model_validate(data)
 
 
 @pytest.mark.parametrize(
@@ -95,7 +95,7 @@ def test_structured_settings_reject_undeclared_provider_fields(
     data = Settings().model_dump()
     data["providers"][provider_id][field] = value
     with pytest.raises(ValidationError, match=provider_id):
-        Settings.model_validate(data)
+        _ = Settings.model_validate(data)
 
 
 def test_env_keys_fill_only_the_providers_that_declare_them() -> None:
@@ -157,7 +157,7 @@ def test_configuration_envs_are_derived_from_declared_keys(
 
 def test_provider_validation_errors_name_the_env_key() -> None:
     with pytest.raises(ValidationError) as caught:
-        settings_from_env({"GROQ_API_KEY": '["same", "same"]'})
+        _ = settings_from_env({"GROQ_API_KEY": '["same", "same"]'})
 
     assert format_validation_errors(caught.value) == [
         "GROQ_API_KEY: Value error, Key 2 duplicates Key 1"
@@ -166,7 +166,7 @@ def test_provider_validation_errors_name_the_env_key() -> None:
 
 def test_shared_key_errors_are_reported_once() -> None:
     with pytest.raises(ValidationError) as caught:
-        settings_from_env({"ZAI_API_KEY": '["same", "same"]'})
+        _ = settings_from_env({"ZAI_API_KEY": '["same", "same"]'})
 
     assert format_validation_errors(caught.value) == [
         "ZAI_API_KEY: Value error, Key 2 duplicates Key 1"
@@ -178,7 +178,7 @@ def test_startup_config_errors_name_each_env_key_once() -> None:
     store.initialize({})
 
     with pytest.raises(InvalidConfigurationError) as caught:
-        store.read({"ZAI_API_KEY": '["same", "same"]'})
+        _ = store.read({"ZAI_API_KEY": '["same", "same"]'})
 
     message = str(caught.value)
     assert message.count("ZAI_API_KEY: Value error, Key 2 duplicates Key 1") == 1

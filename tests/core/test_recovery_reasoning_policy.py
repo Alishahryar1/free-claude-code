@@ -12,7 +12,7 @@ from free_claude_code.core.history_replay import (
 from free_claude_code.core.json_types import JsonObject
 
 
-def carrier(protocol: WireProtocol, native: JsonObject):
+def carrier(protocol: WireProtocol, native: JsonObject) -> str:
     return encode_replay(
         ReplayRecord(ReplayOrigin("test", protocol, "", "", "model"), native)
     )

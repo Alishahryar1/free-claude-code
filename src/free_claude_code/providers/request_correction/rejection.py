@@ -2,10 +2,10 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 from free_claude_code.core.history_replay import HistoryPath
-from free_claude_code.core.json_types import JsonObject
+from free_claude_code.core.json_types import JsonObject, JsonValue
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,7 +15,7 @@ class Rejection:
     error: Exception
     body: JsonObject
     """The request the transport meant to send."""
-    sent_body: Mapping[str, Any]
+    sent_body: Mapping[str, JsonValue]
     """What was sent, after history rendering and provider preparation."""
     history_source: JsonObject | None = None
     """The normalized history the request renders, when it negotiates one."""

@@ -25,7 +25,7 @@ from free_claude_code.core.json_types import JsonObject
 def test_suppressed_leading_ping_still_validates_envelope(block: JsonObject) -> None:
     relay = NativeMessagesPassthrough("alias")
     with pytest.raises(NativeMessagesError):
-        relay.feed("ping", block)
+        _ = relay.feed("ping", block)
     assert not relay.started
 
 
@@ -37,7 +37,7 @@ def test_native_count_retains_existing_text_and_image_estimation(in_tool: bool) 
     }
     text = {"type": "text", "text": "Screenshot captured"}
 
-    def payload(with_image: bool):
+    def payload(with_image: bool) -> JsonObject:
         blocks = [text, image] if with_image else [text]
         if in_tool:
             blocks = [{"type": "tool_result", "tool_use_id": "t1", "content": blocks}]

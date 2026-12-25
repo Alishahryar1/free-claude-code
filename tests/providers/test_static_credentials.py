@@ -29,20 +29,24 @@ from tests.providers.support import (
     mock_response,
 )
 
+type Reply = Callable[[httpx.Request | httpx2.Request], MockResponse]
+
 REQUEST = MessagesRequest(
     model="m", max_tokens=64, messages=[{"role": "user", "content": "Hello"}]
 )
 ERROR = {"type": "error", "error": {"type": "authentication_error", "message": "no"}}
 
 
-def _anthropic(reply: Callable[[httpx.Request | httpx2.Request], MockResponse]):
+def _anthropic(reply: Reply) -> AnthropicProvider:
     async def native_reply(request: httpx.Request) -> httpx.Response:
         return await mock_response(reply(request), httpx.Response)
 
-    return test_anthropic_provider.provider(native_reply, max_attempts=3)
+    return test_anthropic_provider.provider(
+        native_reply, admission=immediate_admission(max_attempts=3)
+    )
 
 
-def _gemini(reply: Callable[[httpx.Request | httpx2.Request], MockResponse]):
+def _gemini(reply: Reply) -> GeminiProvider:
     async def native_reply(request: httpx.Request) -> httpx.Response:
         return await mock_response(reply(request), httpx.Response)
 
@@ -53,12 +57,8 @@ def _gemini(reply: Callable[[httpx.Request | httpx2.Request], MockResponse]):
     )
 
 
-def _custom(api_format: str):
-    def build(
-        reply: Callable[
-            [httpx.Request | httpx2.Request], httpx.Response | httpx2.Response
-        ],
-    ):
+def _custom(api_format: str) -> Callable[[Reply], CustomProvider]:
+    def build(reply: Reply) -> CustomProvider:
         sdk = api_format != "anthropic_messages"
         return test_custom_provider.provider(
             test_custom_provider.definition(api_format=api_format, api_key="key"),
@@ -87,7 +87,7 @@ def _custom(api_format: str):
 )
 async def test_authentication_rejection_is_sent_once(
     build: Callable[
-        [Callable[[httpx.Request | httpx2.Request], MockResponse]],
+        [Reply],
         AnthropicProvider | GeminiProvider | CustomProvider,
     ],
     response: type[httpx.Response] | type[httpx2.Response],
@@ -95,7 +95,9 @@ async def test_authentication_rejection_is_sent_once(
 ) -> None:
     generations = 0
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         nonlocal generations
         if request.method == "POST":
             generations += 1

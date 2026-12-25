@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -12,6 +13,7 @@ from free_claude_code.messaging.trees.node import MessageNode, MessageState
 from free_claude_code.messaging.trees.runtime import MessageTree
 from free_claude_code.messaging.workflow import MessagingWorkflow
 from tests.fixture_types import MessagingStoreFactory
+from tests.messaging.doubles import MockCliManager, MockMessagingStore, MockPlatform
 
 TELEGRAM_CHAT_1 = MessageScope(platform="telegram", chat_id="chat_1")
 
@@ -47,10 +49,10 @@ async def _write_interrupted_root(store: MessagingStore) -> None:
     await store.commit_trees((await tree.snapshot(),))
 
 
-def _successful_session(session_id: str):
+def _successful_session(session_id: str) -> MagicMock:
     session = MagicMock()
 
-    async def events(*_args, **_kwargs):
+    async def events(*_args, **_kwargs) -> AsyncIterator[JsonObject]:
         yield {"type": "session_info", "session_id": session_id}
         yield {"type": "exit", "code": 0, "stderr": None}
 
@@ -62,8 +64,8 @@ def _successful_session(session_id: str):
 async def test_reply_to_old_status_message_after_restore_routes_to_parent(
     messaging_store_factory: MessagingStoreFactory,
     tmp_path: Path,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
 ) -> None:
     store_path = tmp_path / "sessions.json"
     await _write_completed_root(
@@ -104,10 +106,10 @@ async def test_legacy_session_json_restores_through_workflow_and_routes_reply(
     messaging_store_factory: MessagingStoreFactory,
     wrapped: bool,
     tmp_path: Path,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
 ) -> None:
-    legacy_tree = {
+    legacy_tree: JsonObject = {
         "root_id": "A",
         "nodes": {
             "A": {
@@ -130,7 +132,7 @@ async def test_legacy_session_json_restores_through_workflow_and_routes_reply(
             }
         },
     }
-    conversation = {"trees": {"A": legacy_tree}}
+    conversation: JsonObject = {"trees": {"A": legacy_tree}}
     payload: JsonObject = (
         {"conversation": conversation, "message_log": {}}
         if wrapped
@@ -141,7 +143,7 @@ async def test_legacy_session_json_restores_through_workflow_and_routes_reply(
         }
     )
     store_path = tmp_path / "sessions.json"
-    store_path.write_text(json.dumps(payload), encoding="utf-8")
+    _ = store_path.write_text(json.dumps(payload), encoding="utf-8")
     workflow = MessagingWorkflow(
         mock_platform,
         mock_cli_manager,
@@ -176,8 +178,8 @@ async def test_legacy_session_json_restores_through_workflow_and_routes_reply(
 async def test_save_tree_snapshot_restores_status_lookup_without_manual_index(
     messaging_store_factory: MessagingStoreFactory,
     tmp_path: Path,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
 ) -> None:
     store_path = tmp_path / "sessions.json"
     await _write_completed_root(
@@ -197,8 +199,8 @@ async def test_save_tree_snapshot_restores_status_lookup_without_manual_index(
 async def test_reply_clear_purges_removed_status_mapping_from_persisted_store(
     messaging_store_factory: MessagingStoreFactory,
     tmp_path: Path,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
 ) -> None:
     store_path = tmp_path / "sessions.json"
     store = await messaging_store_factory(storage_path=str(store_path))
@@ -256,8 +258,8 @@ async def test_reply_clear_purges_removed_status_mapping_from_persisted_store(
 async def test_restore_repairs_interrupted_status_after_delivery_starts(
     messaging_store_factory: MessagingStoreFactory,
     tmp_path: Path,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
 ) -> None:
     store_path = tmp_path / "sessions.json"
     await _write_interrupted_root(
@@ -286,9 +288,9 @@ async def test_restore_repairs_interrupted_status_after_delivery_starts(
 @pytest.mark.asyncio
 async def test_workflow_close_stops_cli_and_waits_for_claim_cleanup(
     monkeypatch: pytest.MonkeyPatch,
-    mock_platform: MagicMock,
-    mock_cli_manager: MagicMock,
-    mock_session_store: AsyncMock,
+    mock_platform: MockPlatform,
+    mock_cli_manager: MockCliManager,
+    mock_session_store: MockMessagingStore,
 ) -> None:
     workflow = MessagingWorkflow(mock_platform, mock_cli_manager, mock_session_store)
     cleanup_release = asyncio.Event()

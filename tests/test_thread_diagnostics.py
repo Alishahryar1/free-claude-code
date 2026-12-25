@@ -17,11 +17,11 @@ def test_diagnostic_reaches_stderr_with_pytest_capture(
     tmp_path: Path, workers: str
 ) -> None:
     plugin = Path(__file__).resolve().parents[1] / "e2e/thread_diagnostics.py"
-    (tmp_path / "thread_diagnostics.py").write_text(
+    _ = (tmp_path / "thread_diagnostics.py").write_text(
         plugin.read_text(encoding="utf-8"), encoding="utf-8"
     )
-    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
-    (tmp_path / "test_slow.py").write_text(
+    _ = (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    _ = (tmp_path / "test_slow.py").write_text(
         "import time\ndef test_slow():\n    time.sleep(0.2)\n", encoding="utf-8"
     )
     result = subprocess.run(
@@ -60,11 +60,11 @@ class DiagnosticOutput(io.StringIO):
         self.flushed = threading.Event()
 
     @override
-    def flush(self):
+    def flush(self) -> None:
         self.flushed.set()
 
 
-def _diagnostic_probe():
+def _diagnostic_probe() -> None:
     """Trace the real helper in a child the parent can always kill and reap."""
     from e2e import thread_diagnostics
 
@@ -74,14 +74,14 @@ def _diagnostic_probe():
     # printed after its generator suspends, which cuts the stack short.
     in_body = threading.Event()
 
-    def traced_frames():
+    def traced_frames() -> dict[int, FrameType]:
         assert in_body.wait(5)
         print("diagnostic: acquiring frames", flush=True)
         frames = current_frames()
         print("diagnostic: acquired frames", flush=True)
         return frames
 
-    def traced_stack(frame: FrameType, *, file: TextIO):
+    def traced_stack(frame: FrameType, *, file: TextIO) -> None:
         print("diagnostic: formatting stack", flush=True)
         print_stack(frame, file=file)
         print("diagnostic: formatted stack", flush=True)

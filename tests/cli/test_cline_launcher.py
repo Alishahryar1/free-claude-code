@@ -14,7 +14,7 @@ from free_claude_code.cli.launchers.cline_config import (
 )
 from free_claude_code.core.model_capabilities import ModelInputModality
 from tests.cli.conftest import LaunchCapture
-from tests.wire_payload import decode_object, object_payload
+from tests.wire_payload import decode_object, object_payload, string_payload
 
 
 def test_cline_config_uses_responses_and_only_known_metadata() -> None:
@@ -130,7 +130,7 @@ def test_cline_config_uses_responses_and_only_known_metadata() -> None:
 
 def test_cline_config_rejects_empty_model_catalog() -> None:
     with pytest.raises(ValueError, match="at least one"):
-        build_cline_config(
+        _ = build_cline_config(
             (),
             default_model_id="nvidia_nim/vendor/model",
             proxy_root_url="http://127.0.0.1:9191",
@@ -142,12 +142,12 @@ def test_cline_config_rejects_empty_model_catalog() -> None:
 def test_cline_native_configuration_is_available_to_child(
     launch_capture: LaunchCapture,
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     launch_ids = []
     hub_paths = []
 
-    def inspect(command: list[str], env: Mapping[str, str]):
+    def inspect(command: list[str], env: Mapping[str, str]) -> None:
         providers_path = Path(env["CLINE_PROVIDER_SETTINGS_PATH"])
         providers = decode_object(providers_path.read_text())
         models = decode_object(providers_path.with_name("models.json").read_text())
@@ -159,7 +159,7 @@ def test_cline_native_configuration_is_available_to_child(
         launch_ids.append(
             object_payload(object_payload(settings)["headers"])["x-fcc-launch-id"]
         )
-        assert launch_ids[-1]
+        assert string_payload(launch_ids[-1]) != ""
         assert object_payload(settings)["model"] in object_payload(
             object_payload(object_payload(models["providers"])[CLINE_PROVIDER_ID])[
                 "models"
@@ -191,12 +191,12 @@ def test_cline_native_configuration_is_available_to_child(
 def test_cline_hub_discovery_path_overrides_stale_inherited_value(
     launch_capture: LaunchCapture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tests.cli.test_launcher_workflow import launch
+    from tests.cli.launchers import launch
 
     monkeypatch.setenv("CLINE_HUB_DISCOVERY_PATH", "stale-user-hub-discovery.json")
     dir_existed_at_start = []
 
-    def inspect(command: object, env: Mapping[str, str]):
+    def inspect(command: object, env: Mapping[str, str]) -> None:
         hub_dir = Path(env["CLINE_HUB_DISCOVERY_PATH"]).parent
         dir_existed_at_start.append(hub_dir.is_dir())
 

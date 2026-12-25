@@ -1,8 +1,8 @@
 """Generate GitHub Actions test matrices from the workflow's shard counts.
 
 To replay a shard locally, set PYTEST_ADDOPTS to
-"--splits 5 --group 2 --splitting-algorithm=least_duration" and run the
-pytest or playwright check through scripts/ci.ps1 or scripts/ci.sh.
+"--splits 5 --group 2 --splitting-algorithm=least_duration" and run
+"uv run pytest" or "uv run pytest e2e".
 """
 
 import argparse
@@ -37,7 +37,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for suite in ("pytest", "playwright"):
         for os_name in RUNNERS:
-            parser.add_argument(
+            _ = parser.add_argument(
                 f"--{suite}-{os_name.lower()}-shards", required=True, type=shard_count
             )
     args = parser.parse_args()

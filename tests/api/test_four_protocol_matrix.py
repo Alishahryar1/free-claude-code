@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from copy import deepcopy
 from typing import Never
 from unittest.mock import patch
@@ -10,6 +10,7 @@ from unittest.mock import patch
 import httpx
 import httpx2
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
@@ -20,11 +21,17 @@ from free_claude_code.core.anthropic import aggregate_anthropic_sse_to_message
 from free_claude_code.core.anthropic.sse import parse_sse_text
 from free_claude_code.core.chat_completions.response import ChatResponseAccumulator
 from free_claude_code.core.gemini.response import GeminiResponseAccumulator
-from free_claude_code.core.json_types import JsonObject, JsonValue
+from free_claude_code.core.json_types import (
+    DecimalJsonObject,
+    DecimalJsonValue,
+    JsonObject,
+    JsonValue,
+)
 from free_claude_code.providers.gemini import GeminiProvider
 from free_claude_code.providers.open_router import OpenRouterProvider
 from tests.api.support import create_test_app, provider_manager_for_app
 from tests.api.test_delivered_stream_recovery import text_events
+from tests.providers.history_support import native_reasoning
 from tests.providers.support import (
     MockHandler,
     immediate_admission,
@@ -32,16 +39,16 @@ from tests.providers.support import (
     mock_response,
 )
 from tests.providers.test_custom_provider import definition, provider
-from tests.providers.test_history_transports import _native
 from tests.providers.test_native_tool_arguments import tool_events
 from tests.wire_payload import (
     array_payload,
+    chat_message,
     decode_object,
+    gemini_content,
     int_payload,
     object_array,
     object_payload,
     response_object,
-    response_payload,
     string_payload,
 )
 
@@ -59,13 +66,13 @@ GEMINI_PARTS = [
 def test_messages_custom_tool_type_is_translated_to_native_gemini(
     tool_type: str | None,
 ) -> None:
-    from tests.providers.test_gemini import _sse
+    from tests.providers.gemini_support import gemini_sse
 
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(request: httpx.Request | httpx2.Request) -> httpx.Response:
         bodies.append(decode_object(request.content))
-        return _sse([{"text": "hello"}])
+        return gemini_sse([{"text": "hello"}])
 
     tool = {"name": "read", "description": "Read a file", "input_schema": SCHEMA}
     if tool_type is not None:
@@ -82,7 +89,7 @@ def test_messages_custom_tool_type_is_translated_to_native_gemini(
         )
     if tool_type == "web_search_20250305":
         assert response.status_code == 400
-        assert not bodies
+        assert bodies == []
     else:
         assert response.status_code == 200, response.text
         assert bodies[0]["tools"] == [
@@ -114,7 +121,7 @@ def source_events(protocol: str) -> list[JsonObject]:
             }
         ]
     events = tool_events(protocol, '{"path":"kept"}')
-    native = _native(protocol)
+    native = native_reasoning(protocol)
     if protocol == "chat":
         return [
             {
@@ -151,7 +158,7 @@ def matrix_app(
     sdk_reply: MockHandler[httpx2.Request] | None = None,
     max_attempts: int = 2,
     model_fallbacks: list[ModelFallback] | None = None,
-):
+) -> FastAPI:
     if protocol in {"gemini", "messages"}:
         if native_reply is None:
             raise ValueError(f"{protocol} requires native_reply")
@@ -229,14 +236,16 @@ def test_matrix_requires_the_handler_for_its_protocol(
 
     with pytest.raises(ValueError, match=required):
         if required == "native_reply":
-            matrix_app(protocol, sdk_reply=unexpected_request)
+            _ = matrix_app(protocol, sdk_reply=unexpected_request)
         else:
-            matrix_app(protocol, native_reply=unexpected_request)
+            _ = matrix_app(protocol, native_reply=unexpected_request)
 
 
 def ingress_request(
-    wire: str, streaming: bool, history: Sequence[Mapping[str, JsonValue]] | None = None
-):
+    wire: str,
+    streaming: bool,
+    history: Sequence[Mapping[str, DecimalJsonValue]] | None = None,
+) -> tuple[str, DecimalJsonObject]:
     tools = (
         [{"name": "read", "input_schema": SCHEMA}]
         if wire == "messages"
@@ -249,7 +258,9 @@ def ingress_request(
     if wire == "gemini":
         method = "streamGenerateContent?alt=sse" if streaming else "generateContent"
         return f"/v1beta/models/public:{method}", {
-            "contents": history or [{"role": "user", "parts": [{"text": "hello"}]}],
+            "contents": history
+            if history is not None
+            else [{"role": "user", "parts": [{"text": "hello"}]}],
             "tools": [
                 {
                     "functionDeclarations": [
@@ -259,29 +270,32 @@ def ingress_request(
             ],
             "generationConfig": {"thinkingConfig": {"includeThoughts": True}},
         }
-    body: JsonObject = {
+    body: DecimalJsonObject = {
         "model": "public",
         "stream": streaming,
         "tools": tools,
         "input" if wire == "responses" else "messages": history
-        or [{"role": "user", "content": "hello"}],
+        if history is not None
+        else [{"role": "user", "content": "hello"}],
     }
     if wire == "messages":
         body["max_tokens"] = 100
     return "/v1/chat/completions" if wire == "chat" else f"/v1/{wire}", body
 
 
-def response_value(response: httpx.Response, wire: str, streaming: bool):
+def response_value(
+    response: httpx.Response, wire: str, streaming: bool
+) -> Mapping[str, DecimalJsonValue]:
     assert response.status_code == 200, response.text
     if not streaming:
-        return response_payload(response)
+        return response_object(response)
     events = parse_sse_text(response.text)
     if wire == "responses":
         assert events[-1].event == "response.completed", response.text
-        return events[-1].data["response"]
+        return object_payload(events[-1].data["response"])
     if wire == "messages":
 
-        async def stream():
+        async def stream() -> AsyncIterator[str]:
             yield response.text
 
         message, error, stopped = asyncio.run(
@@ -353,13 +367,13 @@ def test_gemini_rejects_invalid_responses_text_controls(
 def test_gemini_preserves_valid_responses_text_controls(
     text_controls: JsonValue, expected_config: JsonObject
 ) -> None:
-    from tests.providers.test_gemini import _sse
+    from tests.providers.gemini_support import gemini_sse
 
     sent: list[JsonObject] = []
 
     def reply(request: httpx.Request) -> httpx.Response:
         sent.append(decode_object(request.content))
-        return _sse([{"text": '{"answer":"yes"}'}])
+        return gemini_sse([{"text": '{"answer":"yes"}'}])
 
     app = matrix_app("gemini", native_reply=reply)
     path, body = ingress_request("responses", True)
@@ -606,15 +620,17 @@ def test_messages_lifecycle_ignores_unused_block_index(
     assert "Hello" in json.dumps(result)
 
 
-def reply_history(value: JsonObject, wire: str):
-    initial = {"role": "user", "content": "hello"}
+def reply_history(
+    value: Mapping[str, DecimalJsonValue], wire: str
+) -> list[DecimalJsonObject]:
+    initial: DecimalJsonObject = {"role": "user", "content": "hello"}
     if wire == "messages":
         call = next(
             block
             for block in object_array(value["content"])
-            if object_payload(block)["type"] == "tool_use"
+            if block["type"] == "tool_use"
         )
-        assert object_payload(call)["input"] == {"path": "kept"}
+        assert call["input"] == {"path": "kept"}
         return [
             initial,
             {"role": "assistant", "content": value["content"]},
@@ -623,7 +639,7 @@ def reply_history(value: JsonObject, wire: str):
                 "content": [
                     {
                         "type": "tool_result",
-                        "tool_use_id": object_payload(call)["id"],
+                        "tool_use_id": call["id"],
                         "content": "tool-value",
                     }
                 ],
@@ -633,44 +649,40 @@ def reply_history(value: JsonObject, wire: str):
         call = next(
             item
             for item in object_array(value["output"])
-            if object_payload(item)["type"] == "function_call"
+            if item["type"] == "function_call"
         )
-        assert json.loads(string_payload(object_payload(call)["arguments"])) == {
-            "path": "kept"
-        }
+        assert json.loads(string_payload(call["arguments"])) == {"path": "kept"}
         return [
             initial,
             *object_array(value["output"]),
             {
                 "type": "function_call_output",
-                "call_id": object_payload(call)["call_id"],
+                "call_id": call["call_id"],
                 "output": "tool-value",
             },
         ]
     if wire == "chat":
-        message = object_payload(array_payload(value["choices"])[0])["message"]
-        call = array_payload(object_payload(message)["tool_calls"])[0]
+        message = chat_message(value)
+        call = object_array(message["tool_calls"])[0]
         assert json.loads(
-            string_payload(
-                object_payload(object_payload(call)["function"])["arguments"]
-            )
+            string_payload(object_payload(call["function"])["arguments"])
         ) == {"path": "kept"}
         return [
             initial,
             message,
             {
                 "role": "tool",
-                "tool_call_id": object_payload(call)["id"],
+                "tool_call_id": call["id"],
                 "content": "tool-value",
             },
         ]
-    content = object_payload(array_payload(value["candidates"])[0])["content"]
+    content = gemini_content(value)
     call = next(
-        object_payload(part)["functionCall"]
-        for part in object_array(object_payload(content)["parts"])
+        object_payload(part["functionCall"])
+        for part in object_array(content["parts"])
         if "functionCall" in part
     )
-    assert object_payload(call)["args"] == {"path": "kept"}
+    assert call["args"] == {"path": "kept"}
     return [
         {"role": "user", "parts": [{"text": "hello"}]},
         content,
@@ -679,7 +691,7 @@ def reply_history(value: JsonObject, wire: str):
             "parts": [
                 {
                     "functionResponse": {
-                        "id": object_payload(call)["id"],
+                        "id": call["id"],
                         "name": "read",
                         "response": {"output": "tool-value"},
                     }
@@ -704,7 +716,9 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
 ) -> None:
     bodies = []
 
-    def reply(request: httpx.Request | httpx2.Request):
+    def reply(
+        request: httpx.Request | httpx2.Request,
+    ) -> httpx.Response | httpx2.Response:
         bodies.append(decode_object(request.content))
         events = source_events(protocol)
         raw = "".join(
@@ -727,8 +741,8 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
             assert "safeguards" not in bodies[0]
         assert "Find 17." in json.dumps(first)
         path, body = ingress_request(wire, streaming, reply_history(first, wire))
-        response_value(client.post(path, json=body), wire, streaming)
-        assert provider_manager_for_app(app)._current.active_leases == 0
+        _ = response_value(client.post(path, json=body), wire, streaming)
+        assert provider_manager_for_app(app).active_leases_by_generation() == {}
     assert len(bodies) == 2
     assert "tool-value" in json.dumps(bodies[1])
     if protocol == "gemini":
@@ -744,14 +758,14 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
             )
             if object_payload(block).get("type") == "thinking"
         )
-        expected = _native(protocol)
+        expected = native_reasoning(protocol)
         # The existing Messages -> Responses codec retains signed fields, but
         # has never retained arbitrary block extensions. New paths retain both.
         if wire == "responses":
-            expected.pop("extension")
+            del expected["extension"]
         assert replayed == expected
     elif protocol == "responses":
-        assert _native(protocol) in array_payload(bodies[1]["input"])
+        assert native_reasoning(protocol) in array_payload(bodies[1]["input"])
     else:
         assistant = next(
             message
@@ -761,7 +775,7 @@ def test_all_sixteen_paths_replay_native_state_and_tool_results(
         if wire in {"chat", "gemini"}:
             assert (
                 object_payload(assistant)["reasoning_details"]
-                == _native(protocol)["reasoning_details"]
+                == native_reasoning(protocol)["reasoning_details"]
             )
         else:
             # Existing Messages/Responses presentations expose Chat's opaque

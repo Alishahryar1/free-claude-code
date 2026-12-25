@@ -42,7 +42,7 @@ def merge_custom_provider(
         if provider_id is None:
             raise ValueError("A provider ID is required")
         if mutation.action == "delete":
-            if mutation.values:
+            if len(mutation.values) > 0:
                 raise ValueError("Removal does not accept field edits")
             references = []
             for key in (
@@ -54,19 +54,21 @@ def merge_custom_provider(
                 "MODEL_FALLBACKS",
             ):
                 value = snapshot.process.get(key, target.get(key, ""))
-                refs = (
-                    tuple(entry.model for entry in decode_model_fallbacks(value) or ())
-                    if key == "MODEL_FALLBACKS"
-                    else (value,)
-                )
+                if key == "MODEL_FALLBACKS":
+                    fallbacks = decode_model_fallbacks(value)
+                    if fallbacks is None:
+                        continue
+                    refs = tuple(entry.model for entry in fallbacks)
+                else:
+                    refs = (value,)
                 if any(ref.strip().startswith(provider_id + "/") for ref in refs):
                     references.append(key)
-            if references:
+            if len(references) > 0:
                 raise ValueError(
                     "Change these Model Config settings before removing the provider: "
                     + ", ".join(references)
                 )
-            definitions.pop(provider_id, None)
+            _ = definitions.pop(provider_id, None)
             target[CUSTOM_PROVIDERS_ENV] = encode_custom_providers(
                 tuple(definitions.values())
             )

@@ -1,7 +1,7 @@
 """Typed sections shared by tests of the repository's GitHub Actions workflows."""
 
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, Required, TypedDict
 
 import yaml
 from pydantic import TypeAdapter
@@ -21,13 +21,13 @@ ActionStep = TypedDict(
 )
 
 
-class Matrix(TypedDict, total=False):
+class Matrix(TypedDict):
     include: list[dict[str, str]]
 
 
 Strategy = TypedDict(
     "Strategy",
-    {"matrix": Matrix | str, "fail-fast": bool, "max-parallel": int},
+    {"matrix": Required[Matrix | str], "fail-fast": bool, "max-parallel": int},
     total=False,
 )
 
@@ -37,7 +37,7 @@ WorkflowJob = TypedDict(
     {
         "name": str,
         "if": str,
-        "runs-on": str,
+        "runs-on": Required[str],
         "environment": str,
         "continue-on-error": str | bool,
         "permissions": dict[str, str],
@@ -45,19 +45,19 @@ WorkflowJob = TypedDict(
         "needs": str | list[str],
         "env": dict[str, str],
         "strategy": Strategy,
-        "steps": list[ActionStep],
+        "steps": Required[list[ActionStep]],
     },
     total=False,
 )
 
 
-class PullRequestTrigger(TypedDict, total=False):
+class PullRequestTrigger(TypedDict):
     types: list[str]
 
 
-class Workflow(TypedDict, total=False):
+class Workflow(TypedDict):
     jobs: dict[str, WorkflowJob]
-    env: dict[str, str]
+    env: NotRequired[dict[str, str]]
     concurrency: dict[str, str | bool]
 
 
@@ -65,7 +65,7 @@ class CompositeRun(TypedDict):
     steps: list[ActionStep]
 
 
-class CompositeAction(TypedDict, total=False):
+class CompositeAction(TypedDict):
     runs: CompositeRun
     inputs: dict[str, dict[str, str | bool]]
 
@@ -75,19 +75,16 @@ def _read_yaml(path: Path) -> object:
 
 
 def read_workflow(path: Path) -> Workflow:
-    value = _read_yaml(path)
-    assert isinstance(value, dict)
-    # PyYAML reads the YAML 1.1 spelling "on" as a boolean key.
-    config = {key: item for key, item in value.items() if isinstance(key, str)}
-    return TypeAdapter(Workflow).validate_python(config, strict=True)
+    return TypeAdapter(Workflow).validate_python(_read_yaml(path), strict=True)
 
 
 def read_workflow_triggers(path: Path) -> dict[str, PullRequestTrigger | None]:
-    value = _read_yaml(path)
-    assert isinstance(value, dict)
-    triggers: object = value.get(True)
+    # PyYAML reads the YAML 1.1 spelling "on" as a boolean key.
+    workflow = TypeAdapter(dict[str | bool, object]).validate_python(
+        _read_yaml(path), strict=True
+    )
     return TypeAdapter(dict[str, PullRequestTrigger | None]).validate_python(
-        triggers, strict=True
+        workflow[True], strict=True
     )
 
 
